@@ -293,6 +293,9 @@ where
     | [], _ => pure ()
     | place :: rest, index => do store place (← load (ownPlace stack + word index)); take stack rest (index + 1)
 
+/-- Puts an action into the queue; takes it. -/
+def enqueueAction (action : Address) : BaseIO Unit := do enqueue (← newUse .run action (← newTask 0) false)
+
 /-- Another stack that can go on, with a new worker if nobody else takes what is in the queue; zero if there is none. -/
 partial def another : BaseIO Address := do
   let ready ← readyFrom (← stackNow) (← load stacksAt)
@@ -310,13 +313,13 @@ def leaveTurn (place value : Address) : BaseIO Bool := do
   let stack ← stackNow
   store (awaitedPlace stack) place
   store (awaitedValue stack) value
-  look false
+  look false enqueueAction
   let next ← another
   if next != 0 then
     goOnWith next
     return true
   if (← load eventsAt) == 0 then return false
-  look true
+  look true enqueueAction
   return true
 
 /-- Leaves the turn once to each who can go on. -/
@@ -351,10 +354,10 @@ def waitForEvent (event : Address) : BaseIO Unit := do
 
 /-- Waits until reading or writing a file does not have to. -/
 def waitUntilReady (file : Address) (direction : Direction) : BaseIO Unit := do
-  unless ← isReady file direction do waitForEvent (← enter file direction.code 0)
+  unless ← isReady file direction do waitForEvent (← enter file direction.code forever)
 
 def sleep (milliseconds : UInt64) : BaseIO Unit := do
-  waitForEvent (← enter noFile 0 ((← nanoseconds .steady) + milliseconds * nanosecondsOfMillisecond))
+  waitForEvent (← enter noFile 0 (← timeIn milliseconds))
 
 /-- What is asked again and again, since nothing tells when to ask; the pauses grow up to `longestPause`. -/
 @[specialize] partial def askUntil (asked : IO (Option α)) (pause : UInt64 := 1) : IO α := do
@@ -381,10 +384,21 @@ partial def waitUntil (task : Address) : BaseIO Unit := do
   if use == 0 then waitWhile (held task) 0 else runUse use
   waitUntil task
 
-/-- At the end of the program: all that can still run does. -/
+/-- Whether a task is in the queue, or began on another stack and waits there. -/
+partial def isAtWork : BaseIO Bool := do
+  let queue ← load queueAt
+  if queue != 0 && !isSmall queue then return true
+  waitsFrom (← stackNow) (← load stacksAt)
+where
+  waitsFrom (self stack : Address) : BaseIO Bool := do
+    if stack == 0 then return false
+    if stack != self && (← load (awaitedPlace stack)) != queueAt then return true
+    waitsFrom self (← load (stackBefore stack))
+
+/-- At the end of the program: all that can still run does. What only comes from outside begins nothing any more. -/
 @[export wean_finish_tasks]
 partial def finishTasks : BaseIO Unit := do
-  if ← giveUpAbandoned <||> letOthers then finishTasks
+  if ← giveUpAbandoned <||> (isAtWork <&&> letOthers) then finishTasks
 
 /-- A task for what a use makes of another's value; takes all. Before the program runs there is no queue. -/
 def newTaskOf (use : Use) (function task priority : Address) (atOnce : Bool) : BaseIO Address := do

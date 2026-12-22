@@ -2,7 +2,7 @@ import Runtime.Error
 
 /-!
 What comes from outside: a file that can be read or written, a point in time. Who waits for it enters an event and leaves
-the turn to others (`Task.lean`); `look` finds out what has come.
+the turn to others (`Task.lean`), or leaves an action to begin when it comes; `look` finds out what has come.
 -/
 
 namespace Runtime
@@ -15,32 +15,49 @@ def Direction.code : Direction → Address
   | .writing => 4
 
 /-! An event has the next one in the list, a word that is 1 once it has come, a row as `poll` takes it (the file, what is
-asked, what is so), and the time at which it has come at the latest, zero for none. A row without a file is passed over. -/
+asked, what is so), the time at which it has come at the latest, and an action to begin then, zero for none. The list goes
+by the times. A row without a file is passed over. -/
 @[inline] def hasCome (event : Address) : Address := event + word 1
 @[inline] def eventRow (event : Address) : Address := event + 8
 @[inline] def eventTime (event : Address) : Address := event + 16
-def eventBytes : Address := 24
+@[inline] def eventAction (event : Address) : Address := event + 24
+def eventBytes : Address := 32
 def rowBytes : Address := 8
 def noFile : Address := 0xffffffff
 def forever : Wide := 0xffffffffffffffff
 def nanosecondsOfMillisecond : UInt64 := 1000000
 
-def enter (file : Address) (asked : Address) (time : UInt64) : BaseIO Address := do
+/-- The time so many milliseconds from now, at most `forever`. -/
+def timeIn (milliseconds : UInt64) : BaseIO UInt64 := do
+  let now ← nanoseconds .steady
+  return if milliseconds < (forever - now) / nanosecondsOfMillisecond then now + milliseconds * nanosecondsOfMillisecond
+    else forever
+
+/-- Takes the action. -/
+partial def enter (file asked : Address) (time : UInt64) (action : Address := 0) : BaseIO Address := do
   let event := (← allocate (fieldsAt.toUSize + eventBytes) 0 0).past fieldsAt
-  store event (← load eventsAt)
   store (hasCome event) 0
   store (eventRow event) file
   store (eventRow event + 4) asked
   store64 (eventTime event) time
-  store eventsAt event
+  store (eventAction event) action
+  insert event eventsAt
   return event
+where
+  insert (event place : Address) : BaseIO Unit := do
+    let other ← load place
+    if other != 0 && (← load64 (eventTime other)) <= time then insert event other else
+      store event other
+      store place event
 
-/-- Takes an event out of the list that begins in the word at `place`. -/
+/-- Takes an event out of the list that begins in the word at `place`, with an action that has not begun. -/
 partial def leave (event : Address) (place : Address := eventsAt) : BaseIO Unit := do
   let entered ← load place
   if entered != event then leave event entered else
     store place (← load event)
+    let action ← load (eventAction event)
     release (event - fieldsAt.toUSize)
+    if action != 0 then dropValue action
 
 /-- What `poll` finds of one file now. -/
 def isReady (file : Address) (direction : Direction) : BaseIO Bool := do
@@ -48,35 +65,40 @@ def isReady (file : Address) (direction : Direction) : BaseIO Bool := do
   store (rowAt + 4) direction.code
   return (← C.poll rowAt 1 0) != 0
 
-/-- Finds out what has come; with `waits`, not before something has. -/
-partial def look (waits : Bool) : BaseIO Unit := do
+/-- Finds out what has come, and gives the actions of that to `start`; with `waits`, not before something has. -/
+partial def look (waits : Bool) (start : Address → BaseIO Unit) : BaseIO Unit := do
   let first ← load eventsAt
   let count ← countFrom first 0
   if count == 0 then return
   let room ← allocate (fieldsAt.toUSize + count * rowBytes) 0 0
   let rows := room.past fieldsAt
-  let time ← ask first rows 0
-  let patience ← if !waits then pure 0 else if time == 0 then pure forever else do
+  let time ← ask first rows forever
+  let patience ← if !waits then pure 0 else if time == forever then pure forever else do
     let now ← nanoseconds .steady
     pure (if time <= now then 0 else (time - now + nanosecondsOfMillisecond - 1) / nanosecondsOfMillisecond)
   discard <| C.poll rows count.toUInt64 patience
   let some_ ← answer first rows (← nanoseconds .steady) false
   release room
-  if waits && !some_ then look waits
+  if waits && !some_ then look waits start
 where
   countFrom (event count : Address) : BaseIO Address := do
     if event == 0 then return count else countFrom (← load event) (count + 1)
-  /-- Fills the rows and gives the earliest time. -/
+  /-- Fills the rows, that of an event which has come with no file, and gives the earliest time. -/
   ask (event row : Address) (earliest : UInt64) : BaseIO UInt64 := do
     if event == 0 then return earliest
-    store64 row (← load64 (eventRow event))
-    let time ← load64 (eventTime event)
-    ask (← load event) (row + rowBytes) (if time != 0 && (earliest == 0 || time < earliest) then time else earliest)
+    let waiting := (← load (hasCome event)) == 0
+    store row (← if waiting then load (eventRow event) else pure noFile)
+    store (row + 4) (← load (eventRow event + 4))
+    ask (← load event) (row + rowBytes) (← if waiting then do pure (min earliest (← load64 (eventTime event))) else pure earliest)
   answer (event row : Address) (now : UInt64) (found : Bool) : BaseIO Bool := do
     if event == 0 then return found
-    let time ← load64 (eventTime event)
-    let come := (← load16 (row + 6)) != 0 || (time != 0 && time <= now)
-    if come then store (hasCome event) 1
-    answer (← load event) (row + rowBytes) now (found || come)
+    let next ← load event
+    let comes := (← load (hasCome event)) == 0 && ((← load16 (row + 6)) != 0 || (← load64 (eventTime event)) <= now)
+    if comes then
+      store (hasCome event) 1
+      let action ← load (eventAction event)
+      store (eventAction event) 0
+      if action != 0 then start action
+    answer next (row + rowBytes) now (found || comes)
 
 end Runtime

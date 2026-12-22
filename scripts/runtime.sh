@@ -26,3 +26,5 @@ build Runtime.Terms
 build Runtime.Kernel
 build Runtime.Interpreter
 build Runtime.Shell
+# libuv's part of it
+build Runtime.Uv.Timer

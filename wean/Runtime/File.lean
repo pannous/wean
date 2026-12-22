@@ -18,11 +18,6 @@ def variable? (name : Address) : BaseIO (Option String) := do
 
 /-! ## Paths -/
 
-/-- A text that stays the caller's. -/
-def borrowed (text : Address) : BaseIO String := do
-  keep text
-  return valueAt text
-
 /-- Gives a function of C the bytes of a path, which end where C takes them to end. -/
 @[inline] def onPath (path : String) (call : Address → BaseIO α) : IO α := do
   if path.contains '\x00' then throw (.invalidArgument path 22 "string contains NUL bytes")

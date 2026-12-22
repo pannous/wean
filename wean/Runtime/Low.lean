@@ -26,6 +26,11 @@ would hold the address, and each call of it take the one owner. -/
   dropValue x
   return result
 
+/-- A value that stays the caller's. -/
+@[inline] def borrowed {α : Type} [Nonempty α] (x : Address) : BaseIO α := do
+  keepValue x
+  return valueAt x
+
 /-! ## Bytes -/
 
 /-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/
