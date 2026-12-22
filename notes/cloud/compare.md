@@ -37,7 +37,7 @@ wap's toolchain (warp, a `wap` that runs modules, wasm2c, clang as `cc`), withou
 
 ```bash
 curl -fsSL --retry 3 https://github.com/pannous/wap/releases/download/cloud-toolchain/cloud-toolchain.sh -o ../cloud-toolchain.sh
-sudo bash ../cloud-toolchain.sh || bash ../cloud-toolchain.sh
+sudo -E bash ../cloud-toolchain.sh || bash ../cloud-toolchain.sh
 ```
 
 wean's seed: the modules of the release `wap-seed.lock` names, the same on every system, and a native wap built here from `wap/extensions/native` (about a minute). It ends with `refresh-seed: … fetched`:  
