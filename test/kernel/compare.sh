@@ -6,14 +6,12 @@
 # Exit: 1 wean accepts what Lean does not, 2 Lean could not be asked, 3 any other difference, 0 all alike.
 # WEAN_KERNEL: the folder of the kernel to run (default kernel/), COMPARE_SECONDS: wean's time for one file.
 set -uo pipefail
-RUNNERS=3
 NAMES_SHOWN=${NAMES_SHOWN:-10}
 VERDICT_WIDTH=100
 LEAN_SECONDS=${LEAN_SECONDS:-1200}
 COMPARE_SECONDS=${COMPARE_SECONDS:-60}
-HERE=$(cd -P "$(dirname "$0")" && pwd -P); TREE=$(cd "$HERE/../.." && pwd -P)
+source "$(dirname "$0")/../beside_lean.sh"
 VERDICTS=$TREE/data/oracle/verdicts
-SEED=$TREE/data/seed/wap
 export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS LEAN_SECONDS
 
 # lean_verdicts <file>: the path of the kept verdicts, made first where there are none
@@ -124,31 +122,22 @@ summary() {
 MODE=${MODE:-compare} results=
 while [ $# -gt 0 ]; do
 	case $1 in
-		--one) one "$2" "$3/$(printf %s "$2" | md5 | cut -c1-16)"; exit ;;
+		--one) one "$2" "$(part_of "$2" "$3")"; exit ;;
 		--summary) summary; exit ;;
 		--lean) MODE=lean; shift ;;
 		--results) results=$2; shift 2 ;;
-		-*) sed -n '2,7p' "$0" | cut -c3-; exit 2 ;;
+		-*) usage ;;
 		*) break ;;
 	esac
 done
-[ $# -gt 0 ] || { sed -n '2,7p' "$0" | cut -c3-; exit 2; }
-[ -x "$SEED" ] || { echo "compare: no seed at $SEED" >&2; exit 2; }
-[ "$MODE" = lean ] || [ -f "$WEAN_KERNEL/main.wap" ] || { echo "compare: no kernel at $WEAN_KERNEL/main.wap" >&2; exit 2; }
-for file in "$@"; do [ -r "$file" ] || { echo "compare: cannot read $file" >&2; exit 2; }; done
-
+readable "$@"
 export MODE
-mkdir -p "$VERDICTS" "$TREE/data/compare"
-parts=$(mktemp -d "$TREE/data/compare/XXXXXX")
-trap 'rm -rf "$parts"' EXIT
-trap 'exit 143' TERM INT HUP
+mkdir -p "$VERDICTS"
+parts_made
 # the oracle is built once, before its runs start side by side
 bash "$HERE/oracle.sh" judge || { echo "compare: the oracle does not build" >&2; exit 2; }
-# and wean's kernel compiled once, by a run on an empty file, whose verdict says nothing
-if [ "$MODE" = compare ]; then : >"$parts/empty"; timeout --foreground "$COMPARE_SECONDS" nice -n 19 "$SEED" "$WEAN_KERNEL/main.wap" "$parts/empty" >/dev/null 2>&1; fi
-printf '%s\0' "$@" | xargs -0 -P "$RUNNERS" -I {} bash "$0" --one {} "$parts" &
-wait $! || { echo "compare: a comparison did not finish" >&2; exit 2; }
-if [ "$MODE" = lean ]; then find "$parts" -name '*.rows' -exec cat {} +; exit; fi
-find "$parts" -name '*.rows' -exec cat {} + | LC_ALL=C sort -t "$(printf '\t')" -k 2,2 -s >"$parts/all"
+[ "$MODE" = lean ] || compiled_once "$WEAN_KERNEL/main.wap"
+each_file "$@"
+if [ "$MODE" = lean ]; then cat "$parts/all"; exit; fi
 [ -z "$results" ] || cp "$parts/all" "$results"
 summary <"$parts/all"
