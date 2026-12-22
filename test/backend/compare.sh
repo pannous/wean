@@ -15,6 +15,7 @@ STACK_KB=65520
 MAKING_SECONDS=600
 # for a module of the library
 MODULE_SECONDS=1200
+MODULE_PARTS=(olean olean.server olean.private ir.sig ir ilean)
 LIBRARY=$TREE/lean/src
 SHIPPED=$(dirname "$(dirname "$(readlink -f "$TREE/data/lean/wean/bin/cadical" 2>/dev/null)")")/lib/lean
 # what the build of Lean's release gives lean (lean/src/{lakefile.toml.in,CMakeLists.txt}, lean/stage0/src/stdlib_flags.h)
@@ -41,7 +42,7 @@ module() { # <file.lean>: the row of a module of Lean's library
 	mkdir -p "$made/library"
 	ulimit -s $STACK_KB
 	timeout "$MODULE_SECONDS" "$reader" "${COMPILING[@]}" -R "$LIBRARY" -o "$at.olean" -i "$at.ilean" "$file" >"$at.out" 2>&1 || status=$?
-	for part in olean olean.server olean.private ilean; do
+	for part in "${MODULE_PARTS[@]}"; do
 		[ ! -f "$SHIPPED/$path.$part" ] && [ ! -f "$at.$part" ] || cmp -s "$SHIPPED/$path.$part" "$at.$part" || unlike+=" $part"
 	done
 	if [ $status = 0 ] && [ -z "$unlike" ]; then row alike ""
@@ -51,7 +52,7 @@ module() { # <file.lean>: the row of a module of Lean's library
 		row same-content "bytes differ by what is shared or by the number of a macro's name:$unlike"
 	else row differs "exit $status:$unlike $(head -n 3 "$at.out")"; fi
 	# the library takes 2 GB
-	rm -f "$at.olean" "$at.olean.server" "$at.olean.private" "$at.ilean"
+	rm -f "${MODULE_PARTS[@]/#/$at.}"
 }
 one() { # <file.lean>: its row: result, file, detail
 	local file=$1 name out status=0 expected exit_wanted

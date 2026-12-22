@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """same_content.py <module> <other module>: whether two compilations of a module say the same.
 
-Each argument is a path without its ending; the files are `.olean`, `.olean.server` and `.olean.private`, as many as there
-are. Two files may say the same and yet differ in bytes: where one has an object once, the other may have it twice. The
+Each argument is a path without its ending; the files are those with the endings `PARTS`, as many as
+there are. Two files may say the same and yet differ in bytes: where one has an object once, the other may have it twice. The
 number that keeps the names of a macro apart is left out too: for the kernel terms are one that differ in the names of bound
 variables only, and it goes on with those of the first.
 Exit: 0 the same content, 1 other content.
@@ -13,7 +13,8 @@ import sys
 from enum import IntEnum
 from pathlib import Path
 
-PARTS = (".olean", ".olean.server", ".olean.private")
+# the later files of a row may point into the earlier ones
+PARTS = (".olean", ".olean.server", ".olean.private", ".ir.sig", ".ir")
 BASE_AT, ROOT_AT, OBJECTS_AT = 80, 88, 96
 OBJECT_HEADER, WORD = 8, 8
 # where a text has its bytes, and the text before the number of a macro's name
