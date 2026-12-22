@@ -6,7 +6,8 @@
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 set -euo pipefail
 STACK_BYTES=$((64 << 20))
-FEATURES=(-W tail-call=y)
+# without unwind information, which the host takes half a minute to clear away for a program of 100000 functions
+FEATURES=(-W tail-call=y -C native-unwind-info=n)
 tree=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
 made=$tree/data/lean/programs
