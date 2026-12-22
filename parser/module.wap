@@ -1,0 +1,113 @@
+/* A file read command by command (Lean/Parser/Module.lean), up to its first error. */
+use syntax
+use tokens
+use engine
+use builtin
+
+HEADER := "Lean.Parser.Module.header"
+EXIT := "Lean.Parser.Command.exit"
+LATE_IMPORT := "Lean.Parser.Command.import"
+LINE_FEED := 10
+CONTINUATION_BITS := 192
+CONTINUATION := 128
+
+# an error's place in the file and what it says, as Lean prints it
+class Fault { place: int; message: text }
+
+expected_text(expected: list<text>) as text := {
+	names: list<text> = []
+	for name in expected.sort() { if #names == 0 or names#(#names) != name { names.add(name) } }
+	if #names < 2 { return names.join("") }
+	names.slice(0 .. #names - 1).join(", ") + " or " + names#(#names)
+}
+unexpected_text(of: ParseError) as text := {
+	token = of.token
+	if token == ø { return of.unexpected }
+	if token.form == IDENTIFIER { return "unexpected identifier" }
+	if token.form == ATOM then "unexpected token '${token.word}'" else "unexpected token"
+}
+fault_of(error: ParseError, place: int, before: Syntax?) as Fault := {
+	parts: list<text> = []
+	unexpected = unexpected_text(error)
+	if unexpected != "" { parts.add(unexpected) }
+	if #error.expected > 0 { parts.add("expected ${expected_text(error.expected)}") }
+	token = error.token
+	at = place
+	if token != ø {
+		first = first_token(token)
+		if first != ø { at = first.start }
+		# what is missing may stand anywhere in the blanks before
+		if before != ø { if before.trail == at { at = before.stop } }
+	}
+	Fault(at, parts.join("; "))
+}
+# the first error of what was just read
+first_fault() as Fault? := {
+	if #engine.recovered > 0 {
+		recovered = engine.recovered[0]
+		return fault_of(recovered.error, recovered.place, recovered.before)
+	}
+	error = reader.error
+	if error == ø then ø else fault_of(error, reader.place, last_read(reader.stack))
+}
+place_text(place: int) as text := {
+	line = 1
+	column = 0
+	for at in 0 .. place {
+		byte = byte_at(reader.source, at)
+		if byte == LINE_FEED {
+			line += 1
+			column = 0
+		} else if (byte & CONTINUATION_BITS) != CONTINUATION { column += 1 }
+	}
+	"${line}:${column}"
+}
+
+begin_reading(source: text) := {
+	reader.source = source.replace("\r\n", "\n")
+	reader.place = 0
+	reader.kept_start = -1
+}
+# one tree by this parser, after blanks
+read_with(parser: Parser) as Syntax := {
+	reader.stack = []
+	reader.error = ø
+	reader.kept_start = -1
+	engine.cache = {}
+	engine.recovered = []
+	skip_blanks()
+	if not failed() { run(parser) }
+	if #reader.stack == 0 then missing else reader.stack#(#reader.stack)
+}
+
+header_tokens = Branch()
+# words of the header are tokens only there
+read_header() as Syntax := {
+	header = named_parser(HEADER)
+	if #header_tokens.next == 0 { add_tokens_to(header_tokens, header) }
+	all_tokens = reader.tokens
+	reader.tokens = header_tokens
+	made = read_with(header)
+	reader.tokens = all_tokens
+	made
+}
+class Import { module: text; public: bool; meta: bool; all: bool; at: Syntax }
+imports_of(header: Syntax) as list<Import> := header.children[2].children.map(line => Import(bare(line.children[4].word), not is_none(line.children[0]), not is_none(line.children[1]), not is_none(line.children[3]), line))
+is_module(header: Syntax) as bool := not is_none(header.children[0])
+# the prelude is imported unless the header says `prelude`
+is_prelude(header: Syntax) as bool := not is_none(header.children[1])
+header_fault(header: Syntax) as Fault? := {
+	for line in imports_of(header) {
+		at = line.at.children
+		if not is_module(header) {
+			if line.public { return Fault(first_token(at[0])!.start, "cannot use `public import` without `module`") }
+			if line.meta { return Fault(first_token(at[1])!.start, "cannot use `meta import` without `module`") }
+			if line.all { return Fault(first_token(at[3])!.start, "cannot use `import all` without `module`") }
+		} else if line.all and line.public { return Fault(first_token(at[3])!.start, "cannot use `all` with `public import`; consider using separate `public import ${line.module}` and `import all ${line.module}` directives in order to import public data into the public scope and private data into the private scope.") }
+	}
+	ø
+}
+command_parser = with_position(skip)
+# the next command; missing at the end
+read_command() as Syntax := if at_end(reader.place) then missing else read_with(command_parser)
+is_terminal(command: Syntax) as bool := command.word == EXIT or command.word == LATE_IMPORT or command.form == MISSING

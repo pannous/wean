@@ -1,0 +1,18 @@
+/* one term (or what the first argument's category holds) in Lean's builtin grammar: wap probes/parser/term.wap term '1 + 2'… */
+use "../../parser/syntax.wap"
+use "../../parser/tokens.wap"
+use "../../parser/engine.wap"
+use "../../parser/builtin.wap"
+add_builtin_grammar()
+for source in args.slice(1 .. #args) {
+	reader.source = source
+	reader.kept_start = -1
+	reader.stack = []
+	reader.error = ø
+	reader.place = 0
+	engine.cache = {}
+	run(category_parser(args[0], 0))
+	print(syntax_text(reader.stack.pop()))
+	fault = reader.error
+	if fault != ø { print("error at ${reader.place}: ${fault.unexpected}; expected ${fault.expected.join(", ")}") }
+}

@@ -41,6 +41,16 @@ last_token(of: Syntax) as Syntax? := {
 	}
 	ø
 }
+# the token read last of those on a stack
+last_read(stack: list<Syntax>) as Syntax? := {
+	at = #stack
+	while at > 0 {
+		found = last_token(stack#at)
+		if found != ø { return found }
+		at -= 1
+	}
+	ø
+}
 
 # --- printed
 

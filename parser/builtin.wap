@@ -1,0 +1,544 @@
+/* Lean's builtin grammar from parser/builtin.txt (parser/extract.wap writes it): each definition there is an expression
+   of Lean, built out of the combinators of engine.wap when it is first asked for. */
+use syntax
+use tokens
+use engine
+
+GRAMMAR := "parser/builtin.txt"
+EXPRESSION_SYMBOLS := [":=", "=>", ">>", "<|>", "<|", "$", "(", ")", "#[", "]", "[", ",", ":", "`", "``", "||", "==", "∈", ".", "+", "-", "decl_name%", "leading_parser", "trailing_parser", "if", "then", "else", "fun"]
+PRECEDENCES: map<text, int> = {}
+PRECEDENCES["maxPrec"] = MAX_PRECEDENCE
+PRECEDENCES["argPrec"] = MAX_PRECEDENCE - 1
+PRECEDENCES["leadPrec"] = MAX_PRECEDENCE - 1
+PRECEDENCES["minPrec"] = 10
+KINDS: map<text, text> = {}
+KINDS["nullKind"] = NULL_KIND
+KINDS["identKind"] = IDENTIFIER_KIND
+KINDS["numLitKind"] = NUMBER_KIND
+KINDS["strLitKind"] = TEXT_KIND
+KINDS["charLitKind"] = CHARACTER_KIND
+KINDS["nameLitKind"] = NAME_KIND
+KINDS["scientificLitKind"] = SCIENTIFIC_KIND
+KINDS["hygieneInfoKind"] = "hygieneInfo"
+KINDS["groupKind"] = "group"
+KINDS["hexnumKind"] = "hexnum"
+KINDS["interpolatedStrKind"] = "interpolatedStrKind"
+INTERPOLATED := "interpolatedStrKind"
+INTERPOLATED_PIECE := "interpolatedStrLitKind"
+OPEN_BRACE := 123
+CLOSE_BRACE := 125
+
+# --- expressions
+
+NAME := 1
+TEXT := 2
+NUMBER := 3
+CHARACTER := 4
+QUOTED := 5      # `name, as it stands
+RESOLVED := 6    # ``name, by its full name
+OWN_NAME := 7    # decl_name%
+APPLY := 8       # a function and its arguments, those given by name with their `names`
+SEQUENCE := 9
+EITHER := 10
+LEADING := 11
+TRAILING := 12
+CHOOSE := 13     # if then else
+LIST := 14
+BLANK_OR := 15   # a function that says whether a character is a blank or one of `names`
+class Expression { form: int; word: text = ""; parts: list<Expression> = []; names: list<text> = [] }
+
+expression_tokens = Branch()
+# the tokens of the expression that is read, and which one is next
+class Words { tokens: list<Syntax>; at: int = 0 }
+in_tokens(symbols: Branch, source: text) as Words := {
+	saved_tokens = reader.tokens
+	saved_source = reader.source
+	saved_place = reader.place
+	saved_kept = reader.kept_start
+	saved_stack = reader.stack
+	saved_error = reader.error
+	reader.tokens = symbols
+	reader.source = source
+	reader.place = 0
+	reader.kept_start = -1
+	reader.stack = []
+	reader.error = ø
+	while not at_end(reader.place) {
+		read_token([])
+		if failed() { raise "no expression: ${source}" }
+	}
+	made = Words(reader.stack)
+	reader.tokens = saved_tokens
+	reader.source = saved_source
+	reader.place = saved_place
+	reader.kept_start = saved_kept
+	reader.stack = saved_stack
+	reader.error = saved_error
+	made
+}
+ended(of: Words) as bool := of.at >= #of.tokens
+next_word(of: Words) as text := if ended(of) or of.tokens[of.at].form != ATOM then "" else of.tokens[of.at].word
+expect_word(of: Words, word: text) := {
+	if next_word(of) != word { raise "${word} expected at word ${of.at} of ${of.tokens.map(syntax_text).join(" ")}" }
+	of.at += 1
+}
+read_expression(of: Words) as Expression := {
+	made = read_either(of)
+	if next_word(of) != "<|" and next_word(of) != "$" { return made }
+	of.at += 1
+	applied(made, [read_expression(of)], [""])
+}
+applied(to: Expression, parts: list<Expression>, names: list<text>) as Expression := {
+	if to.form == APPLY then Expression(APPLY, parts: to.parts + parts, names: to.names + names) else Expression(APPLY, parts: [to] + parts, names: names)
+}
+read_either(of: Words) as Expression := {
+	made = read_sequence(of)
+	if next_word(of) != "<|>" { return made }
+	of.at += 1
+	Expression(EITHER, parts: [made, read_either(of)])
+}
+read_sequence(of: Words) as Expression := {
+	parts = [read_application(of)]
+	while next_word(of) == ">>" {
+		of.at += 1
+		parts.add(read_application(of))
+	}
+	if #parts == 1 then parts[0] else Expression(SEQUENCE, parts: parts)
+}
+begins_argument(of: Words) as bool := not ended(of) and (of.tokens[of.at].form != ATOM or next_word(of) in ["(", "#[", "[", "`", "``", "decl_name%", "fun"])
+read_application(of: Words) as Expression := {
+	word = next_word(of)
+	if word == "leading_parser" or word == "trailing_parser" { return read_parser_macro(of, if word == "leading_parser" then LEADING else TRAILING) }
+	if word == "if" {
+		of.at += 1
+		condition = read_expression(of)
+		expect_word(of, "then")
+		yes_part = read_expression(of)
+		expect_word(of, "else")
+		return Expression(CHOOSE, parts: [condition, yes_part, read_expression(of)])
+	}
+	made = read_atom(of)
+	parts: list<Expression> = []
+	names: list<text> = []
+	while begins_argument(of) {
+		names.add(name_before_value(of))
+		parts.add(if names#(#names) == "" then read_atom(of) else read_named_value(of))
+	}
+	if #parts == 0 then made else applied(made, parts, names)
+}
+# the name in `(name := value)`, "" where no such argument stands
+name_before_value(of: Words) as text := {
+	if next_word(of) != "(" or of.at + 2 >= #of.tokens { return "" }
+	behind = of.tokens[of.at + 2]
+	if behind.form == ATOM and behind.word == ":=" then of.tokens[of.at + 1].word else ""
+}
+read_named_value(of: Words) as Expression := {
+	of.at += 3
+	made = read_expression(of)
+	expect_word(of, ")")
+	made
+}
+# `parts` are the body, then the precedence and for a trailing one that of its left side
+read_parser_macro(of: Words, form: int) as Expression := {
+	of.at += 1
+	precedences: list<Expression> = []
+	while next_word(of) == ":" {
+		of.at += 1
+		precedences.add(read_atom(of))
+	}
+	anonymous = "yes"
+	if name_before_value(of) == "withAnonymousAntiquot" {
+		anonymous = read_named_value(of).word
+	}
+	Expression(form, anonymous, [read_expression(of)] + precedences)
+}
+unquoted(literal: text) as text := bytes_between(literal, 1, byte_count(literal) - 1).replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
+bare(name: text) as text := name.replace("«", "").replace("»", "")
+read_atom(of: Words) as Expression := {
+	if ended(of) { raise "an expression ends too early: ${of.tokens.map(syntax_text).join(" ")}" }
+	token = of.tokens[of.at]
+	of.at += 1
+	if token.form == IDENTIFIER { return Expression(NAME, bare(token.word)) }
+	if token.form == NODE {
+		word = token.children[0].word
+		if token.word == TEXT_KIND { return Expression(TEXT, unquoted(word)) }
+		if token.word == NUMBER_KIND { return Expression(NUMBER, word) }
+		if token.word == CHARACTER_KIND { return Expression(CHARACTER, unquoted(word)) }
+		return Expression(QUOTED, bare(bytes_between(word, 1, byte_count(word))))
+	}
+	if token.word == "(" {
+		made = read_expression(of)
+		expect_word(of, ")")
+		return made
+	}
+	if token.word == "decl_name%" { return Expression(OWN_NAME) }
+	if token.word == "``" { return Expression(RESOLVED, read_atom(of).word) }
+	if token.word == "fun" { return read_blank_or(of) }
+	if token.word != "#[" and token.word != "[" { raise "no expression begins with ${token.word}: ${of.tokens.map(syntax_text).join(" ")}" }
+	items: list<Expression> = []
+	while next_word(of) != "]" {
+		items.add(read_expression(of))
+		if next_word(of) == "," { of.at += 1 }
+	}
+	of.at += 1
+	Expression(LIST, parts: items)
+}
+# `fun c => c.isWhitespace || c == '(' || …`, the only functions of characters the grammar has
+read_blank_or(of: Words) as Expression := {
+	stops: list<text> = []
+	blanks = no
+	depth = 0
+	while not ended(of) and (depth > 0 or next_word(of) != ")") {
+		token = of.tokens[of.at]
+		if is_kind(token, CHARACTER_KIND) { stops.add(unquoted(token.children[0].word)) }
+		if token.form == IDENTIFIER and token.word.ends_with(".isWhitespace") { blanks = yes }
+		of.at += 1
+	}
+	if not blanks { raise "a function in the grammar that is not about blanks" }
+	Expression(BLANK_OR, names: stops)
+}
+
+# --- definitions and values
+
+/* What an expression stands for: a parser, a number or truth, a text, a list of texts, or a definition that lacks
+   arguments. */
+class Value { parser: Parser? = ø; number: int = 0; word: text = ""; words: list<text> = []; lacking: Definition? = ø; given: list<Value?> = [] }
+class Definition {
+	name: text
+	order: int = 0
+	parameters: list<text> = []
+	defaults: list<text> = []
+	native: ((list<Value>) -> Value)? = ø
+	spaces: list<text> = []
+	body: text = ""
+	attribute: text = "-"
+	priority: int = 0
+	made: Value? = ø
+}
+definitions: map<text, Definition> = {}
+class Alias { name: text; definition: text; kind: text; trees: text; grouped: bool; spaces: list<text> }
+aliases: map<text, Alias> = {}
+EVERYWHERE := 1 << 30
+
+# the definition a name means in another one: its namespaces from the inside out, then what is open; only earlier ones count
+definition_of(name: text, spaces: list<text>, before: int) as Definition? := {
+	inside = spaces[0]
+	parts = inside.split(".")
+	prefixes: list<text> = []
+	for count in 0 .. #parts { prefixes.add(parts.slice(0 .. #parts - count).join(".") + ".") }
+	prefixes.add("")
+	for space in [""] + spaces.slice(1 .. #spaces).map(space => space + ".") {
+		for prefix in prefixes {
+			found = definitions.get(prefix + space + name)
+			if found != ø { if found.order < before { return found } }
+		}
+	}
+	ø
+}
+of_parser(parser: Parser) as Value := Value(parser)
+of_number(number: int) as Value := Value(number: number)
+truth(value: bool) as Value := Value(number: if value then 1 else 0)
+parser_of(value: Value) as Parser := {
+	parser = value.parser
+	if parser != ø { return parser }
+	lacking = value.lacking
+	if lacking != ø { return parser_of(called(lacking, value.given)) }
+	symbol(value.word)
+}
+# a definition with the arguments it was given, defaults in the places left open
+called(of: Definition, given: list<Value?>) as Value := {
+	plain_call = given.all(value => value == ø)
+	known = of.made
+	if plain_call and known != ø { return known }
+	values: list<Value> = []
+	for at in 0 .. #of.parameters {
+		value: Value? = if at < #given then given[at] else ø
+		if value == ø {
+			if of.defaults[at] == "-" { raise "${of.name} lacks its argument ${of.parameters[at]}" }
+			value = evaluated(read_expression(in_tokens(expression_tokens, of.defaults[at])), of, values)
+		}
+		values.add(value!)
+	}
+	native = of.native
+	result = if native != ø then native(values) else evaluated(read_expression(in_tokens(expression_tokens, of.body)), of, values)
+	lacking = result.lacking
+	if lacking != ø { if not lacks(lacking, result.given) { result = called(lacking, result.given) } }
+	if plain_call { of.made = result }
+	result
+}
+lacks(of: Definition, given: list<Value?>) as bool := {
+	for at in 0 .. #of.parameters { if of.defaults[at] == "-" and (at >= #given or given[at] == ø) { return yes } }
+	no
+}
+evaluated(of: Expression, home: Definition, values: list<Value>) as Value := {
+	inner = at => evaluated(of.parts[at], home, values)
+	if of.form == TEXT or of.form == QUOTED or of.form == CHARACTER { return Value(word: of.word) }
+	if of.form == NUMBER { return of_number(int(of.word)) }
+	if of.form == OWN_NAME { return Value(word: home.name) }
+	if of.form == BLANK_OR { return Value(words: of.names) }
+	if of.form == LIST { return Value(words: of.parts.map(item => evaluated(item, home, values).word)) }
+	if of.form == NAME { return value_named(of.word, home, values) }
+	if of.form == RESOLVED {
+		found = definition_of(of.word, home.spaces, EVERYWHERE)
+		if found == ø { raise "${home.name}: no definition ${of.word}" }
+		return Value(word: found.name)
+	}
+	if of.form == SEQUENCE { return of_parser(sequence(of.parts.map(item => parser_of(evaluated(item, home, values))))) }
+	if of.form == EITHER { return of_parser(either(parser_of(inner(0)), parser_of(inner(1)))) }
+	if of.form == CHOOSE { return if inner(0).number == 1 then inner(1) else inner(2) }
+	if of.form == LEADING {
+		precedence = if #of.parts > 1 then inner(1).number else MAX_PRECEDENCE
+		return of_parser(leading_parser(home.name, precedence, parser_of(inner(0)), of.word != "false", #home.parameters == 0))
+	}
+	if of.form == TRAILING {
+		precedence = if #of.parts > 1 then inner(1).number else MAX_PRECEDENCE
+		return of_parser(trailing_node(home.name, precedence, if #of.parts > 2 then inner(2).number else 0, parser_of(inner(0))))
+	}
+	function = inner(0)
+	lacking = function.lacking
+	if lacking == ø { raise "${home.name}: ${of.parts[0].word} takes no arguments" }
+	given: list<Value?> = [] + function.given
+	while #given < #lacking.parameters { given.add(ø) }
+	for at in 1 .. #of.parts {
+		name = of.names[at - 1]
+		place = 0
+		if name == "" { while place < #given and given[place] != ø { place += 1 } } else { while place < #given and lacking.parameters[place] != name { place += 1 } }
+		if place >= #given { raise "${home.name}: ${lacking.name} takes no argument ${name}" }
+		given[place] = inner(at)
+	}
+	if lacks(lacking, given) then Value(lacking: lacking, given: given) else called(lacking, given)
+}
+value_named(name: text, home: Definition, values: list<Value>) as Value := {
+	for at in 0 .. #values { if home.parameters[at] == name { return values[at] } }
+	if name == "true" or name == "false" { return truth(name == "true") }
+	precedence = PRECEDENCES.get(name)
+	if precedence != ø { return of_number(precedence) }
+	kind = KINDS.get(name)
+	if kind != ø { return Value(word: kind) }
+	if name.ends_with(".isWhitespace") { return Value() }
+	found = definition_of(name, home.spaces, home.order)
+	if found == ø { raise "${home.name}: ${name} is not known to the grammar" }
+	# with parameters it stays open, as arguments may follow
+	if #found.parameters > 0 then Value(lacking: found) else called(found, [])
+}
+
+# --- what Lean's sources define by a program
+
+native(name: text, parameters: text, make: (list<Value>) -> Value) := {
+	made = Definition("Lean." + name, native: make)
+	add_parameters(made, parameters)
+	definitions[made.name] = made
+}
+add_parameters(to: Definition, listed: text) := {
+	if listed == "" { return }
+	for parameter in listed.split(";") {
+		parts = parameter.split("=")
+		to.parameters.add(parts[0])
+		to.defaults.add(if #parts > 1 then parts.slice(1 .. #parts).join("=") else "-")
+	}
+}
+constant(name: text, parser: Parser) := native(name, "", values => of_parser(parser))
+wrapper(name: text, make: (Parser) -> Parser) := native(name, "p", values => of_parser(make(parser_of(values[0]))))
+checks(name: text, message: text, make: (text) -> Parser) := native(name, "errorMsg=\"${message}\"", values => of_parser(make(values[0].word)))
+same(of: Parser) as Parser := of
+deeper(of: Parser) as Parser := quotation_deeper(1, of)
+less_deep(of: Parser) as Parser := quotation_deeper(-1, of)
+# neither its first tokens nor its own tokens are told
+without_info(of: Parser) as Parser := Parser(run_part, [of], silent: yes)
+run_part(of: Parser) as bool := run(part(of))
+separated_by(values: list<Value>, least: int, indented: bool) as Value := {
+	separator = values[1].word
+	given = values[2]
+	between = if given.word == "" and given.parser == ø then symbol(separator) else parser_of(given)
+	made = if indented then separated_indented(parser_of(values[0]), separator, between, least, values[3].number == 1) else separated(parser_of(values[0]), separator, between, least, values[3].number == 1)
+	of_parser(made)
+}
+run_raw_character(of: Parser) as bool := {
+	if at_end(reader.place) { fail_at_end([]) } else if codepoint_text(here()) != of.word { fail("'${of.word}'") } else {
+		start = reader.place
+		step()
+		push_token(ATOM, of.word, start, of.flag)
+	}
+	fine()
+}
+# the rest of a documentation comment, its end too, as one token
+run_comment_body(of: Parser) as bool := {
+	start = reader.place
+	skip_comment(yes)
+	if failed() { return no }
+	push_token(ATOM, written(start, reader.place), start, yes)
+	fine()
+}
+# DEBT: documentation in Verso's markup (option doc.verso) is refused
+run_verso(of: Parser) as bool := { raise "documentation in Verso's markup is not read yet" }
+QUOTABLE_INTERPOLATED := QUOTABLE + [OPEN_BRACE]
+# "text {term} text": the pieces of text and the terms one after the other
+run_interpolated(of: Parser) as bool := {
+	count = #reader.stack
+	start = reader.place
+	if at_end(start) { fail_at_end([]); return no }
+	if here() != QUOTE { return refuse("interpolated string") }
+	reader.place += 1
+	while not at_end(reader.place) {
+		point = here()
+		step()
+		if point == QUOTE {
+			push_literal(INTERPOLATED_PIECE, start, yes)
+			wrap(INTERPOLATED, count)
+			return fine()
+		}
+		if point == BACKSLASH {
+			read_escape(yes, QUOTABLE_INTERPOLATED)
+			if failed() { return no }
+		}
+		if point == OPEN_BRACE {
+			push_literal(INTERPOLATED_PIECE, start, yes)
+			if not run(part(of)) { return no }
+			start = reader.place
+			if here() != CLOSE_BRACE {
+				refuse("'}'")
+				wrap(INTERPOLATED, count)
+				return no
+			}
+			reader.place += 1
+		}
+	}
+	refuse("unterminated string literal")
+	wrap(INTERPOLATED, count)
+	no
+}
+interpolated(inner: Parser) as Parser := with_antiquotation(antiquotation("interpolatedStr", INTERPOLATED, yes), like(Parser(run_interpolated, [without_position(inner)]), reads(run_interpolated, "interpolatedStr", "")))
+DOTTED_KINDS := ["Lean.Parser.Term.dotIdent", "Lean.Parser.Term.proj"]
+run_check_top(of: Parser) as bool := {
+	found = top()
+	if is_antiquotation(found) or found.form == IDENTIFIER or of.flag and found.form == NODE and found.word in DOTTED_KINDS { return yes }
+	refuse_unexpected(of.word)
+}
+/* `(name| …)` reads what the name says: a category, or a definition */
+run_named_on_stack(of: Parser) as bool := {
+	at = #reader.stack - of.number
+	name = if at > engine.bottom then reader.stack#at else missing
+	if name.form != IDENTIFIER { return refuse_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier") }
+	count = #reader.stack
+	good = run(quoted_parser(bare(name.word)))
+	if good and #reader.stack != count + 1 { return refuse_unexpected("expected parser to return exactly one syntax object") }
+	good
+}
+quoted_parser(name: text) as Parser := {
+	if name in categories { return category_parser(name, 0) }
+	found = definition_of(name, ["Lean.Parser.Term", "Lean.Parser.Command", "Lean.Parser.Tactic"], EVERYWHERE)
+	if found == ø { raise "unknown parser ${name}" }
+	parser_of(called(found, []))
+}
+
+constant("Parser.skip", skip)
+constant("Parser.pushNone", push_none)
+constant("Parser.eoi", end_of_file)
+constant("Parser.checkNoImmediateColon", no_immediate_colon)
+constant("Parser.ident", identifier)
+constant("Parser.rawIdent", raw_identifier)
+constant("Parser.numLit", number_literal)
+constant("Parser.strLit", text_literal)
+constant("Parser.charLit", character_literal)
+constant("Parser.nameLit", name_literal)
+constant("Parser.scientificLit", scientific_literal)
+constant("Parser.hygieneInfo", hygiene_info)
+constant("Parser.fieldIdx", field_index)
+constant("Parser.hexnum", bare_hex_literal)
+constant("Parser.Command.commentBody", Parser(run_comment_body))
+constant("Parser.Command.versoCommentBody", Parser(run_verso))
+wrapper("id", same)
+wrapper("Parser.optional", optional)
+wrapper("Parser.many", many)
+wrapper("Parser.many1", many1)
+wrapper("Parser.many1Unbox", many1_unboxed)
+wrapper("Parser.atomic", atomic)
+wrapper("Parser.lookahead", lookahead)
+wrapper("Parser.withPosition", with_position)
+wrapper("Parser.withPositionAfterLinebreak", with_position_after_linebreak)
+wrapper("Parser.withoutPosition", without_position)
+wrapper("Parser.withoutForbidden", without_forbidden)
+wrapper("Parser.incQuotDepth", deeper)
+wrapper("Parser.decQuotDepth", less_deep)
+wrapper("Parser.withResetCache", inner => like(Parser(run_cache_reset, [inner]), inner))
+wrapper("Parser.interpolatedStr", interpolated)
+wrapper("Parser.withoutInfo", without_info)
+# it matters only for the parsers that Lean's own build takes from the stage before
+wrapper("Parser.suppressInsideQuot", same)
+wrapper("Doc.Parser.withoutVersoSyntax", same)
+# DEBT: a namespace opened by `open … in` brings no scoped notation yet; `set_option … in` changes no option
+wrapper("Parser.withOpen", same)
+wrapper("Parser.withOpenDecl", same)
+wrapper("Parser.withSetOption", same)
+wrapper("Parser.withSetOptionValue", same)
+checks("Parser.checkWsBefore", "space before", check_blank_before)
+checks("Parser.checkNoWsBefore", "no space before", check_no_blank_before)
+checks("Parser.checkLinebreakBefore", "line break", check_break_before)
+checks("Parser.checkColEq", "checkColEq", check_column_equal)
+checks("Parser.checkColGe", "checkColGe", check_column_least)
+checks("Parser.checkColGt", "checkColGt", check_column_beyond)
+checks("Parser.checkLineEq", "checkLineEq", check_same_line)
+native("Parser.symbol", "sym", values => of_parser(symbol(values[0].word)))
+native("Parser.nonReservedSymbol", "sym;includeIdent=false", values => of_parser(word_symbol(values[0].word, values[1].number == 1)))
+native("Parser.unicodeSymbol", "sym;asciiSym;preserveForPP=false", values => of_parser(unicode_symbol(values[0].word, values[1].word)))
+native("Parser.checkPrec", "prec", values => of_parser(check_precedence(values[0].number)))
+native("Parser.node", "kind;p", values => of_parser(node_of(values[0].word, parser_of(values[1]))))
+native("Parser.orelse", "p;q", values => of_parser(either(parser_of(values[0]), parser_of(values[1]))))
+native("Parser.andthen", "p;q", values => of_parser(sequence([parser_of(values[0]), parser_of(values[1])])))
+native("Parser.recover", "p;handler", values => of_parser(recover(parser_of(values[0]), parser_of(values[1]))))
+native("Parser.withAntiquot", "antiquotP;p", values => of_parser(with_antiquotation(parser_of(values[0]), parser_of(values[1]))))
+native("Parser.mkAntiquot", "name;kind;anonymous=true;isPseudoKind=false", values => of_parser(antiquotation(values[0].word, values[1].word + (if values[3].number == 1 then ".pseudo" else ""), values[2].number == 1)))
+native("Parser.notFollowedBy", "p;msg", values => of_parser(not_followed_by(parser_of(values[0]), values[1].word)))
+native("Parser.setExpected", "expected;p", values => of_parser(set_expected(values[0].words, parser_of(values[1]))))
+native("Parser.withForbidden", "tk;p", values => of_parser(with_forbidden([values[0].word], parser_of(values[1]))))
+native("Parser.withForbiddens", "tks;p", values => of_parser(with_forbidden(values[0].words, parser_of(values[1]))))
+native("Parser.sepBy", "p;sep;psep=\"\";allowTrailingSep=false", values => separated_by(values, 0, no))
+native("Parser.sepBy1", "p;sep;psep=\"\";allowTrailingSep=false", values => separated_by(values, 1, no))
+native("Parser.sepByIndent", "p;sep;psep=\"\";allowTrailingSep=false", values => separated_by(values, 0, yes))
+native("Parser.sepBy1Indent", "p;sep;psep=\"\";allowTrailingSep=false", values => separated_by(values, 1, yes))
+native("Parser.categoryParser", "catName;prec", values => of_parser(category_parser(values[0].word, values[1].number)))
+native("Parser.termParser", "prec=0", values => of_parser(category_parser("term", values[0].number)))
+native("Parser.errorAtSavedPos", "msg;delta", values => of_parser(error_at_saved(values[0].word, values[1].number == 1)))
+native("Parser.rawCh", "c;trailingWs=false", values => of_parser(Parser(run_raw_character, word: values[0].word, flag: values[1].number == 1)))
+native("Parser.Command.skipUntil", "pred", values => of_parser(skip_until_blank_or(values[0].words)))
+native("Parser.checkStackTop", "p;msg", values => of_parser(Parser(run_check_top, word: values[1].word, flag: values[0].number == 1, begins: NOTHING)))
+native("Parser.Term.isIdent", "", values => truth(no))
+native("Parser.Term.isIdentOrDotIdentOrProj", "", values => truth(yes))
+native("Parser.parserOfStack", "offset;prec=0", values => of_parser(Parser(run_named_on_stack, number: values[0].number)))
+# which of the two the option doc.verso says; its default is no
+native("Doc.Parser.ifVerso", "ifVerso;ifNotVerso", values => of_parser(without_info(parser_of(values[1]))))
+native("Doc.Parser.ifVersoModuleDocs", "ifVerso;ifNotVerso", values => of_parser(without_info(parser_of(values[1]))))
+
+# --- the table
+
+in_file_order: list<Definition> = []
+attribute_categories: map<text, text> = {}
+BEHAVIORS := ["default", "symbol", "both"]
+read_line(line: text) := {
+	fields = line.split("\t")
+	if fields[0] == "category" {
+		attribute_categories[fields[1]] = fields[2]
+		for behavior in 0 .. #BEHAVIORS { if BEHAVIORS[behavior] == fields[3] { add_category(fields[2], behavior) } }
+	}
+	if fields[0] == "alias" { aliases[fields[1]] = Alias(fields[1], fields[2], KINDS.get(fields[3]) ?? fields[3], fields[4], fields[5] == "yes", fields[6].split(" ")) }
+	if fields[0] == "def" {
+		name = fields[1]
+		if name not in definitions {
+			made = Definition(name, #in_file_order + 1, spaces: fields[5].split(" "), body: fields[6], attribute: fields[2], priority: int(fields[3]))
+			add_parameters(made, fields[4])
+			definitions[name] = made
+			in_file_order.add(made)
+		}
+	}
+}
+add_builtin_grammar() := {
+	for symbol in EXPRESSION_SYMBOLS { add_token_to(expression_tokens, symbol) }
+	for line in read(GRAMMAR).split("\n") { if line != "" { read_line(line) } }
+	for definition in in_file_order {
+		if definition.attribute != "-" {
+			parser = parser_of(called(definition, []))
+			add_parser(category_named(attribute_categories[definition.attribute]), parser, definition.priority, definition.body.starts_with("trailing_parser"))
+		}
+	}
+}
+named_parser(name: text) as Parser := parser_of(called(definitions[name], []))

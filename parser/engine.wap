@@ -33,7 +33,8 @@ class Parser {
 # what the cache is keyed by beside place and parser
 class Context { precedence: int = 0; quotations: int = 0; suppressed: bool = no; saved: int = -1; forbidden: list<text> = [] }
 class Kept { context: Context; tree: Syntax; left: int; place: int; error: ParseError? }
-class Recovered { place: int; error: ParseError }
+# an error got over, and the token read before it
+class Recovered { place: int; error: ParseError; before: Syntax? }
 class Engine {
 	context: Context
 	# the precedence of what was read last
@@ -115,9 +116,10 @@ begins_either(one: int, other: int) as int := {
 	if one == TOKENS and other == TOKENS then TOKENS else MAYBE_TOKENS
 }
 # every token of the grammar below a parser
-add_tokens_of(of: Parser) := {
-	for token in of.tokens { add_token(token) }
-	if not of.silent { for inner in of.parts { add_tokens_of(inner) } }
+add_tokens_of(of: Parser) := add_tokens_to(reader.tokens, of)
+add_tokens_to(tree: Branch, of: Parser) := {
+	for token in of.tokens { add_token_to(tree, token) }
+	if not of.silent { for inner in of.parts { add_tokens_to(tree, inner) } }
 }
 
 # --- one after the other, either, again and again
@@ -291,7 +293,7 @@ run_recover(of: Parser) as bool := {
 	saved = reader.stack.slice(0 .. #reader.stack)
 	reader.error = ø
 	if run(of.parts[1]) {
-		if fault != ø { engine.recovered.add(Recovered(place, fault)) }
+		if fault != ø { engine.recovered.add(Recovered(place, fault, last_read(saved))) }
 		return yes
 	}
 	reader.error = fault

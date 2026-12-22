@@ -60,9 +60,10 @@ class Reader {
 }
 reader = Reader(tokens: Branch(), kept: missing)
 
-add_token(token: text) := {
+add_token(token: text) := add_token_to(reader.tokens, token)
+add_token_to(tree: Branch, token: text) := {
 	if token == "" { raise "invalid empty symbol" }
-	branch = reader.tokens
+	branch = tree
 	for byte in token.bytes {
 		next = branch.next.get(byte)
 		if next == ø {

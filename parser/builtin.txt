@@ -1,0 +1,659 @@
+def	Lean.Parser.throwParserCategoryAlreadyDefined	-	1000		Lean.Parser	throw s! "parser category `{catName}` has already been defined"
+def	Lean.Parser.ParserExtension	-	1000		Lean.Parser ParserExtension	ScopedEnvExtension OLeanEntry Entry State
+def	Lean.Parser.throwUnknownParserCategory	-	1000		Lean.Parser ParserExtension	throw s! "unknown parser category `{catName}`"
+def	Lean.Parser.AliasTable	-	1000	α	Lean.Parser ParserExtension	NameMap ( AliasValue α )
+def	Lean.Parser.registerAliasCore	-	1000		Lean.Parser ParserExtension	do unless ( ← initializing ) do throw "aliases can only be registered during initialization" if ( ← mapRef.get ) . contains aliasName then throw s! "alias `{aliasName}` has already been declared" mapRef.modify ( · . insert aliasName value )
+def	Lean.Parser.getAlias	-	1000		Lean.Parser ParserExtension	do return ( ← mapRef.get ) . find? aliasName
+def	Lean.Parser.getConstAlias	-	1000		Lean.Parser ParserExtension	do match ( ← getAlias mapRef aliasName ) with | some ( AliasValue.const v ) => pure v | some ( AliasValue.unary _ ) => throw s! "parser `{aliasName}` is not a constant, it takes one argument" | some ( AliasValue.binary _ ) => throw s! "parser `{aliasName}` is not a constant, it takes two arguments" | none => throw s! "parser `{aliasName}` was not found"
+def	Lean.Parser.getUnaryAlias	-	1000		Lean.Parser ParserExtension	do match ( ← getAlias mapRef aliasName ) with | some ( AliasValue.unary v ) => pure v | some _ => throw s! "parser `{aliasName}` does not take one argument" | none => throw s! "parser `{aliasName}` was not found"
+def	Lean.Parser.getBinaryAlias	-	1000		Lean.Parser ParserExtension	do match ( ← getAlias mapRef aliasName ) with | some ( AliasValue.binary v ) => pure v | some _ => throw s! "parser `{aliasName}` does not take two arguments" | none => throw s! "parser `{aliasName}` was not found"
+def	Lean.Parser.ParserAliasValue	-	1000		Lean.Parser ParserExtension	AliasValue Parser
+def	Lean.Parser.evalInsideQuot	-	1000	declName	Lean.Parser ParserExtension	withFn fun f c s => if c.quotDepth 0 ! c.suppressInsideQuot internal.parseQuotWithCurrentStage.get c.options c.env.contains declName then adaptUncacheableContextFn ( fun ctx => { ctx with options := ctx.options.set `interpreter.prefer_native false } ) ( evalParserConst ( evalFallback? := some f ) declName ) c s else f c s
+def	Lean.Parser.mkCategoryAntiquotParser	-	1000	kind	Lean.Parser ParserExtension	mkAntiquot kind.toString kind ( isPseudoKind := true )
+category	builtin_term_parser	term	default
+category	builtin_command_parser	command	default
+def	Lean.Parser.commandParser	-	1000	rbp=0	Lean.Parser ParserExtension	categoryParser `command rbp
+def	Lean.Parser.withOpen	-	1000		Lean.Parser ParserExtension	withFn withOpenFn
+def	Lean.Parser.withOpenDecl	-	1000		Lean.Parser ParserExtension	withFn withOpenDeclFn
+def	Lean.Parser.withSetOption	-	1000		Lean.Parser ParserExtension	withFn withSetOptionFn
+def	Lean.Parser.withSetOptionValue	-	1000		Lean.Parser ParserExtension	withFn withSetOptionValueFn
+def	Lean.Parser.optional	-	1000	p	Lean.Parser	optionalNoAntiquot ( withAntiquotSpliceAndSuffix `optional p ( symbol "?" ) )
+def	Lean.Parser.many	-	1000	p	Lean.Parser	manyNoAntiquot ( withAntiquotSpliceAndSuffix `many p ( symbol "*" ) )
+def	Lean.Parser.many1	-	1000	p	Lean.Parser	many1NoAntiquot ( withAntiquotSpliceAndSuffix `many p ( symbol "*" ) )
+def	Lean.Parser.ident	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "ident" identKind ) identNoAntiquot
+def	Lean.Parser.identWithPartialTrailingDot	-	1000		Lean.Parser	ident >> optional ( checkNoWsBefore >> "." >> checkNoWsBefore >> ident )
+def	Lean.Parser.rawIdent	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "ident" identKind ) rawIdentNoAntiquot
+def	Lean.Parser.hygieneInfo	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "hygieneInfo" hygieneInfoKind ( anonymous := false ) ) hygieneInfoNoAntiquot
+def	Lean.Parser.numLit	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "num" numLitKind ) numLitNoAntiquot
+def	Lean.Parser.hexnum	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "hexnum" hexnumKind ) hexnumNoAntiquot
+def	Lean.Parser.scientificLit	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "scientific" scientificLitKind ) scientificLitNoAntiquot
+def	Lean.Parser.strLit	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "str" strLitKind ) strLitNoAntiquot
+def	Lean.Parser.charLit	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "char" charLitKind ) charLitNoAntiquot
+def	Lean.Parser.nameLit	-	1000		Lean.Parser	withAntiquot ( mkAntiquot "name" nameLitKind ) nameLitNoAntiquot
+def	Lean.Parser.group	-	1000	p	Lean.Parser	node groupKind p
+def	Lean.Parser.many1Indent	-	1000	p	Lean.Parser	withPosition $ many1 ( checkColGe "irrelevant" >> p )
+def	Lean.Parser.manyIndent	-	1000	p	Lean.Parser	withPosition $ many ( checkColGe "irrelevant" >> p )
+def	Lean.Parser.sepByIndent	-	1000	p;sep;psep=symbol sep;allowTrailingSep=false	Lean.Parser	let p := withAntiquotSpliceAndSuffix `sepBy p ( symbol "*" ) withPosition $ sepBy ( checkColGe "irrelevant" >> p ) sep ( psep <|> checkColEq "irrelevant" >> checkLinebreakBefore >> pushNone ) allowTrailingSep
+def	Lean.Parser.sepBy1Indent	-	1000	p;sep;psep=symbol sep;allowTrailingSep=false	Lean.Parser	let p := withAntiquotSpliceAndSuffix `sepBy p ( symbol "*" ) withPosition $ sepBy1 ( checkColGe "irrelevant" >> p ) sep ( psep <|> checkColEq "irrelevant" >> checkLinebreakBefore >> pushNone ) allowTrailingSep
+def	Lean.Parser.sepBy1Indent.formatter	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	sepByIndent.formatter
+def	Lean.Parser.notSymbol	-	1000	s	Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	notFollowedBy ( symbol s ) s
+def	Lean.Parser.patternIgnore	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	node `patternIgnore
+def	Lean.Parser.ppHardSpace	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	skip
+def	Lean.Parser.ppSpace	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	skip
+def	Lean.Parser.ppLine	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	skip
+def	Lean.Parser.ppRealFill	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	id
+def	Lean.Parser.ppRealGroup	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	id
+def	Lean.Parser.ppIndent	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	id
+def	Lean.Parser.ppGroup	-	1000	p	Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	ppRealFill ( ppIndent p )
+def	Lean.Parser.ppDedent	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	id
+def	Lean.Parser.ppAllowUngrouped	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	skip
+def	Lean.Parser.ppDedentIfGrouped	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	id
+def	Lean.Parser.ppHardLineUnlessUngrouped	-	1000		Lean.Parser PrettyPrinter Syntax.MonadTraverser Formatter	skip
+alias	patternIgnore	patternIgnore	-	1	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	group	group	-	1	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppHardSpace	ppHardSpace	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppSpace	ppSpace	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppLine	ppLine	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppGroup	ppGroup	-	none	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppRealGroup	ppRealGroup	-	none	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppRealFill	ppRealFill	-	none	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppIndent	ppIndent	-	none	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppDedent	ppDedent	-	none	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppDedentIfGrouped	ppDedentIfGrouped	-	none	no	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppAllowUngrouped	ppAllowUngrouped	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+alias	ppHardLineUnlessUngrouped	ppHardLineUnlessUngrouped	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
+category	builtin_prio_parser	prio	both
+category	builtin_attr_parser	attr	symbol
+def	Lean.Parser.priorityParser	-	1000	rbp=0	Lean.Parser	categoryParser `prio rbp
+def	Lean.Parser.attrParser	-	1000	rbp=0	Lean.Parser	categoryParser `attr rbp
+def	Lean.Parser.Priority.numPrio	builtin_prio_parser	1000		Lean.Parser.Priority	checkPrec maxPrec >> numLit
+def	Lean.Parser.Attr.simple	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser ident >> optional ( ppSpace >> ( priorityParser <|> ident ) )
+def	Lean.Parser.Attr.macro	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "macro " >> ident
+def	Lean.Parser.Attr.export	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "export " >> ident
+def	Lean.Parser.Attr.recursor	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser nonReservedSymbol "recursor " >> numLit
+def	Lean.Parser.Attr.class	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "class"
+def	Lean.Parser.Attr.instance	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "instance" >> optional ( ppSpace >> priorityParser )
+def	Lean.Parser.Attr.default_instance	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser nonReservedSymbol "default_instance" >> optional ( ppSpace >> priorityParser )
+def	Lean.Parser.Attr.specialize	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser ( nonReservedSymbol "specialize" ) >> many ( ppSpace >> ( ident <|> numLit ) )
+def	Lean.Parser.Attr.externEntry	-	1000		Lean.Parser.Attr	leading_parser optional ( ident >> ppSpace ) >> optional ( nonReservedSymbol "inline " ) >> strLit
+def	Lean.Parser.Attr.extern	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser nonReservedSymbol "extern" >> many ( ppSpace >> externEntry )
+def	Lean.Parser.Attr.tactic_alt	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "tactic_alt" >> ppSpace >> ident
+def	Lean.Parser.Attr.tactic_tag	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "tactic_tag" >> many1 ( ppSpace >> ident )
+def	Lean.Parser.Attr.tactic_name	builtin_attr_parser	1000		Lean.Parser.Attr	leading_parser "tactic_name" >> ppSpace >> ( ident <|> strLit )
+category	builtin_level_parser	level	default
+def	Lean.Parser.levelParser	-	1000	rbp=0	Lean.Parser	categoryParser `level rbp
+def	Lean.Parser.Level.paren	builtin_level_parser	1000		Lean.Parser.Level	leading_parser "(" >> withoutPosition levelParser >> ")"
+def	Lean.Parser.Level.max	builtin_level_parser	1000		Lean.Parser.Level	leading_parser nonReservedSymbol "max" true >> many1 ( ppSpace >> levelParser maxPrec )
+def	Lean.Parser.Level.imax	builtin_level_parser	1000		Lean.Parser.Level	leading_parser nonReservedSymbol "imax" true >> many1 ( ppSpace >> levelParser maxPrec )
+def	Lean.Parser.Level.hole	builtin_level_parser	1000		Lean.Parser.Level	leading_parser "_"
+def	Lean.Parser.Level.num	builtin_level_parser	1000		Lean.Parser.Level	checkPrec maxPrec >> numLit
+def	Lean.Parser.Level.ident	builtin_level_parser	1000		Lean.Parser.Level	checkPrec maxPrec >> Parser.ident
+def	Lean.Parser.Level.addLit	builtin_level_parser	1000		Lean.Parser.Level	trailing_parser : 65 " + " >> numLit
+category	builtin_tactic_parser	tactic	both
+def	Lean.Parser.tacticParser	-	1000	rbp=0	Lean.Parser	categoryParser `tactic rbp
+def	Lean.Parser.convParser	-	1000	rbp=0	Lean.Parser	categoryParser `conv rbp
+def	Lean.Parser.Tactic.sepByIndentSemicolon	-	1000	p	Lean.Parser.Tactic	sepByIndent p "; " ( allowTrailingSep := true )
+def	Lean.Parser.Tactic.sepBy1IndentSemicolon	-	1000	p	Lean.Parser.Tactic	sepBy1Indent p "; " ( allowTrailingSep := true )
+alias	sepByIndentSemicolon	sepByIndentSemicolon	-	1	yes	Lean.Parser.Tactic
+alias	sepBy1IndentSemicolon	sepBy1IndentSemicolon	-	1	yes	Lean.Parser.Tactic
+def	Lean.Parser.Tactic.tacticSeq1Indented	-	1000		Lean.Parser.Tactic	leading_parser sepBy1IndentSemicolon tacticParser
+def	Lean.Parser.Tactic.tacticSeqBracketed	-	1000		Lean.Parser.Tactic	leading_parser "{ " >> sepByIndentSemicolon tacticParser >> ppDedent ppLine >> "}"
+def	Lean.Parser.Tactic.tacticSeq	-	1000		Lean.Parser.Tactic	leading_parser tacticSeqBracketed <|> tacticSeq1Indented
+def	Lean.Parser.Tactic.tacticSeqIndentGt	-	1000		Lean.Parser.Tactic	withAntiquot ( mkAntiquot "tacticSeq" `` tacticSeq ) <| node `` tacticSeq <| tacticSeqBracketed <|> ( checkColGt "indented tactic sequence" >> tacticSeq1Indented ) <|> node `` tacticSeq1Indented pushNone
+def	Lean.Parser.Tactic.seq1	-	1000		Lean.Parser.Tactic	node `Lean.Parser.Tactic.seq1 $ sepBy1 tacticParser ";\n" ( allowTrailingSep := true )
+def	Lean.Parser.Term.hole	builtin_term_parser	1000		Lean.Parser.Term	leading_parser "_"
+def	Lean.Parser.Term.syntheticHole	builtin_term_parser	1000		Lean.Parser.Term	leading_parser "?" >> ( ident <|> "_" )
+def	Lean.Parser.Term.omission	builtin_term_parser	1000		Lean.Parser.Term	leading_parser "⋯"
+def	Lean.Parser.Term.binderIdent	-	1000		Lean.Parser.Term	ident <|> hole
+def	Lean.Parser.Term.binderType	-	1000	requireType=false	Lean.Parser.Term	if requireType then node nullKind ( " : " >> termParser ) else optional ( " : " >> termParser )
+def	Lean.Parser.Term.binderTactic	-	1000		Lean.Parser.Term	leading_parser atomic ( symbol " := " >> " by " ) >> Tactic.tacticSeq
+def	Lean.Parser.Term.binderDefault	-	1000		Lean.Parser.Term	leading_parser " := " >> termParser
+def	Lean.Parser.Term.binderDefaultM	-	1000		Lean.Parser.Term	binderDefault
+def	Lean.Parser.Term.explicitBinder	-	1000	requireType=false	Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser ppGroup <| "(" >> withoutPosition ( many1 binderIdent >> binderType requireType >> optional ( binderTactic <|> binderDefault ) ) >> ")"
+def	Lean.Parser.Term.implicitBinder	-	1000	requireType=false	Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser ppGroup <| "{" >> withoutPosition ( many1 binderIdent >> binderType requireType ) >> "}"
+def	Lean.Parser.Term.strictImplicitLeftBracket	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	atomic ( group ( symbol "{" >> "{" ) ) <|> "⦃"
+def	Lean.Parser.Term.strictImplicitRightBracket	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	atomic ( group ( symbol "}" >> "}" ) ) <|> "⦄"
+def	Lean.Parser.Term.strictImplicitBinder	-	1000	requireType=false	Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser ppGroup <| strictImplicitLeftBracket >> many1 binderIdent >> binderType requireType >> strictImplicitRightBracket
+def	Lean.Parser.Term.optIdent	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	optional ( atomic ( ident >> " : " ) )
+def	Lean.Parser.Term.instBinder	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser ppGroup <| "[" >> withoutPosition ( optIdent >> termParser ) >> "]"
+def	Lean.Parser.Term.bracketedBinder	-	1000	requireType=false	Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	withAntiquot ( mkAntiquot "bracketedBinder" decl_name% ( isPseudoKind := true ) ) <| explicitBinder requireType <|> strictImplicitBinder requireType <|> implicitBinder requireType <|> instBinder
+def	Lean.Parser.Term.typeSpec	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser " : " >> termParser
+def	Lean.Parser.Term.optType	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	optional typeSpec
+category	builtin_structInstFieldDecl_parser	structInstFieldDecl	default
+def	Lean.Parser.Term.structInstFieldDeclParser	-	1000	rbp=0	Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	categoryParser `structInstFieldDecl rbp
+def	Lean.Parser.Term.optEllipsis	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser optional " .."
+def	Lean.Parser.Term.structInstArrayRef	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser "[" >> withoutPosition termParser >> "]"
+def	Lean.Parser.Term.structInstLVal	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	leading_parser ( ident <|> fieldIdx <|> structInstArrayRef ) >> many ( group ( "." >> ( ident <|> fieldIdx ) ) <|> structInstArrayRef )
+def	Lean.Parser.Term.structInstFieldBinder	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	withAntiquot ( mkAntiquot "structInstFieldBinder" decl_name% ( isPseudoKind := true ) ) <| binderIdent <|> bracketedBinder
+def	Lean.Parser.Term.optTypeForStructInst	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	optional ( atomic ( typeSpec >> notFollowedBy "}" "}" ) )
+def	Lean.Parser.Term.structInstField	-	1000		Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	ppGroup <| leading_parser structInstLVal >> optional ( many ( checkColGt >> ppSpace >> structInstFieldBinder ) >> optTypeForStructInst >> ppDedent structInstFieldDeclParser )
+def	Lean.Parser.Term.structInstFields	-	1000	p	Lean.Parser.Term Lean.PrettyPrinter Parenthesizer Syntax.MonadTraverser	node `Lean.Parser.Term.structInstFields p
+def	Lean.Parser.Command.versoCommentBody.parenthesizer	-	1000		Lean.Parser.Command Lean.Parser	PrettyPrinter.Parenthesizer.visitToken
+def	Lean.Parser.Command.commentBody.parenthesizer	-	1000		Lean.Parser.Command Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	PrettyPrinter.Parenthesizer.visitToken
+def	Lean.Parser.Command.commentBody.formatter	-	1000		Lean.Parser.Command Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	PrettyPrinter.Formatter.visitAtom Name.anonymous
+def	Lean.Parser.Command.docComment	-	1000		Lean.Parser.Command Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ppDedent $ "/--" >> ppSpace >> Doc.Parser.ifVerso versoCommentBody commentBody >> ppLine
+def	Lean.Parser.Command.plainDocComment	-	1000		Lean.Parser.Command Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	Doc.Parser.withoutVersoSyntax docComment
+def	Lean.Parser.darrow	-	1000		Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	" => "
+def	Lean.Parser.semicolonOrLinebreak	-	1000		Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	";" <|> checkLinebreakBefore >> pushNone
+def	Lean.Parser.Term.byTactic	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec ppAllowUngrouped >> "by " >> Tactic.tacticSeqIndentGt
+def	Lean.Parser.Term.byTactic'	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "by " >> Tactic.tacticSeqIndentGt
+def	Lean.Parser.Term.optSemicolon	-	1000	p	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	ppDedent $ semicolonOrLinebreak >> ppLine >> p
+def	Lean.Parser.Term.ident	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkPrec maxPrec >> Parser.ident
+def	Lean.Parser.Term.num	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkPrec maxPrec >> numLit
+def	Lean.Parser.Term.scientific	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkPrec maxPrec >> scientificLit
+def	Lean.Parser.Term.str	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkPrec maxPrec >> strLit
+def	Lean.Parser.Term.char	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkPrec maxPrec >> charLit
+def	Lean.Parser.Term.type	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "Type" >> optional ( checkWsBefore "" >> checkPrec leadPrec >> checkColGt >> levelParser maxPrec )
+def	Lean.Parser.Term.sort	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "Sort" >> optional ( checkWsBefore "" >> checkPrec leadPrec >> checkColGt >> levelParser maxPrec )
+def	Lean.Parser.Term.prop	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "Prop"
+def	Lean.Parser.Term.sorry	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "sorry"
+def	Lean.Parser.Term.hygienicLParen	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) "(" >> hygieneInfo
+def	Lean.Parser.Term.cdot	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser unicodeSymbol "·" "." >> hygieneInfo
+def	Lean.Parser.Term.typeAscription	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser hygienicLParen >> ( withoutPosition ( withoutForbidden ( termParser >> " :" >> optional ( ppSpace >> termParser ) ) ) ) >> ")"
+def	Lean.Parser.Term.tuple	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser hygienicLParen >> optional ( withoutPosition ( withoutForbidden ( termParser >> ", " >> sepBy1 termParser ", " ( allowTrailingSep := true ) ) ) ) >> ")"
+def	Lean.Parser.Term.paren	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser hygienicLParen >> withoutPosition ( withoutForbidden ( ppDedentIfGrouped termParser ) ) >> ")"
+def	Lean.Parser.Term.anonymousCtor	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "⟨" >> withoutPosition ( withoutForbidden ( sepBy termParser ", " ( allowTrailingSep := true ) ) ) >> "⟩"
+def	Lean.Parser.Term.fromTerm	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "from " >> termParser
+def	Lean.Parser.Term.showRhs	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	fromTerm <|> byTactic'
+def	Lean.Parser.Term.sufficesDecl	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( atomic ( group ( binderIdent >> " : " ) ) <|> hygieneInfo ) >> termParser >> ppSpace >> showRhs
+def	Lean.Parser.Term.suffices	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "suffices " >> sufficesDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.show	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "show " >> termParser >> ppSpace >> showRhs
+def	Lean.Parser.Term.explicit	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "@" >> termParser maxPrec
+def	Lean.Parser.Term.inaccessible	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ".(" >> withoutPosition termParser >> ")"
+def	Lean.Parser.Term.depArrow	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : 25 bracketedBinder true >> unicodeSymbol " → " " -> " >> termParser
+def	Lean.Parser.Term.forall	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec unicodeSymbol "∀" "forall" >> many1 ( ppSpace >> ( binderIdent <|> bracketedBinder ) ) >> optType >> ", " >> termParser
+def	Lean.Parser.Term.matchAlt	-	1000	rhsParser=termParser	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) "| " >> ppIndent ( sepBy1 ( sepBy1 termParser ", " ) " | " >> darrow >> checkColGe "alternative right-hand-side to start in a column greater than or equal to the corresponding '|'" >> rhsParser )
+def	Lean.Parser.Term.matchAltExpr	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	matchAlt
+def	Lean.Parser.Term.matchAlts	-	1000	rhsParser=termParser	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition $ many1Indent ( ppLine >> matchAlt rhsParser )
+def	Lean.Parser.Term.matchDiscr	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser optional ( atomic ( binderIdent >> " : " ) ) >> termParser
+def	Lean.Parser.Term.trueVal	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "true"
+def	Lean.Parser.Term.falseVal	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "false"
+def	Lean.Parser.Term.generalizingParam	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser atomic ( "(" >> nonReservedSymbol "generalizing" ) >> " := " >> ( trueVal <|> falseVal ) >> ")" >> ppSpace
+def	Lean.Parser.Term.motive	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser atomic ( "(" >> nonReservedSymbol "motive" >> " := " ) >> withoutPosition termParser >> ")" >> ppSpace
+def	Lean.Parser.Term.match	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "match " >> optional generalizingParam >> optional motive >> sepBy1 matchDiscr ", " >> " with" >> ppDedent matchAlts
+def	Lean.Parser.Term.nomatch	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "nomatch " >> sepBy1 termParser ", "
+def	Lean.Parser.Term.nofun	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "nofun"
+def	Lean.Parser.Term.structInst	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "{ " >> withoutPosition ( optional ( atomic ( sepBy1 termParser ", " >> " with " ) ) >> structInstFields ( sepByIndent structInstField ", " ( allowTrailingSep := true ) ) >> optEllipsis >> optional ( " : " >> termParser ) ) >> " }"
+def	Lean.Parser.Term.structInstFieldDef	builtin_structInstFieldDecl_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser " := " >> optional "private" >> termParser
+def	Lean.Parser.Term.structInstFieldEqns	builtin_structInstFieldDecl_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser optional "private" >> matchAlts
+def	Lean.Parser.Term.structInstDefault	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "struct_inst_default%"
+def	Lean.Parser.Term.funImplicitBinder	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	withAntiquot ( mkAntiquot "implicitBinder" `` implicitBinder ) <| atomic ( lookahead ( "{" >> many1 binderIdent >> ( symbol " : " <|> "}" ) ) ) >> implicitBinder
+def	Lean.Parser.Term.funStrictImplicitBinder	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	atomic ( lookahead ( strictImplicitLeftBracket >> many1 binderIdent >> ( symbol " : " <|> strictImplicitRightBracket ) ) ) >> strictImplicitBinder
+def	Lean.Parser.Term.funBinder	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	withAntiquot ( mkAntiquot "funBinder" decl_name% ( isPseudoKind := true ) ) <| funStrictImplicitBinder <|> funImplicitBinder <|> instBinder <|> termParser maxPrec
+def	Lean.Parser.Term.basicFun	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) ppGroup ( many1 ( ppSpace >> funBinder ) >> optType >> unicodeSymbol " ↦" " =>" ( preserveForPP := true ) ) >> ppSpace >> termParser
+def	Lean.Parser.Term.fun	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : maxPrec ppAllowUngrouped >> unicodeSymbol "λ" "fun" ( preserveForPP := true ) >> ( basicFun <|> matchAlts )
+def	Lean.Parser.Term.optExprPrecedence	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	optional ( atomic ":" >> termParser maxPrec )
+def	Lean.Parser.Term.withAnonymousAntiquot	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser atomic ( " (" >> nonReservedSymbol "withAnonymousAntiquot" >> " := " ) >> ( trueVal <|> falseVal ) >> ")"
+def	Lean.Parser.Term.leading_parser	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "leading_parser" >> optExprPrecedence >> optional withAnonymousAntiquot >> ppSpace >> termParser
+def	Lean.Parser.Term.trailing_parser	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "trailing_parser" >> optExprPrecedence >> optExprPrecedence >> ppSpace >> termParser
+def	Lean.Parser.Term.borrowed	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "@& " >> termParser leadPrec
+def	Lean.Parser.Term.quotedName	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nameLit
+def	Lean.Parser.Term.doubleQuotedName	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "`" >> checkNoWsBefore >> rawCh '`' ( trailingWs := false ) >> ident
+def	Lean.Parser.Term.posConfigItem	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser " +" >> checkNoWsBefore >> ident
+def	Lean.Parser.Term.negConfigItem	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser " -" >> checkNoWsBefore >> ident
+def	Lean.Parser.Term.valConfigItem	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser atomic ( " (" >> ident >> " := " ) >> withoutPosition termParser >> ")"
+def	Lean.Parser.Term.configItem	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser posConfigItem <|> negConfigItem <|> valConfigItem
+def	Lean.Parser.Term.optConfig	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser many ( checkColGt >> configItem )
+def	Lean.Parser.Term.letId	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) ( ppSpace >> binderIdent >> notFollowedBy ( checkNoWsBefore "" >> "[" ) "space is required before instance '[...]' binders to distinguish them from array updates `let x[i] := e; ...`" ) <|> hygieneInfo
+def	Lean.Parser.Term.letIdBinder	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	withAntiquot ( mkAntiquot "letIdBinder" decl_name% ( isPseudoKind := true ) ) <| binderIdent <|> bracketedBinder
+def	Lean.Parser.Term.letIdLhs	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	letId >> many ( ppSpace >> letIdBinder ) >> optType
+def	Lean.Parser.Term.letIdDecl	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) atomic ( letIdLhs >> " := " ) >> termParser
+def	Lean.Parser.Term.letPatDecl	-	1000	requireParens=false	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) atomic ( ppSpace >> ( if requireParens then lookahead "(" >> paren else termParser ) >> pushNone >> optType >> " := " ) >> termParser
+def	Lean.Parser.Term.letEqnsDecl	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) letIdLhs >> ( " := " <|> matchAlts )
+def	Lean.Parser.Term.letDecl	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) notFollowedBy ( nonReservedSymbol "rec" ) "rec" >> ( letPatDecl true <|> letIdDecl <|> letPatDecl <|> letEqnsDecl )
+def	Lean.Parser.Term.letOptNondep	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "nondep"
+def	Lean.Parser.Term.letOptPostponeValue	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "postponeValue"
+def	Lean.Parser.Term.letOptUsedOnly	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "usedOnly"
+def	Lean.Parser.Term.letOptZeta	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "zeta"
+def	Lean.Parser.Term.letOptGeneralize	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser nonReservedSymbol "generalize"
+def	Lean.Parser.Term.letOpts	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser letOptNondep <|> letOptPostponeValue <|> letOptUsedOnly <|> letOptZeta <|> letOptGeneralize
+def	Lean.Parser.Term.letPosOpt	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) " +" >> checkNoWsBefore >> letOpts
+def	Lean.Parser.Term.letNegOpt	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) " -" >> checkNoWsBefore >> letOpts
+def	Lean.Parser.Term.letOptEq	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) atomic ( " (" >> nonReservedSymbol "eq" >> " := " ) >> binderIdent >> ")"
+def	Lean.Parser.Term.letConfigItem	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	letPosOpt <|> letNegOpt <|> letOptEq
+def	Lean.Parser.Term.letConfig	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) many letConfigItem
+def	Lean.Parser.Term.let	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "let" >> letConfig >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.have	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "have" >> letConfig >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.let_fun	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( ( symbol "let_fun " <|> "let_λ " ) >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.let_delayed	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "let_delayed " >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.let_tmp	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "let_tmp " >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.haveI	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition ( "haveI " >> letConfig >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.letI	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition ( "letI " >> letConfig >> letDecl ) >> optSemicolon termParser
+def	Lean.Parser.Term.scoped	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "scoped "
+def	Lean.Parser.Term.local	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "local "
+def	Lean.Parser.Term.attrKind	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser optional ( «scoped» <|> «local» )
+def	Lean.Parser.Term.attrInstance	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	ppGroup $ leading_parser attrKind >> attrParser
+def	Lean.Parser.Term.attributes	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "@[" >> withoutPosition ( sepBy1 attrInstance ", " ) >> "] "
+def	Lean.Parser.Termination.terminationBy	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "termination_by " >> optional ( nonReservedSymbol "structural " ) >> optional ( atomic ( many ( ppSpace >> Term.binderIdent ) >> " => " ) ) >> termParser
+def	Lean.Parser.Termination.terminationBy?	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "termination_by?"
+def	Lean.Parser.Termination.partialFixpoint	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition ( "partial_fixpoint" >> optional ( checkColGt "indentation" >> nonReservedSymbol "monotonicity " >> checkColGt "indented monotonicity proof" >> termParser ) )
+def	Lean.Parser.Termination.coinductiveFixpoint	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition ( "coinductive_fixpoint" >> optional ( checkColGt "indentation" >> nonReservedSymbol "monotonicity " >> checkColGt "indented monotonicity proof" >> termParser ) )
+def	Lean.Parser.Termination.inductiveFixpoint	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition ( "inductive_fixpoint" >> optional ( checkColGt "indentation" >> nonReservedSymbol "monotonicity " >> checkColGt "indented monotonicity proof" >> termParser ) )
+def	Lean.Parser.Termination.decreasingBy	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ppDedent ppLine >> "decreasing_by " >> Tactic.tacticSeqIndentGt
+def	Lean.Parser.Termination.suffix	-	1000		Lean.Parser.Termination Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser optional ( ppDedent ppLine >> ( terminationBy? <|> terminationBy <|> partialFixpoint <|> coinductiveFixpoint <|> inductiveFixpoint ) ) >> optional decreasingBy
+def	Lean.Parser.Term.letRecDecl	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser optional Command.docComment >> optional «attributes» >> letDecl >> Termination.suffix
+def	Lean.Parser.Term.letRecDecls	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser sepBy1 letRecDecl ", "
+def	Lean.Parser.Term.letrec	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( group ( "let " >> nonReservedSymbol "rec " ) >> letRecDecls ) >> optSemicolon termParser
+def	Lean.Parser.Term.whereFinallySubsection	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ppLine >> "| " >> ident >> darrow >> Tactic.tacticSeq
+def	Lean.Parser.Term.whereFinally	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ppDedent ppLine >> "finally " >> optional Tactic.tacticSeqIndentGt >> manyIndent whereFinallySubsection
+def	Lean.Parser.Term.whereDecls	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ppDedent ppLine >> "where" >> sepByIndent ( ppGroup letRecDecl ) "; " ( allowTrailingSep := true ) >> optional whereFinally
+def	Lean.Parser.Term.matchAltsWhereDecls	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser matchAlts >> Termination.suffix >> optional whereDecls
+def	Lean.Parser.Term.noindex	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "no_index " >> termParser maxPrec
+def	Lean.Parser.Term.unsafe	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "unsafe " >> termParser
+def	Lean.Parser.Term.binrel	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "binrel% " >> ident >> ppSpace >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.binrel_no_prop	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "binrel_no_prop% " >> ident >> ppSpace >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.binop	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "binop% " >> ident >> ppSpace >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.binop_lazy	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "binop_lazy% " >> ident >> ppSpace >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.leftact	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "leftact% " >> ident >> ppSpace >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.rightact	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "rightact% " >> ident >> ppSpace >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.unop	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "unop% " >> ident >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.forInMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "for_in% " >> termParser maxPrec >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.forInMacro'	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "for_in'% " >> termParser maxPrec >> termParser maxPrec >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.declName	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "decl_name%"
+def	Lean.Parser.Term.privateDecl	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "private_decl% " >> termParser maxPrec
+def	Lean.Parser.Term.withDeclName	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "with_decl_name% " >> optional "?" >> ident >> ppSpace >> termParser
+def	Lean.Parser.Term.typeOf	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "type_of% " >> termParser maxPrec
+def	Lean.Parser.Term.ensureTypeOf	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "ensure_type_of% " >> termParser maxPrec >> strLit >> ppSpace >> termParser
+def	Lean.Parser.Term.ensureExpectedType	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "ensure_expected_type% " >> strLit >> ppSpace >> termParser maxPrec
+def	Lean.Parser.Term.noImplicitLambda	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "no_implicit_lambda% " >> termParser maxPrec
+def	Lean.Parser.Term.inferInstanceAs	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "inferInstanceAs" >> ( ( ( " $ " <|> " <| " ) >> termParser minPrec ) <|> ( ppSpace >> termParser argPrec ) )
+def	Lean.Parser.Term.valueOf	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "value_of% " >> ident
+def	Lean.Parser.Term.clear	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "clear% " >> ident >> semicolonOrLinebreak >> ppDedent ppLine >> termParser
+def	Lean.Parser.Term.letMVar	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "let_mvar% " >> "?" >> ident >> " := " >> termParser >> "; " >> termParser
+def	Lean.Parser.Term.waitIfTypeMVar	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "wait_if_type_mvar% " >> "?" >> ident >> "; " >> termParser
+def	Lean.Parser.Term.waitIfTypeContainsMVar	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "wait_if_type_contains_mvar% " >> "?" >> ident >> "; " >> termParser
+def	Lean.Parser.Term.waitIfContainsMVar	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "wait_if_contains_mvar% " >> "?" >> ident >> "; " >> termParser
+def	Lean.Parser.Term.waitForExpectedType	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "wait_for_expected_type% " >> termParser
+def	Lean.Parser.Term.defaultOrOfNonempty	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "default_or_ofNonempty% " >> optional "unsafe"
+def	Lean.Parser.Term.noErrorIfUnused	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "no_error_if_unused% " >> termParser
+def	Lean.Parser.Term.namedArgument	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) atomic ( "(" >> ident >> " := " ) >> withoutPosition termParser >> ")"
+def	Lean.Parser.Term.ellipsis	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser ( withAnonymousAntiquot := false ) ".." >> notFollowedBy ( checkNoWsBefore >> "." ) "`.` immediately after `..`"
+def	Lean.Parser.Term.argument	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkWsBefore "expected space" >> checkColGt "expected to be indented" >> ( namedArgument <|> ellipsis <|> termParser argPrec )
+def	Lean.Parser.Term.app	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser : leadPrec : maxPrec many1 argument
+def	Lean.Parser.Term.proj	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser checkNoWsBefore >> "." >> checkNoWsBefore >> ( fieldIdx <|> rawIdent )
+def	Lean.Parser.Term.completion	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser checkNoWsBefore >> "."
+def	Lean.Parser.Term.arrow	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser checkPrec 25 >> unicodeSymbol " → " " -> " >> termParser 25
+def	Lean.Parser.Term.identProjKind	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	`Lean.Parser.Term.identProj
+def	Lean.Parser.Term.dotIdent	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "." >> checkNoWsBefore >> rawIdent
+def	Lean.Parser.Term.explicitUnivSuffix	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	checkNoWsBefore "no space before '.{'" >> ".{" >> sepBy1 levelParser ", " >> "}"
+def	Lean.Parser.Term.explicitUniv	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser checkStackTop isIdentOrDotIdentOrProj "expected preceding identifier" >> explicitUnivSuffix
+def	Lean.Parser.Term.namedPattern	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser checkStackTop isIdent "expected preceding identifier" >> checkNoWsBefore "no space before '@'" >> "@" >> optional ( atomic ( ident >> ":" ) ) >> termParser maxPrec
+def	Lean.Parser.Term.pipeProj	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser : minPrec " |>." >> checkNoWsBefore >> ( fieldIdx <|> rawIdent ) >> optional explicitUnivSuffix >> many argument
+def	Lean.Parser.Term.pipeCompletion	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser : minPrec " |>."
+def	Lean.Parser.Term.subst	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	trailing_parser : 75 " ▸ " >> sepBy1 ( termParser 75 ) " ▸ "
+def	Lean.Parser.Term.bracketedBinderF	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	bracketedBinder
+def	Lean.Parser.Term.panic	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "panic! " >> termParser
+def	Lean.Parser.Term.unreachable	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "unreachable!"
+def	Lean.Parser.Term.dbgTrace	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "dbg_trace" >> ( interpolatedStr termParser <|> termParser ) ) >> optSemicolon termParser
+def	Lean.Parser.Term.idbg	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "idbg " >> checkColGt >> termParser ) >> optSemicolon termParser
+def	Lean.Parser.Term.assert	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "assert! " >> termParser ) >> optSemicolon termParser
+def	Lean.Parser.Term.debugAssert	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "debug_assert! " >> termParser ) >> optSemicolon termParser
+def	Lean.Parser.Term.macroArg	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	termParser maxPrec
+def	Lean.Parser.Term.macroDollarArg	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "$" >> termParser 10
+def	Lean.Parser.Term.macroLastArg	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	macroDollarArg <|> macroArg
+def	Lean.Parser.Term.stateRefT	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "StateRefT " >> macroArg >> ppSpace >> macroLastArg
+def	Lean.Parser.Term.dynamicQuot	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	withoutPosition <| leading_parser "`(" >> ident >> "| " >> incQuotDepth ( parserOfStack 1 ) >> ")"
+def	Lean.Parser.Term.showTermElabImpl	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "show_term_elab " >> termParser
+def	Lean.Parser.Term.matchExprPat	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser optional ( atomic ( ident >> "@" ) ) >> ident >> many binderIdent
+def	Lean.Parser.Term.matchExprAlt	-	1000	rhsParser	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "| " >> ppIndent ( matchExprPat >> " => " >> rhsParser )
+def	Lean.Parser.Term.matchExprElseAlt	-	1000	rhsParser	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "| " >> ppIndent ( hole >> " => " >> rhsParser )
+def	Lean.Parser.Term.matchExprAlts	-	1000	rhsParser	Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser withPosition $ many ( ppLine >> checkColGe "irrelevant" >> notFollowedBy ( symbol "| " >> " _ " ) "irrelevant" >> matchExprAlt rhsParser ) >> ( ppLine >> checkColGe "else-alternative for `match_expr`, i.e., `| _ => ...`" >> matchExprElseAlt rhsParser )
+def	Lean.Parser.Term.matchExprAltExpr	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	matchExprAlt termParser
+def	Lean.Parser.Term.matchExpr	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec "match_expr " >> termParser >> " with" >> ppDedent ( matchExprAlts termParser )
+def	Lean.Parser.Term.letExpr	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser : leadPrec withPosition ( "let_expr " >> matchExprPat >> " := " >> termParser >> checkColGt >> " | " >> termParser ) >> optSemicolon termParser
+def	Lean.Parser.Term.throwNamedErrorMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "throwNamedError " >> identWithPartialTrailingDot >> ppSpace >> ( interpolatedStr termParser <|> termParser maxPrec )
+def	Lean.Parser.Term.throwNamedErrorAtMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "throwNamedErrorAt " >> termParser maxPrec >> ppSpace >> identWithPartialTrailingDot >> ppSpace >> ( interpolatedStr termParser <|> termParser maxPrec )
+def	Lean.Parser.Term.logNamedErrorMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "logNamedError " >> identWithPartialTrailingDot >> ppSpace >> ( interpolatedStr termParser <|> termParser maxPrec )
+def	Lean.Parser.Term.logNamedErrorAtMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "logNamedErrorAt " >> termParser maxPrec >> ppSpace >> identWithPartialTrailingDot >> ppSpace >> ( interpolatedStr termParser <|> termParser maxPrec )
+def	Lean.Parser.Term.logNamedWarningMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "logNamedWarning " >> identWithPartialTrailingDot >> ppSpace >> ( interpolatedStr termParser <|> termParser maxPrec )
+def	Lean.Parser.Term.logNamedWarningAtMacro	builtin_term_parser	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "logNamedWarningAt " >> termParser maxPrec >> ppSpace >> identWithPartialTrailingDot >> ppSpace >> ( interpolatedStr termParser <|> termParser maxPrec )
+def	Lean.Parser.Term.mdataDiagnostic	-	1000		Lean.Parser.Term Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser group ( "[" >> "mdata" >> many ( group <| ppSpace >> ident >> optional ( ":" >> termParser ) ) >> "]" ) >> ppSpace >> termParser
+def	Lean.Parser.Tactic.quot	builtin_term_parser	1001		Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "`(tactic| " >> withoutPosition ( incQuotDepth tacticParser ) >> ")"
+def	Lean.Parser.Tactic.quotSeq	builtin_term_parser	1000		Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser	leading_parser "`(tactic| " >> withoutPosition ( incQuotDepth Tactic.seq1 ) >> ")"
+alias	letDecl	letDecl	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	letConfig	letConfig	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	sufficesDecl	sufficesDecl	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	letRecDecls	letRecDecls	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	hole	hole	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	syntheticHole	syntheticHole	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	matchDiscr	matchDiscr	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	bracketedBinder	bracketedBinder	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	attrKind	attrKind	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	optSemicolon	optSemicolon	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	structInstFields	structInstFields	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+alias	optConfig	optConfig	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
+category	builtin_doElem_parser	doElem	default
+def	Lean.Parser.doElemParser	-	1000	rbp=0	Lean.Parser	categoryParser `doElem rbp
+def	Lean.Parser.Term.leftArrow	-	1000		Lean.Parser.Term	unicodeSymbol "← " "<- "
+def	Lean.Parser.Term.nestedAction	builtin_term_parser	1000		Lean.Parser.Term	leading_parser : minPrec leftArrow >> doElemParser
+def	Lean.Parser.Term.doSeqItem	-	1000		Lean.Parser.Term	leading_parser ppLine >> doElemParser >> optional "; "
+def	Lean.Parser.Term.doSeqIndent	-	1000		Lean.Parser.Term	leading_parser many1Indent doSeqItem
+def	Lean.Parser.Term.doSeqBracketed	-	1000		Lean.Parser.Term	leading_parser "{" >> withoutPosition ( many1 doSeqItem ) >> ppLine >> "}"
+def	Lean.Parser.Term.doSeq	-	1000		Lean.Parser.Term	withAntiquot ( mkAntiquot "doSeq" decl_name% ( isPseudoKind := true ) ) <| doSeqBracketed <|> doSeqIndent
+def	Lean.Parser.Term.termBeforeDo	-	1000		Lean.Parser.Term	withForbidden "do" termParser
+alias	doSeq	doSeq	-	1	yes	Lean.Parser.Term
+alias	termBeforeDo	termBeforeDo	-	1	yes	Lean.Parser.Term
+def	Lean.Parser.Term.notFollowedByRedefinedTermToken	-	1000		Lean.Parser.Term	notFollowedBy ( "set_option" <|> "open" <|> "if" <|> "match" <|> "match_expr" <|> "let" <|> "let_expr" <|> "have" <|> "do" <|> "dbg_trace" <|> "idbg" <|> "assert!" <|> "debug_assert!" <|> "for" <|> "unless" <|> "return" <|> symbol "try" ) "token at 'do' element"
+def	Lean.Parser.Term.doLet	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "let " >> optional "mut " >> letConfig >> letDecl
+def	Lean.Parser.Term.doLetElse	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser withPosition <| "let " >> optional "mut " >> letConfig >> termParser >> " := " >> termParser >> ( checkColGe >> " | " >> doSeqIndent ) >> optional ( checkColGe >> doSeqIndent )
+def	Lean.Parser.Term.doLetExpr	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser withPosition <| "let_expr " >> matchExprPat >> " := " >> termParser >> ( checkColGe >> " | " >> doSeqIndent ) >> optional ( checkColGe >> doSeqIndent )
+def	Lean.Parser.Term.doLetMetaExpr	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser withPosition <| "let_expr " >> matchExprPat >> leftArrow >> termParser >> ( checkColGe >> " | " >> doSeqIndent ) >> optional ( checkColGe >> doSeqIndent )
+def	Lean.Parser.Term.doLetRec	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser group ( "let " >> nonReservedSymbol "rec " ) >> letRecDecls
+def	Lean.Parser.Term.doIdDecl	-	1000		Lean.Parser.Term	leading_parser atomic ( ident >> optType >> ppSpace >> leftArrow ) >> doElemParser
+def	Lean.Parser.Term.doPatDecl	-	1000		Lean.Parser.Term	leading_parser atomic ( termParser >> optType >> ppSpace >> leftArrow ) >> doElemParser >> optional ( ( checkColGe >> " | " >> doSeqIndent ) >> optional ( checkColGe >> doSeqIndent ) )
+def	Lean.Parser.Term.doLetArrow	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser withPosition <| "let " >> optional "mut " >> letConfig >> ( doIdDecl <|> doPatDecl )
+def	Lean.Parser.Term.letIdDeclNoBinders	-	1000		Lean.Parser.Term	leading_parser atomic ( node `` letId ident >> pushNone >> optType >> " := " ) >> termParser
+def	Lean.Parser.Term.doReassign	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser notFollowedByRedefinedTermToken >> ( letIdDeclNoBinders <|> letPatDecl )
+def	Lean.Parser.Term.doReassignArrow	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser notFollowedByRedefinedTermToken >> ( doIdDecl <|> doPatDecl )
+def	Lean.Parser.Term.doHave	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "have" >> Term.letConfig >> Term.letDecl
+def	Lean.Parser.Term.elseIf	-	1000		Lean.Parser.Term	atomic ( group ( withPosition ( "else " >> checkLineEq >> " if " ) ) )
+def	Lean.Parser.Term.doIfLetPure	-	1000		Lean.Parser.Term	leading_parser " := " >> termParser
+def	Lean.Parser.Term.doIfLetBind	-	1000		Lean.Parser.Term	leading_parser leftArrow >> termParser
+def	Lean.Parser.Term.doIfLet	-	1000		Lean.Parser.Term	leading_parser ( withAnonymousAntiquot := false ) "let " >> termParser >> ( doIfLetPure <|> doIfLetBind )
+def	Lean.Parser.Term.doIfProp	-	1000		Lean.Parser.Term	leading_parser ( withAnonymousAntiquot := false ) optional ( atomic ( binderIdent >> " : " ) ) >> termParser
+def	Lean.Parser.Term.doIfCond	-	1000		Lean.Parser.Term	withAntiquot ( mkAntiquot "doIfCond" decl_name% ( anonymous := false ) ( isPseudoKind := true ) ) <| doIfLet <|> doIfProp
+def	Lean.Parser.Term.doIf	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser withResetCache <| withPositionAfterLinebreak <| ppRealGroup <| ppRealFill ( ppIndent ( "if " >> doIfCond >> " then" ) >> ppSpace >> doSeq ) >> many ( checkColGe "'else if' in 'do' must be indented" >> group ( ppDedent ppSpace >> ppRealFill ( elseIf >> doIfCond >> " then " >> doSeq ) ) ) >> optional ( checkColGe "'else' in 'do' must be indented" >> ppDedent ppSpace >> ppRealFill ( "else " >> doSeq ) )
+def	Lean.Parser.Term.doUnless	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "unless " >> withForbidden "do" termParser >> " do " >> doSeq
+def	Lean.Parser.Term.doForDecl	-	1000		Lean.Parser.Term	leading_parser optional ( atomic ( ident >> " : " ) ) >> termParser >> " in " >> withForbiddens #[ "do" , "invariant" ] termParser
+def	Lean.Parser.Term.doForInvariant	-	1000		Lean.Parser.Term	leading_parser ppSpace >> nonReservedSymbol "invariant" >> withForbidden "do" basicFun
+def	Lean.Parser.Term.doFor	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "for " >> sepBy1 doForDecl ", " >> optional doForInvariant >> " do " >> doSeq
+def	Lean.Parser.Term.dependentParam	-	1000		Lean.Parser.Term	leading_parser atomic ( "(" >> nonReservedSymbol "dependent" ) >> " := " >> ( trueVal <|> falseVal ) >> ")" >> ppSpace
+def	Lean.Parser.Term.doMatchAlts	-	1000		Lean.Parser.Term	ppDedent <| matchAlts ( rhsParser := doSeq )
+def	Lean.Parser.Term.doMatch	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec "match " >> optional dependentParam >> optional Term.generalizingParam >> optional Term.motive >> sepBy1 matchDiscr ", " >> " with" >> doMatchAlts
+def	Lean.Parser.Term.doMatchExprAlts	-	1000		Lean.Parser.Term	ppDedent <| matchExprAlts ( rhsParser := doSeq )
+def	Lean.Parser.Term.optMetaFalse	-	1000		Lean.Parser.Term	optional ( atomic ( "(" >> nonReservedSymbol "meta" >> " := " >> nonReservedSymbol "false" >> ") " ) )
+def	Lean.Parser.Term.doMatchExpr	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec "match_expr " >> optMetaFalse >> termParser >> " with" >> doMatchExprAlts
+def	Lean.Parser.Term.doCatch	-	1000		Lean.Parser.Term	leading_parser ppDedent ppLine >> atomic ( "catch " >> binderIdent ) >> optional ( " : " >> termParser ) >> darrow >> doSeq
+def	Lean.Parser.Term.doCatchMatch	-	1000		Lean.Parser.Term	leading_parser ppDedent ppLine >> "catch " >> doMatchAlts
+def	Lean.Parser.Term.doFinally	-	1000		Lean.Parser.Term	leading_parser ppDedent ppLine >> "finally " >> doSeq
+def	Lean.Parser.Term.doTry	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "try " >> doSeq >> many ( doCatch <|> doCatchMatch ) >> optional doFinally
+def	Lean.Parser.Term.doForward	builtin_term_parser	1001		Lean.Parser.Term	leading_parser atomic ( "do" >> checkNoWsBefore >> leftArrow ) >> doSeq
+def	Lean.Parser.Term.doBreak	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "break"
+def	Lean.Parser.Term.doContinue	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "continue"
+def	Lean.Parser.Term.doReturn	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec withPosition ( "return" >> optional ( ppSpace >> checkLineEq >> termParser ) )
+def	Lean.Parser.Term.doDbgTrace	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec "dbg_trace " >> ( ( interpolatedStr termParser ) <|> termParser )
+def	Lean.Parser.Term.doIdbg	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec withPosition ( "idbg " >> termParser )
+def	Lean.Parser.Term.doAssert	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec "assert! " >> termParser
+def	Lean.Parser.Term.doDebugAssert	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser : leadPrec "debug_assert! " >> termParser
+def	Lean.Parser.Term.doAssertion	builtin_doElem_parser	1010		Lean.Parser.Term	leading_parser : leadPrec nonReservedSymbol "assert" ( includeIdent := true ) >> ( atomic basicFun <|> ( ppSpace >> termParser ) )
+def	Lean.Parser.Term.doRepeat	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "repeat " >> doSeq
+def	Lean.Parser.Term.doWhile	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "while " >> withForbidden "do" doIfCond >> " do " >> doSeq
+def	Lean.Parser.Term.doRepeatUntil	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "repeat " >> doSeq >> ppDedent ppLine >> "until " >> termParser
+def	Lean.Parser.Term.doExpr	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser notFollowedByRedefinedTermToken >> termParser >> notFollowedBy ( symbol ":=" <|> leftArrow ) "unexpected token after 'expr' in 'do' block"
+def	Lean.Parser.Term.doNested	builtin_doElem_parser	1000		Lean.Parser.Term	leading_parser "do " >> doSeq
+def	Lean.Parser.Term.do	builtin_term_parser	1000		Lean.Parser.Term	leading_parser : argPrec ppAllowUngrouped >> "do " >> doSeq
+def	Lean.Parser.Term.termUnless	builtin_term_parser	1000		Lean.Parser.Term	leading_parser "unless " >> withForbidden "do" termParser >> " do " >> doSeq
+def	Lean.Parser.Term.termFor	builtin_term_parser	1000		Lean.Parser.Term	leading_parser "for " >> sepBy1 doForDecl ", " >> optional doForInvariant >> " do " >> doSeq
+def	Lean.Parser.Term.termTry	builtin_term_parser	1000		Lean.Parser.Term	leading_parser "try " >> doSeq >> many ( doCatch <|> doCatchMatch ) >> optional doFinally
+def	Lean.Parser.Term.termReturn	builtin_term_parser	1000		Lean.Parser.Term	leading_parser : leadPrec withPosition ( "return" >> optional ( ppSpace >> checkLineEq >> termParser ) )
+def	Lean.Parser.Term.quot	builtin_term_parser	1000		Lean.Parser	leading_parser "`(" >> withoutPosition ( incQuotDepth termParser ) >> ")"
+def	Lean.Parser.Term.precheckedQuot	builtin_term_parser	1000		Lean.Parser	leading_parser "`" >> Term.quot
+def	Lean.Parser.Command.skipUntilWs	-	1000		Lean.Parser.Command	skipUntil Char.isWhitespace
+def	Lean.Parser.Command.skipUntilWsOrDelim	-	1000		Lean.Parser.Command	skipUntil fun c => c.isWhitespace || c == '(' || c == ')' || c == ':' || c == '{' || c == '}' || c == '|'
+def	Lean.Parser.Command.quot	builtin_term_parser	100		Lean.Parser.Command	leading_parser "`(" >> withoutPosition ( incQuotDepth ( many1Unbox commandParser ) ) >> ")"
+def	Lean.Parser.Command.moduleDoc	builtin_command_parser	1000		Lean.Parser.Command	leading_parser ppDedent <| "/-!" >> Doc.Parser.ifVersoModuleDocs versoCommentBody commentBody >> ppLine
+def	Lean.Parser.Command.namedPrio	-	1000		Lean.Parser.Command	leading_parser atomic ( " (" >> nonReservedSymbol "priority" ) >> " := " >> withoutPosition priorityParser >> ")"
+def	Lean.Parser.Command.optNamedPrio	-	1000		Lean.Parser.Command	optional namedPrio
+def	Lean.Parser.Command.private	-	1000		Lean.Parser.Command	leading_parser "private "
+def	Lean.Parser.Command.public	-	1000		Lean.Parser.Command	leading_parser "public "
+def	Lean.Parser.Command.visibility	-	1000		Lean.Parser.Command	withAntiquot ( mkAntiquot "visibility" decl_name% ( isPseudoKind := true ) ) <| «private» <|> «public»
+def	Lean.Parser.Command.protected	-	1000		Lean.Parser.Command	leading_parser "protected "
+def	Lean.Parser.Command.meta	-	1000		Lean.Parser.Command	leading_parser "meta "
+def	Lean.Parser.Command.noncomputable	-	1000		Lean.Parser.Command	leading_parser "noncomputable "
+def	Lean.Parser.Command.unsafe	-	1000		Lean.Parser.Command	leading_parser "unsafe "
+def	Lean.Parser.Command.partial	-	1000		Lean.Parser.Command	leading_parser "partial "
+def	Lean.Parser.Command.nonrec	-	1000		Lean.Parser.Command	leading_parser "nonrec "
+def	Lean.Parser.Command.declModifiers	-	1000	inline	Lean.Parser.Command	leading_parser optional docComment >> optional ( Term.«attributes» >> if inline then skip else ppDedent ppLine ) >> optional visibility >> optional «protected» >> optional ( «meta» <|> «noncomputable» ) >> optional «unsafe» >> optional ( «partial» <|> «nonrec» )
+def	Lean.Parser.Command.declId	-	1000		Lean.Parser.Command	leading_parser ident >> optional ( checkNoWsBefore "no space before '.{'" >> ".{" >> sepBy1 ( recover ident ( skipUntil ( fun c => c.isWhitespace || c ∈ [ ',' , '}' ] ) ) ) ", " >> "}" )
+def	Lean.Parser.Command.declSig	-	1000		Lean.Parser.Command	leading_parser many ( ppSpace >> ( Term.binderIdent <|> Term.bracketedBinder ) ) >> Term.typeSpec
+def	Lean.Parser.Command.requiresClause	-	1000		Lean.Parser.Command	leading_parser ppIndent ( ppLine >> nonReservedSymbol "requires" >> withForbidden "ensures" ( atomic Term.basicFun <|> ( ppSpace >> termParser ) ) )
+def	Lean.Parser.Command.ensuresClause	-	1000		Lean.Parser.Command	leading_parser ppIndent ( ppLine >> nonReservedSymbol "ensures" >> ( Term.basicFun <|> ppIndent Term.matchAlts ) )
+def	Lean.Parser.Command.defTypeSpec	-	1000		Lean.Parser.Command	withForbiddens #[ "requires" , "ensures" ] Term.typeSpec
+def	Lean.Parser.Command.optDeclSig	-	1000		Lean.Parser.Command	leading_parser withForbiddens #[ "requires" , "ensures" ] ( many ( ppSpace >> ( Term.binderIdent <|> Term.bracketedBinder ) ) ) >> optional defTypeSpec
+def	Lean.Parser.Command.declBody	-	1000		Lean.Parser.Command	lookahead ( setExpected [ ] "by" ) >> termParser leadPrec <|> termParser
+def	Lean.Parser.Command.declValSimple	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser " :=" >> ppHardLineUnlessUngrouped >> declBody >> Termination.suffix >> optional Term.whereDecls
+def	Lean.Parser.Command.declValEqns	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser Term.matchAltsWhereDecls
+def	Lean.Parser.Command.whereStructInst	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ppIndent ppSpace >> "where" >> Term.structInstFields ( sepByIndent Term.structInstField "; " ( allowTrailingSep := true ) ) >> optional Term.whereDecls
+def	Lean.Parser.Command.declVal	-	1000		Lean.Parser.Command PrettyPrinter	withAntiquot ( mkAntiquot "declVal" decl_name% ( isPseudoKind := true ) ) <| declValSimple <|> declValEqns <|> whereStructInst
+def	Lean.Parser.Command.contractDeclVal	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional requiresClause >> optional ensuresClause >> withoutInfo declVal
+def	Lean.Parser.Command.abbrev	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "abbrev " >> declId >> ppIndent optDeclSig >> declVal
+def	Lean.Parser.Command.derivingClass	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( "@[" >> nonReservedSymbol "expose" >> "]" ) >> withForbidden "for" termParser
+def	Lean.Parser.Command.derivingClasses	-	1000		Lean.Parser.Command PrettyPrinter	sepBy1 derivingClass ", "
+def	Lean.Parser.Command.optDefDeriving	-	1000		Lean.Parser.Command PrettyPrinter	optional ( ppDedent ppLine >> atomic ( "deriving " >> notSymbol "instance" >> notSymbol "noncomputable" ) >> derivingClasses )
+def	Lean.Parser.Command.definition	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "def " >> recover declId skipUntilWsOrDelim >> ppIndent optDeclSig >> ( declVal <|> contractDeclVal ) >> optDefDeriving
+def	Lean.Parser.Command.theorem	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "theorem " >> recover declId skipUntilWsOrDelim >> ppIndent declSig >> declVal
+def	Lean.Parser.Command.opaque	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "opaque " >> recover declId skipUntilWsOrDelim >> ppIndent declSig >> optional declValSimple
+def	Lean.Parser.Command.instance	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser Term.attrKind >> "instance" >> optNamedPrio >> optional ( ppSpace >> declId ) >> ppIndent declSig >> declVal
+def	Lean.Parser.Command.axiom	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "axiom " >> recover declId skipUntilWsOrDelim >> ppIndent declSig
+def	Lean.Parser.Command.example	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "example" >> ppIndent optDeclSig >> declVal
+def	Lean.Parser.Command.ctor	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( optional docComment >> "\n| " ) >> ppGroup ( declModifiers true >> rawIdent >> optDeclSig )
+def	Lean.Parser.Command.optDeriving	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( ppLine >> atomic ( "deriving " >> notSymbol "instance" >> notSymbol "noncomputable" ) >> derivingClasses )
+def	Lean.Parser.Command.computedField	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser declModifiers true >> ident >> " : " >> termParser >> Term.matchAlts
+def	Lean.Parser.Command.computedFields	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "with" >> manyIndent ( ppLine >> ppGroup computedField )
+def	Lean.Parser.Command.inductive	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "inductive " >> recover declId skipUntilWsOrDelim >> ppIndent optDeclSig >> optional ( symbol " :=" <|> " where" ) >> many ctor >> optional ( ppDedent ppLine >> computedFields ) >> optDeriving
+def	Lean.Parser.Command.coinductive	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "coinductive " >> recover declId skipUntilWsOrDelim >> ppIndent optDeclSig >> optional ( symbol " :=" <|> " where" ) >> many ctor >> optional ( ppDedent ppLine >> computedFields ) >> optDeriving
+def	Lean.Parser.Command.classInductive	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( group ( symbol "class " >> "inductive " ) ) >> recover declId skipUntilWsOrDelim >> ppIndent optDeclSig >> optional ( symbol " :=" <|> " where" ) >> many ctor >> optDeriving
+def	Lean.Parser.Command.structExplicitBinder	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( declModifiers true >> "(" ) >> withoutPosition ( many1 ident >> ppIndent optDeclSig >> optional ( Term.binderTactic <|> Term.binderDefault ) ) >> ")"
+def	Lean.Parser.Command.structImplicitBinder	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( declModifiers true >> "{" ) >> withoutPosition ( many1 ident >> declSig ) >> "}"
+def	Lean.Parser.Command.structInstBinder	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( declModifiers true >> "[" ) >> withoutPosition ( many1 ident >> declSig ) >> "]"
+def	Lean.Parser.Command.structSimpleBinder	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( declModifiers true >> ident ) >> optDeclSig >> optional ( Term.binderTactic <|> Term.binderDefault )
+def	Lean.Parser.Command.structFields	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser manyIndent <| ppLine >> checkColGe >> ppGroup ( structExplicitBinder <|> structImplicitBinder <|> structInstBinder <|> structSimpleBinder )
+def	Lean.Parser.Command.structCtor	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser atomic ( ppIndent ( declModifiers true >> ident >> many ( ppSpace >> Term.bracketedBinder ) >> " :: " ) )
+def	Lean.Parser.Command.structureTk	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "structure "
+def	Lean.Parser.Command.classTk	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "class "
+def	Lean.Parser.Command.structParent	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( atomic ( ident >> " : " ) ) >> termParser
+def	Lean.Parser.Command.extends	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser " extends " >> sepBy1 structParent ", " >> Term.optType
+def	Lean.Parser.Command.structure	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ( structureTk <|> classTk ) >> declId >> ppIndent ( optDeclSig >> optional «extends» ) >> optional ( ( symbol " := " <|> " where " ) >> optional structCtor >> structFields ) >> optDeriving
+def	Lean.Parser.Command.declaration	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser declModifiers false >> ( «abbrev» <|> definition <|> «theorem» <|> «opaque» <|> «instance» <|> «axiom» <|> «example» <|> «inductive» <|> «coinductive» <|> classInductive <|> «structure» )
+def	Lean.Parser.Command.deriving	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "deriving " >> optional "noncomputable " >> "instance " >> derivingClasses >> " for " >> sepBy1 ( recover termParser skip ) ", "
+def	Lean.Parser.Command.sectionHeader	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( "@[" >> nonReservedSymbol "expose" >> "] " ) >> optional ( "public " ) >> optional ( "noncomputable " ) >> optional ( "meta " )
+def	Lean.Parser.Command.section	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser sectionHeader >> "section" >> optional ( ppSpace >> checkColGt >> ident )
+def	Lean.Parser.Command.namespace	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "namespace " >> checkColGt >> ident
+def	Lean.Parser.Command.withWeakNamespace	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "with_weak_namespace " >> checkColGt >> ident >> ppSpace >> checkColGt >> commandParser
+def	Lean.Parser.Command.end	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "end" >> optional ( ppSpace >> checkColGt >> identWithPartialTrailingDot )
+def	Lean.Parser.Command.variable	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "variable" >> many1 ( ppSpace >> checkColGt >> Term.bracketedBinder )
+def	Lean.Parser.Command.universe	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "universe" >> many1 ( ppSpace >> checkColGt >> ident )
+def	Lean.Parser.Command.check	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#check " >> termParser
+def	Lean.Parser.Command.check_failure	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#check_failure " >> termParser
+def	Lean.Parser.Command.importPath	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#import_path " >> ident
+def	Lean.Parser.Command.assertNotExists	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "assert_not_exists " >> many1 ident
+def	Lean.Parser.Command.assertNotImported	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "assert_not_imported " >> many1 ident
+def	Lean.Parser.Command.checkAssertions	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#check_assertions" >> optional "!"
+def	Lean.Parser.Command.eval	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#eval " >> termParser
+def	Lean.Parser.Command.evalBang	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#eval! " >> termParser
+def	Lean.Parser.Command.synth	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#synth " >> termParser
+def	Lean.Parser.Command.exit	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#exit"
+def	Lean.Parser.Command.print	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#print " >> ( ident <|> strLit )
+def	Lean.Parser.Command.printSig	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#print " >> nonReservedSymbol "sig " >> ident
+def	Lean.Parser.Command.printAxioms	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#print " >> nonReservedSymbol "axioms " >> ident
+def	Lean.Parser.Command.printEqns	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#print " >> ( nonReservedSymbol "equations " <|> nonReservedSymbol "eqns " ) >> ident
+def	Lean.Parser.Command.printTacTags	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#print " >> nonReservedSymbol "tactic " >> nonReservedSymbol "tags"
+def	Lean.Parser.Command.where	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#where"
+def	Lean.Parser.Command.version	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#version"
+def	Lean.Parser.Command.withExporting	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#with_exporting " >> commandParser
+def	Lean.Parser.Command.dumpAsyncEnvState	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#dump_async_env_state"
+def	Lean.Parser.Command.deprecatedSyntax	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "deprecated_syntax " >> ident >> optional ( ppSpace >> strLit ) >> optional ( " (" >> nonReservedSymbol "since" >> " := " >> strLit >> ")" )
+def	Lean.Parser.Command.init_quot	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "init_quot"
+def	Lean.Parser.Command.docs_to_verso	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "docs_to_verso " >> sepBy1 ident ", "
+def	Lean.Parser.Command.deprecated_module	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "deprecated_module" >> optional ( ppSpace >> strLit ) >> optional ( " (" >> nonReservedSymbol "since" >> " := " >> strLit >> ")" )
+def	Lean.Parser.Command.showDeprecatedModules	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "#show_deprecated_modules"
+def	Lean.Parser.Command.optionValue	-	1000		Lean.Parser.Command PrettyPrinter	nonReservedSymbol "true" <|> nonReservedSymbol "false" <|> strLit <|> numLit
+def	Lean.Parser.Command.set_option	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "set_option " >> identWithPartialTrailingDot >> ppSpace >> optionValue
+def	Lean.Parser.Command.unlock_limits	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "unlock_limits"
+def	Lean.Parser.Command.eraseAttr	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "-" >> rawIdent
+def	Lean.Parser.Command.attribute	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "attribute " >> "[" >> withoutPosition ( sepBy1 ( eraseAttr <|> Term.attrInstance ) ", " ) >> "]" >> many1 ( ppSpace >> ident )
+def	Lean.Parser.Command.export	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "export " >> ident >> " (" >> many1 ident >> ")"
+def	Lean.Parser.Command.import	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "import"
+def	Lean.Parser.Command.openHiding	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ppSpace >> atomic ( ident >> " hiding" ) >> many1 ( ppSpace >> checkColGt >> ident )
+def	Lean.Parser.Command.openRenamingItem	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ident >> unicodeSymbol " → " " -> " >> checkColGt >> ident
+def	Lean.Parser.Command.openRenaming	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ppSpace >> atomic ( ident >> " renaming " ) >> sepBy1 openRenamingItem ", "
+def	Lean.Parser.Command.openOnly	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ppSpace >> atomic ( ident >> " (" ) >> many1 ident >> ")"
+def	Lean.Parser.Command.openSimple	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser many1 ( ppSpace >> checkColGt >> ident )
+def	Lean.Parser.Command.openScoped	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser " scoped" >> many1 ( ppSpace >> checkColGt >> ident )
+def	Lean.Parser.Command.openDecl	-	1000		Lean.Parser.Command PrettyPrinter	withAntiquot ( mkAntiquot "openDecl" `Lean.Parser.Command.openDecl ( isPseudoKind := true ) ) <| openHiding <|> openRenaming <|> openOnly <|> openSimple <|> openScoped
+def	Lean.Parser.Command.open	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser withPosition ( "open" >> openDecl )
+def	Lean.Parser.Command.mutual	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "mutual" >> many1 ( ppLine >> notSymbol "end" >> commandParser ) >> ppDedent ( ppLine >> "end" )
+def	Lean.Parser.Command.initializeKeyword	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser "initialize " <|> "builtin_initialize "
+def	Lean.Parser.Command.initialize	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser declModifiers false >> initializeKeyword >> optional ( atomic ( ident >> Term.typeSpec >> ppSpace >> Term.leftArrow ) ) >> Term.doSeq
+def	Lean.Parser.Command.in	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	trailing_parser withOpen ( withSetOption ( ppDedent ( " in" >> ppLine >> commandParser ) ) )
+def	Lean.Parser.Command.addDocString	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser docComment >> "add_decl_doc " >> ident
+def	Lean.Parser.Command.register_tactic_tag	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( docComment >> ppLine ) >> "register_tactic_tag " >> ident >> strLit
+def	Lean.Parser.Command.tactic_extension	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( docComment >> ppLine ) >> "tactic_extension " >> ident
+def	Lean.Parser.Command.recommended_spelling	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional ( docComment >> ppLine ) >> "recommended_spelling " >> strLit >> " for " >> strLit >> " in " >> "[" >> sepBy1 ident ", " >> "]"
+def	Lean.Parser.Command.genInjectiveTheorems	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "gen_injective_theorems% " >> ident
+def	Lean.Parser.Command.include	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "include" >> many1 ( ppSpace >> checkColGt >> ident )
+def	Lean.Parser.Command.omit	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser "omit" >> many1 ( ppSpace >> checkColGt >> ( ident <|> Term.instBinder ) )
+def	Lean.Parser.Command.eoi	-	1000		Lean.Parser.Command PrettyPrinter	leading_parser ""
+def	Lean.Parser.Command.declModifiersF	-	1000		Lean.Parser.Command PrettyPrinter	declModifiers false
+def	Lean.Parser.Command.declModifiersT	-	1000		Lean.Parser.Command PrettyPrinter	declModifiers true
+alias	declModifiers	declModifiersF	declModifiers	1	yes	Lean.Parser.Command PrettyPrinter
+alias	nestedDeclModifiers	declModifiersT	declModifiers	1	yes	Lean.Parser.Command PrettyPrinter
+alias	declId	declId	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	declSig	declSig	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	declVal	declVal	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	optDeclSig	optDeclSig	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	openDecl	openDecl	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	docComment	docComment	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	plainDocComment	plainDocComment	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	visibility	visibility	-	1	yes	Lean.Parser.Command PrettyPrinter
+alias	optionValue	Command.optionValue	-	1	yes	Lean.Parser.Command PrettyPrinter
+def	Lean.Parser.Command.registerErrorExplanationStx	builtin_command_parser	1000		Lean.Parser.Command PrettyPrinter	leading_parser optional docComment >> "register_error_explanation " >> ident >> termParser
+def	Lean.Parser.Term.open	builtin_term_parser	1000		Lean.Parser.Term PrettyPrinter	leading_parser : leadPrec "open" >> Command.openDecl >> withOpenDecl ( " in " >> termParser )
+def	Lean.Parser.Term.set_option	builtin_term_parser	1000		Lean.Parser.Term PrettyPrinter	leading_parser : leadPrec "set_option " >> identWithPartialTrailingDot >> ppSpace >> Command.optionValue >> withSetOptionValue ( " in " >> termParser )
+def	Lean.Parser.Tactic.open	builtin_tactic_parser	1000		Lean.Parser.Tactic PrettyPrinter	leading_parser : leadPrec "open " >> Command.openDecl >> withOpenDecl ( " in " >> tacticSeq )
+def	Lean.Parser.Tactic.set_option	builtin_tactic_parser	1000		Lean.Parser.Tactic PrettyPrinter	leading_parser : leadPrec "set_option " >> identWithPartialTrailingDot >> ppSpace >> Command.optionValue >> withSetOptionValue ( " in " >> tacticSeq )
+def	Lean.Parser.Module.moduleTk	-	1000		Lean.Parser.Module	leading_parser "module"
+def	Lean.Parser.Module.prelude	-	1000		Lean.Parser.Module	leading_parser "prelude"
+def	Lean.Parser.Module.public	-	1000		Lean.Parser.Module	leading_parser ( withAnonymousAntiquot := false ) "public"
+def	Lean.Parser.Module.meta	-	1000		Lean.Parser.Module	leading_parser ( withAnonymousAntiquot := false ) "meta"
+def	Lean.Parser.Module.all	-	1000		Lean.Parser.Module	leading_parser ( withAnonymousAntiquot := false ) "all"
+def	Lean.Parser.Module.import	-	1000		Lean.Parser.Module	leading_parser atomic ( optional «public» >> optional «meta» >> "import " ) >> optional all >> identWithPartialTrailingDot
+def	Lean.Parser.Module.header	-	1000		Lean.Parser.Module	leading_parser optional ( moduleTk >> ppLine >> ppLine ) >> optional ( «prelude» >> ppLine ) >> many ( «import» >> ppLine ) >> ppLine
+def	Lean.Parser.Module.module	-	1000		Lean.Parser.Module	leading_parser header >> many ( commandParser >> ppLine >> ppLine )
+alias	tacticSeq	tacticSeq	-	1	yes	Lean.Parser.Tactic
+alias	tacticSeqIndentGt	tacticSeqIndentGt	-	1	yes	Lean.Parser.Tactic
+def	Lean.Parser.Tactic.unknown	builtin_tactic_parser	1000		Lean.Parser.Tactic	leading_parser withPosition ( ident >> errorAtSavedPos "unknown tactic" true )
+def	Lean.Parser.Tactic.nestedTactic	builtin_tactic_parser	1000		Lean.Parser.Tactic	tacticSeqBracketed
+def	Lean.Parser.Tactic.matchRhs	-	1000		Lean.Parser.Tactic	Term.hole <|> Term.syntheticHole <|> tacticSeq
+def	Lean.Parser.Tactic.matchAlts	-	1000		Lean.Parser.Tactic	Term.matchAlts ( rhsParser := matchRhs )
+def	Lean.Parser.Tactic.match	builtin_tactic_parser	1000		Lean.Parser.Tactic	leading_parser : leadPrec "match " >> optional Term.generalizingParam >> optional Term.motive >> sepBy1 Term.matchDiscr ", " >> " with " >> ppDedent matchAlts
+def	Lean.Parser.Tactic.introMatch	builtin_tactic_parser	1000		Lean.Parser.Tactic	leading_parser nonReservedSymbol "intro" >> matchAlts
+alias	matchRhsTacticSeq	matchRhs	-	1	yes	Lean.Parser.Tactic
+category	builtin_syntax_parser	stx	both
+category	builtin_prec_parser	prec	both
+def	Lean.Parser.precedenceParser	-	1000	rbp=0	Lean.Parser	categoryParser `prec rbp
+def	Lean.Parser.syntaxParser	-	1000	rbp=0	Lean.Parser	categoryParser `stx rbp
+def	Lean.Parser.precedence	-	1000		Lean.Parser	leading_parser ":" >> precedenceParser maxPrec
+def	Lean.Parser.optPrecedence	-	1000		Lean.Parser	optional ( atomic «precedence» )
+def	Lean.Parser.Syntax.numPrec	builtin_prec_parser	1000		Lean.Parser.Syntax	checkPrec maxPrec >> numLit
+def	Lean.Parser.Syntax.paren	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser "(" >> withoutPosition ( many1 syntaxParser ) >> ")"
+def	Lean.Parser.Syntax.cat	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser ident >> optPrecedence
+def	Lean.Parser.Syntax.unary	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser ident >> checkNoWsBefore >> "(" >> withoutPosition ( many1 syntaxParser ) >> ")"
+def	Lean.Parser.Syntax.binary	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser ident >> checkNoWsBefore >> "(" >> withoutPosition ( many1 syntaxParser >> ", " >> many1 syntaxParser ) >> ")"
+def	Lean.Parser.Syntax.sepBy	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser "sepBy(" >> withoutPosition ( many1 syntaxParser >> ", " >> strLit >> optional ( ", " >> many1 syntaxParser ) >> optional ( ", " >> nonReservedSymbol "allowTrailingSep" ) ) >> ")"
+def	Lean.Parser.Syntax.sepBy1	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser "sepBy1(" >> withoutPosition ( many1 syntaxParser >> ", " >> strLit >> optional ( ", " >> many1 syntaxParser ) >> optional ( ", " >> nonReservedSymbol "allowTrailingSep" ) ) >> ")"
+def	Lean.Parser.Syntax.atom	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser strLit
+def	Lean.Parser.Syntax.nonReserved	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser "&" >> strLit
+def	Lean.Parser.Syntax.unicodeAtom	builtin_syntax_parser	1000		Lean.Parser.Syntax	leading_parser "unicode(" >> strLit >> ", " >> strLit >> optional ( ", " >> nonReservedSymbol "preserveForPP" ) >> ")"
+def	Lean.Parser.Command.namedName	-	1000		Lean.Parser.Command	leading_parser atomic ( " (" >> nonReservedSymbol "name" ) >> " := " >> ident >> ")"
+def	Lean.Parser.Command.optNamedName	-	1000		Lean.Parser.Command	optional namedName
+def	Lean.Parser.Command.identPrec	-	1000		Lean.Parser.Command	leading_parser ident >> optPrecedence
+def	Lean.Parser.Command.notationItem	-	1000		Lean.Parser.Command	withAntiquot ( mkAntiquot "notationItem" decl_name% ( isPseudoKind := true ) ) ( strLit <|> Syntax.unicodeAtom <|> identPrec )
+def	Lean.Parser.Command.prefix	-	1000		Lean.Parser.Command	leading_parser "prefix"
+def	Lean.Parser.Command.infix	-	1000		Lean.Parser.Command	leading_parser "infix"
+def	Lean.Parser.Command.infixl	-	1000		Lean.Parser.Command	leading_parser "infixl"
+def	Lean.Parser.Command.infixr	-	1000		Lean.Parser.Command	leading_parser "infixr"
+def	Lean.Parser.Command.postfix	-	1000		Lean.Parser.Command	leading_parser "postfix"
+def	Lean.Parser.Command.mixfixKind	-	1000		Lean.Parser.Command	«prefix» <|> «infix» <|> «infixl» <|> «infixr» <|> «postfix»
+def	Lean.Parser.Command.mixfix	builtin_command_parser	1000		Lean.Parser.Command	leading_parser optional docComment >> optional Term.«attributes» >> Term.attrKind >> mixfixKind >> precedence >> optNamedName >> optNamedPrio >> ppSpace >> notationItem >> darrow >> termParser
+def	Lean.Parser.Command.notation	builtin_command_parser	1000		Lean.Parser.Command	leading_parser optional docComment >> optional Term.«attributes» >> Term.attrKind >> "notation" >> optPrecedence >> optNamedName >> optNamedPrio >> many ( ppSpace >> notationItem ) >> darrow >> termParser
+def	Lean.Parser.Command.optKind	-	1000		Lean.Parser.Command	optional ( " (" >> nonReservedSymbol "kind" >> ":=" >> ident >> ")" )
+def	Lean.Parser.Command.macro_rules	builtin_command_parser	1000		Lean.Parser.Command	suppressInsideQuot <| leading_parser optional docComment >> optional Term.«attributes» >> Term.attrKind >> "macro_rules" >> optKind >> Term.matchAlts
+def	Lean.Parser.Command.syntax	builtin_command_parser	1000		Lean.Parser.Command	leading_parser optional docComment >> optional Term.«attributes» >> Term.attrKind >> "syntax " >> optPrecedence >> optNamedName >> optNamedPrio >> many1 ( ppSpace >> syntaxParser argPrec ) >> " : " >> ident
+def	Lean.Parser.Command.syntaxAbbrev	builtin_command_parser	1000		Lean.Parser.Command	leading_parser optional docComment >> optional visibility >> "syntax " >> ident >> " := " >> many1 syntaxParser
+def	Lean.Parser.Command.catBehaviorBoth	-	1000		Lean.Parser.Command	leading_parser nonReservedSymbol "both"
+def	Lean.Parser.Command.catBehaviorSymbol	-	1000		Lean.Parser.Command	leading_parser nonReservedSymbol "symbol"
+def	Lean.Parser.Command.catBehavior	-	1000		Lean.Parser.Command	optional ( " (" >> nonReservedSymbol "behavior" >> " := " >> ( catBehaviorBoth <|> catBehaviorSymbol ) >> ")" )
+def	Lean.Parser.Command.syntaxCat	builtin_command_parser	1000		Lean.Parser.Command	leading_parser optional docComment >> "declare_syntax_cat " >> ident >> catBehavior
+def	Lean.Parser.Command.macroArg	-	1000		Lean.Parser.Command	leading_parser optional ( atomic ( ident >> checkNoWsBefore "no space before ':'" >> ":" ) ) >> syntaxParser argPrec
+def	Lean.Parser.Command.macroRhs	-	1000		Lean.Parser.Command	leading_parser withPosition termParser
+def	Lean.Parser.Command.macroTail	-	1000		Lean.Parser.Command	leading_parser atomic ( " : " >> ident ) >> darrow >> macroRhs
+def	Lean.Parser.Command.macro	builtin_command_parser	1000		Lean.Parser.Command	leading_parser suppressInsideQuot <| optional docComment >> optional Term.«attributes» >> Term.attrKind >> "macro" >> optPrecedence >> optNamedName >> optNamedPrio >> many1 ( ppSpace >> macroArg ) >> macroTail
+def	Lean.Parser.Command.elab_rules	builtin_command_parser	1000		Lean.Parser.Command	leading_parser suppressInsideQuot <| optional docComment >> optional Term.«attributes» >> Term.attrKind >> "elab_rules" >> optKind >> optional ( " : " >> ident ) >> optional ( " <= " >> ident ) >> Term.matchAlts
+def	Lean.Parser.Command.elabArg	-	1000		Lean.Parser.Command	macroArg
+def	Lean.Parser.Command.elabTail	-	1000		Lean.Parser.Command	leading_parser atomic ( " : " >> ident >> optional ( " <= " >> ident ) ) >> darrow >> withPosition termParser
+def	Lean.Parser.Command.elab	builtin_command_parser	1000		Lean.Parser.Command	leading_parser suppressInsideQuot <| optional docComment >> optional Term.«attributes» >> Term.attrKind >> "elab" >> optPrecedence >> optNamedName >> optNamedPrio >> many1 ( ppSpace >> elabArg ) >> elabTail
+def	Lean.Parser.Command.binderPredicate	builtin_command_parser	1000		Lean.Parser.Command	leading_parser optional docComment >> optional Term.attributes >> optional Term.attrKind >> "binder_predicate" >> optNamedName >> optNamedPrio >> ppSpace >> ident >> many ( ppSpace >> macroArg ) >> " => " >> termParser
+alias	ws	checkWsBefore	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	noWs	checkNoWsBefore	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	linebreak	checkLinebreakBefore	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	num	numLit	numLitKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	str	strLit	strLitKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	char	charLit	charLitKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	name	nameLit	nameLitKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	scientific	scientificLit	scientificLitKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	ident	ident	identKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	rawIdent	rawIdent	identKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	hygieneInfo	hygieneInfo	hygieneInfoKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	colGt	checkColGt	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	colGe	checkColGe	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	colEq	checkColEq	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	lineEq	checkLineEq	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	lookahead	lookahead	-	0	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	atomic	atomic	-	none	no	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	many	many	-	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	many1	many1	-	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	manyIndent	manyIndent	-	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	many1Indent	many1Indent	-	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	optional	optional	-	1	no	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	withPosition	withPosition	-	none	no	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	withoutPosition	withoutPosition	-	none	no	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	withoutForbidden	withoutForbidden	-	none	no	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	interpolatedStr	interpolatedStr	interpolatedStrKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	hexnum	hexnum	hexnumKind	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	orelse	orelse	-	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	andthen	andthen	-	none	no	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+alias	recover	recover	-	1	yes	Lean.Parser Lean.PrettyPrinter Lean.PrettyPrinter.Parenthesizer Lean.PrettyPrinter.Formatter
+def	Lean.Doc.Parser.eatSpaces	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax	takeWhileFn ( · == ' ' )
+def	Lean.Doc.Parser.nl	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax	satisfyFn ( · == '\n' ) "newline"
+def	Lean.Doc.Parser.bullet	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax	atomicFn ( go UnorderedListType.all )
+def	Lean.Doc.Parser.numbering	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax	atomicFn ( go OrderedListType.all )
+def	Lean.Doc.Parser.blockOpener	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax	atomicFn <| eatSpaces >> ( atomicFn ( ( bullet >> chFn ' ' ) ) <|> atomicFn ( ( numbering >> chFn ' ' ) ) <|> atomicFn ( strFn ": " ) <|> atomicFn ( atLeastFn 3 ( chFn ':' ) ) <|> atomicFn ( atLeastFn 3 ( chFn '`' ) ) <|> atomicFn ( strFn "%%%" ) <|> atomicFn ( chFn '>' ) )
+def	Lean.Doc.Parser.metadataContents	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax Lean.Parser.Term	structInstFields ( sepByIndent structInstField ", " ( allowTrailingSep := true ) )
+def	Lean.Doc.Parser.blockSep	-	1000		Lean.Doc.Parser Lean Parser Lean.Doc.Syntax Lean.Parser.Term Lean.Parser.Term	ignoreFn ( manyFn blankLine >> optionalFn endLine )
+alias	withoutVersoSyntax	withoutVersoSyntax	-	1	yes	Lean.Doc.Parser Lean Parser Lean.Doc.Syntax Lean.Parser.Term Lean.Parser.Term Lean.PrettyPrinter
+def	Lean.Elab.Term.TermElabM	-	1000		Lean.Elab.Term Language	ReaderT Context $ StateRefT State MetaM
+def	Lean.Elab.Term.TermElab	-	1000		Lean.Elab.Term Language	Syntax → Option Expr → TermElabM Expr
+def	Lean.Elab.Term.FixedTermElab	-	1000		Lean.Elab.Term Language	Option Expr → TermElabM Expr
+def	Lean.Elab.Term.withReuseContext	-	1000		Lean.Elab.Term Language Meta	do withTheReader Core.Context ( fun ctx => { ctx with ref := stx suppressElabErrors := ctx.suppressElabErrors stx.hasMissing } ) act
+def	Lean.Elab.Term.withNarrowedTacticReuse	-	1000		Lean.Elab.Term Language Meta	do let ( outer , inner ) := split stx let opts ← getOptions let ctx ← readThe Term.Context withTheReader Term.Context ( fun ctx => { ctx with tacSnap? := ctx.tacSnap?.map fun tacSnap => { tacSnap with old? := tacSnap.old?.bind fun old => do let ( oldOuter , oldInner ) := split old.stx guard <| outer.eqWithInfoAndTraceReuse opts oldOuter return { old with stx := oldInner } } } ) do if let some oldOuter := ctx.tacSnap?.bind ( · . old? ) then if ( ← read ) . tacSnap?.bind ( · . old? ) | . isNone then oldOuter.val.cancelRec withReuseContext inner ( act inner )
+def	Lean.Elab.Term.withNarrowedArgTacticReuse	-	1000		Lean.Elab.Term Language Meta	withNarrowedTacticReuse ( fun stx => ( mkNullNode stx.getArgs [ . . . argIdx ] , stx [ argIdx ] ) ) act stx
+def	Lean.Elab.Term.withoutTacticIncrementality	-	1000		Lean.Elab.Term Language Meta	do let opts ← getOptions withTheReader Term.Context ( fun ctx => { ctx with tacSnap? := ctx.tacSnap?.filter fun tacSnap => Id.run do if let some old := tacSnap.old? then if cond opts.getBool `trace.Elab.reuse then dbg_trace "reuse stopped: guard failed at {old.stx}" return ! cond } ) act
+def	Lean.Elab.Term.withoutTacticReuse	-	1000		Lean.Elab.Term Language Meta	do let opts ← getOptions withTheReader Term.Context ( fun ctx => { ctx with tacSnap? := ctx.tacSnap?.map fun tacSnap => { tacSnap with old? := tacSnap.old?.filter fun old => Id.run do if cond opts.getBool `trace.Elab.reuse then dbg_trace "reuse stopped: guard failed at {old.stx}" return ! cond } } ) act
+def	Lean.Elab.Term.wrapAsyncAsSnapshot	-	1000		Lean.Elab.Term Language Meta	by exact decl_name% . toString ) : TermElabM ( α → BaseIO Language.SnapshotTree ) := do let ctx ← read let st ← get let metaCtx ← readThe Meta.Context let metaSt ← getThe Meta.State Core.wrapAsyncAsSnapshot ( cancelTk? := cancelTk? ) ( desc := desc ) fun a => act a | . run ctx | . run' st | . run' metaCtx metaSt
+def	Lean.Elab.Term.TermElabResult	-	1000	α	Lean.Elab.Term Language Meta	EStateM.Result Exception SavedState α
+def	Lean.Elab.Term.withoutErrToSorry	-	1000		Lean.Elab.Term Language Meta	monadMap ( m := TermElabM ) withoutErrToSorryImp
+def	Lean.Elab.Term.withoutHeedElabAsElim	-	1000		Lean.Elab.Term Language Meta	monadMap ( m := TermElabM ) withoutHeedElabAsElimImp
+def	Lean.Elab.Term.withMacroExpansion	-	1000		Lean.Elab.Term Language Meta Lean.Elab.Level ( LevelElabM )	controlAt TermElabM fun runInBase => do withMacroExpansionInfo beforeStx afterStx do withPushMacroExpansionStack beforeStx afterStx <| runInBase x
+def	Lean.Parser.Term.elabToSyntax	builtin_term_parser	1000		Lean.Elab.Term Language Meta Lean.Elab.Level ( LevelElabM )	leading_parser "elabToSyntax% " >> Parser.numLit
+def	Lean.Elab.Term.mkFreshBinderName	-	1000		Lean.Elab.Term Language Meta Lean.Elab.Level ( LevelElabM )	withFreshMacroScope <| MonadQuotation.addMacroScope `x
+def	Lean.Elab.Term.mkFreshIdent	-	1000		Lean.Elab.Term Language Meta Lean.Elab.Level ( LevelElabM )	false ) : m Ident := return mkIdentFrom ref ( ← mkFreshBinderName ) canonical
+def	Lean.Elab.Term.ContainsPendingMVar.M	-	1000		Lean.Elab.Term.ContainsPendingMVar Language Meta Lean.Elab.Level ( LevelElabM )	MonadCacheT Expr Unit ( OptionT MetaM )
+def	Lean.Elab.withoutModifyingStateWithInfoAndMessages	-	1000		Lean.Elab Language Meta Lean.Elab.Level ( LevelElabM ) Term	do controlAt TermElabM fun runInBase => withoutModifyingStateWithInfoAndMessagesImpl <| runInBase x
+def	Lean.Parser.Command.GrindCnstr.isValue	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "is_value " >> ident >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.isStrictValue	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "is_strict_value " >> ident >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.notValue	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "not_value " >> ident >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.notStrictValue	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "not_strict_value " >> ident >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.isGround	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "is_ground " >> ident >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.sizeLt	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "size " >> ident >> " < " >> numLit >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.depthLt	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "depth " >> ident >> " < " >> numLit >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.genLt	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "gen" >> " < " >> numLit >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.maxInsts	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "max_insts" >> " < " >> numLit >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.guard	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "guard " >> checkColGe "irrelevant" >> termParser >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.check	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser nonReservedSymbol "check " >> checkColGe "irrelevant" >> termParser >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.notDefEq	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser atomic ( ident >> " =/= " ) >> checkColGe "irrelevant" >> termParser >> optional ";"
+def	Lean.Parser.Command.GrindCnstr.defEq	-	1000		Lean.Parser.Command.GrindCnstr	leading_parser atomic ( ident >> " =?= " ) >> checkColGe "irrelevant" >> termParser >> optional ";"
+def	Lean.Parser.Command.grindPatternCnstr	-	1000		Lean.Parser.Command GrindCnstr	isValue <|> isStrictValue <|> notValue <|> notStrictValue <|> isGround <|> sizeLt <|> depthLt <|> genLt <|> maxInsts <|> guard <|> GrindCnstr.check <|> notDefEq <|> defEq
+def	Lean.Parser.Command.grindPatternCnstrs	-	1000		Lean.Parser.Command GrindCnstr	leading_parser "where " >> many1Indent ( ppLine >> grindPatternCnstr )
+def	Lean.Parser.Command.grindPattern	builtin_command_parser	1000		Lean.Parser.Command GrindCnstr	leading_parser Term.attrKind >> "grind_pattern " >> optional ( "[" >> ident >> "]" ) >> ident >> darrow >> sepBy1 termParser ", " >> optional grindPatternCnstrs
+def	Lean.Parser.Command.initGrindNorm	builtin_command_parser	1000		Lean.Parser.Command GrindCnstr	leading_parser "init_grind_norm " >> many ident >> "| " >> many ident
