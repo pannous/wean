@@ -11,6 +11,9 @@ DEEPEST := 40000
 MOST_STEPS := 50000000
 # a numeral of more bits than this is not computed: wap divides such ones by the bit, some seconds each (notes.md)
 MOST_BITS := 1 << 16
+# Lean refuses to compute a greater one than this
+MOST_BYTES := 128 * 1024 * 1024
+WORD_BYTES := 8
 MOST_COUNT := (1 << 32) - 1
 PAIR_FACTOR := 1 << 32
 MOST_FIELD := (1 << 32) - 1
@@ -513,6 +516,12 @@ bit_bound(value: int) as int := {
 	while value >= reach { reach = reach * reach; bits = bits * 2 }
 	bits
 }
+size_in_bytes(value: int) as int := {
+	bytes = WORD_BYTES
+	reach = 2 ** 64
+	while value >= reach { reach = reach << 64; bytes += WORD_BYTES }
+	bytes
+}
 # at most as many as it has
 least_bits(value: int) as int := if value < 2 ** 32 then log2_small(value) else bit_bound(value) ÷ 4
 log2_small(value: int) as int := if value < 2 then 0 else 1 + log2_small(value ÷ 2)
@@ -578,12 +587,14 @@ odd_samples(name: int) as list<list<int>> := {
 power(base: int, exponent: int) as int := {
 	if exponent > MOST_COUNT { raise "the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer" }
 	if base < 2 { return if exponent == 0 then 1 else base }
+	if size_in_bytes(base) * exponent > MOST_BYTES { raise "the kernel refused to evaluate `Nat.pow` because the result would exceed the maximum numeral size" }
 	if least_bits(base) * exponent > MOST_BITS { give_up("a power of more than ${MOST_BITS} bits") }
 	base ** exponent
 }
 shifted_left(value: int, by: int) as int := {
 	if value == 0 { return 0 }
 	if by > MOST_COUNT { raise "the kernel refused to evaluate `Nat.shiftLeft` because its second argument does not fit in a 32-bit unsigned integer" }
+	if size_in_bytes(value) + by ÷ 8 + 1 > MOST_BYTES { raise "the kernel refused a `Nat` numeral because its size exceeds the maximum" }
 	if by > MOST_BITS { give_up("a shift to more than ${MOST_BITS} bits") }
 	value * 2 ** by
 }
