@@ -64,7 +64,7 @@ stated_binder(of: Json, is_function: bool) as int := {
 	name_binder(made, name_at(of, "name"))
 	made
 }
-# what the kernel doesn't see is left out: a binder's kind, a let's nondep, metadata
+# what the kernel doesn't see is left out: a binder's kind, a let's nondep
 stated_term(line: Json) as int := {
 	# the key beside `ie` tells the term's form
 	at = if line.keys[0] == "ie" then 1 else 0
@@ -84,7 +84,7 @@ stated_term(line: Json) as int := {
 	if key == "proj" { return projection(name_at(of, "typeName"), number_at(of, "idx"), term_at(of, "struct")) }
 	if key == "natVal" { return natural(decimal(text_at(line, key))) }
 	if key == "strVal" { return text_literal(text_at(line, key)) }
-	if key == "mdata" { return term_at(of, "expr") }
+	if key == "mdata" { return marked(term_at(of, "expr")) }
 	raise "no term is written ${key}"
 }
 

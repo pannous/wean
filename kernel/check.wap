@@ -202,6 +202,7 @@ type_by_kind(term: int, checking: bool) as int := {
 	}
 	if kind == LET { return let_type(term, checking) }
 	if kind == PROJECTION { return projection_type(term, checking) }
+	if kind == MARKED { return type_of(term_first(term), checking) }
 	if kind == NATURAL then nat_type else string_type
 }
 constant_type(term: int, checking: bool) as int := {
@@ -327,6 +328,7 @@ beta_if_cheap(term: int) as int := {
    cheap projection projects. */
 whnf_core(term: int, cheap_recursor: bool, cheap_projection: bool) as int := {
 	kind = term_kind(term)
+	if kind == MARKED { return whnf_core(term_first(term), cheap_recursor, cheap_projection) }
 	if kind != APPLY and kind != LET and kind != PROJECTION and (kind != FREE or local_value(term) == NO_TERM) { return term }
 	known = checker.heads.get(term)
 	if known != ø { return known }
@@ -636,6 +638,7 @@ quickly_same(left: int, right: int) as int := {
 	kind = term_kind(left)
 	if kind != term_kind(right) { return UNSETTLED }
 	if is_binder(kind) { return answer(same_binders(left, right, kind)) }
+	if kind == MARKED { return answer(is_same(term_first(left), term_first(right))) }
 	if kind == SORT { return answer(same_level(term_first(left), term_first(right))) }
 	if kind == NATURAL or kind == STRING then FALSE else UNSETTLED
 }

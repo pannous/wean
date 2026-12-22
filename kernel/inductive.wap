@@ -106,6 +106,7 @@ occurs(search: Search, term: int) as bool := {
 }
 occurs_inside(search: Search, term: int, kind: int) as bool := {
 	if kind == PROJECTION { return occurs(search, term_third(term)) }
+	if kind == MARKED { return occurs(search, term_first(term)) }
 	if occurs(search, term_first(term)) or occurs(search, term_second(term)) { return yes }
 	kind == LET and occurs(search, term_third(term))
 }
@@ -146,6 +147,7 @@ refuse_uneven(of: Evenness, term: int, depth: int) := {
 		return
 	}
 	if kind == PROJECTION { refuse_uneven(of, term_third(term), depth); return }
+	if kind == MARKED { refuse_uneven(of, term_first(term), depth); return }
 	refuse_uneven(of, term_first(term), depth)
 	refuse_uneven(of, term_second(term), if is_binder(kind) then depth + 1 else depth)
 	if kind == LET { refuse_uneven(of, term_third(term), depth + 1) }

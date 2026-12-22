@@ -23,6 +23,7 @@ with_parts(term: int, kind: int, offset: int, change: (int, int) -> int) as int 
 	if kind == LAMBDA { return lambda(change(first, offset), change(second, offset + 1)) }
 	if kind == PI { return pi(change(first, offset), change(second, offset + 1)) }
 	if kind == LET { return let_in(change(first, offset), change(second, offset), change(term_third(term), offset + 1)) }
+	if kind == MARKED { return marked(change(first, offset)) }
 	projection(first, second, change(term_third(term), offset))
 }
 # the term with each part for which `change` gives a term replaced by it; `change` gets the count of binders above the part

@@ -149,6 +149,7 @@ LET := 8         # the type, the value, the body
 NATURAL := 9     # its place in naturals
 STRING := 10     # its place in words
 PROJECTION := 11 # the structure's name, the field counted from 0, the value
+MARKED := 12     # the term that metadata stands around: what the metadata says is left out, as Lean's reader of export files does
 terms: Table = table()
 # of each term: how many binders around it its loose variables reach, twice doubled, + 2 with a free variable, + 1 with a level parameter
 reaches: list<int> = []
@@ -204,4 +205,5 @@ natural(value: int) as int := made_term(NATURAL, natural_place(value), 0, 0, 0, 
 natural_value(term: int) as int := naturals[term_first(term) - 1]
 text_literal(value: text) as int := made_term(STRING, word_number(value), 0, 0, 0, 0)
 string_value(term: int) as text := words[term_first(term) - 1]
+marked(term: int) as int := made_term(MARKED, term, 0, 0, loose(term), holding(term))
 projection(structure: int, field: int, of: int) as int := made_term(PROJECTION, structure, field, of, loose(of), holding(of))
