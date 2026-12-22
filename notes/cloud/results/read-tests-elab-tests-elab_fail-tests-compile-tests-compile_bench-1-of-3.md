@@ -1,34 +1,18 @@
 # read: tests/elab tests/elab_fail tests/compile tests/compile_bench, part 1 of 3
 
-Commit 9288fb3, Linux x86_64. **The part was not started: no file was compared.** The setup of section 2 fails as written.
-
-## The step that fails
-
-`. /etc/profile.d/wap-toolchain.sh && bash scripts/wasm.sh wean`, exit 1 after 33 s, its whole output:
+Commit 6317861, Linux x86_64, 48 of 1183 files, 2026-12-22 13:47:53.
 
 ```
-uncaught exception: unknown module prefix 'Lean'
-
-No directory 'Lean' or file 'Lean.olean' in the search path entries:
-/home/user/wean/data/lean/runtime
-/home/user/wean/data/lean/programs
-/opt/wap-toolchain/lean/lib/lean
+differs	lean/tests/compile/file_read_overflow.lean	exit 134: 0a1 > Error: the program gave the host a place outside its memory 
+differs	lean/tests/compile_bench/parser.lean	exit 1: 0a1,9 > ../../src/Init/Prelude.lean:665:0: error: unexpected identifier; expected command >  > ../../src/Init/Prelude.lean:2137:0: error: unexpected identifier; expected command 
+differs	lean/tests/elab/10687.lean	exit 0: 4,5d3 < tracing: foo < 5 8a7,8 
+lacking	lean/tests/compile/compact_closure.lean	nobody provides Lean.CompactedRegion.save 
+lacking	lean/tests/compile/incr_cli_snapshot.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/compile_bench/http_server_tcp.lean	nobody provides Std.Internal.UV.TCP.Socket.new 
+lacking	lean/tests/compile_bench/incr_header_load.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/compile_bench/watchdogRss.lean	nobody provides IO.Process.spawn 
+     39 alike
+      3 differs
+      5 lacking
+      1 left-out
 ```
-
-`echo '#eval 1+1' | data/lean/wean/bin/lean --stdin` then answers `No such file or directory` (exit 127).
-
-## Cause
-
-`wean/Backend/Main.lean:19` finds the library by `findSysroot`, which asks the first `lean` of PATH. `wap-toolchain.sh` puts wap's own there, `/opt/wap-toolchain/lean`, whose archive holds only Init. `scripts/wasm.sh` calls Lean 4.34.1 by its full path in `~/.elan`, but the backend it starts does not get that path.
-
-Tried only to confirm the cause: with `$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin` first in PATH the build succeeds (61 s), `#eval 1+1` gives `2`, and `1018.lean` is `1 alike`. No other difference of the box was seen.
-
-Two ways to mend it: `scripts/wasm.sh` puts its `$bin` first in PATH for the backend, or the backend takes the library's place as an argument. `test/parser/Syntax.lean:72` and `test/kernel/Alone.lean:45` call `findSysroot` too; whether they are affected was not tried.
-
-## A false `alike`
-
-After the failed build, `bash test/backend/compare.sh lean/tests/elab/1018.lean` still said `1 alike`, exit 0. `data/lean/wean/bin/lean` did not exist, so `lean` was the next one of PATH, `/opt/wap-toolchain/lean/bin/lean`: Lean was compared with itself. `compare.sh` runs `wasm.sh build`, which does not make the command `wean`, and does not check that the command is there. `test/part.sh` is safe from this, as it stops when `wasm.sh wean` fails; `compare.sh` called alone is not. It should refuse when `data/lean/wean/bin/lean` is missing.
-
-## The box
-
-nproc 4, 16 GB of memory, wasmtime 51.0.1. The seed's 404 for a Linux archive came as the note foretells. Every other step of the setup worked as written.
