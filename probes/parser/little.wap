@@ -1,0 +1,27 @@
+/* a little grammar put together by hand: wap probes/parser/little.wap '<term>'… */
+use "../../parser/syntax.wap"
+use "../../parser/tokens.wap"
+use "../../parser/engine.wap"
+add_category("term", BY_NAME)
+terms = category_named("term")
+term(precedence: int) as Parser := category_parser("term", precedence)
+add_parser(terms, identifier, 0, no)
+add_parser(terms, number_literal, 0, no)
+add_parser(terms, leading_parser("paren", MAX_PRECEDENCE, sequence([symbol("("), without_position(term(0)), symbol(")")]), yes, yes), 0, no)
+add_parser(terms, leading_parser("fun", 0, sequence([unicode_symbol("λ", "fun"), many1(identifier), unicode_symbol("↦", "=>"), term(0)]), yes, yes), 0, no)
+add_parser(terms, trailing_node("add", 65, 65, sequence([symbol(" + "), term(66)])), 0, yes)
+add_parser(terms, trailing_node("mul", 70, 70, sequence([symbol(" * "), term(71)])), 0, yes)
+add_parser(terms, trailing_node("app", MAX_PRECEDENCE - 1, MAX_PRECEDENCE, many1(term(MAX_PRECEDENCE))), 0, yes)
+add_parser(terms, leading_parser("list", MAX_PRECEDENCE, sequence([symbol("["), separated(term(0), ", ", symbol(", "), 0, yes), symbol("]")]), yes, yes), 0, no)
+for source in args {
+	reader.source = source
+	reader.kept_start = -1
+	reader.stack = []
+	reader.error = ø
+	reader.place = 0
+	engine.cache = {}
+	run(term(0))
+	print(syntax_text(reader.stack.pop()))
+	fault = reader.error
+	if fault != ø { print("error at ${reader.place}: ${fault.unexpected}; expected ${fault.expected.join(", ")}") }
+}

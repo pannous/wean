@@ -1,0 +1,13 @@
+class P { run: (P) -> bool; name: text = ""; parts: list<P> = [] }
+class S { count: int = 0; now: P? = ø }
+s = S()
+hello(of: P) as bool := { s.count += 1; print("hello " + of.name); yes }
+both(of: P) as bool := {
+	for part in of.parts { (part.run)(part) }
+	yes
+}
+p = P(both, "b", [P(hello, "x"), P(hello, name: "y")])
+(p.run)(p)
+print(s.count)
+l: list<int> = [1, 2, 3]
+print([0] + l)

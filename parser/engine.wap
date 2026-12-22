@@ -1,0 +1,833 @@
+/* Lean's parser combinators (lean/src/Lean/Parser/{Types,Basic}.lean): a grammar is a graph of `Parser`, each with the
+   function that runs it on the reader's state. What Lean calls ParserInfo is the parser's first tokens and own tokens. */
+use syntax
+use tokens
+
+MAX_PRECEDENCE := 1024
+LOW_PRECEDENCE := "unexpected token at this precedence level; consider parenthesizing the term"
+DOLLAR := 36
+PERCENT := 37
+COLON := 58
+ANTIQUOTATION_ENDING := ".antiquot"
+
+# what a parser can begin with: nothing to read, not known, one of `firsts`, or one of them or nothing
+NOTHING := 0
+UNKNOWN := 1
+TOKENS := 2
+MAYBE_TOKENS := 3
+
+/* What the fields hold depends on the parser's maker below. `silent`: the tokens of its parts are not the grammar's. */
+class Parser {
+	run: (Parser) -> bool
+	parts: list<Parser> = []
+	word: text = ""
+	words: list<text> = []
+	number: int = 0
+	flag: bool = no
+	begins: int = UNKNOWN
+	firsts: list<text> = []
+	tokens: list<text> = []
+	silent: bool = no
+	made: Parser? = ø
+}
+# what the cache is keyed by beside place and parser
+class Context { precedence: int = 0; quotations: int = 0; suppressed: bool = no; saved: int = -1; forbidden: list<text> = [] }
+class Kept { context: Context; tree: Syntax; left: int; place: int; error: ParseError? }
+class Recovered { place: int; error: ParseError }
+class Engine {
+	context: Context
+	# the precedence of what was read last
+	left: int = 0
+	# how much of the stack lies out of the running parser's sight
+	bottom: int = 0
+	cache: map<int, list<Kept>> = {}
+	recovered: list<Recovered> = []
+}
+class Rated { parser: Parser; priority: int }
+# how a name at the start finds parsers: as a name, by its own spelling if a parser begins so, or both
+BY_NAME := 0
+BY_SPELLING := 1
+BY_BOTH := 2
+class Category {
+	name: text
+	behavior: int = BY_NAME
+	antiquoted: Parser
+	leading: map<text, list<Rated>> = {}
+	leading_any: list<Rated> = []
+	trailing: map<text, list<Rated>> = {}
+	trailing_any: list<Rated> = []
+}
+categories: map<text, Category> = {}
+engine = Engine(Context())
+cache_numbers: map<text, int> = {}
+CACHE_PLACES := 1 << 32
+cache_number(name: text) as int := {
+	known = cache_numbers.get(name)
+	if known != ø { return known }
+	cache_numbers[name] = #cache_numbers + 1
+	cache_numbers[name]
+}
+
+# every run ends in this one; the value says whether all went well
+run(of: Parser) as bool := (of.run)(of)
+fine() as bool := not failed()
+part(of: Parser) as Parser := of.parts[0]
+top() as Syntax := if #reader.stack > engine.bottom then reader.stack#(#reader.stack) else missing
+shrink(count: int) := { while #reader.stack > count { reader.stack.pop() } }
+refuse(message: text) as bool := {
+	fail_expected([message], reader.place)
+	no
+}
+refuse_unexpected(message: text) as bool := {
+	fail(message)
+	no
+}
+taken(from_count: int) as list<Syntax> := {
+	children = reader.stack.slice(from_count .. #reader.stack)
+	shrink(from_count)
+	children
+}
+wrap(kind: text, count: int) := {
+	if failed() and #reader.stack == count { push(missing) } else { push(node(kind, taken(count))) }
+}
+is_antiquotation(of: Syntax) as bool := of.form == NODE and of.word.ends_with(ANTIQUOTATION_ENDING)
+is_antiquotations(of: Syntax) as bool := is_antiquotation(of) or is_kind(of, CHOICE_KIND) and #of.children > 0 and of.children.all(is_antiquotation)
+
+# --- first tokens (FirstTokens)
+
+is_optional(begins: int) as bool := begins == MAYBE_TOKENS
+begins_after(first: Parser, then: Parser) as int := {
+	if first.begins == NOTHING { return then.begins }
+	if first.begins == MAYBE_TOKENS { return if then.begins == NOTHING then MAYBE_TOKENS else then.begins }
+	first.begins
+}
+with_firsts(of: Parser, begins: int, firsts: list<text>) as Parser := {
+	of.begins = begins
+	of.firsts = if begins == TOKENS or begins == MAYBE_TOKENS then firsts else []
+	of
+}
+like(of: Parser, inner: Parser) as Parser := with_firsts(of, inner.begins, inner.firsts)
+maybe(begins: int) as int := if begins == TOKENS then MAYBE_TOKENS else begins
+begins_either(one: int, other: int) as int := {
+	if one == NOTHING { return maybe(other) }
+	if other == NOTHING { return maybe(one) }
+	if one == UNKNOWN or other == UNKNOWN { return UNKNOWN }
+	if one == TOKENS and other == TOKENS then TOKENS else MAYBE_TOKENS
+}
+# every token of the grammar below a parser
+add_tokens_of(of: Parser) := {
+	for token in of.tokens { add_token(token) }
+	if not of.silent { for inner in of.parts { add_tokens_of(inner) } }
+}
+
+# --- one after the other, either, again and again
+
+run_sequence(of: Parser) as bool := {
+	for inner in of.parts { if not run(inner) { return no } }
+	yes
+}
+sequence(parts: list<Parser>) as Parser := {
+	made = Parser(run_sequence, parts)
+	before = skip
+	for next in parts {
+		firsts = if before.begins == MAYBE_TOKENS then before.firsts + next.firsts else if before.begins == NOTHING then next.firsts else before.firsts
+		begins = begins_after(before, next)
+		with_firsts(made, begins, firsts)
+		before = made
+	}
+	if #parts == 0 { made.begins = NOTHING }
+	made
+}
+run_nothing(of: Parser) as bool := yes
+skip = Parser(run_nothing, begins: NOTHING)
+
+# which of two results that are antiquotations stays: the first, the longer, or both
+ACCEPT_FIRST := 0
+TAKE_LONGEST := 1
+MERGE := 2
+merged(first: ParseError, then: ParseError) as ParseError := ParseError(then.token, if then.unexpected == "" then first.unexpected else then.unexpected, first.expected + then.expected)
+run_first_or(first: Parser, then: Parser, both: int) as bool := {
+	count = #reader.stack
+	start = reader.place
+	run(first)
+	fault = reader.error
+	if fault != ø {
+		if reader.place != start { return no }
+		restore(count, start)
+		run(then)
+		other = reader.error
+		if other == ø { return yes }
+		if reader.place == start { reader.error = merged(fault, other) }
+		return no
+	}
+	if both == ACCEPT_FIRST or #reader.stack != count + 1 { return yes }
+	found = top()
+	if not is_antiquotations(found) { return yes }
+	stop = reader.place
+	restore(count, start)
+	run(then)
+	if fine() and reader.place > stop { return yes }
+	if fine() and reader.place == stop and both == MERGE and #reader.stack == count + 1 and is_antiquotations(top()) {
+		other_found = reader.stack.pop()
+		push(node(CHOICE_KIND, alternatives(found) + alternatives(other_found)))
+		return yes
+	}
+	restore(count, stop)
+	push(found)
+	yes
+}
+alternatives(of: Syntax) as list<Syntax> := if is_kind(of, CHOICE_KIND) then of.children else [of]
+run_either(of: Parser) as bool := run_first_or(of.parts[0], of.parts[1], MERGE)
+either(first: Parser, then: Parser) as Parser := with_firsts(Parser(run_either, [first, then]), begins_either(first.begins, then.begins), first.firsts + then.firsts)
+any_of(choices: list<Parser>) as Parser := {
+	made = choices#(#choices)
+	at = #choices - 1
+	while at > 0 {
+		made = either(choices#at, made)
+		at -= 1
+	}
+	made
+}
+
+run_atomic(of: Parser) as bool := {
+	start = reader.place
+	if run(part(of)) { return yes }
+	reader.place = start
+	no
+}
+atomic(inner: Parser) as Parser := like(Parser(run_atomic, [inner]), inner)
+run_optional(of: Parser) as bool := {
+	count = #reader.stack
+	start = reader.place
+	if not run(part(of)) and reader.place == start { restore(count, start) }
+	wrap(NULL_KIND, count)
+	fine()
+}
+plain_optional(inner: Parser) as Parser := with_firsts(Parser(run_optional, [inner]), maybe(inner.begins), inner.firsts)
+run_lookahead(of: Parser) as bool := {
+	count = #reader.stack
+	start = reader.place
+	if not run(part(of)) { return no }
+	restore(count, start)
+	yes
+}
+lookahead(inner: Parser) as Parser := like(Parser(run_lookahead, [inner]), inner)
+run_not_followed(of: Parser) as bool := {
+	count = #reader.stack
+	start = reader.place
+	found = run(part(of))
+	restore(count, start)
+	if found then refuse_unexpected("unexpected " + of.word) else yes
+}
+not_followed_by(inner: Parser, message: text) as Parser := Parser(run_not_followed, [inner], message, silent: yes)
+
+run_repeats(inner: Parser) as bool := {
+	while yes {
+		count = #reader.stack
+		start = reader.place
+		if not run(inner) {
+			if reader.place != start { return no }
+			restore(count, start)
+			return yes
+		}
+		if reader.place == start { return refuse_unexpected("invalid 'many' parser combinator application, parser did not consume anything") }
+		if #reader.stack > count + 1 { wrap(NULL_KIND, count) }
+	}
+	yes
+}
+run_many(of: Parser) as bool := {
+	count = #reader.stack
+	if not of.flag or run(part(of)) { run_repeats(part(of)) }
+	wrap(NULL_KIND, count)
+	fine()
+}
+plain_many(inner: Parser) as Parser := Parser(run_many, [inner])
+# the first one is not grouped by itself, as in Lean
+plain_many1(inner: Parser) as Parser := like(Parser(run_many, [inner], flag: yes), inner)
+run_unboxed(of: Parser) as bool := {
+	if not run(part(of)) { return no }
+	found = top()
+	if #found.children == 1 {
+		reader.stack.pop()
+		push(found.children[0])
+	}
+	yes
+}
+many1_unboxed(inner: Parser) as Parser := Parser(run_unboxed, [plain_many1(inner)])
+
+# `number` is 1 where at least one is needed, `flag` allows a separator at the end
+run_separated(of: Parser) as bool := {
+	begun = #reader.stack
+	may_end = of.number == 0
+	more = yes
+	while more {
+		count = #reader.stack
+		start = reader.place
+		if not run(of.parts[0]) {
+			more = no
+			if reader.place <= start { if may_end { restore(count, start) } else { push(missing) } }
+		} else {
+			if #reader.stack > count + 1 { wrap(NULL_KIND, count) }
+			between = #reader.stack
+			stop = reader.place
+			if not run(of.parts[1]) {
+				restore(between, stop)
+				more = no
+			} else if #reader.stack > between + 1 { wrap(NULL_KIND, between) }
+			may_end = of.flag
+		}
+	}
+	wrap(NULL_KIND, begun)
+	fine()
+}
+plain_separated(inner: Parser, separator: Parser, least: int, trailing: bool) as Parser := {
+	made = Parser(run_separated, [inner, separator], number: least, flag: trailing)
+	if least == 1 then like(made, inner) else made
+}
+run_recover(of: Parser) as bool := {
+	if run(of.parts[0]) { return yes }
+	fault = reader.error
+	place = reader.place
+	saved = reader.stack.slice(0 .. #reader.stack)
+	reader.error = ø
+	if run(of.parts[1]) {
+		if fault != ø { engine.recovered.add(Recovered(place, fault)) }
+		return yes
+	}
+	reader.error = fault
+	reader.place = place
+	reader.stack = saved
+	no
+}
+recover(inner: Parser, handler: Parser) as Parser := {
+	made = like(Parser(run_recover, [inner, handler]), inner)
+	made
+}
+
+# --- nodes and precedence
+
+run_node(of: Parser) as bool := {
+	count = #reader.stack
+	run(part(of))
+	wrap(of.word, count)
+	fine()
+}
+node_of(kind: text, inner: Parser) as Parser := like(Parser(run_node, [inner], kind), inner)
+run_check_precedence(of: Parser) as bool := if engine.context.precedence <= of.number then yes else refuse_unexpected(LOW_PRECEDENCE)
+check_precedence(precedence: int) as Parser := Parser(run_check_precedence, number: precedence, begins: NOTHING)
+run_leading(of: Parser) as bool := {
+	if engine.context.precedence > of.number { return refuse_unexpected(LOW_PRECEDENCE) }
+	if not run_node(of) { return no }
+	engine.left = of.number
+	yes
+}
+leading_node(kind: text, precedence: int, inner: Parser) as Parser := {
+	made = node_of(kind, inner)
+	made.run = run_leading
+	made.number = precedence
+	made
+}
+# what stands at the left is on the stack already and becomes the first child
+run_trailing(of: Parser) as bool := {
+	if engine.context.precedence > of.number or engine.left < int(of.words[0]) { return refuse_unexpected(LOW_PRECEDENCE) }
+	count = #reader.stack
+	run(part(of))
+	push(node(of.word, taken(count - 1)))
+	if failed() { return no }
+	engine.left = of.number
+	yes
+}
+trailing_node(kind: text, precedence: int, left: int, inner: Parser) as Parser := {
+	made = leading_node(kind, precedence, inner)
+	made.run = run_trailing
+	made.words = [text(left)]
+	made
+}
+
+# --- the context
+
+run_in(context: Context, inner: Parser) as bool := {
+	before = engine.context
+	forbidden = reader.forbidden
+	engine.context = context
+	reader.forbidden = context.forbidden
+	good = run(inner)
+	engine.context = before
+	reader.forbidden = forbidden
+	good
+}
+saving(place: int) as Context := {
+	now = engine.context
+	Context(now.precedence, now.quotations, now.suppressed, place, now.forbidden)
+}
+run_positioned(of: Parser) as bool := run_in(saving(reader.place), part(of))
+with_position(inner: Parser) as Parser := like(Parser(run_positioned, [inner]), inner)
+run_unpositioned(of: Parser) as bool := run_in(saving(-1), part(of))
+without_position(inner: Parser) as Parser := like(Parser(run_unpositioned, [inner]), inner)
+run_positioned_after_break(of: Parser) as bool := if ends_line(top()) then run_positioned(of) else run(part(of))
+with_position_after_linebreak(inner: Parser) as Parser := like(Parser(run_positioned_after_break, [inner]), inner)
+run_forbidding(of: Parser) as bool := {
+	now = engine.context
+	more = of.words.filter(word => word not in now.forbidden)
+	run_in(Context(now.precedence, now.quotations, now.suppressed, now.saved, if of.flag then [] else now.forbidden + more), part(of))
+}
+with_forbidden(tokens: list<text>, inner: Parser) as Parser := like(Parser(run_forbidding, [inner], words: tokens), inner)
+without_forbidden(inner: Parser) as Parser := like(Parser(run_forbidding, [inner], flag: yes), inner)
+run_quoting(of: Parser) as bool := {
+	now = engine.context
+	run_in(Context(now.precedence, max(now.quotations + of.number, 0), now.suppressed, now.saved, now.forbidden), part(of))
+}
+quotation_deeper(by: int, inner: Parser) as Parser := like(Parser(run_quoting, [inner], number: by), inner)
+
+# whether a line ends in the blanks after a tree
+ends_line(of: Syntax) as bool := {
+	last = last_token(of)
+	if last == ø { return no }
+	has_line_end(last.stop, last.trail)
+}
+has_line_end(start: int, stop: int) as bool := {
+	for at in start .. min(stop, byte_count(reader.source)) { if byte_at(reader.source, at) == LINE_END { return yes } }
+	no
+}
+# characters since the line's start
+column(place: int) as int := {
+	count = 0
+	at = place - 1
+	while at >= 0 and byte_at(reader.source, at) != LINE_END {
+		if (byte_at(reader.source, at) & 0xC0) != 0x80 { count += 1 }
+		at -= 1
+	}
+	count
+}
+last_shown() as Syntax := {
+	at = #reader.stack
+	while at > engine.bottom {
+		if not is_none(reader.stack#at) { return reader.stack#at }
+		at -= 1
+	}
+	missing
+}
+has_blanks_behind(of: Syntax, wanted: bool) as bool := {
+	last = last_token(of)
+	if last == ø { return no }
+	(last.trail > last.stop) == wanted
+}
+check(run_it: (Parser) -> bool, message: text, begins: int) as Parser := Parser(run_it, word: message, begins: begins)
+run_blank_before(of: Parser) as bool := if has_blanks_behind(last_shown(), yes) then yes else refuse(of.word)
+run_no_blank_before(of: Parser) as bool := if has_blanks_behind(last_shown(), no) then yes else refuse(of.word)
+run_break_before(of: Parser) as bool := if ends_line(top()) then yes else refuse(of.word)
+column_difference() as int := if engine.context.saved < 0 then 0 else column(reader.place) - column(engine.context.saved)
+run_column_equal(of: Parser) as bool := if column_difference() == 0 then yes else refuse(of.word)
+run_column_least(of: Parser) as bool := if column_difference() >= 0 then yes else refuse(of.word)
+run_column_beyond(of: Parser) as bool := if engine.context.saved < 0 or column_difference() > 0 then yes else refuse(of.word)
+run_same_line(of: Parser) as bool := {
+	saved = engine.context.saved
+	if saved < 0 or not has_line_end(min(saved, reader.place), max(saved, reader.place)) then yes else refuse(of.word)
+}
+check_blank_before(message: text) as Parser := check(run_blank_before, message, NOTHING)
+check_no_blank_before(message: text) as Parser := check(run_no_blank_before, message, NOTHING)
+check_break_before(message: text) as Parser := check(run_break_before, message, NOTHING)
+check_column_equal(message: text) as Parser := check(run_column_equal, message, UNKNOWN)
+check_column_least(message: text) as Parser := check(run_column_least, message, NOTHING)
+check_column_beyond(message: text) as Parser := check(run_column_beyond, message, UNKNOWN)
+check_same_line(message: text) as Parser := check(run_same_line, message, UNKNOWN)
+run_error_at_saved(of: Parser) as bool := {
+	saved = engine.context.saved
+	if saved < 0 { return yes }
+	fail_at(of.word, if of.flag then after(saved) else saved)
+	no
+}
+error_at_saved(message: text, next: bool) as Parser := Parser(run_error_at_saved, word: message, flag: next)
+
+# --- tokens
+
+reads(run_it: (Parser) -> bool, token: text, expected: text) as Parser := Parser(run_it, word: token, words: [expected], begins: TOKENS, firsts: [token])
+run_symbol(of: Parser) as bool := {
+	start = reader.place
+	read_token(of.words)
+	if failed() { return no }
+	found = top()
+	if found.form == ATOM and found.word in of.firsts { return yes }
+	fail_token(of.words, start)
+	no
+}
+plain_symbol(padded: text) as Parser := {
+	token = padded.trim()
+	made = reads(run_symbol, token, "'${token}'")
+	made.tokens = [token]
+	made
+}
+plain_unicode_symbol(padded: text, padded_ascii: text) as Parser := {
+	token = padded.trim()
+	ascii = padded_ascii.trim()
+	made = reads(run_symbol, token, "'${token}', '${ascii}'")
+	made.tokens = [token, ascii]
+	made.firsts = made.tokens
+	made
+}
+run_word(of: Parser) as bool := {
+	start = reader.place
+	read_token(of.words)
+	if failed() { return no }
+	found = top()
+	if found.form == ATOM and found.word == of.word { return yes }
+	if found.form == IDENTIFIER and found.word == of.word {
+		reader.stack.pop()
+		push(Syntax(ATOM, of.word, [], found.start, found.stop, found.trail))
+		return yes
+	}
+	fail_token(of.words, start)
+	no
+}
+# a symbol that is no token of its own, so names may be spelt so
+plain_word(padded: text, also_names: bool) as Parser := {
+	token = padded.trim()
+	made = reads(run_word, token, "'${token}'")
+	if also_names { made.firsts = [token, IDENTIFIER_KIND] }
+	made
+}
+run_kind(of: Parser) as bool := {
+	start = reader.place
+	read_token(of.words)
+	if failed() { return no }
+	found = top()
+	if is_kind(found, of.word) { return yes }
+	fail_token(of.words, start)
+	no
+}
+run_name(of: Parser) as bool := {
+	count = #reader.stack
+	start = reader.place
+	read_token(of.words)
+	if failed() { return no }
+	found = top()
+	if found.form != IDENTIFIER {
+		fail_token(of.words, start)
+		return no
+	}
+	if found.word not in reader.forbidden { return yes }
+	shrink(count)
+	fail_expected(["forbidden token"], start)
+	no
+}
+run_raw_name(of: Parser) as bool := {
+	if at_end(reader.place) { fail_at_end([]) } else { read_name(reader.place, "", yes) }
+	fine()
+}
+run_name_equal(of: Parser) as bool := {
+	start = reader.place
+	read_token(["identifier"])
+	if failed() { return no }
+	found = top()
+	if found.form == IDENTIFIER and found.word == of.words[0] { return yes }
+	fail_token([if found.form == IDENTIFIER then "identifier '${of.words[0]}'" else "identifier"], start)
+	no
+}
+name_equal(name: text) as Parser := reads(run_name_equal, IDENTIFIER_KIND, name)
+run_bare_hex(of: Parser) as bool := {
+	start = reader.place
+	read_digits(is_hex, "hexadecimal number", yes)
+	push_literal(of.word, start, yes)
+	fine()
+}
+run_field_index(of: Parser) as bool := {
+	start = reader.place
+	if not is_digit(here()) or here() == ZERO { return refuse("field index") }
+	skip_until(point => not is_digit(point))
+	push_literal(of.word, start, yes)
+	fine()
+}
+# an empty name where the token before ends, which takes that token's blanks
+run_hygiene(of: Parser) as bool := {
+	last = last_token(top())
+	start = if last == ø then reader.place else last.stop
+	trail = if last == ø then reader.place else last.trail
+	if last != ø { push(without_trail(reader.stack.pop())) }
+	push(node(of.word, [Syntax(IDENTIFIER, "", [], start, start, trail)]))
+	yes
+}
+without_trail(of: Syntax) as Syntax := {
+	if of.form != NODE { return Syntax(of.form, of.word, of.children, of.start, of.stop, of.stop) }
+	at = #of.children
+	while last_token(of.children#at) == ø { at -= 1 }
+	children: list<Syntax> = []
+	for number in 1 .. #of.children + 1 { children.add(if number == at then without_trail(of.children#number) else of.children#number) }
+	Syntax(NODE, of.word, children)
+}
+run_push_none(of: Parser) as bool := {
+	push(node(NULL_KIND, []))
+	yes
+}
+push_none = Parser(run_push_none)
+run_at_end(of: Parser) as bool := if at_end(reader.place) then yes else refuse("expected end of file")
+end_of_file = Parser(run_at_end)
+# characters up to one of `word`'s, or a blank, nothing pushed; then the blanks after them
+run_skip_until(of: Parser) as bool := {
+	skip_until(point => is_blank(point) or codepoint_text(point) in of.words)
+	skip_until(point => not is_blank(point))
+	yes
+}
+codepoint_text(point: int) as text := "${codepoint(point)}"
+skip_until_blank_or(stops: list<text>) as Parser := Parser(run_skip_until, words: stops)
+
+# --- antiquotations: $x, $(…), $x:kind, $[…]*, $x,*, "token"%$x
+
+run_expecting(of: Parser) as bool := {
+	good = run(part(of))
+	fault = reader.error
+	if fault != ø { reader.error = ParseError(fault.token, fault.unexpected, of.words) }
+	good
+}
+set_expected(expected: list<text>, inner: Parser) as Parser := like(Parser(run_expecting, [inner], words: expected), inner)
+run_no_colon(of: Parser) as bool := if has_blanks_behind(top(), no) and not at_end(reader.place) and here() == COLON then refuse_unexpected("unexpected ':'") else yes
+no_immediate_colon = Parser(run_no_colon)
+
+name_token = reads(run_name, IDENTIFIER_KIND, "identifier")
+antiquoted_term = any_of([name_token, plain_symbol("_"), node_of("antiquotNestedExpr", sequence([plain_symbol("("), quotation_deeper(-1, category_parser("term", 0)), plain_symbol(")")]))])
+dollars = sequence([set_expected([], symbol("$")), plain_many(sequence([check_no_blank_before(""), symbol("$")])), check_no_blank_before("no space before spliced term")])
+
+# built when it is first run: nearly every parser has one, few are ever used
+run_antiquotation(of: Parser) as bool := {
+	if of.made == ø { of.made = (if of.flag then splice_made(of) else antiquotation_made(of)) }
+	run(of.made!)
+}
+antiquotation_made(of: Parser) as Parser := {
+	name = of.words[0]
+	named = node_of("antiquotName", sequence([check_no_blank_before("no space before ':${name}'"), symbol(":"), word_symbol(name, no)]))
+	leading_node(of.word, MAX_PRECEDENCE, atomic(sequence([dollars, antiquoted_term, if of.number == 1 then either(named, sequence([no_immediate_colon, push_none])) else named])))
+}
+antiquotation(name: text, kind: text, anonymous: bool) as Parser := Parser(run_antiquotation, word: kind + ANTIQUOTATION_ENDING, words: [name], number: if anonymous then 1 else 0, begins: TOKENS, firsts: ["$"])
+splice_made(of: Parser) as Parser := leading_node(of.word, MAX_PRECEDENCE, atomic(sequence([dollars, symbol("["), node_of(NULL_KIND, of.parts[0]), symbol("]"), of.parts[1]])))
+splice(kind: text, inner: Parser, suffix: Parser) as Parser := Parser(run_antiquotation, [inner, suffix], kind + ".antiquot_scope", flag: yes, begins: TOKENS, firsts: ["$"], silent: yes)
+# the tokens every grammar has through them
+ANTIQUOTATION_TOKENS := ["$", ":", "_", "(", ")", "[", "]", "%"]
+
+run_with_antiquotation(of: Parser) as bool := if here() == DOLLAR then run_first_or(of.parts[0], of.parts[1], TAKE_LONGEST) else run(of.parts[1])
+with_antiquotation(antiquoted: Parser, inner: Parser) as Parser := with_firsts(Parser(run_with_antiquotation, [antiquoted, inner]), begins_either(antiquoted.begins, inner.begins), antiquoted.firsts + inner.firsts)
+run_suffixed(of: Parser) as bool := {
+	if not run(of.parts[0]) { return no }
+	if not is_antiquotations(top()) { return yes }
+	count = #reader.stack
+	start = reader.place
+	if run(of.parts[1]) { wrap(of.word, #reader.stack - 2) } else { restore(count, start) }
+	yes
+}
+with_splice(kind: text, inner: Parser, suffix: Parser) as Parser := {
+	suffixed = Parser(run_suffixed, [inner, suffix], kind + ".antiquot_suffix_splice")
+	with_antiquotation(splice(kind, inner, suffix), like(suffixed, sequence([inner, suffix])))
+}
+run_token_antiquotation(of: Parser) as bool := {
+	if not run(part(of)) { return no }
+	if here() != PERCENT { return yes }
+	count = #reader.stack
+	start = reader.place
+	if run(token_antiquotation) { wrap("token_antiquot", count - 1) } else { restore(count, start) }
+	yes
+}
+token_antiquotation = sequence([check_no_blank_before("no space before"), plain_symbol("%"), plain_symbol("$"), check_no_blank_before("no space before"), antiquoted_term])
+token_with_antiquotation(inner: Parser) as Parser := like(Parser(run_token_antiquotation, [inner]), inner)
+symbol(token: text) as Parser := token_with_antiquotation(plain_symbol(token))
+word_symbol(token: text, also_names: bool) as Parser := token_with_antiquotation(plain_word(token, also_names))
+unicode_symbol(token: text, ascii: text) as Parser := token_with_antiquotation(plain_unicode_symbol(token, ascii))
+
+optional(inner: Parser) as Parser := plain_optional(with_splice("optional", inner, symbol("?")))
+many(inner: Parser) as Parser := plain_many(with_splice("many", inner, symbol("*")))
+many1(inner: Parser) as Parser := plain_many1(with_splice("many", inner, symbol("*")))
+separated(inner: Parser, separator: text, between: Parser, least: int, trailing: bool) as Parser := plain_separated(with_splice("sepBy", inner, symbol(separator.trim() + "*")), between, least, trailing)
+# items in lines of one column, a line's end being as good as the separator
+separated_indented(inner: Parser, separator: text, between: Parser, least: int, trailing: bool) as Parser := {
+	item = sequence([check_column_least("irrelevant"), with_splice("sepBy", inner, symbol("*"))])
+	line_end = sequence([check_column_equal("irrelevant"), check_break_before("line break"), push_none])
+	with_position(separated(item, separator, either(between, line_end), least, trailing))
+}
+literal(kind: text, expected: text) as Parser := with_antiquotation(antiquotation(kind, kind, yes), reads(run_kind, kind, expected))
+node_with_antiquotation(name: text, kind: text, inner: Parser, anonymous: bool) as Parser := with_antiquotation(antiquotation(name, kind, anonymous), node_of(kind, inner))
+/* `leading_parser[:precedence] p` in the definition `kind` */
+leading_parser(kind: text, precedence: int, inner: Parser, anonymous: bool, cached: bool) as Parser := {
+	made = with_antiquotation(antiquotation(kind.split(".").last, kind, anonymous), leading_node(kind, precedence, inner))
+	if cached then with_cache(kind, made) else made
+}
+identifier = with_antiquotation(antiquotation(IDENTIFIER_KIND, IDENTIFIER_KIND, yes), name_token)
+raw_identifier = with_antiquotation(antiquotation(IDENTIFIER_KIND, IDENTIFIER_KIND, yes), Parser(run_raw_name))
+hygiene_info = with_antiquotation(antiquotation("hygieneInfo", "hygieneInfo", no), Parser(run_hygiene, word: "hygieneInfo", begins: NOTHING))
+number_literal = literal(NUMBER_KIND, "numeral")
+scientific_literal = literal(SCIENTIFIC_KIND, "scientific number")
+text_literal = literal(TEXT_KIND, "string literal")
+character_literal = literal(CHARACTER_KIND, "character literal")
+name_literal = literal(NAME_KIND, "Name literal")
+bare_hex_literal = with_antiquotation(antiquotation("hexnum", "hexnum", yes), reads(run_bare_hex, "hexnum", ""))
+field_index = with_antiquotation(antiquotation("fieldIdx", "fieldIdx", yes), reads(run_field_index, "fieldIdx", ""))
+
+# --- the cache
+
+same_context(one: Context, other: Context) as bool := one.precedence == other.precedence and one.saved == other.saved and one.quotations == other.quotations and one.suppressed == other.suppressed and one.forbidden == other.forbidden
+run_cached(of: Parser) as bool := {
+	key = of.number * CACHE_PLACES + reader.place
+	known = engine.cache.get(key)
+	if known != ø {
+		for entry in known {
+			if same_context(entry.context, engine.context) {
+				push(entry.tree)
+				engine.left = entry.left
+				reader.place = entry.place
+				reader.error = entry.error
+				return fine()
+			}
+		}
+	}
+	bottom = engine.bottom
+	count = #reader.stack
+	engine.bottom = count
+	engine.left = 0
+	reader.error = ø
+	run(part(of))
+	engine.bottom = bottom
+	if #reader.stack != count + 1 { raise "${of.word} made ${#reader.stack - count} trees instead of one" }
+	entry = Kept(engine.context, reader.stack#(count + 1), engine.left, reader.place, reader.error)
+	if known == ø { engine.cache[key] = [entry] } else { known.add(entry) }
+	fine()
+}
+with_cache(name: text, inner: Parser) as Parser := like(Parser(run_cached, [inner], name, number: cache_number(name)), inner)
+run_cache_reset(of: Parser) as bool := {
+	cache = engine.cache
+	bottom = engine.bottom
+	engine.cache = {}
+	engine.bottom = 0
+	good = run(part(of))
+	engine.cache = cache
+	engine.bottom = bottom
+	good
+}
+
+# --- the longest of several
+
+run_candidate(left: Syntax?, left_precedence: int, of: Parser) := {
+	engine.left = if left == ø then MAX_PRECEDENCE else left_precedence
+	count = #reader.stack
+	if left != ø { push(left) }
+	run(of)
+	if #reader.stack == count + 1 { return }
+	if fine() { refuse("longestMatch parsers must generate exactly one Syntax node"); return }
+	shrink(count)
+	push(missing)
+}
+same_error(one: ParseError, other: ParseError) as bool := one.unexpected == other.unexpected and one.expected == other.expected and (one.token == ø) == (other.token == ø)
+run_longest(left: Syntax?, candidates: list<Rated>) as bool := {
+	count = #reader.stack
+	left_precedence = engine.left
+	start = reader.place
+	best = candidates[0].priority
+	run_candidate(left, left_precedence, candidates[0].parser)
+	for at in 1 .. #candidates {
+		candidate = candidates[at]
+		fault = reader.error
+		stop = reader.place
+		size = #reader.stack
+		precedence = engine.left
+		restore(size, start)
+		run_candidate(left, left_precedence, candidate.parser)
+		further = reader.place - stop
+		if further == 0 { further = (if fine() then 1 else 0) - (if fault == ø then 1 else 0) }
+		if further == 0 { further = candidate.priority - best }
+		if further > 0 {
+			found = reader.stack.pop()
+			shrink(count)
+			push(found)
+			best = candidate.priority
+		} else if further < 0 {
+			shrink(size)
+			reader.place = stop
+			reader.error = fault
+			engine.left = precedence
+		} else if fault == ø { engine.left = min(engine.left, precedence) } else {
+			shrink(size)
+			other = reader.error!
+			if not same_error(fault, other) { reader.error = merged(fault, other) }
+		}
+	}
+	if #reader.stack > count + 1 { wrap(CHOICE_KIND, count) }
+	fine()
+}
+
+# --- categories
+
+add_category(name: text, behavior: int) := {
+	if name in categories { raise "parser category `${name}` has already been defined" }
+	categories[name] = Category(name, behavior, antiquotation(name, name + ".pseudo", yes))
+}
+category_named(name: text) as Category := {
+	found = categories.get(if name == "syntax" then "stx" else name)
+	if found == ø { raise "unknown parser category `${name}`" }
+	found
+}
+# the parser added last is tried first
+add_parser(category: Category, of: Parser, priority: int, trails: bool) := {
+	add_tokens_of(of)
+	rated = [Rated(of, priority)]
+	if of.begins == TOKENS or of.begins == MAYBE_TOKENS {
+		table = if trails then category.trailing else category.leading
+		seen: list<text> = []
+		for token in of.firsts {
+			if token not in seen {
+				seen.add(token)
+				table[token] = rated + (table.get(token) ?? [])
+			}
+		}
+	} else if trails { category.trailing_any = rated + category.trailing_any } else { category.leading_any = rated + category.leading_any }
+}
+# a name of one part without its «», "" for one of several parts
+simple_name(raw: text) as text := {
+	if raw.starts_with("«") and raw.find("»") == #raw { return raw.replace("«", "").replace("»", "") }
+	if raw.contains(".") then "" else raw
+}
+candidates_for(table: map<text, list<Rated>>, behavior: int) as list<Rated> := {
+	token = peeked()
+	if token == ø { return [] }
+	if token.form != IDENTIFIER { return table.get(token.word) ?? [] }
+	names = table.get(IDENTIFIER_KIND) ?? []
+	if behavior == BY_NAME { return names }
+	name = simple_name(token.word)
+	spelt = table.get(name)
+	if spelt == ø { return names }
+	if behavior == BY_SPELLING or name == IDENTIFIER_KIND then spelt else spelt + names
+}
+run_leading_parsers(of: Category) as bool := {
+	count = #reader.stack
+	known = candidates_for(of.leading, of.behavior)
+	if #known == 0 and #of.leading_any == 0 {
+		start = reader.place
+		read_token([of.name])
+		if fine() { fail_token([of.name], start) }
+		return no
+	}
+	if not run_longest(ø, of.leading_any + known) { return no }
+	if #reader.stack != count + 1 { wrap(NULL_KIND, count) }
+	yes
+}
+run_leading_of(of: Parser) as bool := run_leading_parsers(category_named(of.word))
+run_category_parsers(of: Category) as bool := {
+	good = if here() == DOLLAR then run_first_or(of.antiquoted, Parser(run_leading_of, word: of.name), ACCEPT_FIRST) else run_leading_parsers(of)
+	if not good { return no }
+	while yes {
+		count = #reader.stack
+		start = reader.place
+		candidates = candidates_for(of.trailing, BY_NAME) + of.trailing_any
+		if #candidates == 0 { return yes }
+		left = reader.stack.pop()
+		if not run_longest(left, candidates) {
+			if reader.place != start { return no }
+			restore(count - 1, start)
+			push(left)
+			return yes
+		}
+	}
+	yes
+}
+run_category(of: Parser) as bool := run_category_parsers(category_named(of.word))
+run_category_in(of: Parser) as bool := {
+	now = engine.context
+	if now.precedence == of.number { return run(part(of)) }
+	run_in(Context(of.number, now.quotations, now.suppressed, now.saved, now.forbidden), part(of))
+}
+category_parser(name: text, precedence: int) as Parser := Parser(run_category_in, [with_cache(name, Parser(run_category, word: name))], number: precedence)
+for token in ANTIQUOTATION_TOKENS { add_token(token) }
