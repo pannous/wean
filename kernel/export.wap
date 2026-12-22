@@ -126,7 +126,17 @@ judge(name: int, declared: () -> text) := {
 	}
 	forget_terms(environment_state.held_terms)
 }
-judge_constant(of: Constant) := judge(of.name, () => { declare(of); "" })
+judge_constant(of: Constant) := {
+	judge(of.name, () => { declare(of); "" })
+	if constants.get(of.name) != ø { warn_of_odd_function(of.name) }
+}
+# Lean's kernel takes such a function by its name alone, and so its verdict is given here too; but not in silence
+warn_of_odd_function(name: int) := {
+	made = #terms.kinds
+	odd = odd_samples(name)
+	if odd != [] { print "warning ${shown_name(name)}: is computed as Lean's own, but is defined otherwise: on ${odd[0]}" }
+	forget_terms(made)
+}
 judge_quotient(of: Constant) := judge(of.name, () => {
 	if not environment_state.has_quotients { declare_quotients() }
 	made = constants.get(of.name)

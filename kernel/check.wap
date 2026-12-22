@@ -62,6 +62,8 @@ operations_numbered() as map<int, int> := {
 	numbered
 }
 nat_operations = operations_numbered()
+# pairs of numerals on which a function's own definition has to give what the kernel computes for its name
+SAMPLES := [[0, 0], [0, 3], [3, 0], [2, 3], [3, 3], [7, 2]]
 
 # --- the state of one declaration's check
 
@@ -80,6 +82,7 @@ class Checker {
 	steps: int = 0
 	eager: bool = no
 	safety: int = SAFE
+	computes: bool = yes
 	declared_levels: list<int> = []
 	levels_declared: bool = no
 }
@@ -100,6 +103,7 @@ new_checker(safety: int) := {
 	checker.steps = 0
 	checker.eager = no
 	checker.safety = safety
+	checker.computes = yes
 	checker.declared_levels = []
 	checker.levels_declared = no
 }
@@ -520,7 +524,7 @@ common_divisor(left: int, right: int) as int := {
 }
 # the value of a function on numerals that Lean's kernel computes itself, NO_TERM if the term is none
 nat_computed(term: int) as int := {
-	if term_kind(term) != APPLY { return NO_TERM }
+	if term_kind(term) != APPLY or not checker.computes { return NO_TERM }
 	function = term_first(term)
 	if function == nat_successor {
 		of = whnf(term_second(term))
@@ -550,6 +554,18 @@ operated(operation: int, left: int, right: int) as int := {
 	if operation == BIT_XOR { return natural(left xor right) }
 	if operation == SHIFT_LEFT { return sized(shifted_left(left, right)) }
 	natural(if right >= bit_bound(left) then 0 else left >> right)
+}
+# the samples on which the function defined gives something else than the kernel computes for its name; none for other names
+odd_samples(name: int) as list<list<int>> := {
+	function = constant(name, EMPTY)
+	operation = nat_operations.get(function)
+	if operation == ø { return [] }
+	SAMPLES.filter(sample => {
+		new_checker(SAFE)
+		checker.computes = no
+		computed = operated(operation, sample[0], sample[1])
+		try { not is_same(applied(function, sample.map(natural)), computed) } catch why { yes }
+	})
 }
 power(base: int, exponent: int) as int := {
 	if exponent > MOST_COUNT { raise "the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer" }
