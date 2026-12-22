@@ -113,8 +113,19 @@ def exit (code : UInt8) : BaseIO Address := do
 @[export lean_panic_fn_borrowed]
 def panic (default : Address) (message : String) : BaseIO Address := do
   complain message
+  if (← load panicEndsAt) != 0 then hostExit 1
   keepValue default
   return default
+
+@[export lean_internal_set_exit_on_panic]
+def setPanicEnds (ends : Bool) : BaseIO Unit := store panicEndsAt (if ends then 1 else 0)
+
+@[export lean_string_utf8_get_bang]
+def textGetOrPanic (x position : Address) : BaseIO UInt32 := do
+  let char ← charAt x position
+  if char != noChar then return char.toUInt32
+  discard <| panic nothing "Error: invalid `String.Pos` at `String.get!`"
+  return defaultChar
 
 partial def textAt (place stop : Address) : BaseIO Address := do
   if (← load8 stop) == 0 then textOf place (stop - place) else textAt place (stop + 1)

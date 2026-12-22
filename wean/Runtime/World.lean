@@ -145,6 +145,13 @@ unsafe def timeAction (message : String) (action : Address) : BaseIO Address := 
 @[export lean_io_allocprof]
 def countAllocations (_ : Address) (action : Address) : BaseIO Address := runAction action
 
+/-- What the options say of a profile is not measured: no task has a time, and there are none to display. -/
+@[export lean_profileit]
+def profile (_category _options action declaration : Address) : BaseIO Address := do
+  dropValue declaration
+  applyOne action nothing
+@[export lean_display_cumulative_profiling_times] def displayTimes : BaseIO Unit := pure ()
+
 /-! ## Looking inside -/
 
 @[export lean_dbg_trace]
@@ -194,6 +201,9 @@ partial def sameNames (a b : Address) : BaseIO Bool := do
 @[export lean_name_eq] def nameEqual (a b : Address) : BaseIO Bool := sameNames a b
 
 /-! ## Sharing: a value stands for itself, which says the same and shares less -/
+
+@[export lean_sharecommon_eq] def sameObject (a b : Address) : Bool := a == b
+@[export lean_sharecommon_hash] def objectHash (x : Address) : UInt64 := (x >>> 3).toUInt64
 
 @[export lean_sharecommon_quick]
 def shareQuick (x : Address) : BaseIO Address := do

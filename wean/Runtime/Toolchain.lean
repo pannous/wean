@@ -29,5 +29,24 @@ def manualRoot : String := "https://lean-lang.org/doc/reference/4.34.1/"
 @[export lean_internal_is_debug] def isDebug (_ : Unit) : Bool := false
 @[export lean_internal_is_multi_thread] def isMultiThread (_ : Unit) : Bool := false
 @[export lean_internal_has_address_sanitizer] def hasAddressSanitizer (_ : Unit) : Bool := false
+@[export lean_internal_get_believer_trust_level] def believerLevel (_ : Unit) : UInt32 := 1024
+
+/-- There is one thread, whose stack is the host's. -/
+@[export lean_internal_set_thread_stack_size] def setStackSize (_ : USize) : BaseIO Unit := pure ()
+/-- There are no assertions to enable. -/
+@[export lean_internal_enable_debug] def enableDebug (_ : Address) : BaseIO Unit := pure ()
+
+def refuseLimit (what : String) (limit : USize) : BaseIO Unit := do
+  if limit != 0 then stopWith s!"a limit of {what} is not supported"
+@[export lean_internal_set_max_memory] def limitMemory (bytes : USize) : BaseIO Unit := refuseLimit "memory" bytes
+@[export lean_internal_set_max_heartbeat] def limitHeartbeats (count : USize) : BaseIO Unit :=
+  refuseLimit "heartbeats" count
+
+/-! ## Flags of a C compiler, which has no part in it -/
+
+@[export lean_get_leanc_extra_flags] def compilerFlags (_ : Unit) : String := ""
+@[export lean_get_leanc_internal_flags] def ownCompilerFlags (_ : Unit) : String := ""
+@[export lean_get_linker_flags] def linkerFlags (_ : Bool) : String := ""
+@[export lean_get_internal_linker_flags] def ownLinkerFlags (_ : Unit) : String := ""
 
 end Runtime

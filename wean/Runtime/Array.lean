@@ -284,23 +284,54 @@ def textOfBytes (bytes : Address) : BaseIO Address := do
   drop bytes
   return text
 
-/-- Whether all that follows are characters whose later bytes are marked as such. -/
-partial def areChars (place stop : Address) : BaseIO Bool := do
-  if place >= stop then return place == stop
+/-- How many bytes the character at a place has, if there is one whose later bytes are marked as such; else zero. -/
+partial def wholeChar (place stop : Address) : BaseIO Address := do
   let first ← load8 place
   let count := bytesFrom first
-  if first >= 0x80 && (count == 1 || !(← areTails (place + 1) (place + count))) then return false
-  if (← readChar place (stop - place)) == noChar then return false
-  areChars (place + count) stop
+  if first >= 0x80 && (count == 1 || !(← areTails (place + 1) (place + count))) then return 0
+  return if (← readChar place (stop - place)) == noChar then 0 else count
 where
   areTails (place last : Address) : BaseIO Bool := do
     if place == last then return true
     if place >= stop || (← load8 place) &&& 0xc0 != 0x80 then return false
     areTails (place + 1) last
 
+/-- Whether all that follows are characters. -/
+partial def areChars (place stop : Address) : BaseIO Bool := do
+  if place == stop then return true
+  let count ← wholeChar place stop
+  if count == 0 then return false
+  areChars (place + count) stop
+
 @[export lean_string_validate_utf8]
 def bytesAreText (bytes : Address) : BaseIO Bool := do
   areChars (arrayValues bytes) (arrayValues bytes + (← arraySize bytes))
+
+/-- What stands for bytes that are no character. -/
+def replacementChar : UInt32 := 0xfffd
+
+partial def nextFirstByte (place stop : Address) : BaseIO Address := do
+  if place == stop || (← load8 place) &&& 0xc0 != 0x80 then return place
+  nextFirstByte (place + 1) stop
+
+/-- Appends what follows `start`, of which all before `place` are characters. Takes `text`. -/
+partial def repairFrom (text start place stop : Address) : BaseIO Address := do
+  let count ← if place == stop then pure 0 else wholeChar place stop
+  if count != 0 then return ← repairFrom text start (place + count) stop
+  let text ← appendRow text start (place - start) (← countChars start place 0)
+  if place == stop then return text
+  let next ← nextFirstByte (place + 1) stop
+  repairFrom (← textPush text replacementChar) next next stop
+
+@[export lean_decode_lossy_utf8]
+def repairedText (bytes : Address) : BaseIO Address := do
+  let start := arrayValues bytes
+  repairFrom (← emptyText) start start (start + (← arraySize bytes))
+
+@[export lean_byteslice_beq]
+def bytePartsEqual (a b : Address) : BaseIO Bool := do
+  let (a, b) := (← rowOfSlice a arrayValues, ← rowOfSlice b arrayValues)
+  return a.size == b.size && (← compareBytes a.place b.place a.size) == 1
 
 /-! ### Floating-point numbers -/
 

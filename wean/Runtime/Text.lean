@@ -109,17 +109,20 @@ def textPush (x : Address) (char : UInt32) : BaseIO Address := do
   store8 (textBytes x + size + more) 0
   return x
 
-@[export lean_string_append]
-def textAppend (x other : Address) : BaseIO Address := do
-  let more ← textSize other
-  let length := (← textLength x) + (← textLength other)
+/-- Appends `more` bytes that are `chars` characters. Takes `x`. -/
+def appendRow (x bytes more chars : Address) : BaseIO Address := do
+  let length := (← textLength x) + chars
   let x ← textWithRoom x more
   let size ← textSize x
-  copy (textBytes x + size) (textBytes other) more
+  copy (textBytes x + size) bytes more
   store (x.past textSizeAt) (size + more + 1)
   store (x.past textLengthAt) length
   store8 (textBytes x + size + more) 0
   return x
+
+@[export lean_string_append]
+def textAppend (x other : Address) : BaseIO Address := do
+  appendRow x (textBytes other) (← textSize other) (← textLength other)
 
 @[export lean_string_length] def textLengthNat (x : Address) : BaseIO Address := return small (← textLength x)
 @[export lean_string_utf8_byte_size] def textSizeNat (x : Address) : BaseIO Address := return small (← textSize x)
@@ -321,6 +324,27 @@ def hashBytes (place size : Address) (seed : UInt64) : BaseIO UInt64 := do
 
 @[export lean_string_hash]
 def textHash (x : Address) : BaseIO UInt64 := do hashBytes (textBytes x) (← textSize x) textSeed
+
+/-! ## Slices: a text or a row of bytes, where the part begins and where it ends -/
+
+structure Row where
+  place : Address
+  size : Address
+
+/-- The bytes of a slice; those of its whole begin at `bytes`. -/
+@[inline] def rowOfSlice (slice : Address) (bytes : Address → Address) : BaseIO Row := do
+  let start := smallValue (← fieldOf slice 1)
+  return ⟨bytes (← fieldOf slice 0) + start, smallValue (← fieldOf slice 2) - start⟩
+
+@[export lean_slice_hash]
+def sliceHash (slice : Address) : BaseIO UInt64 := do
+  let row ← rowOfSlice slice textBytes
+  hashBytes row.place row.size textSeed
+
+@[export lean_slice_dec_lt]
+def sliceLess (a b : Address) : BaseIO Bool := do
+  let (a, b) := (← rowOfSlice a textBytes, ← rowOfSlice b textBytes)
+  return (← compareRows a.place a.size b.place b.size) == 0
 
 @[export lean_uint64_mix_hash]
 def mixHash (hash other : UInt64) : UInt64 :=

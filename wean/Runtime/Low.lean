@@ -42,6 +42,7 @@ The parts above the memory are ordinary Lean; here is the way between the two. -
 @[inline] def streamsAt : Address := countAt' + 4
 @[inline] def runningAt : Address := streamsAt + word 3
 @[inline] def folderNowAt : Address := runningAt + 4
+@[inline] def panicEndsAt : Address := folderNowAt + 4
 
 /-- Hands bytes to a call of the host; gives its error, zero for none. -/
 @[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :
