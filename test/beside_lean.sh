@@ -27,9 +27,9 @@ parts_made() {
 	trap 'rm -rf "$parts"' EXIT
 	trap 'exit 143' TERM INT HUP
 }
-# each_file <file>…: `one` on each, side by side in runs of this script (--one), the rows by file in $parts/all
+# each_file <file>…: `one` on each, once however often it is given, side by side in runs of this script (--one), the rows by file in $parts/all
 each_file() {
-	printf '%s\0' "$@" | xargs -0 -P "$RUNNERS" -I {} bash "$0" --one {} "$parts" &
+	printf '%s\0' "$@" | LC_ALL=C sort -zu | xargs -0 -P "$RUNNERS" -I {} bash "$0" --one {} "$parts" &
 	wait $! || { echo "compare: a comparison did not finish" >&2; exit 2; }
 	find "$parts" -name '*.rows' -exec cat {} + | LC_ALL=C sort -t "$(printf '\t')" -k 2,2 -s >"$parts/all"
 }

@@ -2,3 +2,5 @@
 - 64-bit WebAssembly (`memory64`) as an option of the backend: 4 GB may be too little for all of Mathlib, and negative `Int`s in `.olean` files could be told apart. `wean/Backend/Layout.lean` has the layout; the emitter's and runtime's `i32` addresses would follow its word.  
 - `Kernel` calls from Lean's frontend: heartbeats are always 0, the cancel token is ignored, unfold counts of the diagnostics are not recorded.  
 - Compiled code instead of interpreted code: a library's functions as a WebAssembly module of its own beside Lean's, made ahead of time and entered in the table the interpreter asks (`Backend/Emit.lean`, known functions); then a file's own macros and tactics compiled while Lean runs, which needs a host that can add a module to a running program.  
+- `type_by_kind` in `kernel/check.wap` does not refuse numerals over 128 MB, as Lean does.  
+- `test/kernel/loop.sh` takes only `kernel/` into its snapshots, not wean's kernel in Lean (`wean/Kernel/`).  

@@ -19,10 +19,10 @@ wap's kernel is close in theory (dependent functions, imax, proof irrelevance, i
 | Nat | shortcuts proved by theorems, some missing | `succ` and 14 binary operations by name (not `log2`), limits on size and exponent are errors |  
 | Strings | their own literal | unfold to `String.ofList` of characters |  
 | Quotients | own names | `Quot`, `.mk`, `.lift`, `.ind`, after a check of `Eq`'s shape |  
-| Budgets | 10M steps, then "no" | none when replaying (the oracle's way); the frontend sets heartbeats and a recursion limit |  
+| Budgets | 10M steps, then "gave up" | none when replaying (the oracle's way); the frontend sets heartbeats and a recursion limit |  
 | Levels as built | plain | `max` and `imax` simplify when substituted, not when read; normal forms depend on the order of names |  
 | Shortcuts | | a closed term against `Bool.true` is computed first; `eagerReduce`; theorem types must be propositions; the prefix `_nested` is reserved |  
-| Missing in wap | | opaque, unsafe, partial, mutual definitions, hierarchical names, the list of axioms, `reduceBool`/`reduceNat` |  
+| Missing in wap | | opaque, unsafe, partial, mutual definitions, hierarchical names, `reduceBool`/`reduceNat` |  
 
 ## What stays and what goes  
 
@@ -59,18 +59,14 @@ The new kernel is a folder of its own, `/kernel`, in wap's language. Changing `w
 
 **5. The compiler's own source to Lean syntax**, piece by piece, starting with `/kernel`: small, without effects, and first to be checked by itself.  
 
-**Changed on 2026-12-22, after the user asked for syntax first: step 3 (parser) comes before step 2.** Reading a file needs no running Lean code as long as its `syntax`, `notation` and `infix` lines are taken as grammar; the count of files that parse shows progress at once. What a macro *means* still needs step 2, so elaboration waits for it. Correctness waits for nobody's order: the kernel judges last whatever comes before it, and a form not understood is refused aloud.  
+Step 2 stands before the parser because compatibility forces it: a Lean file may define its own syntax, macros, tactics and commands as Lean programs over `Lean.Elab`, and `Init` does so early. So wean must *run* Lean code before it can elaborate the second half of `Init`, and must offer the same `Lean.Elab` interface.  
 
-The first order, and its reason: This puts step 2 *before* the parser, unlike the order suggested. The reason is that compatibility forces it: a Lean file may define its own syntax, macros, tactics and commands as Lean programs over `Lean.Elab`, and `Init` does so early. So wean must *run* Lean code before it can elaborate the second half of `Init`, and must offer the same `Lean.Elab` interface.  
+## Both routes for steps 3 and 4  
 
-## The question that decides steps 3 and 4  
+Lean's parser, elaborator and compiler front are 1217 files of Lean. They are among the files to compile, and any tactic imports them. Two routes lead there, and both are taken:  
 
-Lean's parser, elaborator and compiler front are 1217 files of Lean. They are needed in wean anyway, being among the files to compile and imported by any tactic.  
-
-- **A. Written anew** in wean's language, enough to elaborate all of `src/`, then Lean's own files on top. Independent, but it repeats those files, with every heuristic (unification, instances, `simp`, `omega`, `grind`) matching.  
-- **B. Lean's own files, once translated**: the representation the pinned toolchain has for them goes through wean's backend one time and becomes a seed, as `stage0` is for Lean. From then on wean compiles `src/Lean` itself, over its own kernel, runtime and backend. Compatible by construction, but the first seed descends from Lean's compiler. Conditions: its origin and hash are recorded, wean's kernel checks every declaration, wean rebuilds `src/Lean` from source until nothing changes, and the imported seed is then dropped. Until that day wean is not called self-hosted.  
-
-Steps 1 and 2 are the same for both. Recommended, by the advisor too: **B**. It is the user's decision (`open-decisions.md`), as "from wap's seed, step by step" is truer of A.  
+- **Lean's own files, translated**: wean's backend (`wean/Backend`) turns what Lean's compiler makes of them into WebAssembly, on wean's runtime (`wean/Runtime`) and host (`host/host.c`). The first translation descends from the installed Lean, later ones from wean itself. Its origin is recorded, wean's kernel checks every declaration, and wean rebuilds `src/Lean` from source until nothing changes; then the first translation is dropped. Until that day wean is not called self-hosted.  
+- **Written anew** in wean's language (`parser/`): it reads a file without running any Lean program, takes a file's `syntax`, `notation` and `macro` lines as grammar, and refuses aloud where a program would decide. It is independent, so each route checks the other, and it is where extensions beyond Lean can grow.  
 
 ## Measure  
 

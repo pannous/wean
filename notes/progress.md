@@ -11,11 +11,14 @@
   - 703 mutated files, 11512 declarations: all alike but for 2 files that declare a name twice (Lean's reader stops there, wean refuses the declaration and reads on)  
   - 150 crafted inductive declarations: all alike  
   - `Init.Prelude` (1824) and `Init.SizeOf` (2517): all alike  
-- Accepted whole, as Lean's own modules have to be; not yet compared one by one: `Init.Core` 3468, `Init.WF` 4376, `Init.Data.List.Basic` 4854, `Init.Data.Array.Basic` 6857, `Init.Omega` 9900, `Init.Data.BitVec.Lemmas` 24996 (139 MB, 130 s CPU, 460 MB).  
+  - Lean's own modules, one declaration at a time in the cloud (`notes/cloud/results/kernel-*.md`): 3137441 declarations of 1694 files, all with Lean's verdict: `Init` whole, `Std` and `Lean` 7 of 12 parts whole, an eighth in part  
 - Limits: numerals over 65536 bits and `Lean.reduceBool` give up; both are said aloud.  
 - **wean's parser** (`wap parser/main.wap <file.lean>`), its syntax trees beside Lean's, command by command (`test/parser/compare.sh`):  
   - `Init`: 648 of 648 files whole, 39309 commands  
   - `Std`: 488 of 488 files whole, 34078 commands  
-  - `Lean`: 1203 of 1217 files whole, 28343 of 28566 commands (parser of 5002cdc)  
-  - `tests/elab`: 2734 of 3133 files whole, 43576 of 51296 commands (parser of 5002cdc)  
-- Next: the parser through all of `Lean` and its tests, tree by tree beside Lean's (`test/parser/compare.sh`); the kernel through `Init` in the cloud (`notes/cloud/compare.md`).  
+  - `Lean`: 1203 of 1217 files whole, 28343 of 28566 commands (parser of 5002cdc, `open … hiding` repaired since)  
+  - `tests/elab`: the last of 4 parts 783 of 783 files whole, 12960 commands; the other three 2054 of 2350 before that repair  
+- **Lean's own frontend as WebAssembly** (`bash scripts/wasm.sh wean`): Lean's parser, elaborator, tactics and interpreter, unchanged, compiled by wean's backend, on wean's runtime in Lean and its host in C. `data/lean/wean/bin/lean <args>` is called as `lean` is. Its output beside Lean's (`test/backend/compare.sh`):  
+  - `tests/elab`, every 80th file: 39 of 39 alike  
+  - `tests/compile` and `tests/compile_bench`, every 6th file: 15 alike, 1 needs sockets, 1 left out  
+- Next: all of `tests/elab`, `elab_fail` and `compile` through that command in the cloud (jobs `read`), then its causes; processes, sockets and dynamic libraries on the host.  
