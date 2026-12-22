@@ -57,17 +57,6 @@ withdraw_additions() := {
 	for name in additions.names { forget_constant(name) }
 	additions.names = []
 }
-# what the checker remembers was found with fewer constants; its locals stay
-forget_findings() := {
-	checker.inferred = {}
-	checker.checked = {}
-	checker.heads = {}
-	checker.normals = {}
-	checker.unfolded = {}
-	checker.same_pairs = {}
-	checker.different_pairs = {}
-	checker.steps = 0
-}
 
 # --- names
 

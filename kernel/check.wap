@@ -87,11 +87,8 @@ class Checker {
 	levels_declared: bool = no
 }
 checker = Checker()
-# a checker with nothing in its caches, for a declaration of this safety
-new_checker(safety: int) := {
-	checker.local_types = []
-	checker.local_values = []
-	checker.local_names = []
+# what the checker remembers is forgotten, as it was found with fewer constants; its locals stay
+forget_findings() := {
 	checker.inferred = {}
 	checker.checked = {}
 	checker.heads = {}
@@ -99,8 +96,15 @@ new_checker(safety: int) := {
 	checker.unfolded = {}
 	checker.same_pairs = {}
 	checker.different_pairs = {}
-	checker.depth = 0
 	checker.steps = 0
+}
+# a checker with nothing in its caches, for a declaration of this safety
+new_checker(safety: int) := {
+	checker.local_types = []
+	checker.local_values = []
+	checker.local_names = []
+	forget_findings()
+	checker.depth = 0
 	checker.eager = no
 	checker.safety = safety
 	checker.computes = yes
