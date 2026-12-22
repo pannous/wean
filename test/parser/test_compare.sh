@@ -25,7 +25,7 @@ check "Lean's tree of what the file's own notation reads" "$(grep -c '(_private.
 check "text and name as they stand" "$(grep -c '"/--" "a \\"b\\" -/".*`«a b»' <<<"$right")" 1
 check "the same trees" "$(compared good.lean "$right")" "WORST 0, alike 1, exit 0"
 check "another tree" "$(compared good.lean "${right/num/str}")" "WORST 1, alike 0, exit 1"
-check "the cause, with the line it stands on" "$(grep -A 1 ' 1  num, wean str' "$work/summary" | grep -c 'good.lean:2: .*⟪1⟫$')" 1
+check "the cause, with the line it stands on" "$(grep -A 1 ' 1  num$' "$work/summary" | grep -c 'good.lean:2: .*⟪1⟫$')" 1
 check "wean stops where Lean goes on" "$(compared good.lean "$(head -n 2 <<<"$right")"$'\nerror 2:3: no notation')" "WORST 0, wean stops 1, alike 0, exit 3"
 check "the reason with its count, then the line" "$(grep -A 1 ' 1  no notation' "$work/summary" | grep -c ':2:3: .*def')" 1
 check "held up by an import, counted apart" "$(compared good.lean "$(head -n 1 <<<"$right")"$'\nerror 1:0: the import A.B is not read whole: a/A/B.lean:3:4: no notation')" "WORST 0, held up 1, alike 0, exit 3"

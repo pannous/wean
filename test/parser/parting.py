@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """parting.py <file.lean> <Lean's trees> <wean's trees> <command> <width>: the row of compare.sh for two trees that part
-in this command, counted from 1: worst or verso, file, command, Lean's side, wean's side, the cause (what each reads at
-the first node that differs), the source line there."""
+in this command, counted from 1: worst or verso, file, command, Lean's side, wean's side, the cause (what Lean reads
+at the first node that differs), the source line there."""
 import json
 import re
 import sys
@@ -41,6 +41,11 @@ def named(token):
     if token[0] == '"':
         return "the atom " + token
     return {"`": "a name", ")": "no more children", "-": "a missing part"}.get(token[0], token)
+
+
+def cause_of(kind, other):
+    """a node Lean makes is the cause whatever wean has there"""
+    return named(kind) if kind and kind[0] == "(" and kind != "(null" else f"{named(kind)}, wean {named(other)}"
 
 
 def after_gap(source, place):
@@ -87,7 +92,7 @@ def main():
             same += 1
         kind, other = (side[same][0] if same < len(side) else None for side in (lean, wean))
         at = lean[same][1] if same < len(lean) else 0
-        cause = "Lean reads on, wean ends" if ours.startswith("parsed ") else f"{named(kind)}, wean {named(other)}"
+        cause = "Lean reads on, wean ends" if ours.startswith("parsed ") else cause_of(kind, other)
         line = source.count("\n", 0, place_after(source, before + [token for token, _ in lean[:same]])) + 1
     start = max(0, at - width // 3)
     shown = [("…" if start else "") + tree[start : start + width] + ("…" if len(tree) > start + width else "") for tree in (theirs, ours)]
