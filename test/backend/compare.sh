@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test/backend/compare.sh: Lean's own tests, run as WebAssembly by wean, against the output they expect.
-#   compare.sh [--every <n>] [<file.lean>|<folder>…]   without files: all of lean/tests/compile and compile_bench
+#   compare.sh [--every <n>] [--results <rows>] [<file.lean>|<folder>…]   without files: lean/tests/compile and compile_bench
+#   compare.sh --summary <rows   what the rows of earlier runs say together
 # A file of lean/tests/elab or elab_fail is read by the command wean (scripts/wasm.sh wean), any other is made a program.
 # A line for each program that is not alike, by its cause, then the counts. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
@@ -25,7 +26,7 @@ one() { # <file.lean>: its row: result, file, detail
 	name=$(basename "$file" .lean) out=$made/program_$name.out expected=$file.out.expected
 	row() { printf '%s\t%s\t%s\n' "$1" "${file#"$TREE"/}" "$(tr '\t\n' '  ' <<<"$2" | cut -c1-200)"; }
 	if [ -f "$file.no_compile" ] || [ -f "$file.no_compile_test" ] || [ -f "$file.no_test" ]; then row left-out "Lean does not compile it either"; return; fi
-	TEST_ARGS=() TEST_LEAN_ARGS=() TEST_EXIT=0
+	TEST_ARGS=() TEST_LEAN_ARGS=() TEST_EXIT=0 TEST_BENCH=
 	[[ $file != */elab_fail/* ]] || TEST_EXIT=nonzero
 	cd "$(dirname "$file")" || return
 	# shellcheck disable=SC1090
@@ -48,21 +49,30 @@ one() { # <file.lean>: its row: result, file, detail
 	elif [ "$TEST_EXIT" = nonzero ] && grep -q '^Stack overflow' "$expected" && grep -q 'call stack exhausted' "$out"; then row alike ""
 	elif [ "$status" = 124 ]; then row too-slow "over $SECONDS_EACH s"
 	elif grep -q '^nobody provides' "$out"; then row lacking "$(grep -m1 '^nobody provides' "$out")"
-	elif grep -q 'wasm trap\|Error: failed' "$out"; then row stopped "$(grep -m3 'trap\|error\|!' "$out")"
+	elif grep -q 'wasm trap\|Error: failed' "$out"; then row stopped "$(grep -m3 'deadlock\|trap\|error\|!' "$out")"
 	else row differs "exit $status: $(diff "$expected" "$out" | head -n 4)"; fi
 }
 
 if [ "${1:-}" = --one ]; then one "$2"; exit; fi
-every=1
-[ "${1:-}" != --every ] || { every=$2; shift 2; }
+summary() { # <rows>
+	grep -v '^alike\|^left-out' "$1"
+	cut -f1 "$1" | sort | uniq -c
+	! grep -qv '^alike\|^left-out' "$1"
+}
+every=1 rows=$made/rows.tsv
+while :; do
+	case ${1:-} in
+	--every) every=$2; shift 2 ;;
+	--results) rows=$2; shift 2 ;;
+	--summary) sort >"$rows"; summary "$rows"; exit ;;
+	*) break ;;
+	esac
+done
 [ $# -gt 0 ] || set -- "$TREE"/lean/tests/compile "$TREE"/lean/tests/compile_bench
 # a test may write programs of its own beside itself: _tmp_<name>.lean
 files=$(for file in "$@"; do realpath "$file"; done | while IFS= read -r file; do
 	if [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' | sort; else echo "$file"; fi
 done | awk -v every="$every" 'NR % every == 0')
 bash "$TREE/scripts/wasm.sh" build || exit 1
-rows=$made/rows.tsv
 xargs -P "$AT_ONCE" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
-grep -v '^alike\|^left-out' "$rows"
-cut -f1 "$rows" | sort | uniq -c
-! grep -qv '^alike\|^left-out' "$rows"
+summary "$rows"

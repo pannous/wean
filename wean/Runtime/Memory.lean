@@ -28,7 +28,9 @@ two as its size, and its class stands before the object. The runtime's own words
 @[inline] def topAt : Nat := largeListsAt + 32 * wordBytes
 /-- Free for the other parts of the runtime. -/
 @[inline] def sharedAt : Nat := topAt + wordBytes
-@[inline] def sharedEnd : Nat := sharedAt + 64
+/-- Promises that nobody can keep. -/
+@[inline] def abandonedAt : Nat := sharedAt + 80
+@[inline] def sharedEnd : Nat := abandonedAt + 2 * wordBytes
 @[inline] def largeHeader : Nat := 8
 /-- What growing the memory gives when the host has no more. -/
 @[inline] def refused : Address := 0xffffffff
@@ -133,8 +135,9 @@ def fieldCount (x tag : Address) : BaseIO Address := do
   else if isTag tag .closure then load16 (x.past fixedAt)
   else if isTag tag .array then load (x.past arraySizeAt)
   else if isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber || isTag tag .handle then return 0
-  -- a thunk has its value and its function, a task its value and what waits for it, a reference its value
-  else if isTag tag .reference then return 1
+  -- a thunk has its value and its function, a task its value and what waits for it, a reference its value, a
+  -- promise the task that gets the value
+  else if isTag tag .reference || isTag tag .promise then return 1
   else return 2
 
 /-! ## Counts -/
@@ -165,10 +168,17 @@ def closeHandle (x : Address) : BaseIO Unit := do
   let file ← load (x.past fieldsAt)
   if file >= firstOwnFile then discard <| hostClose file
 
+/-- A promise that nobody can keep any more, while its task has no value: that task is to learn it when next a task runs. -/
+def isBroken (x tag : Address) : BaseIO Bool := do
+  if isTag tag .promise then return (← load ((← load (x.past fieldsAt)).past fieldsAt)) == 0 else return false
+
 partial def freeAll (waiting : Address) : BaseIO Unit := do
   if waiting == 0 then return
   let next ← load waiting
   let tag ← tagOf waiting
+  if ← isBroken waiting tag then
+    putInto abandonedAt.toUSize waiting
+    return ← freeAll next
   let start := waiting + fieldsStart tag
   let next ← dropFields start (start + word (← fieldCount waiting tag)) next
   if isTag tag .handle then closeHandle waiting

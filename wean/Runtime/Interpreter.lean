@@ -47,7 +47,6 @@ def compiledPlace (name : Name) : BaseIO (Option Address) := do
 /-! ## Frames -/
 
 @[inline] def frameRoom : Address := 0x4000000
-@[inline] def framesEndAt : Address := framesAt + 4
 @[inline] def slotBytes : Address := 8
 
 /-- Where the next frame begins. -/

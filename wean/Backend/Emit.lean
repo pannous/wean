@@ -681,7 +681,9 @@ def startOf : Emitter Function := do
   let main ← declarationOf mainName
   let given ← if (passed main.params).isEmpty then pure #[] else pure #[← runtime "wean_arguments"]
   let result ← callOf (← calleeOf mainName) mainName given
-  code := code ++ (← action "wean_finish" (result.push (constant (givesCode (← read).env).toNat)))
+  -- the tasks still in the queue run before the result, which lies on the stack, is looked at
+  code := code ++ result ++ (← action "wean_finish_tasks" #[])
+  code := code ++ (← action "wean_finish" (#[].push (constant (givesCode (← read).env).toNat)))
   functionWith ⟨#[], #[]⟩ { name := `start, params := #[] } do
     discard <| newLocal .i32
     return code

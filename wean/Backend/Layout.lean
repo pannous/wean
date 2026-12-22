@@ -19,7 +19,7 @@ namespace Backend.Layout
 @[inline] def lasting : Nat := 0
 
 inductive Tag where
-  | closure | array | structArray | scalarArray | string | bigNumber | thunk | task | reference | handle
+  | closure | array | structArray | scalarArray | string | bigNumber | thunk | task | reference | handle | promise
   deriving BEq
 
 /-- Constructors have the tags below. -/
@@ -34,6 +34,7 @@ inductive Tag where
   | .task => 252
   | .reference => 253
   | .handle => 254
+  | .promise => 255
 
 /-! A closure: its function's place in the table, how many arguments that takes, how many are here, and these. -/
 @[inline] def functionAt : Nat := 8

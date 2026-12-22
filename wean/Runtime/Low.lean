@@ -48,6 +48,10 @@ would hold the address, and each call of it take the one owner. -/
 @[inline] def panicEndsAt : Address := folderNowAt + 4
 @[inline] def partsAt : Address := panicEndsAt + 4
 @[inline] def framesAt : Address := partsAt + 4
+@[inline] def framesEndAt : Address := framesAt + 4
+@[inline] def queueAt : Address := framesEndAt + 4
+@[inline] def tasksMadeAt : Address := queueAt + 4
+@[inline] def currentAt : Address := tasksMadeAt + 4
 
 /-- Hands bytes to a call of the host; gives its error, zero for none. -/
 @[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :

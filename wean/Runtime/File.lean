@@ -68,6 +68,13 @@ def folderNow : BaseIO (Option String) := do
     return some (valueAt known)
   return none
 
+/-- The folder the program is in: what it has set, else what the host's environment says. -/
+def currentFolder : IO String := do
+  if let some folder ← folderNow then return folder
+  match ← placed "PWD" variable? with
+  | some folder => return folder
+  | none => throw (.userError "failed to retrieve current working directory")
+
 def isAbsolute (path : String) : Bool := path.startsWith "/"
 
 def joined (folder path : String) : String := if folder.endsWith "/" then folder ++ path else s!"{folder}/{path}"
@@ -102,12 +109,17 @@ partial def folderOf (path : String) (file : Address) (best : Option (Nat × Add
 structure Located where
   folder : Address
   rest : String
+  deriving Nonempty
 
-def locate (path : String) : IO Located := do
+/-- Whether a path goes up from where it starts or from a folder in it. -/
+def leadsUp (path : String) : Bool := !isAbsolute path && (path.splitOn "/").contains ".."
+
+partial def locate (path : String) : IO Located := do
   if path.contains '\x00' then throw (.invalidArgument path 22 "string contains NUL bytes")
   let full ← match ← folderNow with
     | some folder => pure (if isAbsolute path then path else joined folder path)
-    | none => pure path
+    -- the host lets no path lead out of the folder where it starts
+    | none => if leadsUp path then return ← locate (joined (← currentFolder) path) else pure path
   match ← folderOf full firstFolder none with
   | some (_, folder, rest) => return { folder, rest }
   | none => throw (.permissionDenied path 1 "the host has opened no folder that holds this path")
@@ -312,13 +324,6 @@ partial def followParts (whole done : String) (parts : List String) (links : Nat
     | some target =>
       if links == 0 then throw (.invalidArgument whole 40 "too many symbolic links encountered")
       followParts whole (if isAbsolute target then "" else done) (target.splitOn "/" ++ rest) (links - 1)
-
-/-- The folder the program is in: what it has set, else what the host's environment says. -/
-def currentFolder : IO String := do
-  if let some folder ← folderNow then return folder
-  match ← placed "PWD" variable? with
-  | some folder => return folder
-  | none => throw (.userError "failed to retrieve current working directory")
 
 @[export lean_io_current_dir] def currentDir : IO String := currentFolder
 @[export lean_io_process_get_current_dir] def processDir : IO String := currentFolder

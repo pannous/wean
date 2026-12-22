@@ -168,7 +168,6 @@ def traceIfShared (message x : Address) : BaseIO Address := do
     complain ("shared RC " ++ valueAt message)
   return x
 
-@[export lean_dbg_sleep] def sleepFirst (_ : UInt32) (closure : Address) : BaseIO Address := applyOne closure nothing
 @[export lean_dbg_stack_trace] def traceStack (closure : Address) : BaseIO Address := applyOne closure nothing
 @[export lean_ptr_addr] def addressWord (x : Address) : USize := x
 @[export lean_is_exclusive_obj] def isExclusiveValue (x : Address) : BaseIO Bool := do
