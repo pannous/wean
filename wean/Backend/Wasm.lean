@@ -1,0 +1,224 @@
+/-!
+WebAssembly's binary format: modules as data, and their bytes.
+-/
+
+namespace Backend.Wasm
+
+inductive ValueType where
+  | i32 | i64 | f32 | f64
+  deriving BEq, Hashable, Inhabited, Repr
+
+def ValueType.code : ValueType → UInt8
+  | .i32 => 0x7f
+  | .i64 => 0x7e
+  | .f32 => 0x7d
+  | .f64 => 0x7c
+
+structure FunctionType where
+  params : Array ValueType
+  results : Array ValueType
+  deriving BEq, Hashable, Inhabited, Repr
+
+/-- What a block leaves on the stack. -/
+abbrev BlockType := Option ValueType
+
+/-- Functions, types and globals are named by their index, labels by their distance. A plain instruction is one without
+an operand, given by its bytes. -/
+inductive Instruction where
+  | plain (code : Array UInt8)
+  | memory (code : UInt8) (align offset : Nat)
+  | constI32 (value : UInt32)
+  | constI64 (value : UInt64)
+  | constF32 (bits : UInt32)
+  | constF64 (bits : UInt64)
+  | localGet (index : Nat)
+  | localSet (index : Nat)
+  | localTee (index : Nat)
+  | globalGet (index : Nat)
+  | globalSet (index : Nat)
+  | call (function : Nat)
+  | returnCall (function : Nat)
+  | callIndirect (type : Nat)
+  | returnCallIndirect (type : Nat)
+  | block (type : BlockType) (body : Array Instruction)
+  | loop (type : BlockType) (body : Array Instruction)
+  | branchIf (type : BlockType) (yes no : Array Instruction)
+  | jump (label : Nat)
+  | jumpIf (label : Nat)
+  | jumpTable (labels : Array Nat) (otherwise : Nat)
+  deriving Inhabited
+
+structure Import where
+  module : String
+  name : String
+  type : Nat
+
+structure Function where
+  type : Nat
+  locals : Array ValueType
+  body : Array Instruction
+  deriving Inhabited
+
+structure Global where
+  type : ValueType
+  mutable : Bool
+  init : Instruction
+
+inductive ExportKind where
+  | function | table | memory | global
+
+def ExportKind.code : ExportKind → UInt8
+  | .function => 0
+  | .table => 1
+  | .memory => 2
+  | .global => 3
+
+structure Export where
+  name : String
+  kind : ExportKind
+  index : Nat
+
+structure Data where
+  address : Nat
+  bytes : ByteArray
+
+/-- The table holds the functions of `elements` from place 0 on; there is one memory, with `pages` at the start. -/
+structure Module where
+  types : Array FunctionType := #[]
+  imports : Array Import := #[]
+  functions : Array Function := #[]
+  elements : Array Nat := #[]
+  pages : Nat := 1
+  globals : Array Global := #[]
+  exports : Array Export := #[]
+  data : Array Data := #[]
+  /-- The functions' names by index, for what a trap prints. -/
+  names : Array (Nat × String) := #[]
+
+/-! ## Bytes -/
+
+abbrev Writer := StateM ByteArray
+
+private def low7 : Nat := 0x7f
+private def more : UInt8 := 0x80
+private def signBit : Nat := 0x40
+
+def byte (value : UInt8) : Writer Unit := modify (·.push value)
+def raw (bytes : ByteArray) : Writer Unit := modify (· ++ bytes)
+
+partial def unsigned (value : Nat) : Writer Unit := do
+  let low := (value &&& low7).toUInt8
+  let rest := value >>> 7
+  if rest == 0 then byte low else byte (low ||| more); unsigned rest
+
+partial def signed (value : Int) : Writer Unit := do
+  let low := (value.emod (low7 + 1)).toNat
+  let rest := value >>> 7
+  if (rest == 0 && low &&& signBit == 0) || (rest == -1 && low &&& signBit != 0) then
+    byte low.toUInt8
+  else
+    byte (low.toUInt8 ||| more)
+    signed rest
+
+def littleEndian (size : Nat) (value : Nat) : Writer Unit :=
+  size.forM fun at_ _ => byte (value >>> (8 * at_)).toUInt8
+
+def sized (content : Writer Unit) : Writer Unit := do
+  let ((), bytes) := content.run .empty
+  unsigned bytes.size
+  raw bytes
+
+def text (value : String) : Writer Unit := sized (raw value.toUTF8)
+
+def vector (items : Array α) (write : α → Writer Unit) : Writer Unit := do
+  unsigned items.size
+  items.forM write
+
+def blockType : BlockType → Writer Unit
+  | none => byte 0x40
+  | some type => byte type.code
+
+mutual
+partial def instruction : Instruction → Writer Unit
+  | .plain code => code.forM byte
+  | .memory code align offset => do byte code; unsigned align; unsigned offset
+  | .constI32 value => do byte 0x41; signed value.toInt32.toInt
+  | .constI64 value => do byte 0x42; signed value.toInt64.toInt
+  | .constF32 bits => do byte 0x43; littleEndian 4 bits.toNat
+  | .constF64 bits => do byte 0x44; littleEndian 8 bits.toNat
+  | .localGet index => do byte 0x20; unsigned index
+  | .localSet index => do byte 0x21; unsigned index
+  | .localTee index => do byte 0x22; unsigned index
+  | .globalGet index => do byte 0x23; unsigned index
+  | .globalSet index => do byte 0x24; unsigned index
+  | .call function => do byte 0x10; unsigned function
+  | .returnCall function => do byte 0x12; unsigned function
+  | .callIndirect type => do byte 0x11; unsigned type; unsigned 0
+  | .returnCallIndirect type => do byte 0x13; unsigned type; unsigned 0
+  | .block type body => do byte 0x02; blockType type; instructions body
+  | .loop type body => do byte 0x03; blockType type; instructions body
+  | .branchIf type yes no => do
+    byte 0x04; blockType type
+    yes.forM instruction
+    unless no.isEmpty do byte 0x05
+    instructions no
+  | .jump label => do byte 0x0c; unsigned label
+  | .jumpIf label => do byte 0x0d; unsigned label
+  | .jumpTable labels otherwise => do byte 0x0e; vector labels unsigned; unsigned otherwise
+
+/-- A body with its `end`. -/
+partial def instructions (body : Array Instruction) : Writer Unit := do
+  body.forM instruction
+  byte 0x0b
+end
+
+def valueTypes (list : Array ValueType) : Writer Unit := vector list (byte ·.code)
+
+/-- Neighbours of the same type are counted together. -/
+def locals (list : Array ValueType) : Writer Unit :=
+  let runs := list.foldl (init := #[]) fun (runs : Array (Nat × ValueType)) type =>
+    match runs.back? with
+    | some (count, last) => if last == type then runs.pop.push (count + 1, type) else runs.push (1, type)
+    | none => #[(1, type)]
+  vector runs fun (count, type) => do unsigned count; byte type.code
+
+def code (function : Function) : Writer Unit :=
+  sized do locals function.locals; instructions function.body
+
+inductive Section where
+  | custom | type | import | function | table | memory | global | export | start | element | code | data
+
+def writeSection (kind : Section) (content : Writer Unit) : Writer Unit := do
+  byte kind.ctorIdx.toUInt8
+  sized content
+
+/-- A limit with a lower bound only. -/
+def atLeast (size : Nat) : Writer Unit := do byte 0; unsigned size
+
+def functionReference : UInt8 := 0x70
+
+def Module.write (module : Module) : Writer Unit := do
+  raw "\x00asm".toUTF8
+  littleEndian 4 1
+  writeSection .type <| vector module.types fun type => do byte 0x60; valueTypes type.params; valueTypes type.results
+  writeSection .import <| vector module.imports fun entry => do
+    text entry.module; text entry.name; byte 0; unsigned entry.type
+  writeSection .function <| vector module.functions (unsigned ·.type)
+  writeSection .table do unsigned 1; byte functionReference; atLeast module.elements.size
+  writeSection .memory do unsigned 1; atLeast module.pages
+  writeSection .global <| vector module.globals fun global => do
+    byte global.type.code; byte global.mutable.toUInt8; instructions #[global.init]
+  writeSection .export <| vector module.exports fun entry => do
+    text entry.name; byte entry.kind.code; unsigned entry.index
+  writeSection .element do unsigned 1; unsigned 0; instructions #[.constI32 0]; vector module.elements unsigned
+  writeSection .code <| vector module.functions code
+  writeSection .data <| vector module.data fun data => do
+    unsigned 0; instructions #[.constI32 data.address.toUInt32]; unsigned data.bytes.size; raw data.bytes
+  writeSection .custom do
+    text "name"
+    byte 1
+    sized <| vector module.names fun (index, name) => do unsigned index; text name
+
+def Module.bytes (module : Module) : ByteArray := (module.write.run .empty).2
+
+end Backend.Wasm

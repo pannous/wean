@@ -26,8 +26,8 @@ wap's kernel is close in theory (dependent functions, imax, proof irrelevance, i
 
 ## What stays and what goes  
 
-- **Stays**: the seed chain, the WebAssembly emitter and native host, the memory layout and collector, big naturals, the shape of terms (locally nameless, hashed), the test and job-slot scripts.  
-- **Stays until it is replaced**: wap's syntax, elaborator and `wap/kernel`, because the compiler's own source needs them on every step.  
+- **Stays**: the seed chain, big naturals, the shape of terms (locally nameless, hashed), the test and job-slot scripts.  
+- **Stays until it is replaced**: wap's syntax, elaborator, emitter, collector, native host and `wap/kernel`, because the compiler's own source needs them on every step.  
 - **Goes, with the last source that uses it**: wap's sugar, provers, certificates, promises, wiki, library and samples.  
 
 The new kernel is a folder of its own, `/kernel`, in wap's language. Changing `wap/kernel` in place would break the self-compile at every step where the two theories differ. It shares ideas with it, no files: wap's names are flat texts, its constants places in a log, its big numbers decimal.  
@@ -51,7 +51,7 @@ The new kernel is a folder of its own, `/kernel`, in wap's language. Changing `w
 
    *Oracle*: a Lean program (tests only, `test/kernel/oracle.sh`), built by 4.34.1, that reads the same file and gives each declaration to Lean's own kernel. The arena's own expectations are for later kernels and count for nothing here. It judges three kinds of files: real modules; the kernel arena's small ones, good and bad; and real ones with a mutation (a swapped argument, level or index), which look for "wean accepts, Lean refuses".  
 
-**2. Lean to wap's WebAssembly backend** (the emitter, collector and host are wap's and stay): Lean's intermediate representation (`src/Lean/Compiler/IR`) to what the emitter takes, and `lean.h`'s objects, big naturals, strings, arrays, tasks and IO on it. First one small function, all the way to its output; and the list of the C++ functions behind `@[extern]`, about 900 names in `src/`.  
+**2. Lean's compiled form to WebAssembly** (notes/backend.md): an emitter and a runtime of wean's own, written in Lean, from Lean's intermediate representation to one module with counted objects in linear memory. Tactics, macros and elaborators are Lean programs that run while a file is read, so the elaborator needs this step. First one small function, all the way to its output; then the C++ functions behind `@[extern]`, about 900 names in `src/`.  
 
 **3. Parser**: Lean's tokens and `Syntax` trees, extensible while a file is read; `Init`'s own `syntax` and `macro_rules` need it from the first page.  
 
