@@ -62,7 +62,7 @@ partial def fillLevel (level : @& Level) : StateM LevelState Level := do
   let key := keyOf level
   let shared := isShared level
   if shared then
-    if let some filled := (← get).known.find? key then return filled
+    if let some filled := (← get).known[key]? then return filled
   let filled ← match level with
     | .succ part =>
       let part' ← fillLevel part
@@ -127,7 +127,7 @@ partial def fillDirect (term : @& Expr) : Direct Expr := do
   let key := keyOf term
   let shared := isShared term
   if shared then
-    if let some filled := (← get).known.find? key then return filled
+    if let some filled := (← get).known[key]? then return filled
   let filled ← match term with
     | .sort level => pure <| term.updateSort! (← fillLevelDirect level)
     | .const _ levels =>
@@ -204,7 +204,7 @@ partial def lift (term : @& Expr) (first amount : UInt32) : StateM Lifts Expr :=
   if let .bvar index := term then return .bvar (index + amount.toNat)
   let shared := isShared term
   if shared then
-    if let some (origin, before) := (← get).origins.find? (keyOf term) then
+    if let some (origin, before) := (← get).origins[keyOf term]? then
       if first ≤ before then return ← lift origin 0 (before + amount)
   let key := (keyOf term first, amount)
   let remember := first == 0 || shared
@@ -279,7 +279,7 @@ def stillHolding (opened : Opened) (level : Nat) : List ScopedResult → List Sc
     | none => stillHolding opened level rest
 
 def Scopes.find (scopes : Scopes) (key : Key) : Option ScopedResult × Scopes :=
-  match scopes.known.find? key with
+  match scopes.known[key]? with
   | none => (none, scopes)
   | some results =>
     let results := stillHolding scopes.opened scopes.level results
@@ -288,7 +288,7 @@ def Scopes.find (scopes : Scopes) (key : Key) : Option ScopedResult × Scopes :=
 
 /-- Keeps a result; gives the one that was there before, if it holds as widely. -/
 def Scopes.remember (scopes : Scopes) (key : Key) (result : Expr) (needed : Nat) : Expr × Scopes :=
-  let results := stillHolding scopes.opened scopes.level ((scopes.known.find? key).getD [])
+  let results := stillHolding scopes.opened scopes.level (scopes.known.getD key [])
   let result := match results with
     | found :: _ => if found.needed == needed then found.result else result
     | [] => result
@@ -335,7 +335,7 @@ partial def isSettledTerm (term : @& Expr) : Delayed Bool := do
   let key := keyOf term
   let shared := isShared term
   if shared then
-    if let some known := (← get).settledTerms.find? key then return known
+    if let some known := (← get).settledTerms[key]? then return known
   let answer ← match term with
     | .mvar _ => pure false
     | .app function argument =>
