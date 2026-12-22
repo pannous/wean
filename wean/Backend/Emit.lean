@@ -70,8 +70,8 @@ structure Program where
   initializers : Std.HashMap Name Name
   /-- The actions and constants of the start, in order. -/
   atStart : Array Name
-  /-- The modules whose functions the program can ask for by name; none if it never asks. -/
-  asked : NameSet
+  /-- Of each module, whether the program can ask for its functions by name; none if it never asks. -/
+  asked : Array Bool
   /-- The function that the program runs. -/
   main : Name
 
@@ -715,7 +715,7 @@ def startOf : Emitter Function := do
 def isAsked (name : Name) : Emitter Bool := do
   let { env, asked, .. } ← read
   return !Compiler.LCNF.isBoxedName name &&
-    (env.getModuleIdxFor? name).any fun index => asked.contains env.header.moduleNames[index]!
+    (env.getModuleIdxFor? name).any fun index => asked.getD index false
 
 /-- Enters a function, which then takes and gives values in boxes, or a constant. -/
 def makeKnown (name : Name) : Emitter Unit := do
@@ -764,7 +764,7 @@ def modulesAsked : Emitter (Array (UInt64 × Nat)) := do
   let { env, asked, .. } ← read
   let mut rows := #[]
   for module in env.header.modules, index in 0...env.header.modules.size do
-    if asked.contains module.module && module.irPhases != .comptime then
+    if asked.getD index false && module.irPhases != .comptime then
       for phases in [IRPhases.runtime, .comptime, .all] do
         rows := rows.push
           (hash (mkModuleInitializationFunctionName module.module (env.getModulePackageByIdx? index) phases), index)
@@ -800,7 +800,7 @@ def programOf (env : Environment) (provided : NameSet) (main : Name) : Program :
   let initializers := initializersOf env
   let exports := .ofList <| (entriesOf env exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
   { env, exports, main
-    asked := if exports.contains interpreterSymbol then provided else {}
+    asked := if exports.contains interpreterSymbol then env.header.moduleNames.map provided.contains else #[]
     initializers := .ofList initializers.toList
     atStart := initializers.map (·.1) }
 
