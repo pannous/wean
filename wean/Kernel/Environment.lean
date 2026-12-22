@@ -256,36 +256,38 @@ def writtenLimit : Limit → Exception
   | .steps => .deterministicTimeout
   | .other why => .other why
 
-/-- The answer to a question about terms in which these free variables may occur. -/
-unsafe def answered (env : Environment) (question : ReadingM α) (answer : α → WritingM β) (context : LocalContext := {})
-    (declaration : Lean.Declaration := .quotDecl) (name : Name := .anonymous) : Except Exception β :=
-  let outside := outsideOf env
-  let start : State := { hasQuotients := hasQuotients env }
-  -- what was read before the kernel refused is still wanted, for the names of its locals
-  let asked : StateT Reading KernelM (Except Stop α) := fun reading outside state =>
-    match (question.run context).run reading outside state with
-    | .ok (value, reading) state => .ok (.ok value, reading) state
-    | .error stop state => .ok (.error stop, reading) state
+/-- The answer to a question about terms, in which the free variables of the context may occur. -/
+unsafe def answered (env : Environment) (question : List Term → KernelM α) (answer : α → WritingM β)
+    (terms : List Expr := []) (context : LocalContext := {}) (declaration : Lean.Declaration := .quotDecl)
+    (name : Name := .anonymous) : Except Exception β :=
   let whole : KernelM (Except Exception β) := do
-    let (result, { locals, .. }) ← asked.run {}
+    let (terms, { locals, .. }) ← ((terms.mapM termOf).run context).run {}
     let writing := { known := locals, context }
-    match result with
-    | .ok value => .ok <$> (answer value).run' writing
-    | .error (.refused why) => .error <$> (writtenRefusal env declaration name why).run' writing
-    | .error (.gaveUp why) => return .error (writtenLimit why)
-  match whole.run outside start with
+    try .ok <$> (answer (← question terms)).run' writing
+    catch
+      | .refused why => .error <$> (writtenRefusal env declaration name why).run' writing
+      | .gaveUp why => return .error (writtenLimit why)
+  match whole.run (outsideOf env) { hasQuotients := hasQuotients env } with
   | .ok result _ => result
   | .error (.refused why) _ => .error (.other (toString why))
   | .error (.gaveUp why) _ => .error (writtenLimit why)
 
 unsafe def isDefEq (env : Environment) (context : LocalContext) (left right : Expr) : Except Exception Bool :=
-  answered env (context := context) (do isSame (← termOf left) (← termOf right)) pure
+  let ask
+    | [left, right] => isSame left right
+    | _ => return false
+  answered env ask pure [left, right] context
+
+/-- A question about one term. -/
+unsafe def answeredFor (env : Environment) (context : LocalContext) (term : Expr) (question : Term → KernelM Term) :
+    Except Exception Expr :=
+  answered env (fun terms => question terms.head!) written [term] context
 
 unsafe def whnfOf (env : Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
-  answered env (context := context) (do whnf (← termOf term)) written
+  answeredFor env context term whnf
 
 unsafe def typeOfTerm (env : Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
-  answered env (context := context) (do typeOf (← termOf term) true) written
+  answeredFor env context term (typeOf · true)
 
 /-! ### Declarations -/
 
@@ -331,7 +333,7 @@ unsafe def inductiveOf (parameters : List Name) (count : Nat) (types : List Lean
 /-- The environment with the declaration, `checked` or taken as it is; what an inductive type brings is always made. -/
 unsafe def added (env : Environment) (declaration : Lean.Declaration) (checked := true) : Except Exception Environment := do
   let ask (question : KernelM Unit) (stated : List (Name × Expr)) (name : Name := .anonymous) :=
-    answered env (declaration := declaration) (name := name) (fun _ reading => return ((← question), reading))
+    answered env (declaration := declaration) (name := name) (fun _ => question)
       (writtenAdditions stated)
   match declaration with
   | .quotDecl =>
@@ -355,7 +357,7 @@ unsafe def added (env : Environment) (declaration : Lean.Declaration) (checked :
         | .mutualDefnDecl _, _ => declareTogether constants
         | _, _ => constants.forM declare
       discard <| answered env (declaration := declaration) (name := name)
-        (fun _ reading => return ((← question), reading)) pure
+        (fun _ => question) pure
     return stated.foldl addInformation env
 
 end

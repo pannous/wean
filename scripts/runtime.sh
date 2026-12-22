@@ -10,7 +10,7 @@ declare -A done=()
 build() { # a module after those it imports, if it or one of them is newer than what was made of it
 	local module=$1 file=wean/${1//.//}.lean made=$OUT/${1//.//}.olean needed newest=no
 	[ -n "${done[$module]:-}" ] && return
-	for needed in $(sed -nE 's/^import ((Runtime|Backend)[A-Za-z.]*)$/\1/p' "$file"); do
+	for needed in $(sed -nE 's/^import ((Runtime|Backend|Kernel)[A-Za-z.]*)$/\1/p' "$file"); do
 		build "$needed"
 		[ "$OUT/${needed//.//}.olean" -nt "$made" ] && newest=yes
 	done
@@ -21,5 +21,6 @@ build() { # a module after those it imports, if it or one of them is newer than 
 	done[$module]=1
 }
 build Runtime
-# what programs need that import Lean's terms
+# what programs need that import Lean's terms, or its environment
 build Runtime.Terms
+build Runtime.Kernel
