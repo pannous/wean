@@ -12,8 +12,15 @@ memo_stamps = zeros(MEMO_SLOTS)
 memo_terms = zeros(MEMO_SLOTS)
 memo_offsets = zeros(MEMO_SLOTS)
 memo_made = zeros(MEMO_SLOTS)
-last_stamp = 0
-new_stamp() as int := { global last_stamp += 1; last_stamp }
+# parts of parts that a walk goes into, before the stack is full
+DEEPEST_PART := 400000
+class Walk { stamp: int = 0; depth: int = 0 }
+walk = Walk()
+new_stamp() as int := { walk.stamp += 1; walk.stamp }
+into_part() := {
+	walk.depth += 1
+	if walk.depth > DEEPEST_PART { give_up("deep recursion") }
+}
 
 # the term with each of its direct parts changed
 with_parts(term: int, kind: TermKind, offset: int, change: (int, int) -> int) as int := {
@@ -34,7 +41,9 @@ replaced(term: int, offset: int, stamp: int, change: (int, int) -> int) as int :
 	if is_leaf(kind) { return term }
 	slot = (term + offset * OFFSET_FACTOR + stamp) & (MEMO_SLOTS - 1)
 	if memo_stamps[slot] == stamp and memo_terms[slot] == term and memo_offsets[slot] == offset { return memo_made[slot] }
+	into_part()
 	made = with_parts(term, kind, offset, (part, inside) => replaced(part, inside, stamp, change))
+	walk.depth -= 1
 	if is_binder(kind) or kind == TermKind.Let { name_binder(made, binder_names[term - 1]) }
 	memo_stamps[slot] = stamp
 	memo_terms[slot] = term

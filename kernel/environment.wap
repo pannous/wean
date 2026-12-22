@@ -18,16 +18,11 @@ class Constant { name: int; kind: ConstantKind; parameters: list<int>; type: int
 
 constants: map<int, Constant> = {}
 # held_terms: the last term a constant consists of, so that and all before it stay in the store.
-# gave_up is set before a raise when the kernel stops short of a verdict: the declaration is neither accepted nor refused
 # renewed, all_renewed: the constants, or all, whose levels are given by parameters of the kernel's own making (levels.wap level_filled)
-class EnvironmentState { has_quotients: bool = no; gave_up: bool = no; held_terms: int = 0; renewed: list<int> = []; all_renewed: bool = no }
+class EnvironmentState { has_quotients: bool = no; held_terms: int = 0; renewed: list<int> = []; all_renewed: bool = no }
 environment_state = EnvironmentState()
 # the constants declared without a verdict: what uses one gets none either
 unsettled: map<int, bool> = {}
-give_up(why: text) := {
-	environment_state.gave_up = yes
-	raise why
-}
 
 add_constant(made: Constant) := {
 	constants[made.name] = made

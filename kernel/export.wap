@@ -115,15 +115,16 @@ stated_constant(of: Json, kind: ConstantKind) as Constant := Constant(name_at(of
 judge(name: int, declared: () -> text) := {
 	made = #terms.kinds
 	environment_state.held_terms = made
-	environment_state.gave_up = no
+	judging.gave_up = no
+	walk.depth = 0
 	shown = shown_name(name)
 	try {
 		difference = declared()
 		print if difference == "" then "accepted ${shown}" else "differs ${shown}: ${difference}"
 	} catch why {
 		environment_state.held_terms = made
-		if environment_state.gave_up { unsettled[name] = yes }
-		print "${if environment_state.gave_up then "gave up" else "refused"} ${shown}: ${"${why}".split("\n")#1}"
+		if judging.gave_up { unsettled[name] = yes }
+		print "${if judging.gave_up then "gave up" else "refused"} ${shown}: ${"${why}".split("\n")#1}"
 	}
 	forget_made_terms(environment_state.held_terms)
 }
@@ -175,7 +176,7 @@ judge_inductive(of: Json) := {
 		declare_inductive(level_parameters, parameters, stated, safety)
 		inductive_difference(types, constructors, recursors)
 	})
-	if environment_state.gave_up { for part in types.concat(constructors).concat(recursors) { unsettled[name_at(part, "name")] = yes } }
+	if judging.gave_up { for part in types.concat(constructors).concat(recursors) { unsettled[name_at(part, "name")] = yes } }
 }
 # the first thing stated that is not what the kernel made, "" if all is
 inductive_difference(types: list<Json>, constructors: list<Json>, recursors: list<Json>) as text := {

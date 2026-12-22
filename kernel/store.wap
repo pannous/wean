@@ -5,6 +5,14 @@
    tables. A record's number is its place, counted from 1; 0 is each table's own nothing: the anonymous name, level
    zero, the empty list, and no term. */
 
+# gave_up is set before a raise when the kernel stops short of a verdict: the declaration is neither accepted nor refused
+class Judging { gave_up: bool = no }
+judging = Judging()
+give_up(why: text) := {
+	judging.gave_up = yes
+	raise why
+}
+
 COLUMNS := 4
 FIRST_SLOTS := 1024
 # a table's slots stay at least this many times its records
