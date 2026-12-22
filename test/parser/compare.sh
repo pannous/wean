@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # test/parser/compare.sh: wean's parser against Lean's own (oracle.sh), command by command, in the form of notes/parser.md.
 #   compare.sh [--results <file.tsv>] <file.lean>…   both on each file; a summary: another tree first, then why wean
-#                                                    stopped, the most frequent reason first, each with its shortest line
+#                                                    stopped, the most frequent cause first, each with its shortest line
 #   compare.sh --lean <file.lean>…                   only how Lean's answer ends, a line each: file, tab, last line
 # Lean's answers are kept packed in data/parser/answers by the hash of file and Syntax.lean.
 # Exit: 1 wean reads another tree or goes on where Lean stops, 2 Lean could not be asked, 3 any other difference, 0 all alike.
-# WEAN_PARSER: the folder of the parser to run (default parser/), COMPARE_SECONDS: wean's time for one file,
+# Counted apart: files held up by an import that is not read whole, once for each such import, and Verso doc comments.
+# WEAN_PARSER: the folder of the parser to run (default parser/; the folder above it holds lean/ and data/grammar), COMPARE_SECONDS: wean's time for one file,
 # ASK_LEAN=no: files whose answer is not kept yet are counted as waiting, not asked.
 set -uo pipefail
 source "$(dirname "$0")/../beside_lean.sh"
 NAMES_SHOWN=${NAMES_SHOWN:-10}
-TREES_SHOWN=5           # of the files that part in a tree or in the text of an error
+TREES_SHOWN=5           # of the files that part in the text of an error
 TREE_WIDTH=160          # what is shown of a tree, around the first difference
 LEAN_SECONDS=300
 LEAN_MEMORY_GB=8
@@ -36,7 +37,7 @@ lean_answer() {
 # one <file> <part>: the file's row: class, file, the command where the two part, Lean's side, wean's side; for refused
 # Lean's side is the source line; and a row alike with the commands read alike up to there and all of Lean's
 one() {
-	local file=$1 part=$2 lean last status=0
+	local file=$1 part=$2 lean last at status=0
 	if [ "${ASK_LEAN:-yes}" = no ] && [ ! -f "$(kept_answer "$file")" ]; then printf 'waiting\t%s\n' "$file" >"$part.rows"; return; fi
 	if ! lean=$(lean_answer "$file" 2>"$part.err"); then
 		printf 'no-oracle\t%s\t\t%s\t\n' "$file" "$(tail -n 1 "$part.err" | tr '\t' ' ')" >"$part.rows"; return
@@ -45,15 +46,8 @@ one() {
 	last=$(tail -n 1 "$part.lean" | tr '\t' ' ')
 	if [ "$MODE" = lean ]; then printf 'lean\t%s\t%s\n' "$file" "$last" >"$part.rows"; rm "$part.lean"; return; fi
 	if [[ $last = no-oracle* ]]; then printf 'no-oracle\t%s\t\t%s\t\n' "$file" "${last#no-oracle }" >"$part.rows"; rm "$part.lean"; return; fi
-	timeout --foreground "$COMPARE_SECONDS" nice -n 19 "$SEED" "$WEAN_PARSER/main.wap" "$file" >"$part.wean" 2>"$part.err" || status=$?
+	cd "$WEAN_PARSER/.." && timeout --foreground "$COMPARE_SECONDS" nice -n 19 "$SEED" "$WEAN_PARSER/main.wap" "$file" >"$part.wean" 2>"$part.err" || status=$?
 	LC_ALL=C awk -v file="$file" -v status="$status" -v seconds="$COMPARE_SECONDS" -v width="$TREE_WIDTH" -v said="$(tail -n 1 "$part.err" | tr '\t' ' ')" '
-		# where two texts part, found by halving
-		function parting(one, other,   low, high, middle) {
-			low = 0; high = length(one) < length(other) ? length(one) : length(other)
-			while (low < high) { middle = int((low + high + 1) / 2); if (substr(one, 1, middle) == substr(other, 1, middle)) low = middle; else high = middle - 1 }
-			return low
-		}
-		function cut(text, from) { return (from > 1 ? "…" : "") substr(text, from, width) (length(text) >= from + width ? "…" : "") }
 		function row(class, theirs, ours) { print class "\t" file "\t" at "\t" theirs "\t" ours }
 		function source_line(wanted,   line, number) {
 			while ((getline line <file) > 0) if (++number == wanted) { gsub(/\t/, " ", line); sub(/^ +/, "", line); return substr(line, 1, width) }
@@ -71,17 +65,20 @@ one() {
 			else if (at > weans || ours !~ /^(\(|-$|error |parsed )/)
 				row("failed", source_line(1), (status == 124 ? "over " seconds " s" : "status " status) ": " (ours == "" ? said : ours))
 			else if (ours ~ /^error / && theirs ~ /^error /) row("other-error", theirs, ours)
+			else if (match(ours, /^error [0-9]+:[0-9]+: the import [^ ]+ is not read whole: /)) row("blocked", "", substr(ours, 12))
 			else if (ours ~ /^error /) {
 				match(ours, /^error [0-9]+:[0-9]+: /)
 				split(substr(ours, 7), place, ":")
-				row("refused", place[1] ":" place[2] ": " source_line(place[1] + 0), substr(ours, RLENGTH + 1))
-			} else {
-				from = parting(theirs, ours) - int(width / 3); if (from < 1) from = 1
-				row("worst", cut(theirs, from), cut(ours, from))
-			}
+				row(theirs ~ /versoCommentBody/ ? "verso" : "refused", place[1] ":" place[2] ": " source_line(place[1] + 0), substr(ours, RLENGTH + 1))
+			} else print "parting\t" at
 			at = (at > leans ? leans : at) - 1
 			print "alike\t" file "\t" at "\t" leans - 1 "\t" whole + 0
 		}' "$part.lean" "$part.wean" >"$part.rows"
+	if at=$(grep '^parting' "$part.rows"); then
+		python3 -I "$HERE/parting.py" "$file" "$part.lean" "$part.wean" "${at#*$'\t'}" "$TREE_WIDTH" >"$part.parted" ||
+			printf 'worst\t%s\t%s\t\t\tparting.py failed\t1: \n' "$file" "${at#*$'\t'}" >"$part.parted"
+		grep -v '^parting' "$part.rows" >>"$part.parted"; mv "$part.parted" "$part.rows"
+	fi
 	rm -f "$part.lean" "$part.wean" "$part.err"
 }
 
@@ -90,8 +87,9 @@ summary() {
 	LC_ALL=C awk -F '\t' -v shown="$NAMES_SHOWN" -v trees_shown="$TREES_SHOWN" -v width="$TREE_WIDTH" -v tree="$TREE/" '
 		BEGIN {
 			title["worst"] = "WORST: wean reads another tree, or on where Lean stops"; title["refused"] = "wean stops, Lean goes on"
+			title["blocked"] = "held up by an import that wean does not read whole"; title["verso"] = "part in a command with a Verso doc comment"
 			title["other-error"] = "both stop, with other errors"; title["failed"] = "failed runs of wean"; title["no-oracle"] = "Lean could not be asked"
-			classes = split("worst refused failed other-error no-oracle", class_at, " ")
+			classes = split("worst refused failed other-error blocked no-oracle verso", class_at, " ")
 		}
 		{ sub("^" tree, "", $2) }
 		$1 == "alike" { files++; alike += $3; commands += $4; whole += $5; next }
@@ -99,16 +97,17 @@ summary() {
 		{ total[$1]++ }
 		$1 == "no-oracle" { files++ }
 		# one entry a file where each is of its own, one a reason elsewhere
-		$1 == "worst" || $1 == "other-error" {
+		$1 == "verso" { next }
+		$1 == "other-error" {
 			if (total[$1] <= trees_shown) said[$1] = said[$1] "    [" $2 "] command " $3 "\n        Lean: " $4 "\n        wean: " $5 "\n"
 			next
 		}
 		{
-			reason = $1 == "no-oracle" ? $4 : $5
+			reason = $1 == "no-oracle" ? $4 : $1 == "worst" ? $6 : $5
 			if (!(($1, reason) in times)) reasons[$1, ++kinds[$1]] = reason
 			times[$1, reason]++
-			example = $1 == "no-oracle" ? $2 : $2 ":" $4
-			size = length($4)
+			example = $1 == "no-oracle" || $1 == "blocked" ? $2 : $2 ":" ($1 == "worst" ? $7 "\n           Lean: " $4 "\n           wean: " $5 : $4)
+			size = length($1 == "worst" ? $7 : $1 == "blocked" ? $2 : $4)
 			if (!(($1, reason) in shortest) || size < shortest[$1, reason]) { shortest[$1, reason] = size; examples[$1, reason] = example }
 		}
 		END {
@@ -127,7 +126,7 @@ summary() {
 			}
 			printf "alike: %d of %d files whole, %d of %d commands before the first difference\n", whole, files, alike, commands
 			if (waiting) printf "not compared, Lean not asked yet: %d files\n", waiting
-			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["refused"] + total["failed"] + total["other-error"] ? 3 : 0
+			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["refused"] + total["blocked"] + total["verso"] + total["failed"] + total["other-error"] ? 3 : 0
 		}'
 }
 
@@ -143,12 +142,13 @@ while [ $# -gt 0 ]; do
 	esac
 done
 readable "$@"
+mapfile -t files < <(realpath "$@")  # wean runs in another folder
 export MODE RUNNERS
 mkdir -p "$ANSWERS"
 parts_made
 bash "$HERE/oracle.sh" build || { echo "compare: the oracle does not build" >&2; exit 2; }
-[ "$MODE" = lean ] || compiled_once "$WEAN_PARSER/main.wap"
-each_file "$@"
+[ "$MODE" = lean ] || (cd "$WEAN_PARSER/.." && compiled_once "$WEAN_PARSER/main.wap")
+each_file "${files[@]}"
 if [ "$MODE" = lean ]; then cut -f 2- "$parts/all"; exit; fi
 [ -z "$results" ] || cp "$parts/all" "$results"
 summary <"$parts/all"

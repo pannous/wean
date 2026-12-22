@@ -13,7 +13,7 @@ compared() {
 	printf '%s\n' "$2" >"$work/$1.said"
 	WEAN_PARSER=$work bash "$HERE/compare.sh" "$work/$1" >"$work/summary"
 	status=$?
-	echo "$(grep -E '^[a-zA-Z]' "$work/summary" | sed -E 's/^(WORST|wean stops|failed|both stop|Lean could|alike)[^0-9]*([0-9]+).*/\1 \2,/' | tr '\n' ' ')exit $status"
+	echo "$(grep -E '^[a-zA-Z]' "$work/summary" | sed -E 's/^(WORST|wean stops|failed|both stop|held up|part in|Lean could|alike)[^0-9]*([0-9]+).*/\1 \2,/' | tr '\n' ' ')exit $status"
 }
 # lean_reads <file>: Lean's own answer
 lean_reads() { bash "$HERE/oracle.sh" build && bash "$HERE/oracle.sh" syntax "$work/$1"; }
@@ -25,9 +25,11 @@ check "Lean's tree of what the file's own notation reads" "$(grep -c '(_private.
 check "text and name as they stand" "$(grep -c '"/--" "a \\"b\\" -/".*`«a b»' <<<"$right")" 1
 check "the same trees" "$(compared good.lean "$right")" "WORST 0, alike 1, exit 0"
 check "another tree" "$(compared good.lean "${right/num/str}")" "WORST 1, alike 0, exit 1"
-check "it says which command" "$(grep -c 'command 3$' "$work/summary")" 1
+check "the cause, with the line it stands on" "$(grep -A 1 ' 1  num, wean str' "$work/summary" | grep -c 'good.lean:2: .*⟪1⟫$')" 1
 check "wean stops where Lean goes on" "$(compared good.lean "$(head -n 2 <<<"$right")"$'\nerror 2:3: no notation')" "WORST 0, wean stops 1, alike 0, exit 3"
 check "the reason with its count, then the line" "$(grep -A 1 ' 1  no notation' "$work/summary" | grep -c ':2:3: .*def')" 1
+check "held up by an import, counted apart" "$(compared good.lean "$(head -n 1 <<<"$right")"$'\nerror 1:0: the import A.B is not read whole: a/A/B.lean:3:4: no notation')" "WORST 0, held up 1, alike 0, exit 3"
+check "under the import that failed first" "$(grep -c ' 1  the import A.B is not read whole: a/A/B.lean:3:4: no notation' "$work/summary")" 1
 check "a run that breaks off" "$(compared good.lean "$(head -n 2 <<<"$right")")" "WORST 0, failed 1, alike 0, exit 3"
 
 printf '%s\n' 'def a := 1' 'def b := 1 +' 'def c := 2' >"$work/bad.lean"
@@ -36,6 +38,10 @@ check "Lean's first error ends its answer, placed after the last token read" "$(
 check "the same error" "$(compared bad.lean "$wrong")" "WORST 0, alike 1, exit 0"
 check "wean goes on where Lean stops" "$(compared bad.lean "$(sed '$d' <<<"$wrong")"$'\n(x)\nparsed 3 commands')" "WORST 1, alike 0, exit 1"
 check "another error at the same command" "$(compared bad.lean "$(sed '$d' <<<"$wrong")"$'\nerror 2:3: x')" "WORST 0, both stop 1, alike 0, exit 3"
+
+printf '%s\n' 'set_option doc.verso true' '/-- *a* -/ def a := 1' >"$work/verso.lean"
+verso=$(lean_reads verso.lean)
+check "Verso doc comments are counted apart" "$(compared verso.lean "$(sed 's/versoCommentBody/commentBody/' <<<"$verso")")" "WORST 0, part in 1, alike 0, exit 3"
 
 echo 'import Nowhere' >"$work/alone.lean"
 check "a file whose import is missing" "$(compared alone.lean 'parsed 0 commands')" "WORST 0, Lean could 1, alike 0, exit 2"
