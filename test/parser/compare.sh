@@ -3,9 +3,11 @@
 #   compare.sh [--results <file.tsv>] <file.lean>…   both on each file; a summary: another tree first, then why wean
 #                                                    stopped, the most frequent cause first, each with its shortest line
 #   compare.sh --lean <file.lean>…                   only how Lean's answer ends, a line each: file, tab, last line
+#   compare.sh --warm                                the parser reads every module of Lean once and keeps what each adds to
+#                                                    the grammar, which every later run finds; a line for each root
 # Lean's answers are kept packed in data/parser/answers by the hash of file and Syntax.lean.
 # Exit: 1 wean reads another tree or goes on where Lean stops, 2 Lean could not be asked, 3 any other difference, 0 all alike.
-# Counted apart: files held up by an import that is not read whole, once for each such import, and Verso doc comments.
+# Counted apart: files held up by an import that is not read whole, once for each such import.
 # WEAN_PARSER: the folder of the parser to run (default parser/; the folder above it holds lean/ and data/grammar), COMPARE_SECONDS: wean's time for one file,
 # ASK_LEAN=no: files whose answer is not kept yet are counted as waiting, not asked.
 set -uo pipefail
@@ -15,6 +17,9 @@ TREES_SHOWN=5           # of the files that part in the text of an error
 TREE_WIDTH=160          # what is shown of a tree, around the first difference
 LEAN_SECONDS=300
 LEAN_MEMORY_GB=8
+WARMED=(Init Std Lean)  # one after the other, for each holds the one before
+WARM_SECONDS=14400
+WARM_MEMORY_GB=8
 ANSWERS=$TREE/data/parser/answers
 export WEAN_PARSER=${WEAN_PARSER:-$TREE/parser} COMPARE_SECONDS=${COMPARE_SECONDS:-60}
 
@@ -69,7 +74,7 @@ one() {
 			else if (ours ~ /^error /) {
 				match(ours, /^error [0-9]+:[0-9]+: /)
 				split(substr(ours, 7), place, ":")
-				row(theirs ~ /versoCommentBody/ ? "verso" : "refused", place[1] ":" place[2] ": " source_line(place[1] + 0), substr(ours, RLENGTH + 1))
+				row("refused", place[1] ":" place[2] ": " source_line(place[1] + 0), substr(ours, RLENGTH + 1))
 			} else print "parting\t" at
 			at = (at > leans ? leans : at) - 1
 			print "alike\t" file "\t" at "\t" leans - 1 "\t" whole + 0
@@ -82,14 +87,24 @@ one() {
 	rm -f "$part.lean" "$part.wean" "$part.err"
 }
 
+warm() {
+	local module started
+	for module in "${WARMED[@]}"; do
+		started=$SECONDS
+		echo "import $module" >"$parts/warm.lean"
+		(cd "$WEAN_PARSER/.." && "$TREE/scripts/guarded.sh" --memory-gb "$WARM_MEMORY_GB" --seconds "$WARM_SECONDS" nice -n 19 "$SEED" "$WEAN_PARSER/main.wap" "$parts/warm.lean") >"$parts/warm" 2>&1
+		echo "import $module: $((SECONDS - started)) s, $(grep . "$parts/warm" | tail -n 1 | LC_ALL=C cut -c1-300)"
+	done
+}
+
 # summary: the rows on stdin counted, the other trees and the reasons of the stops with the most files
 summary() {
 	LC_ALL=C awk -F '\t' -v shown="$NAMES_SHOWN" -v trees_shown="$TREES_SHOWN" -v width="$TREE_WIDTH" -v tree="$TREE/" '
 		BEGIN {
 			title["worst"] = "WORST: wean reads another tree, or on where Lean stops"; title["refused"] = "wean stops, Lean goes on"
-			title["blocked"] = "held up by an import that wean does not read whole"; title["verso"] = "part in a command with a Verso doc comment"
+			title["blocked"] = "held up by an import that wean does not read whole"
 			title["other-error"] = "both stop, with other errors"; title["failed"] = "failed runs of wean"; title["no-oracle"] = "Lean could not be asked"
-			classes = split("worst refused failed other-error blocked no-oracle verso", class_at, " ")
+			classes = split("worst refused failed other-error blocked no-oracle", class_at, " ")
 		}
 		{ sub("^" tree, "", $2) }
 		$1 == "alike" { files++; alike += $3; commands += $4; whole += $5; next }
@@ -97,7 +112,6 @@ summary() {
 		{ total[$1]++ }
 		$1 == "no-oracle" { files++ }
 		# one entry a file where each is of its own, one a reason elsewhere
-		$1 == "verso" { next }
 		$1 == "other-error" {
 			if (total[$1] <= trees_shown) said[$1] = said[$1] "    [" $2 "] command " $3 "\n        Lean: " $4 "\n        wean: " $5 "\n"
 			next
@@ -126,7 +140,7 @@ summary() {
 			}
 			printf "alike: %d of %d files whole, %d of %d commands before the first difference\n", whole, files, alike, commands
 			if (waiting) printf "not compared, Lean not asked yet: %d files\n", waiting
-			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["refused"] + total["blocked"] + total["verso"] + total["failed"] + total["other-error"] ? 3 : 0
+			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["refused"] + total["blocked"] + total["failed"] + total["other-error"] ? 3 : 0
 		}'
 }
 
@@ -135,6 +149,7 @@ while [ $# -gt 0 ]; do
 	case $1 in
 		--one) one "$2" "$(part_of "$2" "$3")"; exit ;;
 		--summary) summary; exit ;;
+		--warm) parts_made; warm; exit ;;
 		--lean) MODE=lean; shift ;;
 		--results) results=$2; shift 2 ;;
 		-*) usage ;;

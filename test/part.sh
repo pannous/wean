@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# test/part.sh: one part of a comparison with Lean too long for one machine (notes/cloud/compare.md).
+#   part.sh kernel <number>/<parts> [<Init|Std|Lean>…]             every module, alone (test/kernel/alone.sh)
+#   part.sh parser <number>/<parts> [<Init|Std|Lean|tests/elab>…]  every file of these folders
+# The files are dealt out in turn, so the parts take alike. The counts, causes and shortest examples so far are written
+# to notes/cloud/results/<kernel|parser>-<areas>-<number>-of-<parts>.md after each batch; all rows, and the kernel's
+# files that are not alike, stay in data/part/<the same name>. Run again it goes on where it stopped.
+set -uo pipefail
+BATCH=48
+SECONDS_A_FILE=600
+CAUSES_SHOWN=40
+KERNEL_AREAS=(Init Std Lean)
+PARSER_AREAS=(Init Std Lean tests/elab)
+
+usage() { sed -n '3,4p' "$0" | cut -c3- >&2; exit 2; }
+tree=$(cd -P "$(dirname "$0")/.." && pwd -P); cd "$tree" || exit 2
+[ $# -ge 2 ] || usage
+job=$1 number=${2%/*} parts=${2#*/}
+shift 2
+case $job in kernel) areas=("${KERNEL_AREAS[@]}") ;; parser) areas=("${PARSER_AREAS[@]}") ;; *) usage ;; esac
+[[ $number =~ ^[1-9][0-9]*$ && $parts =~ ^[1-9][0-9]*$ && $number -le $parts ]] || usage
+[ $# -eq 0 ] || areas=("$@")
+name=$job-$(IFS=-; echo "${areas[*]//\//-}")-$number-of-$parts
+work=$tree/data/part/$name results=$tree/notes/cloud/results/$name.md
+commit=$(git log -1 --format=%h -- "$job")
+[ -z "$(git status --porcelain -- "$job" test)" ] || { echo "part: $job/ or test/ is not as committed, so its results would name no commit" >&2; exit 2; }
+export COMPARE_SECONDS=$SECONDS_A_FILE
+
+# everything: a module or a file a line, all parts together
+everything() {
+	local area
+	if [ "$job" = kernel ]; then bash test/kernel/alone.sh modules "${areas[@]}"; return; fi
+	for area in "${areas[@]}"; do
+		case $area in tests/*) find "lean/$area" -maxdepth 1 -name '*.lean' -type f ;; *) find "lean/src/$area" -name '*.lean' -type f ;; esac
+	done | LC_ALL=C sort
+}
+report() {
+	{
+		echo "# $job: ${areas[*]}, part $number of $parts"
+		echo
+		echo "Commit $commit, $(uname -sm), $1 of ${#mine[@]} files, $(date '+%F %T')."
+		echo
+		echo '```'
+		find "$work" -maxdepth 1 -name '*.tsv' -exec cat {} + | NAMES_SHOWN=$CAUSES_SHOWN bash "test/$job/compare.sh" --summary
+		echo '```'
+	} >"$results.new"
+	mv "$results.new" "$results"
+}
+
+mapfile -t mine < <(everything | awk -v number="$number" -v parts="$parts" 'NR % parts == number % parts')
+[ ${#mine[@]} -gt 0 ] || { echo "part: nothing in part $number of $parts" >&2; exit 2; }
+[ "$(cat "$work/commit" 2>/dev/null)" = "$commit" ] || rm -rf "$work"
+mkdir -p "$work" "$(dirname "$results")"
+echo "$commit" >"$work/commit"
+[ "$job" = kernel ] || bash test/parser/compare.sh --warm || exit 2
+for ((at = 0; at < ${#mine[@]}; at += BATCH)); do
+	rows=$work/$(printf %05d "$at").tsv
+	[ ! -s "$rows" ] || continue
+	files=("${mine[@]:at:BATCH}")
+	if [ "$job" = kernel ]; then
+		rm -rf "$work/files"
+		bash test/kernel/alone.sh export "$work/files" "${files[@]}" || { echo "part: a module was not exported" >&2; exit 2; }
+		files=("${files[@]/#/$work/files/}"); files=("${files[@]/%/.ndjson}")
+	fi
+	bash "test/$job/compare.sh" --results "$rows.part" "${files[@]}" >/dev/null
+	[ -s "$rows.part" ] || { echo "part: the comparison gave no rows" >&2; exit 2; }
+	if [ "$job" = kernel ]; then
+		mkdir -p "$work/differing"
+		awk -F '\t' '$1 != "alike" { print $2 }' "$rows.part" | sort -u | while IFS= read -r file; do mv "$file" "$work/differing/"; done
+	fi
+	mv "$rows.part" "$rows"
+	report $((at + BATCH < ${#mine[@]} ? at + BATCH : ${#mine[@]}))
+done
+rm -rf "$work/files"
+cat "$results"

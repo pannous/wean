@@ -12,7 +12,9 @@
 #        scripts/refresh-seed.sh --adopt <folder>   the seed copied from a native wap's folder (~/dev/bin), where
 #                                                   wap-seed.lock names that very compiler
 #        scripts/refresh-seed.sh --publish          the seed as a GitHub release, named as in wap-seed.lock
-#        scripts/refresh-seed.sh --fetch            that release as the seed of a tree that has none
+#        scripts/refresh-seed.sh --fetch            that release as the seed of a tree that has none; on a system it holds
+#                                                   no archive for, the modules of another, which are the same on all,
+#                                                   beside a native wap built here (native_built)
 # The modules run on the native wap on PATH (scripts/lib/wap-host.sh). A stage takes about half a minute.
 set -u -o pipefail
 STAGES="A B C"
@@ -35,7 +37,24 @@ hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 stop() { echo "refresh-seed: $*" >&2; exit 1; }
 seed_name() { cut -d' ' -f1 "$tree/$LOCK"; }
 # the archive's name on this machine, as it holds a native program
-seed_archive() { echo "$(seed_name)-$(uname -s)-$(uname -m).tar.gz"; }
+own_system() { echo "$(uname -s)-$(uname -m)"; }
+seed_archive() { echo "$(seed_name)-$(own_system).tar.gz"; }
+# the system whose archive every release holds
+PUBLISHED_SYSTEM=Darwin-arm64
+archive_url() { echo "https://github.com/$RELEASE_REPOSITORY/releases/download/$(seed_name)/$(seed_name)-$1.tar.gz"; }
+# native_built <seed folder>: the native wap in it made this system's: the tree's driver compiled by the folder's own
+# compiler, which the wap on PATH runs, and linked with the runtime library in the lib/ beside that wap
+native_built() {
+	local host library=lib/libwarp_wasmtime
+	host=$(command -v wap) || stop "no wap on PATH to build this system's from"
+	host=$(dirname "$(readlink -f "$host")")
+	rm -rf "$1/wap" "$1/lib" && mkdir "$1/lib" && cp -L "$host/$library".* "$1/lib/" || stop "no $library beside the wap in $host"
+	wap_linked "$1"
+	"$tree/wap/extensions/native/build.sh" --fast "$1/wap-seed/wap.wasm" "$tree/wap/extensions/native/driver.wap" "$1/wap" "${WAP_LINKED[@]}" || stop "this system's native wap was not built"
+	echo 'print "Hello"' >"$1/hello.wap"
+	[[ $("$1/wap" "$1/hello.wap" 2>&1) == *Hello* ]] || stop "the native wap built here says no hello: $("$1/wap" "$1/hello.wap" 2>&1 | tail -1)"
+	rm "$1/hello.wap"
+}
 seed_absent() { [ ! -e "$WEAN_SEED" ] || stop "$WEAN_SEED is there already"; }
 is_locked_seed() { [ "$(hash_of "$1/wap-seed/wap.wasm")" = "$(cut -d' ' -f2 "$tree/$LOCK")" ]; }
 case ${1-} in
@@ -66,10 +85,17 @@ case ${1-} in
 		seed_absent
 		mkdir -p "$tree/data" && fetching=$(mktemp -d "$tree/data/fetch-seed.XXXXXX") || exit 2
 		trap 'rm -rf "$fetching"' EXIT
-		url=https://github.com/$RELEASE_REPOSITORY/releases/download/$(seed_name)/$(seed_archive)
-		curl -fsSL --retry 3 -o "$fetching/archive" "$url" || stop "nothing fetched from $url"
+		system=$(own_system)
+		url=$(archive_url "$system")
+		curl -fsSL --retry 3 -o "$fetching/archive" "$url" || {
+			echo "refresh-seed: no archive for $system: the modules come from $PUBLISHED_SYSTEM's, the native wap is built here" >&2
+			system=$PUBLISHED_SYSTEM
+			url=$(archive_url "$system")
+			curl -fsSL --retry 3 -o "$fetching/archive" "$url" || stop "nothing fetched from $url"
+		}
 		mkdir "$fetching/seed" && tar -C "$fetching/seed" -xzf "$fetching/archive" || stop "$url does not unpack"
 		is_locked_seed "$fetching/seed" || stop "$url holds another compiler than $LOCK names"
+		[ "$system" = "$(own_system)" ] || native_built "$fetching/seed"
 		mv "$fetching/seed" "$WEAN_SEED" && echo "refresh-seed: $WEAN_SEED fetched, $(seed_name)"
 		exit ;;
 esac

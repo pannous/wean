@@ -18,9 +18,6 @@ STOP_SECONDS=5          # what a stopped run gets to end by itself
 MODULES=(Init.SizeOf Init.Core Init.WF Init.Data.List.Basic Init.Data.Array.Basic Init.Omega Init.Data.BitVec.Lemmas Init)
 MUTANT_SOURCE=Init.WF
 PARSER_SECONDS=60       # wean's time to read one file, once what it imports is kept
-WARMED=(Init Std Lean)  # imported once by each version of the parser, which keeps what every module adds to the grammar
-WARM_SECONDS=14400
-WARM_MEMORY_GB=8
 REASONS_SHOWN=30
 PARSER_RUNNERS=2
 
@@ -33,8 +30,8 @@ TWIN_SOURCES=(Init.Prelude Init.Core)  # whole modules, each declaration followe
 CLASSES=(alike worst stricter gave-up missing failed no-oracle)
 if [ "$subject" = parser ]; then
 	LATEST=$LOOP/parser.txt; LOOP=$LOOP/parser
-	FAST_GROUPS=(Init); MODULES=(Std Lean tests/elab)
-	CLASSES=(alike worst refused blocked failed other-error verso no-oracle waiting)
+	FAST_GROUPS=(Init); MODULES=()  # the rest is the cloud's (notes/cloud/compare.md)
+	CLASSES=(alike worst refused blocked failed other-error no-oracle waiting)
 	NAMES_SHOWN=$REASONS_SHOWN
 fi
 ORACLE=$TREE/data/oracle; MUTANTS=$TREE/data/mutants; CRAFTED=$TREE/data/crafted; TWINS=$TREE/data/twins; LOCK=$LOOP/pid
@@ -57,7 +54,6 @@ twins_file() {
 # group_files <group>: one path a line
 group_files() {
 	case $subject/$1 in
-		parser/tests/*) find "$TREE/lean/$1" -maxdepth 1 -name '*.lean' -type f | sort ;;
 		parser/*) find "$TREE/lean/src/$1" -name '*.lean' | sort ;;
 		*/arena) find "$TREE/data/lean-kernel-arena/tests" -mindepth 2 -maxdepth 2 -name '*.ndjson' | sort ;;
 		*/mutants) find "$MUTANTS" -name '*.ndjson' | sort ;;
@@ -102,19 +98,6 @@ run_group() {
 	! grep -q '^failed' "$results.tsv"
 }
 
-# warm <sha>: the parser reads every module of Lean once; the runs that compare then find what each adds. One after the
-# other, for each holds the one before
-warm() {
-	local sha=$1 run=$LOOP/$1 module started
-	for module in "${WARMED[@]}"; do
-		report "$sha" "warming: import $module, since $(date +%T)"
-		started=$SECONDS
-		echo "import $module" >"$run/$module.lean"
-		(cd "$run" && "$TREE/scripts/guarded.sh" --memory-gb "$WARM_MEMORY_GB" --seconds "$WARM_SECONDS" nice -n 19 "$TREE/data/seed/wap" "$run/parser/main.wap" "$run/$module.lean") >"$run/$module.warm" 2>&1
-		echo "import $module: $((SECONDS - started)) s, $(grep . "$run/$module.warm" | tail -n 1 | LC_ALL=C cut -c1-300)" >>"$run/groups"
-	done
-}
-
 run_commit() {
 	local sha=$1 run=$LOOP/$1 group
 	rm -rf "$run"; mkdir -p "$run"
@@ -125,7 +108,8 @@ run_commit() {
 		if [ "$subject" = parser ]; then
 			mkdir -p "$run/data" "$TREE/data/grammar"
 			ln -s "$TREE/lean" "$run/lean"; ln -s "$TREE/data/grammar" "$run/data/grammar"
-			warm "$sha"
+			report "$sha" "warming since $(date +%T)"
+			WEAN_PARSER=$run/parser bash "$COMPARE" --warm >"$run/groups"
 			[ "$(newest)" = "$sha" ] || { report "$sha" "passed over once warm: a newer commit is there"; return; }
 		fi
 		for group in "${FAST_GROUPS[@]}"; do run_group "$sha" "$group"; done

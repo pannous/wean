@@ -89,7 +89,8 @@ one() {
 	rm -f "$part.wean" "$part.err"
 }
 
-# summary: the counts of the rows on stdin, the first names of the worst class and as many of the others together
+# summary: the rows on stdin counted: the first names of the worst class, for every other class wean's reasons, the most
+# frequent first, each with its shortest name and file
 summary() {
 	awk -F '\t' -v shown="$NAMES_SHOWN" -v width="$VERDICT_WIDTH" -v tree="$TREE/" '
 		BEGIN {
@@ -99,20 +100,35 @@ summary() {
 			classes = split("worst stricter gave-up failed missing no-oracle", class_at, " ")
 		}
 		$1 == "alike" { alike += $3; files++; next }
+		{ total[$1]++; sub("^" tree, "", $2) }
+		$1 == "no-oracle" { files++ }
+		$1 == "worst" {
+			if (total[$1] <= shown) said = said "    " $3 "  [" $2 "]  Lean: " ($4 == "" ? "-" : substr($4, 1, width)) " | wean: " ($5 == "" ? "-" : substr($5, 1, width)) "\n"
+			next
+		}
 		{
-			if ($1 == "no-oracle") files++
-			if (++total[$1] > shown) next
-			sub("^" tree, "", $2)
-			said[$1, total[$1]] = "    " $3 "  [" $2 "]  Lean: " ($4 == "" ? "-" : substr($4, 1, width)) " | wean: " ($5 == "" ? "-" : substr($5, 1, width)) "\n"
+			reason = $1 == "no-oracle" || $5 == "" ? $4 : $5
+			at = index(reason, $3 ": ")
+			if ($3 != "" && at) reason = substr(reason, 1, at - 1) substr(reason, at + length($3) + 2)
+			sub(/unknown constant .*/, "unknown constant", reason)  # mostly one that was refused before
+			if (!(($1, reason) in times)) reasons[$1, ++kinds[$1]] = reason
+			times[$1, reason]++
+			example = $3 "  [" $2 "]"
+			if (!(($1, reason) in examples) || length(example) < length(examples[$1, reason])) examples[$1, reason] = example
 		}
 		END {
 			for (at = 1; at <= classes; at++) {
 				class = class_at[at]
-				if (at <= 2) left = shown
 				if (class != "worst" && !total[class]) continue
 				printf "%s: %d\n", title[class], total[class]
-				for (number = 1; number <= total[class] && left > 0; number++) { printf "%s", said[class, number]; left-- }
-				if (number <= total[class]) printf "    … %d more\n", total[class] - number + 1
+				if (class == "worst") { printf "%s", said; if (total[class] > shown) printf "    … %d more\n", total[class] - shown; continue }
+				for (number = 1; number <= kinds[class] && number <= shown; number++) {
+					best = 0
+					for (other = 1; other <= kinds[class]; other++) if ((class, other) in reasons && (!best || times[class, reasons[class, other]] > times[class, reasons[class, best]])) best = other
+					reason = reasons[class, best]; delete reasons[class, best]
+					printf "    %5d  %s\n           %s\n", times[class, reason], substr(reason, 1, width), examples[class, reason]
+				}
+				if (kinds[class] > shown) printf "    … %d more reasons\n", kinds[class] - shown
 			}
 			printf "alike: %d declarations, %d files\n", alike, files
 			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["stricter"] + total["gave-up"] + total["missing"] + total["failed"] ? 3 : 0

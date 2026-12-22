@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """parting.py <file.lean> <Lean's trees> <wean's trees> <command> <width>: the row of compare.sh for two trees that part
-in this command, counted from 1: worst or verso, file, command, Lean's side, wean's side, the cause (what Lean reads
+in this command, counted from 1: worst, file, command, Lean's side, wean's side, the cause (what Lean reads
 at the first node that differs), the source line there."""
 import json
 import re
 import sys
 
 HIDDEN_PREFIX = "Lean.Parser."
-VERSO = "verso"  # in the kinds of Lean's structured doc comments
 TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|`(?:«[^»]*»|[^ ()«])+|[()]|(?:«[^»]*»|[^ ()«"])+')
 GAP = re.compile(r"\s+|--[^\n]*")
 
@@ -84,7 +83,6 @@ def main():
     if theirs.startswith("error "):
         _, place, message = theirs.split(" ", 2)
         cause, at, line = "Lean stops: " + message, 0, int(place.split(":")[0])
-        kind = ""
     else:
         lean, wean = tokens(theirs), tokens(ours)
         same = 0
@@ -98,7 +96,7 @@ def main():
     shown = [("…" if start else "") + tree[start : start + width] + ("…" if len(tree) > start + width else "") for tree in (theirs, ours)]
     lines = source.split("\n")
     text = lines[line - 1].strip()[:width] if line <= len(lines) else ""
-    row = ["verso" if VERSO in (kind or "").lower() else "worst", file, str(command), *shown, cause, f"{line}: {text}"]
+    row = ["worst", file, str(command), *shown, cause, f"{line}: {text}"]
     print("\t".join(field.replace("\t", " ") for field in row))
 
 
