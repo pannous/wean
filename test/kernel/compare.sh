@@ -68,6 +68,8 @@ one() {
 			if (read_verdict(lean_times)) { order[++count] = key; lean[key] = word; lean_line[key] = line } else noise[line] = 1
 			next
 		}
+		# what wean says beside its verdict
+		/^warning / { next }
 		!read_verdict(wean_times) { if (!(line in noise)) { strange++; strange_line = line }; next }
 		{ if (!(key in lean)) { order[++count] = key; lean[key] = "missing" }; wean[key] = word; wean_line[key] = line }
 		END {

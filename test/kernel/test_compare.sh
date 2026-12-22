@@ -43,6 +43,7 @@ check "giving up is never alike" "$(compared "${right/refused bad/gave up bad}"$
 check "a declaration without a verdict" "$(compared "$right")" "0 1 3 exit 3"
 check "a file cut short" "$(compared $'accepted A\nunreadable: line 9')" "0 4 1 exit 3"
 check "a line that is no verdict" "$(compared "$right"$'\n'"$odd"$'\nat main.wap:3')" "0 1 4 exit 3"
+check "a warning beside the verdict" "$(compared "$right"$'\n'"$odd"$'\nwarning Nat.add: odd')" "0 4 exit 0"
 echo 'fail "broken"' >"$work/main.wap"
 check "a kernel that does not run" "$(compared '')" "0 1 4 0 exit 3"
 exit $((failures > 0))
