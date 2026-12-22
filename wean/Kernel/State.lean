@@ -308,10 +308,11 @@ def newChecker (safety : Safety := .safe) : KernelM Unit := do
 def renew (renewed : Name → Bool) : KernelM Unit := modifyChecker ({ · with renewed })
 
 def newLocal (type : Term) (label : Label := {}) (value : Option Term := none) : KernelM Term := do
-  modifyChecker fun checker => { checker with
-    locals := checker.locals.push { type, value, label }
-    scope := checker.locals.size :: checker.scope }
-  make (.free ((← get).checker.locals.size - 1))
+  let place := (← get).checker.locals.size
+  -- the count is taken before, so that nobody else holds the locals that grow
+  modifyChecker fun checker => { checker with locals := checker.locals.push { type, value, label } }
+  modifyChecker fun checker => { checker with scope := place :: checker.scope }
+  make (.free place)
 
 def localOf (term : Term) : KernelM Local := do
   if let .free place := term.form then

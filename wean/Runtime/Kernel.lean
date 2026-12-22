@@ -1,5 +1,6 @@
 import Runtime.Terms.Shared
 import Kernel.Environment
+import Kernel.CasesOn
 
 /-!
 Wean's kernel behind the names Lean's elaborator calls it by (lean/src/library/elab_environment.cpp).
@@ -49,5 +50,9 @@ unsafe def whnf (env : Lean.Environment) (context : LocalContext) (term : Expr) 
 @[export lean_kernel_check]
 unsafe def check (env : Lean.Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
   Kernel.typeOfTerm (ofElaborator env) context term
+
+@[export lean_mk_cases_on]
+def casesOn (env : Lean.Kernel.Environment) (name : Address) : BaseIO (Except Exception Declaration) :=
+  return Kernel.CasesOn.make env (← lent name)
 
 end Runtime.ForElaborator

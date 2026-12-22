@@ -12,7 +12,7 @@ namespace Runtime.Terms
 /-- A value that its owner keeps. -/
 @[inline] def lent {α : Type} [Nonempty α] (x : Address) : BaseIO α := do
   keepValue x
-  return valueAt x
+  valueNow x
 
 /-- Whether an object has more than one owner, or lasts. -/
 @[extern wasm inline "#1 i32.load i32.const 1 i32.ne"] opaque isShared {α : Type} (value : @& α) : Bool

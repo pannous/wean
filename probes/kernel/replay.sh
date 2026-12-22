@@ -13,4 +13,4 @@ LEAN_PATH=$PWD/data/lean/lib/lean "$bin/lean" -c $made/replay.c probes/kernel/re
 rate=$1; shift
 # at most four at a time
 printf '%s\n' "$@" | xargs -P 4 -I{} sh -c "$made/replay.exe $rate {} >$made/replay.{}.out 2>&1"
-for module in "$@"; do grep -hE "ms\$|DIFF|ONLY|other words\$|^uncaught|both accept" "$made/replay.$module.out" | grep -vE "[a-z] [^ ]+: other words"; done
+for module in "$@"; do grep -hE "ms\$|DIFF|ONLY|other words\$|^uncaught|both accept|casesOn [a-zD]+" "$made/replay.$module.out" | grep -vE "[a-z] [^ ]+: other words"; done

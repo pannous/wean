@@ -84,6 +84,13 @@ def allocate (bytes other tag : Address) : BaseIO Address := do
     store (x.past sizeAt) (other <<< 16 ||| tag <<< 24)
     return x
 
+/-- For the search after a value that is used after it was freed: a freed object is never used again, and the first who
+counts it ends the program. -/
+@[inline] def isGuarded : Bool := false
+@[inline] def freed : Nat := 0x70000000
+@[inline] def guardCount (count : Address) : BaseIO Unit := do
+  if isGuarded && count == freed.toUSize then discard trap
+
 /-- How many bytes an object can grow to where it is. -/
 def roomOf (x : Address) : BaseIO Address := do
   let bytes ← load16 (x.past sizeAt)
@@ -92,6 +99,7 @@ def roomOf (x : Address) : BaseIO Address := do
 
 /-- Gives an object's own memory back, whatever its fields hold. -/
 def release (x : Address) : BaseIO Unit := do
+  if isGuarded then store x freed.toUSize else
   let bytes ← load16 (x.past sizeAt)
   if bytes != 0 then putInto (smallList bytes) x else
   let block := x - largeHeader.toUSize
@@ -139,6 +147,7 @@ partial def dropFields (field stop waiting : Address) : BaseIO Address := do
   let next := field.past wordBytes
   if isSmall x || x == 0 then dropFields next stop waiting else
   let count ← load x
+  guardCount count
   if count == 1 then
     store x waiting
     dropFields next stop x
@@ -173,6 +182,7 @@ def free (x : Address) : BaseIO Unit := do
 @[export lean_dec_ref]
 def drop (x : Address) : BaseIO Unit := do
   let count ← load x
+  guardCount count
   if count == 1 then free x
   else if count != lasting.toUSize then store x (count - 1)
 
@@ -183,6 +193,7 @@ def dropValue (x : Address) : BaseIO Unit := do
 @[export lean_inc_ref_n]
 def keepMany (x : Address) (more : Address) : BaseIO Unit := do
   let count ← load x
+  guardCount count
   if count != lasting.toUSize then store x (count + more)
 
 @[export lean_inc_n]

@@ -26,6 +26,9 @@ The parts above the memory are ordinary Lean; here is the way between the two. -
 
 @[extern wasm inline "#1"] opaque addressOf {α : Type} (value : α) : Address
 @[extern wasm inline "#1"] opaque valueAt {α : Type} [Nonempty α] (x : Address) : α
+/-- The same as a step of its own, which happens once and is not moved to where the value is used: a function made there
+would hold the address, and each call of it take the one owner. -/
+@[extern wasm inline "#1"] opaque valueNow {α : Type} [Nonempty α] (x : Address) : BaseIO α
 
 /-- Gives the place of a value to a function, for as long as that runs. -/
 @[inline] def placed {α β : Type} (value : α) (use : Address → BaseIO β) : BaseIO β := do

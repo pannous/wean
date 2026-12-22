@@ -1,4 +1,5 @@
 import Kernel.Environment
+import Kernel.CasesOn
 import Lean
 
 /-!
@@ -101,6 +102,17 @@ def compare (declaration : Declaration) (kind : String) : Replay (Option Kernel.
     IO.println s!"{kind} {name}: only wean accepts; Lean: {← said theirs}"
     return none
 
+/-- The `casesOn` of an inductive type, made by both. -/
+def compareCases (env : Kernel.Environment) (name : Name) : Replay Unit := do
+  match Lean.mkCasesOnImp env name, Kernel.CasesOn.make env name with
+  | .ok (.defnDecl theirs), .ok (.defnDecl ours) =>
+    let same := theirs.type.equal ours.type && theirs.value.equal ours.value && theirs.name == ours.name &&
+      theirs.levelParams == ours.levelParams && theirs.safety == ours.safety && theirs.hints == ours.hints
+    count (if same then "casesOn alike" else "casesOn DIFFERENT")
+    unless same do IO.println s!"casesOn {name}: different {parting theirs.type ours.type} {parting theirs.value ours.value}"
+  | .error _, .error _ => count "casesOn refused by both"
+  | _, _ => count "casesOn DIFFERENT: made by one only"
+
 /-- The first application below, its argument exchanged for the function. -/
 partial def exchanged : Expr → Option Expr
   | .app f a => some (.app f f) <|> (exchanged a).map (.app f)
@@ -190,6 +202,7 @@ partial def replay (name : Name) : Replay Unit := do
   if done.size % rate == 0 then for (kind, declaration) in faults declaration do discard <| compare declaration kind
   if let some env ← compare declaration "as it stands" then
     modify fun s => { s with env }
+    if let .inductDecl _ _ types _ := declaration then types.forM fun type => compareCases env type.name
     discard <| compare declaration "a second time"
 end
 
