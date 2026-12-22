@@ -59,7 +59,9 @@ The new kernel is a folder of its own, `/kernel`, in wap's language. Changing `w
 
 **5. The compiler's own source to Lean syntax**, piece by piece, starting with `/kernel`: small, without effects, and first to be checked by itself.  
 
-This puts the backend *before* the parser, unlike the order suggested. The reason is that compatibility forces it: a Lean file may define its own syntax, macros, tactics and commands as Lean programs over `Lean.Elab`, and `Init` does so early. So wean must *run* Lean code before it can elaborate the second half of `Init`, and must offer the same `Lean.Elab` interface.  
+**Changed on 2026-12-22, after the user asked for syntax first: step 3 (parser) comes before step 2 (backend).** Reading a file needs no running Lean code as long as its `syntax`, `notation` and `infix` lines are taken as grammar; the count of files that parse shows progress at once. What a macro *means* still needs step 2, so elaboration waits for it. Correctness waits for nobody's order: the kernel judges last whatever comes before it, and a form not understood is refused aloud.  
+
+The first order, and its reason: This puts the backend *before* the parser, unlike the order suggested. The reason is that compatibility forces it: a Lean file may define its own syntax, macros, tactics and commands as Lean programs over `Lean.Elab`, and `Init` does so early. So wean must *run* Lean code before it can elaborate the second half of `Init`, and must offer the same `Lean.Elab` interface.  
 
 ## The question that decides steps 3 and 4  
 
