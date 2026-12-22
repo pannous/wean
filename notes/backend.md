@@ -39,6 +39,14 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 - **To see who allocates**: with `isTraced` in `Runtime/Memory.lean` a program that sets its heartbeats to `lastBeat - n` ends at the n-th object from there, and the way to it is shown.  
 - **libuv's part**: timers, TCP, UDP, names, signals and the machine's data are Lean over the calls of the system (`Runtime/Uv/`), with one list of events (`Runtime/Event.lean`).  
 
+## No C  
+
+- **What makes wean**: its own `lean` and its own backend, two WebAssembly programs that made themselves. `wean-programs.lock` names their release; `scripts/wasm.sh build` fetches them, and lets the backend translate a newer source of itself. `scripts/wasm.sh seed` repeats the round until the bytes stay the same and publishes them. `host/host.c` is the only C. From Lean's own toolchain come the module files of its library, `cadical`, `leantar` and `llvm-ar`.  
+- **Lake**: `lean -c` writes a note in place of C (`Runtime/Note.lean`): the module, its initializer, the folder of its files, a hash. Compiled, the note is still that note; a library is its notes in one file; an executable is what the backend makes of the modules that the notes name. `clang` and `leanc` beside wean's `lean` are `scripts/wasm.sh link`. A package with C of its own is refused.  
+- **Plugins and precompiled modules** are such libraries: a running program loads one by importing its modules and running their initializers in the interpreter (`Runtime/Library.lean`).  
+- **Memory given back**: what was read from a module's file may be freed only by a function that holds nothing of it, not even an empty array: Lean's compiler moves a plain `let` past the freeing, and drops references after it. A function that is not inlined reads and copies, its caller frees (`importsAndRegion` in `Backend/Main.lean`).  
+- **32 bits**: Lean's compiled form says of a number from 2^32 on that it is always small, for it was made in 64 bits; wean's `lean` says it may be a big one. This is the difference between the module files of both.  
+
 ## Measure  
 
 Lean's programs in `lean/tests/compile*`: how many give the output that Lean expects.  
