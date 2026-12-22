@@ -9,7 +9,7 @@
 set -uo pipefail
 TREE=$(cd -P "$(dirname "$0")/.." && pwd -P)
 WEAN=${WEAN:-$TREE/data/seed/wean}
-PARSE=("$TREE/data/seed/wap" "$TREE/parser/main.wap")
+PARSE=("$TREE/data/seed/wap" parser/main.wap)
 AREAS=(src/Init src/Std src/Lean tests)
 RUNNERS=3
 FILE_SECONDS=20         # wean's time for one step of one file
@@ -34,11 +34,11 @@ steps() {
 }
 if [ "${1-}" = --steps ]; then steps "$2"; exit; fi
 
-cd "$TREE/lean" || exit 2
+cd "$TREE" || exit 2   # where the parser finds its grammar
 [ $# -gt 0 ] || set -- "${AREAS[@]}"
 printf '%-12s %7s %7s %10s %10s\n' '' files parse elaborate 'run alike'
 for area in "$@" ; do
-	find "$area" -name '*.lean' -type f -print0 | xargs -0 -P "$RUNNERS" -I {} bash "$TREE/scripts/progress.sh" --steps {} |
+	find "lean/$area" -name '*.lean' -type f -print0 | xargs -0 -P "$RUNNERS" -I {} bash "$TREE/scripts/progress.sh" --steps {} |
 		awk -v area="$area" '{ for (step = 1; step <= $1; step++) passed[step]++ } END { print area, NR, passed[1] + 0, passed[2] + 0, passed[3] + 0 }'
 done | awk '
 	function row() { printf "%-12s %7d %7d %10d %10d\n", $1, $2, $3, $4, $5 }
