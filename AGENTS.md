@@ -1,6 +1,6 @@
 # wean  
 
-wean is Lean 4, self-hosted and compiling through WebAssembly instead of C: a completely compatible kernel, then parser, elaborator and compiler, written in its own language. In the end all of Lean's own `.lean` files compile with it.  
+wean is a language on Lean 4's kernel, self-hosted and compiling through WebAssembly instead of C. Its kernel is completely compatible with Lean's; above it stand a parser, elaborator and compiler that read Lean's own `.lean` files and may go beyond Lean.  
 https://github.com/pannous/wean  
 
 This codebase is yours: own it as its long-term maintainer, within the principles below. When a rule blocks a clearly better design, say so to the user instead of quietly obeying or breaking it.  
@@ -8,8 +8,9 @@ This codebase is yours: own it as its long-term maintainer, within the principle
 wean starts as a copy of wap (/Users/me/dev/angles/wap), a self-hosted language with its own proof kernel and WebAssembly emitter. From wap's seed the syntax and the kernel change step by step until they are Lean's. At every step wean still compiles itself.  
 
 ## What holds  
-- **Lean is the specification.** The source in `lean/` (pinned to the release of the installed toolchain in ~/.elan) and what the installed `lean` answers decide every question of syntax, typing, reduction and naming. wap's wiki does not.  
-- **Compatible means the same verdict**: what Lean accepts, wean accepts; what Lean refuses, wean refuses. A theorem that wean accepts and Lean refuses is the worst bug and comes before all other work.  
+- **The kernel is Lean's, completely**: the same verdict on every declaration. What Lean's kernel accepts, wean's accepts; what it refuses, wean's refuses. A theorem that wean accepts and Lean refuses is the worst bug and comes before all other work. The source in `lean/` (pinned to the release of the installed toolchain in ~/.elan) and what the installed `lean` answers decide.  
+- **Above the kernel there is leeway**: wean may have extensions of its own, and may reach a result by another way, as long as every declaration ends as a term that the kernel checks. An extension adds; it does not change what a Lean file already means.  
+- **Lean's files are the measure, not the limit**: Lean's own `.lean` files should read and compile. The meaning counts: a syntax tree or an elaborated term that differs from Lean's only in form is no fault, one that means something else is.  
 - **No shortcuts to a verdict**: nothing calls the installed `lean` to answer for wean; `lean` is only the oracle tests compare with. An unsupported form is refused loudly, never skipped or taken as proven. Unproven parts (`sorry`, axioms) are listed as Lean lists them.  
 - **General mechanisms**, no special case for one file or one name.  
 - **The seed chain never breaks**: a new form enters the compiler's own source only after a seed that knows it is built.  
