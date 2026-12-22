@@ -1,0 +1,601 @@
+import Kernel.Substitute
+import Kernel.Numerals
+
+/-!
+The type checker: a term's type, its weak head normal form, and whether two terms are the same by definition
+(lean/src/kernel/type_checker.cpp, inductive.h, quot.h). It asks in the order Lean's kernel asks: the order decides what
+is found before the limits are reached.
+-/
+
+namespace Kernel
+open Lean (Name)
+
+/-- How deep the checker may call itself, and how many steps a declaration may take, before it gives up. -/
+def deepest := 40000
+def mostSteps := 50000000
+
+/-- What one step of a comparison makes of two terms. -/
+inductive Step where
+  | settled (same : Bool) (left right : Term)
+  /-- Undecided, but the sides are reduced further. -/
+  | moved (left right : Term)
+  /-- Undecided, and nothing is left to unfold. -/
+  | stuck (left right : Term)
+  deriving Inhabited
+
+/-- A call the checker makes of itself, counted. -/
+@[inline] def deeper (call : KernelM α) : KernelM α := do
+  let { checker, findings, .. } ← get
+  if checker.depth ≥ deepest then giveUp "deep recursion"
+  if findings.steps ≥ mostSteps then giveUp s!"more than {mostSteps} steps"
+  modify fun state => { state with
+    checker := { state.checker with depth := state.checker.depth + 1 }
+    findings := { state.findings with steps := state.findings.steps + 1 } }
+  let made ← call
+  modifyChecker fun checker => { checker with depth := checker.depth - 1 }
+  return made
+
+def modifyFindings (change : Findings → Findings) : KernelM Unit := modify fun state =>
+  { state with findings := change state.findings }
+
+/-- Two terms in the order of their numbers, as sameness has no direction. -/
+def pairOf (left right : Term) : Term × Term := if left.number < right.number then (left, right) else (right, left)
+
+def checkLevel (level : Level) : KernelM Unit := do
+  let some declared := (← get).checker.declaredLevels | return
+  if let some missing := level.undeclared? declared then
+    refuse s!"invalid reference to undefined universe level parameter '{missing}'"
+
+/-- Lean's kernel runs compiled code here (`Lean.ofReduceBool`): wean has none to run. -/
+def refuseNative (term : Term) : KernelM Unit := do
+  if let .apply function argument := term.form then
+    if argument.form matches .constant .. && (function.isPlain `Lean.reduceBool || function.isPlain `Lean.reduceNat) then
+      giveUp "compiled code is not run: Lean.reduceBool, Lean.reduceNat"
+
+def isEagerReduction (term : Term) : Bool := term.head.isConstantNamed `eagerReduce && term.argumentCount == 2
+
+def isConstructorApplied (term : Term) : KernelM Bool := do
+  let .constant name _ := term.head.form | return false
+  return ((← get).constants.find? name).any (·.form matches .constructor _)
+
+/-- The unfoldable constant a term is or applies, with as many levels as it declares, and its value and hint. -/
+def unfoldable? (term : Term) : KernelM (Option (Constant × Term × Hint)) := do
+  let .constant name levels := term.head.form | return none
+  let some constant := (← get).constants.find? name | return none
+  if constant.parameters.length != levels.length then return none
+  return constant.unfoldable?.map (constant, ·)
+
+/-- The head's definition unfolded. -/
+def unfolded? (term : Term) : KernelM (Option Term) := do
+  let some (constant, value, _) ← unfoldable? term | return none
+  let head := term.head
+  let .constant _ levels := head.form | return none
+  let value ← match (← get).findings.unfolded.value? head with
+    | some known => pure known
+    | none =>
+      let made ← constant.withLevels value levels
+      modifyFindings fun findings => { findings with unfolded := findings.unfolded.add (head, made) }
+      pure made
+  applied value term.arguments
+
+/-- A lambda applied, reduced where that only drops arguments or picks one. -/
+def betaIfCheap (term : Term) : KernelM Term := do
+  let items := term.arguments
+  let mut body := term.head
+  let mut taken := 0
+  while taken < items.size do
+    let .binder .lambda _ _ inner := body.form | break
+    body := inner
+    taken := taken + 1
+  if taken == 0 then return term
+  if body.loose == 0 then return ← applied body items taken
+  let .bound index := body.form | return term
+  applied items[taken - 1 - index]! items taken
+
+mutual
+
+-- --- Types ---
+
+partial def ensureSort (term : Term) : KernelM Level := do
+  if let .sort level := term.form then return level
+  let .sort level := (← whnf term).form | refuse "type expected"
+  return level
+
+/-- The domain and the body of a function type. -/
+partial def ensurePi (term : Term) (why := "function expected") : KernelM (Term × Term) := do
+  if let .binder .pi _ domain body := term.form then return (domain, body)
+  let .binder .pi _ domain body := (← whnf term).form | refuse why
+  return (domain, body)
+
+/-- The level of the sort a type belongs to. -/
+partial def sortOf (type : Term) : KernelM Level := do ensureSort (← infer type)
+partial def isProposition (type : Term) : KernelM Bool := return (← sortOf type).isZero
+
+/-- The term's type, the term taken to be well typed. -/
+partial def infer (term : Term) : KernelM Term := typeOf term false
+
+partial def typeOf (term : Term) (checking : Bool) : KernelM Term := do
+  if term.loose > 0 then
+    refuse "type checker does not support loose bound variables, replace them with free variables before invoking it"
+  let { inferred, checked, .. } := (← get).findings
+  if let some known := (if checking then checked else inferred).value? term then return known
+  let type ← deeper (typeByForm term checking)
+  modifyFindings fun findings =>
+    if checking then { findings with checked := findings.checked.add (term, type) }
+    else { findings with inferred := findings.inferred.add (term, type) }
+  return type
+
+partial def typeByForm (term : Term) (checking : Bool) : KernelM Term := do
+  match term.form with
+  | .apply function argument => if checking then checkedApplication function argument else inferredApplication term
+  | .constant name levels => constantType name levels checking
+  | .free _ => return (← localOf term).type
+  | .binder .lambda .. => lambdaType term checking
+  | .binder .pi .. => piType term checking
+  | .letIn .. => letType term checking
+  | .sort level =>
+    if checking then checkLevel level
+    make (.sort (.successor level))
+  | .projection family field value => projectionType family field value checking
+  | .marked inner => typeOf inner checking
+  | .natural value =>
+    refuseLarge (sizeInBytes value)
+    plain `Nat
+  | .text _ => plain `String
+  | .bound _ => refuse "a bound variable has no type"
+
+partial def constantType (name : Name) (levels : List Level) (checking : Bool) : KernelM Term := do
+  let constant ← constantNamed name
+  let expected := constant.parameters.length
+  if expected != levels.length then
+    refuse s!"incorrect number of universe levels parameters for '{name}', #{expected} expected, #{levels.length} provided"
+  if checking then
+    match constant.safety, (← get).checker.safety with
+    | .unsafe_, .safe | .unsafe_, .partial_ => refuse s!"invalid declaration, it uses unsafe declaration '{name}'"
+    | .partial_, .safe => refuse s!"invalid declaration, safe declaration must not contain partial declaration '{name}'"
+    | _, _ => levels.forM checkLevel
+  constant.typeWithLevels levels
+
+partial def lambdaType (term : Term) (checking : Bool) : KernelM Term := do
+  let mut locals := #[]
+  let mut body := term
+  repeat
+    let .binder .lambda label domain inner := body.form | break
+    let domain ← filled domain locals
+    if checking then discard <| ensureSort (← typeOf domain true)
+    locals := locals.push (← newLocal domain label.name)
+    body := inner
+  functionOver locals (← betaIfCheap (← typeOf (← filled body locals) checking))
+
+partial def piType (term : Term) (checking : Bool) : KernelM Term := do
+  let mut locals := #[]
+  let mut domainLevels := []
+  let mut body := term
+  repeat
+    let .binder .pi label domain inner := body.form | break
+    let domain ← filled domain locals
+    domainLevels := (← ensureSort (← typeOf domain checking)) :: domainLevels
+    locals := locals.push (← newLocal domain label.name)
+    body := inner
+  let level ← ensureSort (← typeOf (← filled body locals) checking)
+  make (.sort (domainLevels.foldl (fun level domain => domain.ofFunction level) level))
+
+partial def letType (term : Term) (checking : Bool) : KernelM Term := do
+  let mut locals := #[]
+  let mut body := term
+  repeat
+    let .letIn label type value inner := body.form | break
+    let type ← filled type locals
+    let value ← filled value locals
+    if checking then
+      discard <| ensureSort (← typeOf type true)
+      unless ← isSame (← typeOf value true) type do refuse "let type mismatch"
+    locals := locals.push (← newLocal type label.name value)
+    body := inner
+  functionOver locals (← betaIfCheap (← typeOf (← filled body locals) checking))
+
+partial def checkedApplication (function argument : Term) : KernelM Term := do
+  let (domain, body) ← ensurePi (← typeOf function true)
+  let argumentType ← typeOf argument true
+  let before := (← get).checker.eager
+  if isEagerReduction argument then modifyChecker ({ · with eager := true })
+  let fits ← isSame argumentType domain
+  modifyChecker ({ · with eager := before })
+  unless fits do refuse "application type mismatch"
+  filledWith body argument
+
+partial def inferredApplication (term : Term) : KernelM Term := do
+  let items := term.arguments
+  let mut type ← infer term.head
+  -- the arguments before this place are filled in already
+  let mut start := 0
+  for place in [0:items.size] do
+    if let .binder .pi _ _ body := type.form then
+      type := body
+    else
+      type := (← ensurePi (← filled type items start place)).2
+      start := place
+  filled type items start
+
+partial def projectionType (name : Name) (field : Nat) (value : Term) (checking : Bool) : KernelM Term := do
+  let invalid := "invalid projection"
+  let type ← whnf (← typeOf value checking)
+  let items := type.arguments
+  let .constant family levels := type.head.form | refuse invalid
+  if field > mostCount || family != name then refuse invalid
+  let some facts ← familyNamed? family | refuse invalid
+  let [constructor] := facts.constructors | refuse invalid
+  if items.size != facts.parameters + facts.indices then refuse invalid
+  let mut rest ← (← constantNamed constructor).typeWithLevels levels
+  for item in items.extract 0 facts.parameters do
+    rest ← filledWith (← ensurePi rest invalid).2 item
+  let inProposition ← isProposition type
+  for place in [0:field] do
+    let (domain, body) ← ensurePi rest invalid
+    if body.loose > 0 then
+      if inProposition && !(← isProposition domain) then refuse invalid
+      rest ← filledWith body (← make (.projection name place value))
+    else
+      rest := body
+  let (fieldType, _) ← ensurePi rest invalid
+  if inProposition && !(← isProposition fieldType) then refuse invalid
+  return fieldType
+
+-- --- Weak head normal form ---
+
+/-- The head reduced without unfolding definitions; what a `cheap` projection projects is not unfolded either. -/
+partial def whnfCore (term : Term) (cheap := false) : KernelM Term := do
+  match term.form with
+  | .marked inner => whnfCore inner cheap
+  | .free _ => if (← localOf term).value.isSome then remembered else return term
+  | .apply .. | .letIn .. | .projection .. => remembered
+  | _ => return term
+where
+  remembered : KernelM Term := do
+    if let some known := (← get).findings.heads.value? term then return known
+    let normal ← deeper do
+      let some next ← headStep term cheap | return term
+      whnfCore next cheap
+    unless cheap do modifyFindings fun findings => { findings with heads := findings.heads.add (term, normal) }
+    return normal
+
+/-- The head one step on, none if it is stuck. -/
+partial def headStep (term : Term) (cheap : Bool) : KernelM (Option Term) := do
+  match term.form with
+  | .free _ => return (← localOf term).value
+  | .letIn _ _ value body => filledWith body value
+  | .projection family field value => fieldOf? (← if cheap then whnfCore value cheap else whnf value) family field
+  | _ =>
+    let head ← whnfCore term.head cheap
+    let items := term.arguments
+    if let .binder .lambda _ _ body := head.form then
+      let mut body := body
+      let mut taken := 1
+      while taken < items.size do
+        let .binder .lambda _ _ inner := body.form | break
+        body := inner
+        taken := taken + 1
+      return ← applied (← filled body items 0 taken) items taken
+    if head != term.head then return ← applied head items
+    recursionStep head items
+
+/-- The field of a structure's constructor applied, none if the term is no such thing. -/
+partial def fieldOf? (term : Term) (family : Name) (field : Nat) : KernelM (Option Term) := do
+  let made ← match term.form with
+    | .text value => whnf (← textAsConstructor value)
+    | _ => pure term
+  let .constant name _ := made.head.form | return none
+  let some constructor ← constructorNamed? name | return none
+  if constructor.family != family then return none
+  return made.arguments[constructor.parameters + field]?
+
+/-- A quotient's or an inductive type's recursor one step on. -/
+partial def recursionStep (head : Term) (items : Array Term) : KernelM (Option Term) := do
+  let .constant name levels := head.form | return none
+  let { hasQuotients, constants, .. } ← get
+  if hasQuotients && name == `Quot.lift then return ← quotientStep items 5
+  if hasQuotients && name == `Quot.ind then return ← quotientStep items 4
+  let some constant := constants.find? name | return none
+  let .recursor recursor := constant.form | return none
+  recursorStep constant levels recursor items
+
+/-- `major`: the place of the quotient's value among the arguments. -/
+partial def quotientStep (items : Array Term) (major : Nat) : KernelM (Option Term) := do
+  let functionPlace := 3
+  let some value := items[major]? | return none
+  let made ← whnf value
+  let .apply _ represented := made.form | return none
+  unless made.head.isConstantNamed `Quot.mk && made.argumentCount == 3 do return none
+  applied (← apply items[functionPlace]! represented) items (major + 1)
+
+partial def recursorStep (constant : Constant) (levels : List Level) (recursor : Recursor) (items : Array Term) :
+    KernelM (Option Term) := do
+  let some major := items[recursor.majorPlace]? | return none
+  let major ← if recursor.byTypeAlone then constructorByType major recursor else pure major
+  let major ← whnf major
+  let major ← match major.form with
+    | .natural value => naturalAsConstructor value
+    | .text value => whnf (← textAsConstructor value)
+    | _ => structureExpanded major recursor.family
+  let .constant constructor _ := major.head.form | return none
+  let some rule := recursor.rules.find? (·.constructor == constructor) | return none
+  let given := major.arguments
+  if rule.fields > given.size || levels.length != constant.parameters.length then return none
+  let value ← constant.withLevels rule.value levels
+  let value ← applied value items 0 (recursor.parameters + recursor.motives + recursor.minors)
+  let value ← applied value given (given.size - rule.fields)
+  applied value items (recursor.majorPlace + 1)
+
+/-- For a type with one possible value, equality above all: the constructor by the type alone, if the types agree. -/
+partial def constructorByType (term : Term) (recursor : Recursor) : KernelM Term := do
+  let type ← whnf (← infer term)
+  let .constant name levels := type.head.form | return term
+  if name != recursor.family then return term
+  let some family ← familyNamed? name | return term
+  let constructor :: _ := family.constructors | return term
+  let made ← applied (← make (.constant constructor levels)) (type.arguments.extract 0 recursor.parameters)
+  return if ← isSame type (← infer made) then made else term
+
+/-- A structure's value that is no constructor written as its constructor applied to its fields, outside propositions. -/
+partial def structureExpanded (term : Term) (name : Name) : KernelM Term := do
+  let some (constructor, facts) ← structureConstructor? name | return term
+  if ← isConstructorApplied term then return term
+  let type ← whnf (← infer term)
+  let .constant family levels := type.head.form | return term
+  if family != name || (← isProposition type) then return term
+  let mut made ← applied (← make (.constant constructor levels)) (type.arguments.extract 0 facts.parameters)
+  for field in [0:facts.fields] do
+    made ← apply made (← make (.projection name field term))
+  return made
+
+partial def whnf (term : Term) : KernelM Term := do
+  match term.form with
+  | .sort _ | .binder .pi .. | .natural _ | .text _ | .bound _ => return term
+  | .free _ => if (← localOf term).value.isNone then return term
+  | _ => pure ()
+  if let some known := (← get).findings.normals.value? term then return known
+  let mut normal ← whnfCore term
+  repeat
+    refuseNative normal
+    if let some computed ← natComputed? normal then
+      normal := computed
+      break
+    let some next ← unfolded? normal | break
+    normal ← whnfCore next
+  let made := normal
+  modifyFindings fun findings => { findings with normals := findings.normals.add (term, made) }
+  return made
+
+/-- The value of a function on numerals that Lean's kernel computes itself. -/
+partial def natComputed? (term : Term) : KernelM (Option Term) := do
+  let .apply function argument := term.form | return none
+  unless (← get).checker.computes do return none
+  match function.form with
+  | .constant .. =>
+    unless function.isPlain `Nat.succ do return none
+    let some value := (← whnf argument).numeral? | return none
+    sized (value + 1)
+  | .apply operator first =>
+    let .constant name [] := operator.form | return none
+    let some operation := NatOperation.named? name | return none
+    let some left := (← whnf first).numeral? | return none
+    let some right := (← whnf argument).numeral? | return none
+    operation.computed left right
+  | _ => return none
+
+-- --- Sameness by definition ---
+
+partial def isSame (left right : Term) : KernelM Bool := do
+  let same ← isSameCore left right
+  if same && left != right then
+    modifyFindings fun findings => { findings with samePairs := findings.samePairs.including (pairOf left right) }
+  return same
+
+partial def isSameCore (left right : Term) : KernelM Bool := do
+  if left == right then return true
+  deeper (compared left right)
+
+partial def compared (left right : Term) : KernelM Bool := do
+  if let some same ← quicklySame? left right then return same
+  if right.isPlain `Bool.true && ((← get).checker.eager || !left.holdsFree) then
+    if (← whnf left).isPlain `Bool.true then return true
+  let one ← whnfCore left (cheap := true)
+  let other ← whnfCore right (cheap := true)
+  if one != left || other != right then
+    if let some same ← quicklySame? one other then return same
+  if let some same ← sameAsProofs? one other then return same
+  match ← unfoldedWhile one other with
+  | .settled same .. => return same
+  | .stuck one other | .moved one other =>
+    if one == other then return true
+    match one.form, other.form with
+    | .constant name levels, .constant otherName otherLevels =>
+      if name == otherName && sameLevels levels otherLevels then return true
+    | .projection family field value, .projection otherFamily otherField otherValue =>
+      if family == otherFamily && field == otherField then
+        if ← sameProjected value otherValue family field then return true
+    | _, _ => pure ()
+    let newOne ← whnfCore one
+    let newOther ← whnfCore other
+    if newOne != one || newOther != other then return ← isSameCore newOne newOther
+    if ← sameApplications one other <||> sameByEta one other <||> sameByEta other one then return true
+    if ← sameAsStructure one other <||> sameAsStructure other one then return true
+    if let some same ← sameAsText? one other then return same
+    if let some same ← sameAsText? other one then return same
+    sameAsUnits one other
+
+/-- What the forms of both decide at once. -/
+partial def quicklySame? (left right : Term) : KernelM (Option Bool) := do
+  if left == right || (← get).findings.samePairs.contains (pairOf left right) then return some true
+  match left.form, right.form with
+  | .binder kind .., .binder otherKind .. => if kind == otherKind then sameBinders left right kind else return none
+  | .marked one, .marked other => isSame one other
+  | .sort one, .sort other => return some (one.same other)
+  | .natural _, .natural _ | .text _, .text _ => return some false
+  | _, _ => return none
+
+partial def sameBinders (left right : Term) (kind : Binder) : KernelM Bool := do
+  let mut locals := #[]
+  let mut one := left
+  let mut other := right
+  repeat
+    let .binder oneKind _ oneDomain oneBody := one.form | break
+    let .binder otherKind label otherDomain otherBody := other.form | break
+    unless oneKind == kind && otherKind == kind do break
+    let domain ← filled otherDomain locals
+    if oneDomain != otherDomain then
+      unless ← isSame (← filled oneDomain locals) domain do return false
+    locals := locals.push (← newLocal domain label.name)
+    one := oneBody
+    other := otherBody
+  isSame (← filled one locals) (← filled other locals)
+
+/-- Two proofs are the same if what they prove is. -/
+partial def sameAsProofs? (left right : Term) : KernelM (Option Bool) := do
+  let leftType ← infer left
+  unless ← isProposition leftType do return none
+  isSame leftType (← infer right)
+
+/-- Definitions unfolded on both sides until it is settled or nothing is left to unfold. -/
+partial def unfoldedWhile (left right : Term) : KernelM Step := do
+  if let some same ← sameSuccessors? left right then return .settled same left right
+  if (← get).checker.eager || !(left.holdsFree || right.holdsFree) then
+    if let some computed ← natComputed? left then return .settled (← isSameCore computed right) left right
+    if let some computed ← natComputed? right then return .settled (← isSameCore left computed) left right
+  refuseNative left
+  refuseNative right
+  match ← unfoldingStep left right with
+  | .moved left right => unfoldedWhile left right
+  | ended => return ended
+
+partial def sameSuccessors? (left right : Term) : KernelM (Option Bool) := do
+  if left.numeral? == some 0 && right.numeral? == some 0 then return some true
+  let some one ← predecessor? left | return none
+  let some other ← predecessor? right | return none
+  isSameCore one other
+
+/-- A projection applied, reduced; none if the term is no projection or stays as it is. -/
+partial def projectionReduced? (term : Term) : KernelM (Option Term) := do
+  unless term.head.form matches .projection .. do return none
+  let reduced ← whnfCore term
+  return if reduced == term then none else some reduced
+
+/-- One definition unfolded, that of the greater height. -/
+partial def unfoldingStep (left right : Term) : KernelM Step := do
+  let unfolded (term : Term) : KernelM Term := do
+    let some value ← unfolded? term | return term
+    whnfCore value (cheap := true)
+  let (newLeft, newRight) ← match ← unfoldable? left, ← unfoldable? right with
+    | none, none => return .stuck left right
+    | some _, none =>
+      match ← projectionReduced? right with
+      | some reduced => pure (left, reduced)
+      | none => pure (← unfolded left, right)
+    | none, some _ =>
+      match ← projectionReduced? left with
+      | some reduced => pure (reduced, right)
+      | none => pure (left, ← unfolded right)
+    | some (one, _, hint), some (other, _, otherHint) =>
+      match compare hint otherHint with
+      | .gt => pure (← unfolded left, right)
+      | .lt => pure (left, ← unfolded right)
+      | .eq =>
+        if one.name == other.name && hint matches .height _ && left.isApply && right.isApply then
+          if ← sameByArguments left right then return .settled true left right
+        pure (← unfolded left, ← unfolded right)
+  match ← quicklySame? newLeft newRight with
+  | some same => return .settled same newLeft newRight
+  | none => return .moved newLeft newRight
+
+/-- One definition applied twice: the same by its arguments alone. That it is not is remembered. -/
+partial def sameByArguments (left right : Term) : KernelM Bool := do
+  let pair := pairOf left right
+  if (← get).findings.differentPairs.contains pair then return false
+  if let .constant _ levels := left.head.form then
+    if let .constant _ otherLevels := right.head.form then
+      if sameLevels levels otherLevels then
+        if ← sameArguments left right then return true
+  modifyFindings fun findings => { findings with differentPairs := findings.differentPairs.including pair }
+  return false
+
+/-- Compared from the last argument to the first. -/
+partial def sameArguments (left right : Term) : KernelM Bool := do
+  match left.form, right.form with
+  | .apply function argument, .apply otherFunction otherArgument =>
+    isSame argument otherArgument <&&> sameArguments function otherFunction
+  | .apply .., _ | _, .apply .. => return false
+  | _, _ => return true
+
+partial def sameProjected (left right : Term) (family : Name) (field : Nat) : KernelM Bool := do
+  match ← unfoldingStep left right with
+  | .moved left right => sameProjected left right family field
+  | .settled true .. => return true
+  | .settled false left right | .stuck left right =>
+    if field ≤ mostCount then
+      if let some one ← fieldOf? left family field then
+        if let some other ← fieldOf? right family field then return ← isSameCore one other
+    isSameCore left right
+
+partial def sameApplications (left right : Term) : KernelM Bool := do
+  unless left.isApply && right.isApply do return false
+  unless ← isSame left.head right.head do return false
+  let ones := left.arguments
+  let others := right.arguments
+  if ones.size != others.size then return false
+  (ones.zip others).allM fun (one, other) => isSame one other
+
+/-- A lambda and a function that is none. -/
+partial def sameByEta (left right : Term) : KernelM Bool := do
+  unless left.isLambda && !right.isLambda do return false
+  let .binder .pi label domain _ := (← whnf (← infer right)).form | return false
+  isSame left (← make (.binder .lambda label domain (← apply right (← make (.bound 0)))))
+
+/-- A value and a structure's constructor applied to each of that value's fields. -/
+partial def sameAsStructure (left right : Term) : KernelM Bool := do
+  let .constant name _ := right.head.form | return false
+  let some constructor ← constructorNamed? name | return false
+  let items := right.arguments
+  if items.size != constructor.parameters + constructor.fields then return false
+  if (← structureConstructor? constructor.family).isNone then return false
+  unless ← isSame (← infer left) (← infer right) do return false
+  constructor.fields.allM fun field _ => do
+    isSame (← make (.projection constructor.family field left)) items[constructor.parameters + field]!
+
+partial def sameAsText? (left right : Term) : KernelM (Option Bool) := do
+  let .text value := left.form | return none
+  let .apply function _ := right.form | return none
+  unless function.isPlain `String.ofList do return none
+  isSameCore (← whnf (← textAsConstructor value)) right
+
+/-- Two values of a structure without fields. -/
+partial def sameAsUnits (left right : Term) : KernelM Bool := do
+  let type ← whnf (← infer left)
+  let .constant name _ := type.head.form | return false
+  let some (_, constructor) ← structureConstructor? name | return false
+  if constructor.fields != 0 then return false
+  isSameCore type (← infer right)
+
+end
+
+/-- The term's type, every part of the term checked; only these levels may be named. -/
+def check (term : Term) (declared : List Name) : KernelM Term := do
+  modifyChecker ({ · with declaredLevels := some declared })
+  let type ← typeOf term true
+  modifyChecker ({ · with declaredLevels := none })
+  return type
+
+/-- Pairs of numerals on which a function's own definition has to give what the kernel computes for its name. -/
+def samples := [(0, 0), (0, 3), (3, 0), (2, 3), (3, 3), (7, 2)]
+
+/-- The samples on which the function defined gives something else than the kernel computes for its name; none for other
+names. -/
+def oddSamples (name : Name) : KernelM (List (Nat × Nat)) := do
+  let some operation := NatOperation.named? name | return []
+  let function ← plain name
+  samples.filterM fun (left, right) => do
+    newChecker
+    modifyChecker ({ · with computes := false })
+    let computed ← operation.computed left right
+    try return !(← isSame (← applied function #[← natural left, ← natural right]) computed) catch _ => return true
+
+end Kernel

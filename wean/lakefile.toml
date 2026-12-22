@@ -1,0 +1,11 @@
+# wean's own source in Lean, until wean compiles it itself: lake --dir=wean build, the program is data/lean/bin/kernel
+name = "wean"
+defaultTargets = ["kernel"]
+buildDir = "../data/lean"
+
+[[lean_lib]]
+name = "Kernel"
+
+[[lean_exe]]
+name = "kernel"
+root = "Kernel.Main"

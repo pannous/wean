@@ -1,0 +1,91 @@
+/-!
+Records in the order they were added, each found again by its key: the terms of the store, the constants, and every
+cache. The latest records can be taken back, so what one declaration made goes when its check is done.
+-/
+
+namespace Kernel
+
+/-- What a record is found by. -/
+class Keyed (α : Type) (κ : outParam Type) where
+  key : α → κ
+
+instance : Keyed (κ × ν) κ := ⟨Prod.fst⟩
+
+/-- `slots` is a hash index into `records`: a record's place counted from 1, or 0 where no record is. -/
+structure Table (α : Type) where
+  records : Array α := #[]
+  slots : Array Nat := #[]
+  deriving Inhabited
+
+abbrev Map (κ ν : Type) := Table (κ × ν)
+abbrev Set (κ : Type) := Map κ Unit
+
+namespace Table
+
+def firstSlots := 16
+/-- A table's slots stay at least this many times its records. -/
+def slotsPerRecord := 2
+
+variable [Keyed α κ] [BEq κ] [Hashable κ]
+
+/-- The slot a search for the key starts from. The hash is folded first, as only its low bits choose. -/
+@[inline] def firstSlot (slots : Array Nat) (key : κ) : Nat :=
+  let hash := hash key
+  let folded := hash ^^^ (hash >>> 32)
+  ((folded ^^^ (folded >>> 16)).toUSize &&& (slots.size.toUSize - 1)).toNat
+
+/-- The slot that holds the record of this key, or the empty one where it belongs. -/
+@[specialize] partial def slotOf (table : Table α) (key : κ) : Nat :=
+  let rec search (slot : Nat) : Nat :=
+    match table.slots[slot]! with
+    | 0 => slot
+    | place + 1 =>
+      if (table.records[place]?).any (Keyed.key · == key) then slot
+      else search (if slot + 1 < table.slots.size then slot + 1 else 0)
+  search (firstSlot table.slots key)
+
+@[specialize] def find? (table : Table α) (key : κ) : Option α :=
+  if table.records.isEmpty then none else
+  match table.slots[table.slotOf key]! with
+  | 0 => none
+  | place + 1 => table.records[place]?
+
+@[inline] def contains (table : Table α) (key : κ) : Bool := (table.find? key).isSome
+
+/-- The index made anew for so many slots. -/
+@[specialize] def widened (table : Table α) (slots : Nat) : Table α := Id.run do
+  let mut table := { table with slots := .replicate slots 0 }
+  for place in [0:table.records.size] do
+    if let some record := table.records[place]? then
+      let slot := table.slotOf (Keyed.key record)
+      table := { table with slots := table.slots.set! slot (place + 1) }
+  return table
+
+/-- The record added, whose key is new to the table. -/
+@[specialize] def add (table : Table α) (record : α) : Table α :=
+  let table := if (table.records.size + 1) * slotsPerRecord ≤ table.slots.size then table
+    else table.widened (Nat.max firstSlots (table.slots.size * 2))
+  let slot := table.slotOf (Keyed.key record)
+  let { records, slots } := table
+  { records := records.push record, slots := slots.set! slot (records.size + 1) }
+
+/-- The table without the latest records, as long as they are unwanted. -/
+@[specialize] partial def withdrawn (table : Table α) (unwanted : α → Bool) : Table α :=
+  match table.records.back? with
+  | none => table
+  | some record =>
+    if !unwanted record then table else
+    let slot := table.slotOf (Keyed.key record)
+    let { records, slots } := table
+    withdrawn { records := records.pop, slots := slots.set! slot 0 } unwanted
+
+end Table
+
+/-- The value found for a key. -/
+@[inline] def Map.value? [BEq κ] [Hashable κ] (map : Map κ ν) (key : κ) : Option ν :=
+  (Table.find? map key).map Prod.snd
+
+@[inline] def Set.including [BEq κ] [Hashable κ] (set : Set κ) (key : κ) : Set κ :=
+  if set.contains key then set else set.add (key, ())
+
+end Kernel
