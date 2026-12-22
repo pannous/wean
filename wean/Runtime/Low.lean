@@ -59,10 +59,17 @@ partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do
 def complain (line : String) : BaseIO Unit := do
   placed (line ++ "\n") fun line => do writeAll 2 (textBytes line) (← textSize line)
 
+/-- Reports to the stream that the program has set for errors, so that it can be caught like all that is written there. -/
+def report (line : String) : BaseIO Unit := do discard (IO.eprintln line).toBaseIO
+
 /-- Ends the program for a fault that it cannot catch. -/
 def stopWith (message : String) : BaseIO Unit := do
   complain message
   C.exit 1
+
+/-- What a program does that must not be: it goes on, unless it is asked to end then. -/
+def panicked (message : String) : BaseIO Unit := do
+  if (← load panicEndsAt) != 0 then stopWith message else report message
 
 /-! ## Texts of C, and the time -/
 

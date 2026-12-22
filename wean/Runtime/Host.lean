@@ -124,8 +124,7 @@ def exit (code : UInt8) : BaseIO Address := do
 
 @[export lean_panic_fn_borrowed]
 def panic (default : Address) (message : String) : BaseIO Address := do
-  complain message
-  if (← load panicEndsAt) != 0 then C.exit 1
+  panicked message
   keepValue default
   return default
 

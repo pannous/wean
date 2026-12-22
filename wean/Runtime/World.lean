@@ -108,11 +108,6 @@ def markForever (x : Address) : BaseIO Address := do
 @[export lean_runtime_forget] def forgetValue (_ : Address) : BaseIO Unit := pure ()
 @[export lean_runtime_hold] def holdValue (_ : Address) : BaseIO Unit := pure ()
 
-/-- Writes a line where the program's errors go. -/
-unsafe def report (line : String) : BaseIO Unit := do
-  match ← (IO.eprintln line).toBaseIO with
-  | .ok _ | .error _ => pure ()
-
 /-- Three digits, as `std::setprecision(3)` writes them. -/
 def threeDigits (thousandths : Nat) : String :=
   let digits := 3 - min 3 (toString (thousandths / 1000)).length
@@ -150,14 +145,14 @@ def profile (_category _options action declaration : Address) : BaseIO Address :
 
 @[export lean_dbg_trace]
 def trace (message : String) (closure : Address) : BaseIO Address := do
-  complain message
+  report message
   applyOne closure nothing
 
 @[export lean_dbg_trace_if_shared]
 def traceIfShared (message x : Address) : BaseIO Address := do
   unless isSmall x || (← isExclusive x) do
     keep message
-    complain ("shared RC " ++ valueAt message)
+    report ("shared RC " ++ valueAt message)
   return x
 
 @[export lean_dbg_stack_trace] def traceStack (closure : Address) : BaseIO Address := applyOne closure nothing

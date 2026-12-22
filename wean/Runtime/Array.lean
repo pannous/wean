@@ -76,12 +76,11 @@ def arrayOf (size value : Address) : BaseIO Address := do
 
 @[inline] def isIndex (x index : Address) : BaseIO Bool := return isSmall index && smallValue index < (← arraySize x)
 
-def outOfBounds : BaseIO Unit := complain "Error: index out of bounds"
 
 @[export lean_array_get_borrowed]
 def arrayLentOr (default x index : Address) : BaseIO Address := do
   if ← isIndex x index then return ← arrayLentNat x index
-  outOfBounds
+  panicked "Error: index out of bounds"
   return default
 
 @[export lean_array_get]
@@ -105,7 +104,7 @@ def arraySetNat (x index value : Address) : BaseIO Address := arraySet x (smallV
 @[export lean_array_set]
 def arraySetOr (x index value : Address) : BaseIO Address := do
   if ← isIndex x index then return ← arraySetNat x index value
-  outOfBounds
+  panicked "Error: index out of bounds"
   dropValue value
   return x
 
