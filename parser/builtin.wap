@@ -9,7 +9,7 @@ EXPRESSION_SYMBOLS := [":=", "=>", ">>", "<|>", "<|", "$", "(", ")", "#[", "]", 
 PRECEDENCES: map<text, int> = {}
 PRECEDENCES["maxPrec"] = MAX_PRECEDENCE
 PRECEDENCES["argPrec"] = MAX_PRECEDENCE - 1
-PRECEDENCES["leadPrec"] = MAX_PRECEDENCE - 1
+PRECEDENCES["leadPrec"] = MAX_PRECEDENCE - 2
 PRECEDENCES["minPrec"] = 10
 KINDS: map<text, text> = {}
 KINDS["nullKind"] = NULL_KIND
