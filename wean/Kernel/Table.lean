@@ -28,11 +28,13 @@ def slotsPerRecord := 2
 
 variable [Keyed α κ] [BEq κ] [Hashable κ]
 
-/-- The slot a search for the key starts from. The hash is folded first, as only its low bits choose. -/
+/-- 2^64 divided by the golden ratio: the multiples of neighbouring numbers lie far apart. -/
+def spreading : UInt64 := 0x9e3779b97f4a7c15
+
+/-- The slot a search for the key starts from. The hash of a number is that number, and keys with numbers in a row would
+fill rows of slots, through which every search goes to the end: so the hash is spread first. -/
 @[inline] def firstSlot (slots : Array Nat) (key : κ) : Nat :=
-  let hash := hash key
-  let folded := hash ^^^ (hash >>> 32)
-  ((folded ^^^ (folded >>> 16)).toUSize &&& (slots.size.toUSize - 1)).toNat
+  ((hash key * spreading >>> 32).toUSize &&& (slots.size.toUSize - 1)).toNat
 
 /-- The slot that holds the record of this key, or the empty one where it belongs. -/
 @[specialize] partial def slotOf (table : Table α) (key : κ) : Nat :=
