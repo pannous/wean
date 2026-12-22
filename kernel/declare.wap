@@ -26,6 +26,8 @@ declare(of: Constant) := {
 	names_itself = of.kind == DEFINITION and of.safety == UNSAFE
 	new_checker(if names_itself or (of.kind == AXIOM and of.safety == UNSAFE) then UNSAFE else SAFE)
 	check_header(of)
+	# Lean's kernel copies a theorem once its type is checked, its level parameters too
+	environment_state.all_renewed = of.kind == THEOREM
 	if of.kind == THEOREM and not is_proposition(of.type) { raise "theorem type is no proposition" }
 	if names_itself {
 		add_constant(of)

@@ -76,14 +76,14 @@ closed_over(term: int, frees: list<int>, count: int) as int := {
 		part
 	})
 }
-with_levels(term: int, parameters: list<int>, level_list: int) as int := {
+with_levels(term: int, parameters: list<int>, level_list: int, anew: bool) as int := {
 	if level_list == EMPTY or not holds_parameter(term) { return term }
 	given = list_items(level_list)
 	replaced(term, 0, new_stamp(), (part, offset) => {
 		if not holds_parameter(part) { return part }
 		kind = term_kind(part)
-		if kind == SORT { return sort(level_filled(term_first(part), parameters, given)) }
-		if kind == CONSTANT then constant(term_first(part), list_number(list_items(term_second(part)).map(level => level_filled(level, parameters, given)))) else NO_TERM
+		if kind == SORT { return sort(level_filled(term_first(part), parameters, given, anew)) }
+		if kind == CONSTANT then constant(term_first(part), list_number(list_items(term_second(part)).map(level => level_filled(level, parameters, given, anew)))) else NO_TERM
 	})
 }
 

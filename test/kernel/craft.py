@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Crafted inductive declarations, one export file each in data/crafted, for test/kernel/compare.sh: containers,
-universes, positivity, parameters. Each file also states the recursors wean makes, so Lean compares them with its own."""
+universes, positivity, parameters; then random universe levels and definitions held together by one rule each. Each file also states the recursors wean makes, so Lean compares them with its own."""
 
 import ast
 import json
+import random
 import shutil
 import subprocess
 from pathlib import Path
@@ -81,6 +82,9 @@ class File:
     def axiom(self, name, type, levels=()):
         self.lines.append({"axiom": {**self.head(name, levels, type), "isUnsafe": False}})
 
+    def theorem(self, name, type, value, levels=()):
+        self.lines.append({"thm": {**self.head(name, levels, type), "value": self.term(value), "all": [self.name(name)]}})
+
     def definition(self, name, type, value, levels=(), safety="safe"):
         self.lines.append({"def": {**self.head(name, levels, type), "value": self.term(value), "hints": "abbrev", "safety": safety, "all": [self.name(name)]}})
 
@@ -97,7 +101,7 @@ class File:
     def state_recursors(self, printed):
         """the recursors and flags wean made, stated beside each declaration it accepted"""
         by_types = {tuple(line["inductive"]["types"][0]["all"]): line["inductive"] for line in self.lines if "inductive" in line and line["inductive"]["types"]}
-        declaring = {"inductive", "def", "axiom"}
+        declaring = {"inductive", "def", "axiom", "thm"}
         declarations = [line for line in self.lines if declaring & line.keys()]
         self.lines = [line for line in self.lines if not declaring & line.keys()]
         for text in printed:
@@ -424,6 +428,195 @@ def recursor_left_out_is_used(f):
 def level_names_taken(f):
     f.inductive(0, ("T", S(succ(mx(u, "u_1"))), [("T.mk", C("T", u, "u_1"))]), levels=[u, "u_1"])
     f.definition("use", Pi(C("T", 0, 0), Nat), Lam(C("T", 0, 0), A(C("T.rec", succ(0), 0, 0), Lam(C("T", 0, 0), Nat), C("Nat.zero"), V(0))))
+
+# --- universe levels: two random ones, the second often made from the first by a law or a small slip
+LEVEL_FILES = 6
+LEVELS_EACH = 150
+def random_level(chosen, depth):
+    if depth == 0 or chosen.random() < 0.2: return chosen.choice([0, 0, u, v, "w", succ(0)])
+    kind = chosen.choice(["succ", "max", "max", "imax", "imax"])
+    return (kind, *(random_level(chosen, depth - 1) for _ in range(1 if kind == "succ" else 2)))
+def near_level(chosen, level):
+    """the level rewritten at random places, mostly by laws that hold"""
+    if not isinstance(level, tuple): return chosen.choice([level] * 6 + [mx(level, level), mx(level, 0), imx(succ(0), level), imx(level, level), succ(level)])
+    kind, *sides = level
+    sides = [near_level(chosen, side) for side in sides]
+    if kind == "succ": return chosen.choice([("succ", *sides)] * 5 + [mx(succ(sides[0]), sides[0])])
+    one, other = sides
+    laws = [(kind, one, other)] * 6 + [mx(one, imx(one, other)), mx(imx(one, other), other)]
+    if kind == "max": laws += [mx(other, one)] * 3 + [mx(one, mx(other, one)), imx(one, other)]
+    if isinstance(other, tuple) and other[0] in ("max", "imax"): laws += [mx((kind, one, other[1]), (kind, one, other[2])), (other[0], (kind, one, other[1]), other[2])] * 2
+    return chosen.choice(laws)
+def level_pair(chosen):
+    one = random_level(chosen, chosen.randint(1, 4))
+    return one, near_level(chosen, one) if chosen.random() < 0.7 else random_level(chosen, chosen.randint(1, 4))
+def levels_file(seed):
+    def make(f):
+        chosen = random.Random(seed)
+        for at in range(LEVELS_EACH):
+            one, other = level_pair(chosen)
+            f.definition(f"same{at}", S(succ(one)), S(other), levels=[u, v, "w"])
+            f.definition(f"instance{at}", S(succ(one)), A(C("sorts", other, one), S(other)), levels=[u, v, "w"])
+            f.inductive(0, (f"In{at}", S(one), [(f"In{at}.mk", Pi(S(other), C(f"In{at}", u, v, "w")))]), levels=[u, v, "w"])
+            uses_of_odd_levels(f, at, one, other)
+    return make
+def uses_of_odd_levels(f, at, one, other):
+    """constants whose types hold the levels, taken at their own parameters, at others, and at others in another order"""
+    named = [u, v, "w"]
+    f.axiom(f"takes{at}", Pi(S(one), Prop), levels=named)
+    f.axiom(f"proof{at}", Pi(S(one), A(C(f"takes{at}", *named), V(0))), levels=named)
+    f.inductive(1, (f"Holds{at}", Pi(S(one), S(succ(mx(one, other)))), [(f"Holds{at}.mk", Pi(S(one), S(other), A(C(f"Holds{at}", *named), V(1))))]), levels=named)
+    f.inductive(0, (f"Rec{at}", S(succ(succ(mx(one, other)))), [(f"Rec{at}.mk", Pi(A(C("List", succ(mx(one, other))), C(f"Rec{at}", *named)), C(f"Rec{at}", *named)))]), levels=named)
+    for way, given in {"alike": named, "turned": [v, u, "w"], "fixed": [u, 0, succ(v)]}.items():
+        given_to = dict(zip(named, given))
+        for of, level in {"one": one, "other": other}.items():
+            level = level_with(level, given_to)
+            f.definition(f"{way}_{of}{at}", Pi(S(level), Prop), Lam(S(level), A(C(f"takes{at}", *given), V(0))), levels=named)
+            f.theorem(f"{way}_{of}_proof{at}", Pi(S(level), A(C(f"takes{at}", *given), V(0))), Lam(S(level), A(C(f"proof{at}", *given), V(0))), levels=named)
+            f.definition(f"{way}_{of}_held{at}", Pi(S(level), S(level), A(C(f"Holds{at}", *given), V(1))), Lam(S(level), Lam(S(level), A(C(f"Holds{at}.mk", *given), V(1), V(0)))), levels=named)
+def level_with(level, given):
+    if isinstance(level, tuple): return (level[0], *(level_with(side, given) for side in level[1:]))
+    return given.get(level, level)
+def sorts(f): f.definition("sorts", Pi(S(succ(u)), S(succ(u))), Lam(S(succ(u)), V(0)), levels=[u, v])
+for seed in range(LEVEL_FILES):
+    def with_sorts(f, make=levels_file(seed)):
+        sorts(f)
+        make(f)
+    cases[f"levels_{seed}"] = with_sorts
+
+# --- sameness: each pair stated equal, by `Eq.refl` of the first
+def same(f, name, type, one, other, *context, level=succ(0), levels=()):
+    """for all of the context the two are equal"""
+    f.definition(name, Pi(*context, A(C("Eq", level), type, one, other)), wrapped(context, A(C("Eq.refl", level), type, one)), levels=levels)
+def wrapped(context, body):
+    for domain in reversed(context): body = Lam(domain, body)
+    return body
+def structures(f):
+    f.inductive(0, ("P", Type, [("P.mk", Pi(Nat, Nat, C("P")))]))
+    f.inductive(1, ("Dep", Pi(Pi(Nat, Type), Type), [("Dep.mk", Pi(Pi(Nat, Type), Nat, A(V(1), V(0)), A(C("Dep"), V(2))))]))
+    f.inductive(0, ("Point", Type, [("Point.mk", C("Point"))]))
+    f.inductive(1, ("Tagged", Pi(Type, Type), [("Tagged.mk", Pi(Type, A(C("Tagged"), V(0))))]))
+    f.inductive(0, ("True", Prop, [("True.intro", C("True"))]))
+    f.inductive(0, ("Rose", Type, [("Rose.mk", Pi(Nat, C("Rose"), C("Rose")))]))
+    f.inductive(2, ("And", Pi(Prop, Prop, Prop), [("And.intro", Pi(Prop, Prop, V(1), V(1), A(C("And"), V(3), V(2))))]))
+    f.inductive(2, ("Ex", Pi(Type, Pi(V(0), Prop), Prop), [("Ex.mk", Pi(Type, Pi(V(0), Prop), V(1), A(V(1), V(0)), A(C("Ex"), V(3), V(2))))]))
+    f.axiom("prop", Prop)
+    f.axiom("other", Prop)
+    f.axiom("n", Nat)
+    f.axiom("m", Nat)
+def P(field, of): return Proj("P", field, of)
+
+ZERO = C("Nat.zero")
+@case
+def structure_eta(f):
+    structures(f)
+    p, mk = C("P"), C("P.mk")
+    same(f, "eta", p, V(0), A(mk, P(0, V(0)), P(1, V(0))), p)
+    same(f, "eta_back", p, A(mk, P(0, V(0)), P(1, V(0))), V(0), p)
+    same(f, "swapped", p, V(0), A(mk, P(1, V(0)), P(0, V(0))), p)
+    same(f, "of_two", p, V(0), A(mk, P(0, V(0)), P(1, V(1))), p, p)
+    same(f, "by_fields", Nat, P(0, A(mk, V(0), ZERO)), V(0), Nat)
+    same(f, "by_other_field", Nat, P(1, A(mk, V(0), ZERO)), V(0), Nat)
+    same(f, "third_field", Nat, P(2, V(0)), P(2, V(0)), p)
+    same(f, "far_field", Nat, P(1 << 32, V(0)), P(0, V(0)), p)
+    same(f, "named_otherwise", Nat, Proj("Dep", 0, V(0)), P(0, V(0)), p)
+    rose = C("Rose")
+    same(f, "recursive_has_none", rose, V(0), A(C("Rose.mk"), Proj("Rose", 0, V(0)), Proj("Rose", 1, V(0))), rose)
+    dep = A(C("Dep"), V(0))
+    same(f, "dependent", A(C("Dep"), V(1)), V(0), A(C("Dep.mk"), V(1), Proj("Dep", 0, V(0)), Proj("Dep", 1, V(0))), Pi(Nat, Type), dep)
+    motive = Lam(p, Nat)
+    same(f, "recursor_on_variable", Nat, A(C("P.rec", succ(0)), motive, Lam(Nat, Lam(Nat, V(1))), V(0)), P(0, V(0)), p)
+    same(f, "recursor_other_field", Nat, A(C("P.rec", succ(0)), motive, Lam(Nat, Lam(Nat, V(0))), V(0)), P(0, V(0)), p)
+@case
+def units(f):
+    structures(f)
+    point = C("Point")
+    same(f, "points", point, V(0), V(1), point, point)
+    same(f, "empties", C("False"), V(0), V(1), C("False"), C("False"), level=0)
+    same(f, "tagged", A(C("Tagged"), Nat), V(0), V(1), A(C("Tagged"), Nat), A(C("Tagged"), Nat))
+    same(f, "functions_to_points", Pi(Nat, point), V(0), V(1), Pi(Nat, point), Pi(Nat, point))
+    same(f, "numbers", Nat, V(0), V(1), Nat, Nat)
+    same(f, "pairs_of_points", A(C("Odd1"), point), V(0), V(1), A(C("Odd1"), point), A(C("Odd1"), point))
+@case
+def functions_eta(f):
+    structures(f)
+    arrow = Pi(Nat, Nat)
+    same(f, "eta", arrow, V(0), Lam(Nat, A(V(1), V(0))), arrow)
+    same(f, "eta_back", arrow, Lam(Nat, A(V(1), V(0))), V(0), arrow)
+    same(f, "eta_of_two", arrow, V(0), Lam(Nat, A(V(2), V(0))), arrow, arrow)
+    same(f, "constant_function", arrow, V(0), Lam(Nat, A(V(1), ZERO)), arrow)
+    same(f, "twice", Pi(Nat, Nat, Nat), V(0), Lam(Nat, Lam(Nat, A(V(2), V(1), V(0)))), Pi(Nat, Nat, Nat))
+    same(f, "turned", Pi(Nat, Nat, Nat), V(0), Lam(Nat, Lam(Nat, A(V(2), V(0), V(1)))), Pi(Nat, Nat, Nat))
+    same(f, "successor", arrow, C("Nat.succ"), Lam(Nat, A(C("Nat.succ"), V(0))))
+    same(f, "domains", Pi(Nat, Type), Lam(Nat, V(0)), Lam(C("Unit"), V(0)))
+@case
+def proofs(f):
+    structures(f)
+    prop, other = C("prop"), C("other")
+    f.axiom("one", prop)
+    f.axiom("two", prop)
+    f.axiom("three", other)
+    same(f, "irrelevant", prop, C("one"), C("two"), level=0)
+    same(f, "of_another", prop, C("one"), C("three"), level=0)
+    same(f, "propositions", Prop, prop, other)
+    both = A(C("And"), prop, other)
+    same(f, "first_of_both", prop, Proj("And", 0, V(0)), C("one"), both, level=0)
+    f.definition("taken", Pi(both, other), Lam(both, Proj("And", 1, V(0))))
+    f.definition("taken_wrongly", Pi(both, prop), Lam(both, Proj("And", 1, V(0))))
+    some = A(C("Ex"), Nat, Lam(Nat, C("True")))
+    f.definition("witness", Pi(some, Nat), Lam(some, Proj("Ex", 0, V(0))))
+    f.definition("witness_proof", Pi(some, C("True")), Lam(some, Proj("Ex", 1, V(0))))
+    boxed = A(C("PropBox"), Nat)
+    f.definition("boxed_data", Pi(boxed, Nat), Lam(boxed, Proj("PropBox", 0, V(0))))
+    f.definition("boxed_by_recursor", Pi(boxed, Nat), Lam(boxed, A(C("PropBox.rec", succ(0)), Nat, Lam(boxed, Nat), Lam(Nat, V(0)), V(0))))
+    f.definition("boxed_by_recursor_to_proof", Pi(boxed, C("True")), Lam(boxed, A(C("PropBox.rec"), Nat, Lam(boxed, C("True")), Lam(Nat, C("True.intro")), V(0))))
+    lifted = S(imx(succ(0), 0))
+    f.definition("hidden_prop", lifted, prop)
+    f.axiom("hidden", C("hidden_prop"))
+    same(f, "irrelevant_when_hidden", C("hidden_prop"), C("hidden"), C("one"), level=0)
+@case
+def cast_by_equality(f):
+    """an equality whose recursor goes by the type alone, unlike that of basics, which has one parameter only"""
+    structures(f)
+    f.inductive(2, ("Same", Pi(S(u), V(0), V(1), Prop), [("Same.refl", Pi(S(u), V(0), A(C("Same", u), V(1), V(0), V(0))))]), levels=[u])
+    n, m = C("n"), C("m")
+    def equal(one, other): return A(C("Same", succ(0)), Nat, one, other)
+    motive = Lam(Nat, Lam(equal(n, V(0)), Nat))
+    def cast(at, value): return A(C("Same.rec", succ(0), succ(0)), Nat, n, motive, value, at, V(0))
+    same(f, "by_any_proof", Nat, cast(n, m), m, equal(n, n))
+    same(f, "by_proof_of_another", Nat, cast(m, m), m, equal(n, m))
+    same(f, "to_another_value", Nat, cast(n, m), n, equal(n, n))
+    same(f, "after_computing", Nat, cast(A(Lam(Nat, V(0)), n), m), m, equal(n, A(Lam(Nat, V(0)), n)))
+@case
+def lets(f):
+    structures(f)
+    f.definition("used", Nat, Let(Nat, ZERO, V(0)))
+    f.definition("used_in_type", Type, Let(Type, Nat, V(0)))
+    f.definition("needed", Nat, Let(Type, Nat, A(Lam(V(0), V(0)), ZERO)))
+    f.definition("not_known_in_function", Nat, A(Lam(Type, A(Lam(V(0), V(0)), ZERO)), Nat))
+    f.definition("wrong_value", Nat, Let(Nat, Nat, ZERO))
+    f.definition("no_type", Nat, Let(ZERO, ZERO, ZERO))
+    f.definition("unused_wrong", Nat, Let(Type, ZERO, ZERO))
+    same(f, "unfolded", Nat, Let(Nat, V(0), A(C("Nat.succ"), V(0))), A(C("Nat.succ"), V(0)), Nat)
+    f.definition("loose", Nat, Let(Nat, V(0), ZERO))
+@case
+def constants_and_levels(f):
+    structures(f)
+    f.definition("too_few", Nat, C("Eq.refl"))
+    f.definition("undeclared_level", S(succ(succ(u))), S(succ(u)))
+    f.definition("undeclared_in_constant", S(succ(succ(u))), A(C("sorts", succ(u), 0), S(u)), levels=[v])
+    f.definition("twice_named", Nat, ZERO, levels=[u, u])
+    f.definition("type_no_type", ZERO, ZERO)
+    f.definition("itself", Nat, C("itself"))
+    f.definition("itself_partial", Nat, C("itself_partial"), safety="partial")
+    f.definition("itself_unsafe", Nat, C("itself_unsafe"), safety="unsafe")
+    f.definition("uses_unsafe", Nat, C("itself_unsafe"))
+    f.definition("unsafe_in_type", A(Lam(Nat, Nat), C("itself_unsafe")), ZERO)
+    f.definition("partial", Nat, ZERO, safety="partial")
+    f.definition("uses_partial", Nat, C("partial"))
+    f.definition("partial_uses_partial", Nat, C("partial"), safety="partial")
+    f.definition("unsafe_uses_both", Nat, A(Lam(Nat, C("partial")), C("itself_unsafe")), safety="unsafe")
+    f.definition("applied_no_function", Nat, A(ZERO, ZERO))
 
 if __name__ == "__main__":
     shutil.rmtree(OUT, ignore_errors=True)

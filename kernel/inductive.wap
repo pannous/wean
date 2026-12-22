@@ -456,6 +456,7 @@ add_recursor(name: int, level_parameters: list<int>, type: int, safety: int, rec
 # each recursor's type is one, and each of its rules gives what that type says
 check_recursors(of: Block) := {
 	shared = shared_arguments(of)
+	environment_state.renewed = additions.names
 	for at in 0 .. #of.types {
 		check(constant_named(recursor_name(of.types[at].name)).type, recursor_level_parameters(of))
 		for case in of.eliminations[at].cases {
@@ -464,6 +465,7 @@ check_recursors(of: Block) := {
 			if not is_same(infer(whnf(before)), expected) { raise "generated recursor computation rule for '${name_text(case.constructor)}' is not type-preserving" }
 		}
 	}
+	environment_state.renewed = []
 }
 
 # --- nested types replaced by auxiliary ones
@@ -623,6 +625,7 @@ restore_nesting(unnested: Unnested, types: list<StatedType>, level_parameters: l
 	for nested in unnested.nested { check(nested, level_parameters) }
 	forget_findings()
 	for type in types { for constructor in type.constructors { check(constant_named(constructor.name).type, level_parameters) } }
+	environment_state.renewed = additions.names
 	for name in recursors {
 		known = constant_named(name)
 		check(known.type, known.parameters)

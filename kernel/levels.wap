@@ -153,8 +153,10 @@ is_at_least(greater: int, lesser: int) as bool := {
 
 # --- parameters
 
-# the level with each parameter named in `parameters` replaced by the given level of the same place
-level_filled(level: int, parameters: list<int>, given: list<int>) as int := {
+/* The level with each parameter named in `parameters` replaced by the given level of the same place. Lean's keeps a max
+   whose sides stay the same objects, and makes any other by the makers above, which simplify. A parameter of a file is
+   one object everywhere; one the kernel makes is another object of the same name, and then all is made anew: */
+level_filled(level: int, parameters: list<int>, given: list<int>, anew: bool) as int := {
 	if not level_open(level) { return level }
 	kind = level_kind(level)
 	left = level_left(level)
@@ -162,11 +164,11 @@ level_filled(level: int, parameters: list<int>, given: list<int>) as int := {
 		for at in 0 .. #parameters { if parameters[at] == left { return given[at] } }
 		return level
 	}
-	new_left = level_filled(left, parameters, given)
+	new_left = level_filled(left, parameters, given, anew)
 	if kind == SUCCESSOR { return successor(new_left) }
 	right = level_right(level)
-	new_right = level_filled(right, parameters, given)
-	if new_left == left and new_right == right { return level }
+	new_right = level_filled(right, parameters, given, anew)
+	if not anew and new_left == left and new_right == right { return level }
 	if kind == MAX then max_level(new_left, new_right) else imax_level(new_left, new_right)
 }
 # the name of a parameter that is not among those declared, ANONYMOUS if there is none

@@ -29,7 +29,8 @@ class Constant { name: int; kind: int; parameters: list<int>; type: int; value: 
 constants: map<int, Constant> = {}
 # held_terms: the last term a constant consists of, so that and all before it stay in the store.
 # gave_up is set before a raise when the kernel stops short of a verdict: the declaration is neither accepted nor refused
-class EnvironmentState { has_quotients: bool = no; gave_up: bool = no; held_terms: int = 0 }
+# renewed, all_renewed: the constants, or all, whose levels are given by parameters of the kernel's own making (levels.wap level_filled)
+class EnvironmentState { has_quotients: bool = no; gave_up: bool = no; held_terms: int = 0; renewed: list<int> = []; all_renewed: bool = no }
 environment_state = EnvironmentState()
 # the constants declared without a verdict: what uses one gets none either
 unsettled: map<int, bool> = {}
@@ -68,7 +69,9 @@ unfoldable(term: int) as Constant? := {
 	if found == ø { return ø }
 	if (found.kind == DEFINITION or found.kind == THEOREM) and #list_items(term_second(head)) == #found.parameters then found else ø
 }
-type_with_levels(of: Constant, level_list: int) as int := with_levels(of.type, of.parameters, level_list)
+# a part of the constant, its type or its value, with these levels
+part_with_levels(of: Constant, part: int, level_list: int) as int := with_levels(part, of.parameters, level_list, environment_state.all_renewed or of.name in environment_state.renewed)
+type_with_levels(of: Constant, level_list: int) as int := part_with_levels(of, of.type, level_list)
 # a type of one constructor and no indices that doesn't contain itself
 is_plain_structure(name: int) as bool := {
 	family = constant_named(name).family

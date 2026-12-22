@@ -110,6 +110,8 @@ new_checker(safety: int) := {
 	checker.computes = yes
 	checker.declared_levels = []
 	checker.levels_declared = no
+	environment_state.renewed = []
+	environment_state.all_renewed = no
 }
 deeper() := {
 	checker.depth += 1
@@ -416,7 +418,7 @@ recursor_step(term: int, head: int, of: Constant, recursor: Recursor, cheap_recu
 	if rule == ø { return NO_TERM }
 	given = arguments(major)
 	if rule.fields > #given or #list_items(term_second(head)) != #of.parameters { return NO_TERM }
-	value = with_levels(rule.value, of.parameters, term_second(head))
+	value = part_with_levels(of, rule.value, term_second(head))
 	value = applied_from(value, items, 0, recursor.parameters + recursor.motives + recursor.minors)
 	value = applied_from(value, given, #given - rule.fields, #given)
 	applied_from(value, items, major_at + 1, #items)
@@ -474,7 +476,7 @@ unfolding(term: int) as int := {
 	if of == ø { return NO_TERM }
 	head = head_of(term)
 	known = checker.unfolded.get(head)
-	value = if known == ø then with_levels(of.value, of.parameters, term_second(head)) else known
+	value = if known == ø then part_with_levels(of, of.value, term_second(head)) else known
 	checker.unfolded[head] = value
 	applied(value, arguments(term))
 }
