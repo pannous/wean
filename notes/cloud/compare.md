@@ -19,7 +19,7 @@ Never edit `kernel/`, `parser/` or anything else but your results file; never al
 
 ## What was only tried on a Mac  
 
-The seed's modules with a native wap built beside them, `kernel` and `twins` parts, and both self-tests ran on macOS. Untried there, so look closely and report what differs: warp as the host that compiles the native wap, its linking on Linux, the oracles built by Lean's own `leanc`, unpacking Lean, cloning lean4 and lean4export through the box's network, a `parser` part to its end, and the push of a branch.  
+A `parser` part and a `twins` part to their end: look closely and report what differs. A `kernel` part of 55 modules takes 3 minutes on 4 cores, the setup 5; the seed's 404 for a Linux archive is no fault, its native wap is built on the box.  
 
 ## 1. The box  
 
@@ -100,7 +100,7 @@ nohup bash test/part.sh <job> <number>/<parts> [<areas>] >data/part.log 2>&1 &
 
 Run it in the background and wait for its end by a completion notice or a monitor, never by ending the session. After each batch of 48 files it writes `notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md`: counts, causes with the most frequent first, the shortest example of each. Started again after a break it goes on where it stopped. All rows stay in `data/part/<the same name>/*.tsv`; the kernel's files that are not alike in `differing/` there.  
 
-`parser` first reads every module of Lean once and keeps what each adds to the grammar; that takes longest and is said in `data/part.log`.  
+`parser` first reads every module of its areas once (all of Lean for the tests) and keeps what each adds to the grammar; that takes longest and is said in `data/part.log`.  
 
 ## 4. The results  
 

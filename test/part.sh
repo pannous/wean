@@ -54,7 +54,10 @@ mapfile -t mine < <(everything | awk -v number="$number" -v parts="$parts" 'NR %
 [ "$(cat "$work/commit" 2>/dev/null)" = "$commit" ] || rm -rf "$work"
 mkdir -p "$work" "$(dirname "$results")"
 echo "$commit" >"$work/commit"
-[ "$subject" = kernel ] || bash test/parser/compare.sh --warm || exit 2
+# the modules the files import are read first: those of the areas themselves, all of Lean's for its tests
+warmed=("${areas[@]}")
+[[ " ${areas[*]}" != *" tests/"* ]] || warmed=()
+[ "$subject" = kernel ] || bash test/parser/compare.sh --warm ${warmed[@]+"${warmed[@]}"} || exit 2
 for ((at = 0; at < ${#mine[@]}; at += BATCH)); do
 	rows=$work/$(printf %05d "$at").tsv
 	[ ! -s "$rows" ] || continue
