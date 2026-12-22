@@ -125,16 +125,14 @@ def statedForm (key : String) (json : Json) : ReadM (Form Term) := do
 /-- The declaration's verdict; terms made on the way are forgotten, but for those a constant now consists of. `declared`
 gives what the file states otherwise than the kernel made it, if anything. -/
 def judge (name : Name) (all : List Name) (declared : ReadM (Option String)) : ReadM String := do
-  let made := (← getThe State).made
-  let holdFrom (count : Nat) : KernelM Unit := modify ({ · with held := count })
-  holdFrom made
+  let made ← holdTerms
   let verdict ←
     try
       match ← declared with
       | none => pure s!"accepted {name}"
       | some difference => pure s!"differs {name}: {difference}"
     catch stop =>
-      holdFrom made
+      modifyThe State ({ · with held := made })
       match stop with
       | .refused why => pure s!"refused {name}: {why}"
       | .gaveUp why =>
@@ -147,8 +145,7 @@ def judge (name : Name) (all : List Name) (declared : ReadM (Option String)) : R
 silence. -/
 def warningOf (name : Name) : KernelM (List String) := do
   if (← get).constants.contains name then
-    let made := (← get).made
-    modify ({ · with held := made })
+    discard holdTerms
     let odd ← oddSamples name
     forgetTerms
     if let sample :: _ := odd then
