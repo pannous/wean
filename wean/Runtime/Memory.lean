@@ -323,4 +323,18 @@ partial def apply (closure count : Address) : BaseIO Address := do
     release aside
     apply result rest
 
+/-- Calls a closure with one value. -/
+def applyOne (closure value : Address) : BaseIO Address := do
+  store argumentsAt.toUSize value
+  apply closure 1
+
+/-- Runs an action; its argument is the world, which does not exist. -/
+def runAction (action : Address) : BaseIO Address := applyOne action nothing
+
+/-- Calls a closure whose result is an action, and runs that. -/
+def applyAndRun (closure value : Address) : BaseIO Address := do
+  store argumentsAt.toUSize value
+  store (argumentsAt.toUSize.past wordBytes) nothing
+  apply closure 2
+
 end Runtime

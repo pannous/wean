@@ -661,6 +661,7 @@ def startOf : Emitter Function := do
       code := code ++ (← readConstant name).push (named "drop")
     else
       code := code ++ (← actionValue name 0).push (named "drop")
+  code := code ++ (← action "wean_initialized" #[])
   let main ← declarationOf mainName
   let given ← if (passed main.params).isEmpty then pure #[] else pure #[← runtime "wean_arguments"]
   let result ← callOf (← calleeOf mainName) mainName given

@@ -45,8 +45,9 @@ def cut (kind : Kind) (text : String) : String :=
 def spread (kind : Kind) (argument : String) : String :=
   if kind.signed && kind.bits < kind.registerBits then s!"{argument} $extend{kind.bits}_s" else argument
 
-/-- The functions of one type alone: name, how many arguments, whether it is a comparison, and words. A divisor of zero
-is replaced before it can stop the program; `Runtime/Signed.lean` has the signed division. -/
+/-- The functions of one type alone: name, how many arguments, whether it is a comparison, and words. A divisor that
+would stop the program is replaced before: zero, and with a sign minus one, whose quotient of the least number does not
+exist. -/
 def operations (kind : Kind) : List (String × Nat × Bool × String) :=
   let sign := if kind.signed then "s" else "u"
   let (a, b) := (kind.spread "#1", kind.spread "#2")
@@ -61,7 +62,12 @@ def operations (kind : Kind) : List (String × Nat × Bool × String) :=
    ("dec_eq", 2, true, "#1 #2 $eq"),
    ("dec_lt", 2, true, s!"{a} {b} $lt_{sign}"), ("dec_le", 2, true, s!"{a} {b} $le_{sign}")] ++
   if kind.signed then
-    [("abs", 1, false, kind.cut s!"$const 0 #1 $sub #1 {a} $const 0 $lt_s select")]
+    let stops := s!"{b} $const 1 $add $const 2 $lt_u"
+    let safe := s!"$const 1 {b} {stops} select"
+    [("div", 2, false, kind.cut <|
+      s!"$const 0 {a} $sub {a} $const 0 {b} $const 0 $ne select {safe} $div_s {b} $const 1 $add $eqz select"),
+     ("mod", 2, false, kind.cut s!"{a} {a} {safe} $rem_s {b} $eqz select"),
+     ("abs", 1, false, kind.cut s!"$const 0 #1 $sub #1 {a} $const 0 $lt_s select")]
   else
     [("div", 2, false, s!"#1 $const 0 {differs} select #2 {zero} $or $div_u"),
      ("mod", 2, false, s!"#1 #2 {zero} $or $rem_u #1 {differs} select"),
@@ -122,8 +128,8 @@ macro "the_conversions_of_floats" : command =>
 /-- What both floating-point types have. -/
 macro "the_functions_of_floats" : command =>
   declarations <|
-    [("f64", `Float, "float", `UInt64, "i64"), ("f32", `Float32, "float32", `UInt32, "i32")].flatMap
-      fun (register, type, symbol, bits, integer) =>
+    [("f64", `Float, "float", `UInt64, "i64", 0x7ff8000000000000), ("f32", `Float32, "float32", `UInt32, "i32", 0x7fc00000)].flatMap
+      fun (register, type, symbol, bits, integer, quiet) =>
         (["add", "sub", "mul", "div"].map fun name => (s!"{symbol}_{name}", [type, type], type, s!"{register}.{name}")) ++
         ([("beq", "eq"), ("decLt", "lt"), ("decLe", "le")].map fun (name, word) =>
           (s!"{symbol}_{name}", [type, type], `Bool, s!"{register}.{word}")) ++
@@ -134,7 +140,9 @@ macro "the_functions_of_floats" : command =>
          (s!"{symbol}_isinf", [type], `Bool,
           s!"#1 #1 {register}.eq #1 #1 {register}.sub #1 #1 {register}.sub {register}.ne i32.and"),
          (s!"{symbol}_of_bits", [bits], type, s!"{register}.reinterpret_{integer}"),
-         (s!"{symbol}_to_bits", [type], bits, s!"{integer}.reinterpret_{register}")]
+         -- what is no number has one form only
+         (s!"{symbol}_to_bits", [type], bits,
+          s!"#1 {integer}.reinterpret_{register} {integer}.const {quiet} #1 #1 {register}.eq select")]
 
 the_functions_of_each_type
 the_conversions_between_types

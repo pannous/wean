@@ -1,0 +1,61 @@
+import Runtime.Text
+
+/-!
+The calls of the host, by WASI, and the writing that needs no more than bytes: what the runtime itself has to say.
+-/
+
+namespace Runtime
+open Backend.Layout
+
+@[extern wasm "wasi_snapshot_preview1.fd_write"]
+opaque hostWrite (file rows count written : Address) : BaseIO Address
+@[extern wasm "wasi_snapshot_preview1.fd_read"]
+opaque hostRead (file rows count read : Address) : BaseIO Address
+@[extern wasm "wasi_snapshot_preview1.proc_exit"]
+opaque hostExit (code : Address) : BaseIO Unit
+@[extern wasm "wasi_snapshot_preview1.args_sizes_get"]
+opaque hostArgumentSizes (count bytes : Address) : BaseIO Address
+@[extern wasm "wasi_snapshot_preview1.args_get"]
+opaque hostArguments (places bytes : Address) : BaseIO Address
+
+/-! ## Values as places and back
+
+The parts above the memory are ordinary Lean; here is the way between the two. -/
+
+@[extern wasm inline "#1"] opaque addressOf {α : Type} (value : α) : Address
+@[extern wasm inline "#1"] opaque lent {α : Type} (value : @& α) : Address
+@[extern wasm inline "#1"] opaque valueAt {α : Type} [Nonempty α] (x : Address) : α
+
+/-! ## Bytes -/
+
+/-- A row of bytes for the host, how many it took, and what the other parts keep behind. -/
+@[inline] def rowAt : Address := sharedAt.toUSize + 8
+@[inline] def countAt' : Address := rowAt + 8
+@[inline] def streamsAt : Address := countAt' + 4
+@[inline] def runningAt : Address := streamsAt + word 3
+
+/-- Hands bytes to a call of the host; gives its error, zero for none. -/
+@[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :
+    BaseIO Address := do
+  store rowAt bytes
+  store (rowAt + 4) size
+  call file rowAt 1 countAt'
+
+partial def writeAll (file bytes size : Address) : BaseIO Address := do
+  if size == 0 then return 0
+  let error ← withRow hostWrite file bytes size
+  if error != 0 then return error
+  let written ← load countAt'
+  writeAll file (bytes + written) (size - written)
+
+/-- Writes a line past any stream the program has set. -/
+def complain (line : String) : BaseIO Unit := do
+  let line := line ++ "\n"
+  discard <| writeAll 2 (textBytes (lent line)) (← textSize (lent line))
+
+/-- Ends the program for a fault that it cannot catch. -/
+def stopWith (message : String) : BaseIO Unit := do
+  complain message
+  hostExit 1
+
+end Runtime

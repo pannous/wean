@@ -1,51 +1,14 @@
-import Runtime.Text
+import Runtime.Array
+import Runtime.Low
 
 /-!
-The host, by WASI, and what a program does with it: streams, results of actions, start and end.
+What a program does with the host: streams, results of actions, start and end.
 -/
 
 namespace Runtime
 open Backend.Layout
 
-@[extern wasm "wasi_snapshot_preview1.fd_write"]
-opaque hostWrite (file rows count written : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.fd_read"]
-opaque hostRead (file rows count read : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.proc_exit"]
-opaque hostExit (code : Address) : BaseIO Unit
-@[extern wasm "wasi_snapshot_preview1.args_sizes_get"]
-opaque hostArgumentSizes (count bytes : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.args_get"]
-opaque hostArguments (places bytes : Address) : BaseIO Address
-
-/-! ## Values as places and back
-
-The parts above the memory are ordinary Lean; here is the way between the two. -/
-
-@[extern wasm inline "#1"] opaque addressOf {α : Type} (value : α) : Address
-@[extern wasm inline "#1"] opaque lent {α : Type} (value : @& α) : Address
-@[extern wasm inline "#1"] opaque valueAt {α : Type} [Nonempty α] (x : Address) : α
-
 /-! ## Streams -/
-
-/-- A row of bytes for the host, how many it took, and the streams a program has set. -/
-@[inline] def rowAt : Address := sharedAt.toUSize + 8
-@[inline] def countAt' : Address := rowAt + 8
-@[inline] def streamsAt : Address := countAt' + 4
-
-/-- Hands bytes to a call of the host; gives its error, zero for none. -/
-@[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :
-    BaseIO Address := do
-  store rowAt bytes
-  store (rowAt + 4) size
-  call file rowAt 1 countAt'
-
-partial def writeAll (file bytes size : Address) : BaseIO Address := do
-  if size == 0 then return 0
-  let error ← withRow hostWrite file bytes size
-  if error != 0 then return error
-  let written ← load countAt'
-  writeAll file (bytes + written) (size - written)
 
 /-- What went wrong, by the host's number. -/
 def hostError (code : Address) : IO.Error := .otherError code.toUInt32 s!"the host's error {code}"
@@ -109,11 +72,6 @@ unsafe def setStream (file : Address) (stream : IO.FS.Stream) : BaseIO IO.FS.Str
 @[export lean_get_set_stderr] unsafe def setStderr (stream : IO.FS.Stream) : BaseIO IO.FS.Stream := setStream 2 stream
 
 /-! ## Start and end -/
-
-/-- Writes a line past any stream the program has set. -/
-def complain (line : String) : BaseIO Unit := do
-  let line := line ++ "\n"
-  discard <| writeAll 2 (textBytes (lent line)) (← textSize (lent line))
 
 /-- Ends the program with what its last action gave: the error, or the code of a program that gives one. -/
 @[export wean_finish]
