@@ -254,6 +254,7 @@ value_of(term: Syntax, within: Evaluation) as Syntax := {
 	if kind == TEXT_KIND or kind == NUMBER_KIND or kind == QUOTED_NAME or kind == UNKNOWN { return term }
 	if kind == CHOICE_KIND { return value_of(parts[0], within) }
 	if kind == TERM + "paren" or kind == TERM + "typeAscription" { return value_of(parts[1], within) }
+	if kind == TERM + "termReturn" and not is_none(parts[1]) { return value_of(parts[1].children[0], within) }
 	if kind == TERM + "nestedAction" { return step(parts[1], within) }
 	if kind == TERM + "anonymousCtor" and #parts[1].children == 1 { return value_of(parts[1].children[0], within) }
 	if kind == TERM + "tuple" { return node(kind, tuple_items(term).map(part => value_of(part, within))) }

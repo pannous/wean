@@ -11,7 +11,9 @@ def	Lean.Parser.ParserAliasValue	-	1000		Lean.Parser ParserExtension	AliasValue 
 def	Lean.Parser.evalInsideQuot	-	1000	declName	Lean.Parser ParserExtension	withFn fun f c s => if c.quotDepth 0 ! c.suppressInsideQuot internal.parseQuotWithCurrentStage.get c.options c.env.contains declName then adaptUncacheableContextFn ( fun ctx => { ctx with options := ctx.options.set `interpreter.prefer_native false } ) ( evalParserConst ( evalFallback? := some f ) declName ) c s else f c s
 def	Lean.Parser.mkCategoryAntiquotParser	-	1000	kind	Lean.Parser ParserExtension	mkAntiquot kind.toString kind ( isPseudoKind := true )
 category	builtin_term_parser	term	default
+attribute	term_parser	term
 category	builtin_command_parser	command	default
+attribute	command_parser	command
 def	Lean.Parser.commandParser	-	1000	rbp=0	Lean.Parser ParserExtension	categoryParser `command rbp
 def	Lean.Parser.withOpen	-	1000		Lean.Parser ParserExtension	withFn withOpenFn
 def	Lean.Parser.withOpenDecl	-	1000		Lean.Parser ParserExtension	withFn withOpenDeclFn
@@ -63,7 +65,9 @@ alias	ppDedentIfGrouped	ppDedentIfGrouped	-	none	no	Lean PrettyPrinter Syntax.Mo
 alias	ppAllowUngrouped	ppAllowUngrouped	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
 alias	ppHardLineUnlessUngrouped	ppHardLineUnlessUngrouped	-	0	yes	Lean PrettyPrinter Syntax.MonadTraverser Formatter PrettyPrinter Parser Parser
 category	builtin_prio_parser	prio	both
+attribute	prio_parser	prio
 category	builtin_attr_parser	attr	symbol
+attribute	attr_parser	attr
 def	Lean.Parser.priorityParser	-	1000	rbp=0	Lean.Parser	categoryParser `prio rbp
 def	Lean.Parser.attrParser	-	1000	rbp=0	Lean.Parser	categoryParser `attr rbp
 def	Lean.Parser.Priority.numPrio	builtin_prio_parser	1000		Lean.Parser.Priority	checkPrec maxPrec >> numLit
@@ -90,6 +94,7 @@ def	Lean.Parser.Level.num	builtin_level_parser	1000		Lean.Parser.Level	checkPrec
 def	Lean.Parser.Level.ident	builtin_level_parser	1000		Lean.Parser.Level	checkPrec maxPrec >> Parser.ident
 def	Lean.Parser.Level.addLit	builtin_level_parser	1000		Lean.Parser.Level	trailing_parser : 65 " + " >> numLit
 category	builtin_tactic_parser	tactic	both
+attribute	tactic_parser	tactic
 def	Lean.Parser.tacticParser	-	1000	rbp=0	Lean.Parser	categoryParser `tactic rbp
 def	Lean.Parser.convParser	-	1000	rbp=0	Lean.Parser	categoryParser `conv rbp
 def	Lean.Parser.Tactic.sepByIndentSemicolon	-	1000	p	Lean.Parser.Tactic	sepByIndent p "; " ( allowTrailingSep := true )
@@ -323,6 +328,7 @@ alias	optSemicolon	optSemicolon	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Fo
 alias	structInstFields	structInstFields	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
 alias	optConfig	optConfig	-	1	yes	Lean.Parser Lean.Parser PrettyPrinter Formatter Syntax.MonadTraverser Term
 category	builtin_doElem_parser	doElem	default
+attribute	doElem_parser	doElem
 def	Lean.Parser.doElemParser	-	1000	rbp=0	Lean.Parser	categoryParser `doElem rbp
 def	Lean.Parser.Term.leftArrow	-	1000		Lean.Parser.Term	unicodeSymbol "← " "<- "
 def	Lean.Parser.Term.nestedAction	builtin_term_parser	1000		Lean.Parser.Term	leading_parser : minPrec leftArrow >> doElemParser
@@ -540,7 +546,9 @@ def	Lean.Parser.Tactic.match	builtin_tactic_parser	1000		Lean.Parser.Tactic	lead
 def	Lean.Parser.Tactic.introMatch	builtin_tactic_parser	1000		Lean.Parser.Tactic	leading_parser nonReservedSymbol "intro" >> matchAlts
 alias	matchRhsTacticSeq	matchRhs	-	1	yes	Lean.Parser.Tactic
 category	builtin_syntax_parser	stx	both
+attribute	stx_parser	stx
 category	builtin_prec_parser	prec	both
+attribute	prec_parser	prec
 def	Lean.Parser.precedenceParser	-	1000	rbp=0	Lean.Parser	categoryParser `prec rbp
 def	Lean.Parser.syntaxParser	-	1000	rbp=0	Lean.Parser	categoryParser `stx rbp
 def	Lean.Parser.precedence	-	1000		Lean.Parser	leading_parser ":" >> precedenceParser maxPrec

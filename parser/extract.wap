@@ -1,6 +1,7 @@
 /* Lean's builtin grammar taken out of its own sources: wap parser/extract.wap > parser/builtin.txt
    A line for each thing, its fields parted by tabs:
      category <attribute> <name> <default, symbol or both>
+     attribute <attribute> <name of the category it adds a file's parser to>
      alias <name> <definition> <kind or -> <trees it makes, none if not known> <yes if arguments are grouped> <namespaces>
      def <full name> <attribute or -> <priority> <parameters, name or name=default> <namespaces> <body>
    In the order of the sources, which is the order Lean adds them in. */
@@ -145,6 +146,9 @@ say_aliases(tokens: list<Syntax>) := {
 			name = tokens[at + 2].word.replace("`", "").replace("Category.", "")
 			behavior = if at + 4 < #tokens and word_of(tokens[at + 3]) == "." then word_of(tokens[at + 4]) else "default"
 			say(["category", word_of(tokens[at]).replace("`", ""), name, behavior])
+		}
+		if word == "registerBuiltinDynamicParserAttribute" and at + 1 < #tokens and word_of(tokens[at]).starts_with("`") {
+			say(["attribute"] + tokens.slice(at .. at + 2).map(token => word_of(token).replace("`", "")))
 		}
 	}
 }

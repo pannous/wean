@@ -64,16 +64,15 @@ in_tokens(symbols: Branch, source: text) as Words := {
 	read_from(source, 0)
 	reader.stack = []
 	reader.error = ø
-	while not at_end(reader.place) {
-		read_token([])
-		if failed() { raise "no expression: ${source}" }
-	}
+	while not at_end(reader.place) and not failed() { read_token([]) }
+	is_whole = not failed()
 	made = Words(reader.stack)
 	reader.tokens = saved_tokens
 	read_from(saved_source, saved_place)
 	reader.stop = saved_stop
 	reader.stack = saved_stack
 	reader.error = saved_error
+	if not is_whole { raise "no expression: ${source}" }
 	made
 }
 ended(of: Words) as bool := of.at >= #of.tokens
@@ -634,13 +633,14 @@ method_of(name: text, spaces: list<text>, before: int) as Value? := {
 in_file_order: list<Definition> = []
 attribute_categories: map<text, text> = {}
 # what a line of the table or of a module adds
-enum Line { Category = "category", Alias = "alias", Definition = "def", Addition = "add", Rule = "rule", Space = "space", Imported = "imported" }
+enum Line { Category = "category", Attribute = "attribute", Alias = "alias", Definition = "def", Addition = "add", Rule = "rule", Space = "space", Imported = "imported" }
 read_line(line: text) := {
 	fields = line.split("\t")
 	if fields[0] == Line.Category {
 		attribute_categories[fields[1]] = fields[2]
 		add_category(fields[2], fields[3] as Lookup)
 	}
+	if fields[0] == Line.Attribute { attribute_categories[fields[1]] = fields[2] }
 	if fields[0] == Line.Alias { aliases[fields[1]] = Alias(fields[1], fields[2], KINDS.get(fields[3]) ?? fields[3], fields[4], fields[5] == "yes", fields[6].split(" ")) }
 	if fields[0] == Line.Definition { enter(definition_in(fields)) }
 }

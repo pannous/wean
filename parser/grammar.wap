@@ -51,8 +51,13 @@ push_scope(header: text, space: text) := {
 	name_scope()
 }
 add_now(of: Addition, lives: int) := {
+	added = skip
+	try { added = named_parser(of.name) } catch why {
+		grammar.refusal = "the parser ${of.name} is a program: ${why}"
+		return
+	}
 	grammar.made.add(Made(#journal, of, lives))
-	add_parser(category_named(of.category), named_parser(of.name), of.priority, of.trails)
+	add_parser(category_named(of.category), added, of.priority, of.trails)
 }
 pop_scope() := {
 	if #grammar.scopes == 1 { return }
@@ -498,7 +503,7 @@ declare_parser(command: Syntax) := {
 	if type_text not in PARSER_TYPES and (type_text != "" or not is_described(value.children[1])) { return }
 	full = (if is_private(command) then LOCAL_PREFIX else "") + name
 	if full not in definitions { define(full, binder_parameters(definition.children[2].children[0]), words_of(value.children[1]), yes) }
-	add_attributes(parser_attributes(child(command.children[0], 1)), full, type_text.contains("Trailing"))
+	add_attributes(parser_attributes(child(command.children[0], 1)), full, type_text.contains("Trailing") or is_kind(value.children[1], TERM + "trailing_parser"))
 }
 # declarations whose own name is a namespace too, that of their constructors and recursors
 TYPE_DECLARATIONS := ["inductive", "coinductive", "classInductive", "structure"]
@@ -552,11 +557,14 @@ begin_section_of(command: Syntax) := begin_section(command.children#(#command.ch
 open_of(command: Syntax) := open_declaration(command.children[1], no)
 # commands whose every part must be known; of a declaration only a parser's
 ADDING := SCOPE_BEGINNINGS + ADDITIONS + [SCOPE_END, "open", "set_option", "attribute"]
+ELABORATED := ADDING + ["in", "mutual", "declaration", "withWeakNamespace"]
 elaborate(command: Syntax) := {
 	depth = #grammar.scopes
+	space = here_scope().space
 	try { elaborate_known(command) } catch why {
 		# Lean goes on after an error too
 		while #grammar.scopes > depth { pop_scope() }
+		enter_space(space)
 		eprint("note: ${command.word} at ${first_token(command)!.start} adds nothing: ${why}")
 	}
 }
@@ -566,11 +574,39 @@ elaborate_choice(command: Syntax) := {
 		made = expanded(reading_of)
 		if made.form != Form.Missing { return elaborate_known(made) }
 		if reading_of.word.starts_with(COMMAND) { return elaborate_known(reading_of) }
-		if command.children.any(other => command_word(other) in ADDING) {
-			grammar.refusal = "what the program for ${reading_of.word} does to scopes and grammar is not known"
-			return
-		}
+		if command.children.any(other => command_word(other) in ADDING) { return refuse_program(reading_of) }
 	}
+}
+refuse_program(of: Syntax) := { grammar.refusal = "what the program for ${of.word} does to scopes and grammar is not known" }
+LEAN := "Lean."
+COMMANDS := "command"
+# whether a tree is a command by the category of the parser it is named after
+makes_command(of: Syntax) as bool := {
+	if of.form != Form.Node { return no }
+	if of.word == CHOICE_KIND { return of.children.any(makes_command) }
+	found = definitions.get(of.word)
+	if found != ø and attribute_categories.get(found.attribute) == COMMANDS { return yes }
+	grammar.made.any(made => made.addition.name == of.word and made.addition.category == COMMANDS)
+}
+# the command that ends another one, `#guard_msgs in …`: Lean's own elaborate it
+elaborate_last(command: Syntax) := {
+	if #command.children == 0 { return }
+	last = command.children#(#command.children)
+	if not makes_command(last) { return }
+	if command.word.starts_with(LEAN) { elaborate_known(last) } else if command_word(last) in ADDING { refuse_program(command) }
+}
+# `with_weak_namespace name …`: another namespace, all scopes as they are
+elaborate_within(command: Syntax) := {
+	space = here_scope().space
+	within = placed_name(space, bare(command.children[1].word))
+	add_space(within)
+	enter_space(within)
+	elaborate_known(command.children[2])
+	enter_space(space)
+}
+enter_space(space: text) := {
+	here_scope().space = space
+	name_scope()
 }
 elaborate_known(command: Syntax) := {
 	if command.form != Form.Node { return }
@@ -581,8 +617,8 @@ elaborate_known(command: Syntax) := {
 	}
 	made = expanded(command)
 	if made.form != Form.Missing { return elaborate_known(made) }
-	if not command.word.starts_with(COMMAND) { return }
 	kind = command_word(command)
+	if kind not in ELABORATED { return elaborate_last(command) }
 	if kind in ADDING { refuse_unknown(command) }
 	if kind == "namespace" { begin_namespace_of(command) }
 	if kind == "section" { begin_section_of(command) }
@@ -590,6 +626,7 @@ elaborate_known(command: Syntax) := {
 	if kind == "open" { open_of(command) }
 	if kind == "set_option" { set_option(bare(command.children[1].word), command.children[3]) }
 	if kind == "in" { elaborate_in(command) }
+	if kind == "withWeakNamespace" { elaborate_within(command) }
 	if kind == "syntax" { declare_from(command) }
 	if kind == "syntaxAbbrev" { declare_abbreviation(command) }
 	if kind == "syntaxCat" { declare_category(command) }
