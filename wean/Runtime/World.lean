@@ -134,7 +134,9 @@ def threeDigits (thousandths : Nat) : String :=
   else s!"{whole}.{rest}"
 
 @[export lean_io_timeit]
-unsafe def timeAction (message : String) (action : Address) : BaseIO Address := do
+unsafe def timeAction (message action : Address) : BaseIO Address := do
+  keep message
+  let message : String ← valueNow message
   let start ← nanoseconds .steady
   let result ← runAction action
   let taken := ((← nanoseconds .steady) - start).toNat

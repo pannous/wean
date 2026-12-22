@@ -3,6 +3,9 @@ import Backend.Pattern
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.InitAttr
+import Lean.Compiler.NameMangling
+import Lean.Compiler.ModPkgExt
+import Lean.Compiler.LCNF.Types
 
 /-!
 Lean's IR to one WebAssembly module (notes/backend.md). What a construct means is what `LCNF/EmitC.lean` and `lean.h`
@@ -55,6 +58,8 @@ structure Program where
   initializers : Std.HashMap Name Name
   /-- The actions and constants of the start, in order. -/
   atStart : Array Name
+  /-- The modules whose functions the program can ask for by name; none if it never asks. -/
+  asked : NameSet
 
 structure State where
   types : Array FunctionType := #[]
@@ -64,7 +69,9 @@ structure State where
   parts : Array Part := #[]
   partIndex : Std.HashMap Part Nat := {}
   elements : Array Nat := #[]
-  elementIndex : Std.HashMap Name Nat := {}
+  elementIndex : Std.HashMap Part Nat := {}
+  /-- What can be asked for by name, and where in the table it stands. -/
+  known : Std.HashMap Name Nat := {}
   globals : Array Global := #[]
   kept : Std.HashMap Name Kept := {}
   data : Array Data := #[]
@@ -135,6 +142,9 @@ def keptOf (name : Name) (type : ValueType) : Emitter Kept := do
     (kept, { state with
       globals := state.globals ++ #[⟨type, true, zeroOf type⟩, ⟨.i32, true, .constI32 0⟩]
       kept := state.kept.insert name kept })
+
+/-- Of a function in the table: it takes the address of its arguments. -/
+def entryType : FunctionType := ⟨#[.i32], #[.i32]⟩
 
 /-! ## What a use means -/
 
@@ -218,13 +228,13 @@ def runtime (symbol : String) : Emitter Instruction := do
 def action (symbol : String) (arguments : Array Instruction) : Emitter (Array Instruction) :=
   return arguments ++ #[← runtime symbol, named "drop"]
 
-/-- Where a closure's function stands in the table. -/
-def elementOf (name : Name) : Emitter Nat := do
-  if let some place := (← get).elementIndex[name]? then return place
-  let index ← partIndexOf (.entry name)
+/-- Where a function that takes the address of its arguments stands in the table. -/
+def elementOf (part : Part) : Emitter Nat := do
+  if let some place := (← get).elementIndex[part]? then return place
+  let index ← partIndexOf part
   modifyGet fun state =>
     let place := state.elements.size
-    (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert name place })
+    (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert part place })
 
 /-! ## Static data -/
 
@@ -388,8 +398,11 @@ def inlined (pattern : Pattern) (given : Code) : Emitter Code := do
       let some value := given[index]? | refuse s!"a pattern asks for argument {index + 1}"
       code := code.push value
     | .instruction instruction => code := code.push instruction
-    -- its value is known when all data is there
-    | .heap => code := code.push (.globalGet 0)
+    | .landmark landmark => code := code.push (.globalGet landmark.ctorIdx)
+    | .place symbol =>
+      let some name := (← read).exports[symbol]? | refuse s!"the runtime has no {symbol}"
+      unless (← functionTypeOf (← declarationOf name)) == entryType do refuse s!"{symbol} takes no address of arguments"
+      code := code.push (constant (← elementOf (.body name)))
   return if pattern.gives then code else code.push nothing
 
 /-- Reads a constant, which computes it the first time. -/
@@ -487,7 +500,7 @@ def assign (place : Nat) (type : IRType) (value : IR.Expr) : Body Code := do
       ((← action "lean_dec_ref" #[x]).push nothing), .localSet place]
   | .pap name fixed =>
     let declaration ← declarationOf name
-    let mut code := #[constant (← elementOf name), constant declaration.params.size, constant fixed.size,
+    let mut code := #[constant (← elementOf (.entry name)), constant declaration.params.size, constant fixed.size,
       ← runtime "lean_alloc_closure", .localSet place]
     for value in fixed, at_ in 0...fixed.size do
       code := code ++ #[.localGet place, ← argument value, onMemory "i32.store" (closureValuesAt + at_ * wordBytes)]
@@ -595,9 +608,7 @@ def bodyOf (name : Name) : Emitter Function := do
   functionWith (← functionTypeOf declaration) { name, params } do
     return #[.loop none (← codeOf 1 #[] body), named "unreachable"]
 
-def entryType : FunctionType := ⟨#[.i32], #[.i32]⟩
-
-/-- Reads the arguments from where the caller put them. -/
+/-- Reads the arguments from where the caller put them. A constant has none and gives its value in a box. -/
 def entryOf (name : Name) : Emitter Function := do
   let declaration ← declarationOf name
   let mut given := #[]
@@ -606,7 +617,12 @@ def entryOf (name : Name) : Emitter Function := do
       if param.ty.isScalar then refuse s!"a closure of {name}, which takes values without a box"
       given := given ++ #[.localGet 0, onMemory "i32.load" (at_ * wordBytes)]
   let code ← callOf (← calleeOf name) name given
-  functionWith entryType { name, params := #[] } (return code)
+  functionWith entryType { name, params := #[] } do
+    unless declaration.params.isEmpty && declaration.resultType.isScalar do return code
+    -- the address of the arguments is the first local
+    discard <| newLocal .i32
+    let place ← newLocal (← valueType declaration.resultType)
+    return code.push (.localSet place) ++ (← boxOf declaration.resultType (.localGet place))
 
 /-- Ends the program with an action's error; its value otherwise. -/
 def actionValue (name : Name) (place : Nat) : Emitter Code := do
@@ -670,9 +686,69 @@ def startOf : Emitter Function := do
     discard <| newLocal .i32
     return code
 
+/-! ## What the running program can ask for by name -/
+
+def isAsked (name : Name) : Emitter Bool := do
+  let { env, asked, .. } ← read
+  return !Compiler.LCNF.isBoxedName name &&
+    (env.getModuleIdxFor? name).any fun index => asked.contains env.header.moduleNames[index]!
+
+/-- Enters a function, which then takes and gives values in boxes, or a constant. -/
+def makeKnown (name : Name) : Emitter Unit := do
+  unless ← isAsked name do return
+  let boxed := Compiler.LCNF.mkBoxedName name
+  let entry := if (findDeclaration (← read).env boxed).isSome then boxed else name
+  let place ← elementOf (.entry entry)
+  modify fun state => { state with known := state.known.insert name place }
+
+def isProvided (declaration : Decl) : Emitter Bool := do
+  let .extern (ext := ext) .. := declaration | return true
+  match externalForm ext with
+  | some (.inline _ text) => return (patternOf text (passed declaration.params).size).toBool
+  | some (.standard _ symbol) => return (← read).exports.contains symbol
+  | _ => return false
+
+/-- What has no body can only be asked for. All that do not fit their providers are named at once. -/
+def makeExternalsKnown (externals : Array Name) : Emitter Unit := do
+  let mut faults := #[]
+  for name in externals do
+    if ← isAsked name then
+      if let some declaration := findDeclaration (← read).env name then
+        if ← isProvided declaration then
+          try
+            discard <| calleeOf name
+            makeKnown name
+          catch fault => faults := faults.push (toString fault)
+  unless faults.isEmpty do refuse ("\n".intercalate faults.toList)
+
+/-- A row of the static data for each key: the key, and what belongs to it. Their number stands before them, and they are
+in the order of the keys. -/
+def tableOf (rows : Array (UInt64 × Nat)) : Emitter Nat := do
+  let rows := rows.qsort (·.1 < ·.1)
+  for row in rows, next in rows.toSubarray 1 do
+    if row.1 == next.1 then refuse s!"two names have the hash {row.1}"
+  modifyGet fun state =>
+    let write : Writer Unit := do
+      littleEndian 8 rows.size
+      for (key, value) in rows do littleEndian 8 key.toNat; littleEndian 8 value
+    let bytes := (write.run .empty).2
+    let address := (state.dataEnd + 7) / 8 * 8
+    (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
+
+/-- The modules whose initializers the start runs, by the names Lean gives these. -/
+def modulesAsked : Emitter (Array (UInt64 × Nat)) := do
+  let { env, asked, .. } ← read
+  let mut rows := #[]
+  for module in env.header.modules, index in 0...env.header.modules.size do
+    if asked.contains module.module && module.irPhases != .comptime then
+      for phases in [IRPhases.runtime, .comptime, .all] do
+        rows := rows.push
+          (hash (mkModuleInitializationFunctionName module.module (env.getModulePackageByIdx? index) phases), index)
+  return rows
+
 def partCode : Part → Emitter Function
-  | .body name => bodyOf name
-  | .constant name => constantOf name
+  | .body name => do makeKnown name; bodyOf name
+  | .constant name => do makeKnown name; constantOf name
   | .entry name => entryOf name
   | .missing name => missingOf name
   | .start => startOf
@@ -693,10 +769,14 @@ def initializersOf (env : Environment) : Array (Name × Name) := Id.run do
     found := found ++ builtinInitAttr.ext.getModuleEntries env index ++ regular ++ others
   return found
 
-def programOf (env : Environment) : Program :=
+/-- What the interpreter of the runtime is exported under. -/
+def interpreterSymbol : String := "wean_interpret"
+
+def programOf (env : Environment) (provided : NameSet) : Program :=
   let initializers := initializersOf env
-  { env
-    exports := .ofList <| (entriesOf env exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
+  let exports := .ofList <| (entriesOf env exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
+  { env, exports
+    asked := if exports.contains interpreterSymbol then provided else {}
     initializers := .ofList initializers.toList
     atStart := initializers.map (·.1) }
 
@@ -713,26 +793,31 @@ partial def writeParts (done : Array Function) : Emitter (Array Function) := do
 
 def pageBytes : Nat := 0x10000
 
-/-- The module, and what the program calls that nobody provides. -/
-def moduleOf (env : Environment) : IO (Wasm.Module × Array String) := do
+/-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
+name. -/
+def moduleOf (env : Environment) (provided : NameSet) : IO (Wasm.Module × Array String) := do
   let write : Emitter Wasm.Module := do
-    -- the heap's start, known at the end
-    modify fun state => { state with globals := #[⟨.i32, false, constant 0⟩] }
+    -- the landmarks, known at the end
+    let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
+    modify fun state => { state with globals := .replicate Landmark.count (landmark 0) }
     -- the runtime's `call_indirect 0` means this one
     discard <| typeIndexOf entryType
     takeImports
     let start ← partIndexOf .start
+    makeExternalsKnown ((entriesOf env externAttr).map (·.1))
     let functions ← writeParts #[]
+    let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place))
+    let modules ← tableOf (← modulesAsked)
     let state ← get
     let heap := (state.dataEnd + 15) / 16 * 16
     return {
       types := state.types, imports := state.imports, functions, elements := state.elements
       pages := heap / pageBytes + 1
-      globals := state.globals.set! 0 ⟨.i32, false, constant heap⟩
+      globals := #[heap, known, modules].map landmark ++ state.globals.extract Landmark.count state.globals.size
       exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, start⟩]
       data := state.data
       names := state.parts.mapIdx fun at_ part => (state.imports.size + at_, part.label) }
-  let (module, state) ← (write.run (programOf env)).run {}
+  let (module, state) ← (write.run (programOf env provided)).run {}
   return (module, state.missing)
 
 end Backend

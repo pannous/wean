@@ -10,11 +10,23 @@ Without any `#k` all arguments come first, in their order.
 namespace Backend
 open Wasm
 
+/-- An address that is known when all of the module is written. -/
+inductive Landmark where
+  /-- Where static data ends and the heap begins. -/
+  | heap
+  /-- The functions and constants that can be asked for by name, and the modules whose initializers the start runs, as
+  `Emit.lean` writes them. -/
+  | functions | modules
+  deriving Inhabited
+
+def Landmark.count : Nat := Landmark.modules.ctorIdx + 1
+
 inductive Word where
   | argument (index : Nat)
   | instruction (code : Instruction)
-  /-- Where static data ends and the heap begins. -/
-  | heap
+  | landmark (landmark : Landmark)
+  /-- Where the function exported under a name stands in the table. -/
+  | place (symbol : String)
   deriving Inhabited
 
 private def comparisons := ["eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u"]
@@ -92,7 +104,10 @@ private def numberAfter (start word : String) : Option Nat :=
 
 private partial def wordsOf : List String → Except String (List Word)
   | [] => return []
-  | "heap" :: rest => return .heap :: (← wordsOf rest)
+  | "heap" :: rest => return .landmark .heap :: (← wordsOf rest)
+  | "functions" :: rest => return .landmark .functions :: (← wordsOf rest)
+  | "modules" :: rest => return .landmark .modules :: (← wordsOf rest)
+  | "place" :: symbol :: rest => return .place symbol :: (← wordsOf rest)
   | word :: next :: rest => do
     if let (some code, some offset) := (memoryCodes[word]?, numberAfter "offset=" next) then
       return .instruction (.memory code 0 offset) :: (← wordsOf rest)
