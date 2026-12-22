@@ -1,0 +1,25 @@
+enum Form { Bound, Free, Sort }
+enum Table { None, Add }
+class Row { form: Form; n: int = 0 }
+kinds: list<int> = []
+kinds.add(Form.Sort as int)
+form_at(at: int) as Form := kinds[at] as Form
+print form_at(0)
+print form_at(0) == Form.Sort
+print Form.Free as int
+print (Form.Free as int) < 2
+r = Row(Form.Free)
+print r.form == Form.Free
+f(form: Form) as int := match form {
+	Form.Bound: 1
+	Form.Free: 2
+	Form.Sort: 3
+}
+print f(form_at(0))
+ops: map<int, Form> = {}
+ops[3] = Form.Free
+g = ops.get(3)
+print g == ø
+if g != ø { print f(g) }
+h(want: Form?) as text := if want == ø then "none" else "some"
+print h(ø)

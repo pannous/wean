@@ -1,0 +1,14 @@
+SORT := 2
+APPLY := 4
+kinds: list<int> = []
+for at in 0 .. 1000 { kinds.add(at % 7) }
+kind_at(at: int) as int := kinds[at]
+run() as int := {
+	count = 0
+	for round in 0 .. 30000 { for at in 0 .. 1000 {
+		kind = kind_at(at)
+		if kind == SORT { count += 1 } else if kind == APPLY { count += 2 }
+	} }
+	count
+}
+print run()

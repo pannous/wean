@@ -1,0 +1,13 @@
+enum Form { A, B, Sort, C, Apply, D, E }
+kinds: list<Form> = []
+for at in 0 .. 1000 { kinds.add((at % 7) as Form) }
+kind_at(at: int) as Form := kinds[at]
+run() as int := {
+	count = 0
+	for round in 0 .. 30000 { for at in 0 .. 1000 {
+		kind = kind_at(at)
+		if kind == Form.Sort { count += 1 } else if kind == Form.Apply { count += 2 }
+	} }
+	count
+}
+print run()

@@ -1,0 +1,5 @@
+use "../kernel/lines.wap"
+class Count { lines: int = 0; bytes: int = 0 }
+count = Count()
+for path in args { each_line(path, line => { count.lines += 1; count.bytes += byte_count(line); yes }) }
+print "${count.lines} ${count.bytes}"

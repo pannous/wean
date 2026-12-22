@@ -1,0 +1,5 @@
+enum Op2 { Add = "add", Sub = "sub", ShiftLeft = "shiftLeft" }
+m: map<text, Op2> = {}
+for op in Op2 { m[op as text] = op }
+print m["sub"]
+print Op2.Add < Op2.Sub

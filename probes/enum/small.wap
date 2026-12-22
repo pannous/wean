@@ -1,0 +1,10 @@
+enum F { A, B, Sort, C, Apply }
+kinds: list<int> = [3, 4]
+kind_at(at: int) as F := kinds[at] as F
+raw_at(at: int) as int := kinds[at]
+is_sort(k: F) as bool := k == F.Sort
+is_two(k: int) as bool := k == 2
+back(k: F) as int := k as int
+print is_sort(kind_at(0))
+print is_two(raw_at(0))
+print back(kind_at(1))
