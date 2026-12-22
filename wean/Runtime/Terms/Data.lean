@@ -45,7 +45,7 @@ def applicationData (function argument : UInt64) : UInt64 :=
   lowHalf (mixHash function argument) ||| min depth mostTermDepth <<< termDepthAt |||
     (function ||| argument) &&& (0xf <<< termOccursAt) ||| range <<< termRangeAt
 
-@[export lean_expr_data]
+@[export lean_expr_data, inline]
 def dataOf (term : Address) : BaseIO UInt64 := do
   let fields ← load8 (term.past otherAt)
   load64 ((term + word fields).past fieldsAt)

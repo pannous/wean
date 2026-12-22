@@ -305,167 +305,179 @@ structure Replacement where
   scope : Nat
   deriving Inhabited
 
-structure DelayedState where
-  context : MetavarContext
-  replaced : Std.HashMap FVarId Replacement := {}
-  depth : UInt32 := 0
-  scopes : Scopes := {}
-  lifts : Lifts := {}
+/-- What the walk writes down, each in a cell of its own, as every part of the term changes one or two of them. -/
+structure Delaying where
+  context : IO.Ref MetavarContext
+  replaced : IO.Ref (Std.HashMap FVarId Replacement)
+  scopes : IO.Ref Scopes
+  lifts : IO.Ref Lifts
   /-- The innermost scope that the term under way has needed. -/
-  needed : Nat := 0
-  done : Std.HashSet MVarId := {}
-  kept : Array Expr := #[]
+  needed : IO.Ref Nat
+  done : IO.Ref (Std.HashSet MVarId)
+  kept : IO.Ref (Array Expr)
   /-- Whether nothing in a part stays unassigned; and of a pending metavariable. -/
-  settledTerms : Table Bool := {}
-  settled : Std.HashMap MVarId Bool := {}
+  settledTerms : IO.Ref (Table Bool)
+  settled : IO.Ref (Std.HashMap MVarId Bool)
 
-abbrev Delayed := StateM DelayedState
+def Delaying.new (context : MetavarContext) : BaseIO Delaying :=
+  return {
+    context := ← IO.mkRef context
+    replaced := ← IO.mkRef {}
+    scopes := ← IO.mkRef {}
+    lifts := ← IO.mkRef {}
+    needed := ← IO.mkRef 0
+    done := ← IO.mkRef {}
+    kept := ← IO.mkRef #[]
+    settledTerms := ← IO.mkRef {}
+    settled := ← IO.mkRef {} }
+
+/-- Where the walk is: below how many binders, and whether outside of any settled metavariable, where no variable is
+replaced and what is found may be written back. -/
+structure Spot where
+  depth : UInt32 := 0
+  isOutside : Bool := true
+
+@[inline] def Spot.below (spot : Spot) : Spot := { spot with depth := spot.depth + 1 }
+
+namespace Delaying
+
+def valueOf? (walk : @& Delaying) (id : MVarId) : BaseIO (Option Expr) :=
+  return (← walk.context.get).getExprAssignmentExp id
+
+@[inline] def need (walk : @& Delaying) (scope : Nat) : BaseIO Unit := do
+  if (← walk.needed.get) < scope then walk.needed.set scope
 
 mutual
-partial def isSettled (id : MVarId) : Delayed Bool := do
-  if let some known := (← get).settled[id]? then return known
-  modify fun state => { state with settled := state.settled.insert id false }
-  let some value := (← get).context.getExprAssignmentExp id | return false
-  let answer ← isSettledTerm value
-  modify fun state => { state with settled := state.settled.insert id answer }
+partial def isSettled (walk : @& Delaying) (id : MVarId) : BaseIO Bool := do
+  if let some known := (← walk.settled.get)[id]? then return known
+  walk.settled.modify (·.insert id false)
+  let some value ← walk.valueOf? id | return false
+  let answer ← walk.isSettledTerm value
+  walk.settled.modify (·.insert id answer)
   return answer
 
-partial def isSettledTerm (term : @& Expr) : Delayed Bool := do
+partial def isSettledTerm (walk : @& Delaying) (term : @& Expr) : BaseIO Bool := do
   if !term.hasExprMVar then return true
   let key := keyOf term
   let shared := isShared term
   if shared then
-    if let some known := (← get).settledTerms[key]? then return known
+    if let some known := (← walk.settledTerms.get)[key]? then return known
   let answer ← match term with
     | .mvar _ => pure false
     | .app function argument =>
       match term.getAppFn with
       | .mvar id =>
-        match (← get).context.getDelayedMVarAssignmentExp id with
+        match (← walk.context.get).getDelayedMVarAssignmentExp id with
         | none => pure false
         | some delayed =>
           if delayed.fvars.size > term.getAppNumArgs then pure false else
-          isSettled delayed.mvarIdPending <&&> areSettled term
-      | _ => isSettledTerm function <&&> isSettledTerm argument
-    | .lam _ type body _ | .forallE _ type body _ => isSettledTerm type <&&> isSettledTerm body
-    | .letE _ type value body _ => isSettledTerm type <&&> isSettledTerm value <&&> isSettledTerm body
-    | .mdata _ body | .proj _ _ body => isSettledTerm body
+          walk.isSettled delayed.mvarIdPending <&&> walk.areSettled term
+      | _ => walk.isSettledTerm function <&&> walk.isSettledTerm argument
+    | .lam _ type body _ | .forallE _ type body _ => walk.isSettledTerm type <&&> walk.isSettledTerm body
+    | .letE _ type value body _ =>
+      walk.isSettledTerm type <&&> walk.isSettledTerm value <&&> walk.isSettledTerm body
+    | .mdata _ body | .proj _ _ body => walk.isSettledTerm body
     | _ => pure true
-  if shared then modify fun state => { state with settledTerms := state.settledTerms.insert key answer }
+  if shared then walk.settledTerms.modify (·.insert key answer)
   return answer
 
 /-- The arguments of an application. -/
-partial def areSettled (term : @& Expr) : Delayed Bool := do
+partial def areSettled (walk : @& Delaying) (term : @& Expr) : BaseIO Bool := do
   let .app function argument := term | return true
-  isSettledTerm argument <&&> areSettled function
+  walk.isSettledTerm argument <&&> walk.areSettled function
 end
 
-/-- Outside of any settled metavariable no variable is replaced, and what is found may be written back. -/
-@[inline] def isOutside : Delayed Bool := return (← get).replaced.isEmpty
-
-def replacementOf (id : FVarId) : Delayed (Option Expr) := do
-  let state ← get
-  let some replacement := state.replaced[id]? | return none
-  let more := state.depth - replacement.depth
-  modify fun state => { state with needed := max state.needed replacement.scope }
+def replacementOf (walk : @& Delaying) (id : FVarId) (depth : UInt32) : BaseIO (Option Expr) := do
+  let some replacement := (← walk.replaced.get)[id]? | return none
+  walk.need replacement.scope
+  let more := depth - replacement.depth
   if more == 0 then return replacement.value
-  modifyGet fun state =>
-    let lifts := state.lifts
-    let state := { state with lifts := {} }
-    let (value, lifts) := (lift replacement.value 0 more).run lifts
-    (some value, { state with lifts })
+  walk.lifts.modifyGet fun lifts => ((lift replacement.value 0 more).run lifts).map some _root_.id
+
+/-- Whether the walk leaves the term as it is. -/
+@[inline] def stays (term : @& Expr) (spot : Spot) : Bool := !term.hasExprMVar && (spot.isOutside || !term.hasFVar)
 
 mutual
-partial def fillDelayed (term : @& Expr) : Delayed Expr := do
-  if !term.hasExprMVar && (!term.hasFVar || (← isOutside)) then return term
+partial def fill (walk : @& Delaying) (term : @& Expr) (spot : Spot) : BaseIO Expr := do
+  if stays term spot then return term
   match term with
-  | .fvar id => return (← replacementOf id).getD term
+  | .fvar id => return (← walk.replacementOf id spot.depth).getD term
   | .mvar _ => return term
   | _ =>
-  let key := keyOf term (← get).depth
   let shared := isShared term
   if shared then
-    let found ← modifyGet fun state =>
-      let scopes := state.scopes
-      let state := { state with scopes := {} }
-      let (found, scopes) := scopes.find key
-      (found, { state with scopes })
-    if let some found := found then
-      modify fun state => { state with needed := max state.needed found.needed }
+    if let some found ← walk.scopes.modifyGet (·.find (keyOf term spot.depth)) then
+      walk.need found.needed
       return found.result
-  let before ← modifyGet fun state => (state.needed, { state with needed := 0 })
+  let before ← walk.needed.swap 0
   let filled ← match term with
-    | .mdata _ body => pure <| term.updateMData! (← fillDelayed body)
-    | .proj _ _ body => pure <| term.updateProj! (← fillDelayed body)
-    | .app .. => applicationDelayed term
-    | .lam _ type body _ => pure <| term.updateLambdaE! (← fillDelayed type) (← fillBelow body)
-    | .forallE _ type body _ => pure <| term.updateForallE! (← fillDelayed type) (← fillBelow body)
+    | .mdata _ body => pure <| term.updateMData! (← walk.fill body spot)
+    | .proj _ _ body => pure <| term.updateProj! (← walk.fill body spot)
+    | .app .. => walk.application term spot
+    | .lam _ type body _ => pure <| term.updateLambdaE! (← walk.fill type spot) (← walk.fill body spot.below)
+    | .forallE _ type body _ => pure <| term.updateForallE! (← walk.fill type spot) (← walk.fill body spot.below)
     | .letE _ type value body _ =>
-      pure <| term.updateLetE! (← fillDelayed type) (← fillDelayed value) (← fillBelow body)
+      pure <| term.updateLetE! (← walk.fill type spot) (← walk.fill value spot) (← walk.fill body spot.below)
     | _ => pure term
-  modifyGet fun state =>
-    let (scopes, needed) := (state.scopes, state.needed)
-    let state := { state with scopes := {}, needed := max before needed }
-    let (filled, scopes) := if shared then scopes.remember key filled needed else (filled, scopes)
-    (filled, { state with scopes })
-
-partial def fillBelow (body : @& Expr) : Delayed Expr := do
-  modify fun state => { state with depth := state.depth + 1 }
-  let filled ← fillDelayed body
-  modify fun state => { state with depth := state.depth - 1 }
+  let filled ← if shared then
+      let needed ← walk.needed.get
+      walk.scopes.modifyGet (·.remember (keyOf term spot.depth) filled needed)
+    else pure filled
+  walk.need before
   return filled
 
-partial def applicationDelayed (term : @& Expr) : Delayed Expr := do
+partial def application (walk : @& Delaying) (term : @& Expr) (spot : Spot) : BaseIO Expr := do
   if let .mvar id := term.getAppFn then
-    if let some delayed := (← get).context.getDelayedMVarAssignmentExp id then
+    if let some delayed := (← walk.context.get).getDelayedMVarAssignmentExp id then
       if delayed.fvars.size ≤ term.getAppNumArgs then
-        if ← isSettled delayed.mvarIdPending then return ← enter delayed term
-        writeBack delayed.mvarIdPending
-  spineDelayed term
+        if ← walk.isSettled delayed.mvarIdPending then return ← walk.enter delayed term spot
+        walk.writeBack delayed.mvarIdPending spot
+  walk.spine term spot
 
-partial def argumentsDelayed (term : @& Expr) (reversed : Array Expr) : Delayed (Array Expr) := do
+partial def arguments (walk : @& Delaying) (term : @& Expr) (spot : Spot) (reversed : Array Expr) :
+    BaseIO (Array Expr) := do
   let .app function argument := term | return reversed
-  argumentsDelayed function (reversed.push (← fillDelayed argument))
+  walk.arguments function spot (reversed.push (← walk.fill argument spot))
 
-partial def spineDelayed (term : @& Expr) : Delayed Expr := do
-  let .app function argument := term | fillDelayed term
-  let argument ← fillDelayed argument
-  let function ← spineDelayed function
-  pure <| term.updateApp! function argument
+partial def spine (walk : @& Delaying) (term : @& Expr) (spot : Spot) : BaseIO Expr := do
+  if stays term spot then return term
+  let .app function argument := term | walk.fill term spot
+  let argument ← walk.fill argument spot
+  let function ← walk.spine function spot
+  return term.updateApp! function argument
 
 /-- The value of a pending metavariable that is not settled, with what is settled in it filled in. -/
-partial def writeBack (id : MVarId) : Delayed Unit := do
-  let some value := (← get).context.getExprAssignmentExp id | return
-  if (← get).done.contains id then return
-  modify fun state => { state with done := state.done.insert id }
-  let filled ← fillDelayed value
+partial def writeBack (walk : @& Delaying) (id : MVarId) (spot : Spot) : BaseIO Unit := do
+  let some value ← walk.valueOf? id | return
+  if (← walk.done.get).contains id then return
+  walk.done.modify (·.insert id)
+  let filled ← walk.fill value spot
   unless samePlace value filled do
-    modify fun state =>
-      { state with kept := state.kept.push value, context := assignExp state.context id filled }
+    walk.kept.modify (·.push value)
+    walk.context.modify (assignExp · id filled)
 
 /-- The value of a settled delayed metavariable with its arguments. -/
-partial def enter (delayed : DelayedMetavarAssignment) (term : @& Expr) : Delayed Expr := do
-  let some value := (← get).context.getExprAssignmentExp delayed.mvarIdPending | return term
-  let reversed ← argumentsDelayed term #[]
+partial def enter (walk : @& Delaying) (delayed : DelayedMetavarAssignment) (term : @& Expr) (spot : Spot) :
+    BaseIO Expr := do
+  let some value ← walk.valueOf? delayed.mvarIdPending | return term
+  let reversed ← walk.arguments term spot #[]
   let variables := delayed.fvars.map (·.fvarId!)
-  let replaced := (← get).replaced
-  let before := variables.map (replaced[·]?)
-  modify fun state =>
-    let scopes := state.scopes.enter
-    let replaced := variables.size.fold (init := state.replaced) fun index _ replaced =>
-      let value := reversed[reversed.size - 1 - index]!
-      replaced.insert variables[index]! { value, depth := state.depth, scope := scopes.level }
-    { state with scopes, replaced }
-  let filled ← fillDelayed value
-  modify fun state =>
-    let scopes := state.scopes.leave
-    let replaced := variables.size.fold (init := state.replaced) fun index _ replaced =>
-      match before[index]! with
-      | some replacement => replaced.insert variables[index]! replacement
-      | none => replaced.erase variables[index]!
-    { state with scopes, replaced, needed := min state.needed scopes.level }
+  let before := variables.map ((← walk.replaced.get)[·]?)
+  walk.scopes.modify (·.enter)
+  let scope := (← walk.scopes.get).level
+  walk.replaced.modify fun replaced => variables.size.fold (init := replaced) fun index _ replaced =>
+    replaced.insert variables[index]! { value := reversed[reversed.size - 1 - index]!, depth := spot.depth, scope }
+  let filled ← walk.fill value { spot with isOutside := spot.isOutside && variables.isEmpty }
+  walk.scopes.modify (·.leave)
+  walk.replaced.modify fun replaced => variables.size.fold (init := replaced) fun index _ replaced =>
+    match before[index]! with
+    | some replacement => replaced.insert variables[index]! replacement
+    | none => replaced.erase variables[index]!
+  if (← walk.needed.get) ≥ scope then walk.needed.set (scope - 1)
   return applyBeta filled (reversed.size - variables.size) reversed
 end
+
+end Delaying
 
 /-! ## What Lean calls -/
 
@@ -476,11 +488,12 @@ def fillLevelIn (context : MetavarContext) (level : Level) : MetavarContext × L
 
 @[export lean_instantiate_expr_mvars]
 def fillTermIn (context : MetavarContext) (term : Expr) : BaseIO (MetavarContext × Expr) := uncounted fun _ =>
-  return filledIn context term
-where filledIn (context : MetavarContext) (term : Expr) : MetavarContext × Expr :=
+  filledIn context term
+where filledIn (context : MetavarContext) (term : Expr) : BaseIO (MetavarContext × Expr) := do
   let (first, direct) := (fillDirect term).run { levels := { context } }
-  if !direct.hasDelayed then (direct.levels.context, first) else
-  let (second, delayed) := (fillDelayed first).run { context := direct.levels.context }
-  (delayed.context, second)
+  if !direct.hasDelayed then return (direct.levels.context, first)
+  let walk ← Delaying.new direct.levels.context
+  let second ← walk.fill first {}
+  return (← walk.context.get, second)
 
 end Runtime.Terms
