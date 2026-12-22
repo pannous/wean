@@ -633,7 +633,7 @@ method_of(name: text, spaces: list<text>, before: int) as Value? := {
 in_file_order: list<Definition> = []
 attribute_categories: map<text, text> = {}
 # what a line of the table or of a module adds
-enum Line { Category = "category", Attribute = "attribute", Alias = "alias", Definition = "def", Addition = "add", Rule = "rule", Space = "space", Imported = "imported" }
+enum Line { Category = "category", Attribute = "attribute", Alias = "alias", Definition = "def", Addition = "add", Rule = "rule", Space = "space", Imported = "imported", Replaced = "replaced" }
 read_line(line: text) := {
 	fields = line.split("\t")
 	if fields[0] == Line.Category {

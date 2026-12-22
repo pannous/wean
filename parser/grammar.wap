@@ -31,6 +31,8 @@ class Grammar {
 	exports: list<text> = []
 	# why the file cannot be read on: a program of its own decides what follows
 	refusal: text = ""
+	# Lean's own commands that a program of a file elaborates in place of Lean
+	replaced: map<text, bool> = {}
 }
 grammar = Grammar([Scope("", "", [], [], 0, [])])
 here_scope() as Scope := grammar.scopes#(#grammar.scopes)
@@ -453,7 +455,9 @@ words_of(of: Syntax) as text := {
 	if of.form == Form.Atom or of.form == Form.Identifier { return of.word }
 	if of.form == Form.Missing then "" else of.children.map(words_of).filter(word => word != "").join(" ")
 }
-parser_attributes(of: Syntax) as list<Syntax> := child(child(of, 0), 1).children.filter(item => is_kind(item, TERM + "attrInstance") and identifier_in(item.children[1]) in attribute_categories)
+# the attributes before a declaration, and those of them that make it a parser
+attributes_before(command: Syntax) as list<Syntax> := child(child(child(child(command, 0), 1), 0), 1).children.filter(item => is_kind(item, TERM + "attrInstance"))
+parser_attributes(of: list<Syntax>) as list<Syntax> := of.filter(item => identifier_in(item.children[1]) in attribute_categories)
 add_attributes(instances: list<Syntax>, name: text, trails: bool) := {
 	for instance in instances {
 		attribute = instance.children[1]
@@ -503,7 +507,7 @@ declare_parser(command: Syntax) := {
 	if type_text not in PARSER_TYPES and (type_text != "" or not is_described(value.children[1])) { return }
 	full = (if is_private(command) then LOCAL_PREFIX else "") + name
 	if full not in definitions { define(full, binder_parameters(definition.children[2].children[0]), words_of(value.children[1]), yes) }
-	add_attributes(parser_attributes(child(command.children[0], 1)), full, type_text.contains("Trailing") or is_kind(value.children[1], TERM + "trailing_parser"))
+	add_attributes(parser_attributes(attributes_before(command)), full, type_text.contains("Trailing") or is_kind(value.children[1], TERM + "trailing_parser"))
 }
 # declarations whose own name is a namespace too, that of their constructors and recursors
 TYPE_DECLARATIONS := ["inductive", "coinductive", "classInductive", "structure"]
@@ -519,7 +523,9 @@ declare_spaces(command: Syntax) := {
 	}
 }
 add_by_attribute(command: Syntax) := {
-	instances = child(command, 2).children.filter(item => is_kind(item, TERM + "attrInstance") and identifier_in(child(item, 1)) in attribute_categories)
+	given = child(command, 2).children.filter(item => is_kind(item, TERM + "attrInstance"))
+	replace_by_attributes(given)
+	instances = parser_attributes(given)
 	for name in child(command, 4).children {
 		found = definition_of(bare(name.word), naming.spaces, EVERYWHERE)
 		if #instances > 0 and found == ø { raise "attribute: no parser ${name.word}" }
@@ -577,6 +583,28 @@ elaborate_choice(command: Syntax) := {
 		if command.children.any(other => command_word(other) in ADDING) { return refuse_program(reading_of) }
 	}
 }
+# the attributes that make a program the elaborator or the macro of a command, which they name
+PROGRAM_ATTRIBUTES := ["command_elab", "macro"]
+# what such a program does is not known, so the next use of the command is refused
+replace_command(kind: text, reach: Reach) := {
+	if not kind.starts_with(COMMAND) or bytes_between(kind, byte_count(COMMAND), byte_count(kind)) not in ELABORATED { return }
+	grammar.replaced[kind] = yes
+	if reach != Reach.Local { grammar.exports.add("${Line.Replaced as text}\t${kind}") }
+}
+replace_by_attributes(instances: list<Syntax>) := {
+	for instance in instances {
+		if identifier_in(instance.children[1]) in PROGRAM_ATTRIBUTES {
+			command = definition_of(bare(identifier_in(child(instance.children[1], 1))), naming.spaces, EVERYWHERE)
+			if command != ø { replace_command(command.name, reach_of(instance.children[0])) }
+		}
+	}
+}
+# `elab_rules : command | `(…) => …`
+replace_by_rules(command: Syntax) := {
+	for alternative in child(child(command, 7), 0).children {
+		for patterns in child(alternative, 1).children { replace_command(quoted_in(child(patterns, 0)).word, reach_of(command.children[2])) }
+	}
+}
 refuse_program(of: Syntax) := { grammar.refusal = "what the program for ${of.word} does to scopes and grammar is not known" }
 LEAN := "Lean."
 COMMANDS := "command"
@@ -618,7 +646,9 @@ elaborate_known(command: Syntax) := {
 	made = expanded(command)
 	if made.form != Form.Missing { return elaborate_known(made) }
 	kind = command_word(command)
+	if kind == "elab_rules" { return replace_by_rules(command) }
 	if kind not in ELABORATED { return elaborate_last(command) }
+	if command.word in grammar.replaced { return refuse_program(command) }
 	if kind in ADDING { refuse_unknown(command) }
 	if kind == "namespace" { begin_namespace_of(command) }
 	if kind == "section" { begin_section_of(command) }
@@ -640,6 +670,7 @@ elaborate_known(command: Syntax) := {
 	if kind == "declaration" {
 		declare_spaces(command)
 		declare_parser(command)
+		replace_by_attributes(attributes_before(command))
 	}
 	if kind == "attribute" { add_by_attribute(command) }
 }
@@ -683,7 +714,7 @@ read_printed_word(from: Printed) as text := {
 	bytes_between(from.source, start, from.at)
 }
 /* What a line of a module adds. It is kept built, as many modules import the same one. */
-class Item { definition: Definition? = ø; addition: Addition? = ø; rule: Rule? = ø; category: text = ""; space: text = ""; imported: text = "" }
+class Item { definition: Definition? = ø; addition: Addition? = ø; rule: Rule? = ø; category: text = ""; space: text = ""; imported: text = ""; replaced: text = "" }
 item_of(line: text) as Item := {
 	fields = line.split("\t")
 	if fields[0] == Line.Definition { return Item(definition: definition_in(fields)) }
@@ -692,6 +723,7 @@ item_of(line: text) as Item := {
 	if fields[0] == Line.Category { return Item(category: line) }
 	if fields[0] == Line.Space { return Item(space: fields[1]) }
 	if fields[0] == Line.Imported { return Item(imported: fields[1]) }
+	if fields[0] == Line.Replaced { return Item(replaced: fields[1]) }
 	raise "no line of a module: ${line}"
 }
 take_item(item: Item) := {
@@ -703,6 +735,7 @@ take_item(item: Item) := {
 	if rule != ø { add_rule(rule) }
 	if item.space != "" and item.space not in grammar.spaces { grammar.spaces[item.space] = no }
 	if item.imported != "" { naming.imported[item.imported] = yes }
+	if item.replaced != "" { grammar.replaced[item.replaced] = yes }
 	if item.category != "" and item.category.split("\t")[2] not in categories { read_line(item.category) }
 }
 # the grammar as it was before any file: Lean's builtin one
@@ -726,5 +759,6 @@ back_to(base: Base) := {
 	naming.imported = {}
 	grammar.exports = []
 	grammar.refusal = ""
+	grammar.replaced = {}
 	name_scope()
 }
