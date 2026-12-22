@@ -157,6 +157,10 @@ end Form
 
 namespace Term
 
+/-- The other one if both are the same term: what is remembered of a term is so of all that differ from it in their labels
+alone, but one that is its own result keeps its own. -/
+@[inline] def inDressOf (term other : Term) : Term := if term == other then other else term
+
 /-! ### Applications -/
 
 partial def head (term : Term) : Term :=

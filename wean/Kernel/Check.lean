@@ -285,7 +285,7 @@ partial def whnfCore (term : Term) (cheap := false) : KernelM Term := do
   | _ => return term
 where
   remembered : KernelM Term := do
-    if let some known := (← get).findings.heads.value? term then return known
+    if let some known := (← get).findings.heads.value? term then return known.inDressOf term
     let normal ← deeper do
       let some next ← headStep term cheap | return term
       whnfCore next cheap
@@ -380,7 +380,7 @@ partial def whnf (term : Term) : KernelM Term := do
   | .sort _ | .binder .pi .. | .natural _ | .text _ | .bound _ => return term
   | .free _ => if (← localOf term).value.isNone then return term
   | _ => pure ()
-  if let some known := (← get).findings.normals.value? term then return known
+  if let some known := (← get).findings.normals.value? term then return known.inDressOf term
   let mut normal ← whnfCore term
   repeat
     if let some computed ← computed? normal then

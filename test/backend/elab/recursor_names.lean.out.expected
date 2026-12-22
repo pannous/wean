@@ -1,0 +1,3 @@
+@T.rec : {motive : (a : Nat → Nat) → T a → Sort u_1} →
+  ((a a_1 : T fun z => z) → motive (fun x => x) a → motive (fun z => z) a_1 → motive id ⋯) →
+    {a : Nat → Nat} → (t : T a) → motive a t
