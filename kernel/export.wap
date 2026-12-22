@@ -90,14 +90,14 @@ stated_term(line: Json) as int := {
 
 # --- declarations
 
-safety_of(of: Json) as int := {
+safety_of(of: Json) as Safety := {
 	word = field_or(of, "safety")
-	if word == ø { return if yes_at(of, "isUnsafe") then UNSAFE else SAFE }
+	if word == ø { return if yes_at(of, "isUnsafe") then Safety.Unsafe else Safety.Safe }
 	stated = text_at(of, "safety")
-	if stated == "safe" { return SAFE }
-	if stated == "partial" { return PARTIAL }
+	if stated == "safe" { return Safety.Safe }
+	if stated == "partial" { return Safety.Partial }
 	if stated != "unsafe" { raise "no safety ${stated}" }
-	UNSAFE
+	Safety.Unsafe
 }
 hint_of(of: Json) as int := {
 	hints = field(of, "hints")
@@ -106,10 +106,10 @@ hint_of(of: Json) as int := {
 	if text_at(of, "hints") != "opaque" { raise "no hint ${text_at(of, "hints")}" }
 	NEVER_FIRST
 }
-stated_constant(of: Json, kind: int) as Constant := Constant(name_at(of, "name"), kind, names_at(of, "levelParams"), term_at(of, "type"),
-	value: if kind == AXIOM or kind == QUOTIENT then NO_TERM else term_at(of, "value"),
-	hint: if kind == DEFINITION then hint_of(of) else NEVER_FIRST,
-	safety: if kind == THEOREM or kind == QUOTIENT then SAFE else safety_of(of))
+stated_constant(of: Json, kind: ConstantKind) as Constant := Constant(name_at(of, "name"), kind, names_at(of, "levelParams"), term_at(of, "type"),
+	value: if kind == ConstantKind.Axiom or kind == ConstantKind.Quotient then NO_TERM else term_at(of, "value"),
+	hint: if kind == ConstantKind.Definition then hint_of(of) else NEVER_FIRST,
+	safety: if kind == ConstantKind.Theorem or kind == ConstantKind.Quotient then Safety.Safe else safety_of(of))
 
 # the declaration's verdict, printed; terms made on the way are forgotten, but for those a constant now consists of
 judge(name: int, declared: () -> text) := {
@@ -170,7 +170,7 @@ judge_inductive(of: Json) := {
 	first = types[0]
 	level_parameters = names_at(first, "levelParams")
 	parameters = number_at(first, "numParams")
-	safety = if flag_at(first, "isUnsafe") then UNSAFE else SAFE
+	safety = if flag_at(first, "isUnsafe") then Safety.Unsafe else Safety.Safe
 	judge(stated[0].name, () => {
 		declare_inductive(level_parameters, parameters, stated, safety)
 		inductive_difference(types, constructors, recursors)
@@ -193,7 +193,7 @@ differs_in_flag(of: Json, key: text, made: bool) as bool := field_or(of, key) !=
 constant_difference(of: Json, made: Constant) as text := {
 	if made.parameters != names_at(of, "levelParams") { return "levelParams" }
 	if made.type != term_at(of, "type") { return "type" }
-	if differs_in_flag(of, "isUnsafe", made.safety == UNSAFE) { return "isUnsafe" }
+	if differs_in_flag(of, "isUnsafe", made.safety == Safety.Unsafe) { return "isUnsafe" }
 	family = made.family
 	if family != ø {
 		if differs_in(of, "numParams", family.parameters) { return "numParams" }
@@ -236,11 +236,11 @@ read_line(line: text) := {
 	if #stated.keys != 1 { raise "a declaration of one key expected" }
 	key = stated.keys[0]
 	of = stated.items[0]
-	if key == "axiom" { judge_constant(stated_constant(of, AXIOM)); return }
-	if key == "def" { judge_constant(stated_constant(of, DEFINITION)); return }
-	if key == "thm" { judge_constant(stated_constant(of, THEOREM)); return }
-	if key == "opaque" { judge_constant(stated_constant(of, OPAQUE)); return }
-	if key == "quot" { judge_quotient(stated_constant(of, QUOTIENT)); return }
+	if key == "axiom" { judge_constant(stated_constant(of, ConstantKind.Axiom)); return }
+	if key == "def" { judge_constant(stated_constant(of, ConstantKind.Definition)); return }
+	if key == "thm" { judge_constant(stated_constant(of, ConstantKind.Theorem)); return }
+	if key == "opaque" { judge_constant(stated_constant(of, ConstantKind.Opaque)); return }
+	if key == "quot" { judge_quotient(stated_constant(of, ConstantKind.Quotient)); return }
 	if key == "inductive" { judge_inductive(of); return }
 	raise "nothing is declared by ${key}"
 }

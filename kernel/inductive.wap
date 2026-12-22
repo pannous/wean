@@ -25,14 +25,14 @@ type_annotations[named("optParam")] = 2
 type_annotations[named("autoParam")] = 2
 
 # checks the types declared together and adds them, their constructors and their recursors
-declare_inductive(level_parameters: list<int>, parameters: int, types: list<StatedType>, safety: int) := {
+declare_inductive(level_parameters: list<int>, parameters: int, types: list<StatedType>, safety: Safety) := {
 	additions.names = []
 	try { add_inductive(level_parameters, parameters, types, safety) } catch why {
 		withdraw_additions()
 		raise "${why}"
 	}
 }
-add_inductive(level_parameters: list<int>, parameters: int, types: list<StatedType>, safety: int) := {
+add_inductive(level_parameters: list<int>, parameters: int, types: list<StatedType>, safety: Safety) := {
 	refuse_auxiliary_names(types)
 	if parameters >= SMALL_COUNTS { raise "invalid inductive datatype, number of parameters is too big" }
 	count = parameters & MOST_COUNT
@@ -206,7 +206,7 @@ class Block {
 	level_parameters: list<int>
 	count: int
 	types: list<StatedType>
-	safety: int
+	safety: Safety
 	nested: int
 	level_list: int
 	occurring: Search
@@ -270,7 +270,7 @@ declare_types(of: Block) := {
 	for at in 0 .. #of.types {
 		type = of.types[at]
 		family = Family(of.count, of.index_counts[at], type.constructors.map(constructor => constructor.name), recursive, reflexive, of.nested, all)
-		add_new(Constant(type.name, INDUCTIVE, of.level_parameters, type.type, safety: of.safety, family: family))
+		add_new(Constant(type.name, ConstantKind.Inductive, of.level_parameters, type.type, safety: of.safety, family: family))
 	}
 }
 
@@ -322,7 +322,7 @@ check_constructor(of: Block, constructor: StatedConstructor, place: int) := {
 		} else {
 			level = sort_of(domain)
 			if not (is_at_least(of.result_level, level) or is_zero(of.result_level)) { raise "universe level of type_of(arg #${at + 1}) of '${name_text(constructor.name)}' is too big for the corresponding inductive datatype" }
-			if of.safety != UNSAFE { refuse_negative(of, domain, constructor.name, at + 1) }
+			if of.safety != Safety.Unsafe { refuse_negative(of, domain, constructor.name, at + 1) }
 		}
 	}
 	if not is_occurrence(of, shape.result, place) { raise "invalid return type for '${name_text(constructor.name)}'" }
@@ -333,7 +333,7 @@ declare_constructors(of: Block) := {
 	for type in of.types { for at in 0 .. #type.constructors {
 		constructor = type.constructors[at]
 		facts = Constructor(type.name, at, of.count, #domains_as_written(constructor.type) - of.count)
-		add_new(Constant(constructor.name, CONSTRUCTOR, of.level_parameters, constructor.type, safety: of.safety, constructor: facts))
+		add_new(Constant(constructor.name, ConstantKind.Constructor, of.level_parameters, constructor.type, safety: of.safety, constructor: facts))
 	} }
 }
 
@@ -449,9 +449,9 @@ declare_recursors(of: Block) := {
 			Recursor(ANONYMOUS, of.count, #elimination.indices, motives, minors, rules, of.by_type_alone, all))
 	}
 }
-add_recursor(name: int, level_parameters: list<int>, type: int, safety: int, recursor: Recursor) := {
+add_recursor(name: int, level_parameters: list<int>, type: int, safety: Safety, recursor: Recursor) := {
 	recursor.family = major_family(type, major_place(recursor))
-	add_new(Constant(name, RECURSOR, level_parameters, type, safety: safety, recursor: recursor))
+	add_new(Constant(name, ConstantKind.Recursor, level_parameters, type, safety: safety, recursor: recursor))
 }
 # each recursor's type is one, and each of its rules gives what that type says
 check_recursors(of: Block) := {

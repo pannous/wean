@@ -23,17 +23,17 @@ check_value(of: Constant) := {
 # an axiom, a definition, a theorem or an opaque constant
 declare(of: Constant) := {
 	# an unsafe definition may name itself, so it is known before its value is checked
-	names_itself = of.kind == DEFINITION and of.safety == UNSAFE
-	new_checker(if names_itself or (of.kind == AXIOM and of.safety == UNSAFE) then UNSAFE else SAFE)
+	names_itself = of.kind == ConstantKind.Definition and of.safety == Safety.Unsafe
+	new_checker(if names_itself or (of.kind == ConstantKind.Axiom and of.safety == Safety.Unsafe) then Safety.Unsafe else Safety.Safe)
 	check_header(of)
 	# Lean's kernel copies a theorem once its type is checked, its level parameters too
-	environment_state.all_renewed = of.kind == THEOREM
-	if of.kind == THEOREM and not is_proposition(of.type) { raise "theorem type is no proposition" }
+	environment_state.all_renewed = of.kind == ConstantKind.Theorem
+	if of.kind == ConstantKind.Theorem and not is_proposition(of.type) { raise "theorem type is no proposition" }
 	if names_itself {
 		add_constant(of)
-		new_checker(UNSAFE)
+		new_checker(Safety.Unsafe)
 	}
-	if of.kind != AXIOM { try { check_value(of) } catch why { forget_constant(of.name); raise "${why}" } }
+	if of.kind != ConstantKind.Axiom { try { check_value(of) } catch why { forget_constant(of.name); raise "${why}" } }
 	add_constant(of)
 }
 forget_constant(name: int) := { constants.remove(name) }
@@ -48,7 +48,7 @@ declare_quotients() := {
 	v = parameter(named("v"))
 	quot = named("Quot")
 	for name in [quot, quotient_maker, quotient_lift, quotient_induction] { refuse_twice(name) }
-	new_checker(SAFE)
+	new_checker(Safety.Safe)
 	alpha = new_local(sort(u), NO_TERM, named("α"))
 	r = new_local(arrow(alpha, arrow(alpha, prop)), NO_TERM, named("r"))
 	quotient = applied(constant(quot, listed(u, EMPTY)), [alpha, r])
@@ -68,10 +68,10 @@ declare_quotients() := {
 	add_quotient(quotient_induction, [named("u")], binding_locals(PI, [alpha, r, motive], arrow(for_each_made, binding_locals(PI, [q], apply(motive, q)))))
 	environment_state.has_quotients = yes
 }
-add_quotient(name: int, parameters: list<int>, type: int) := { add_constant(Constant(name, QUOTIENT, parameters, type)) }
+add_quotient(name: int, parameters: list<int>, type: int) := { add_constant(Constant(name, ConstantKind.Quotient, parameters, type)) }
 # quotients speak of equality, so it has to be the one they mean
 refuse_other_equality() := {
-	new_checker(SAFE)
+	new_checker(Safety.Safe)
 	equality = constant_named(named("Eq"))
 	family = equality.family
 	if family == ø { raise "failed to initialize quot module, environment does not have 'Eq' type" }

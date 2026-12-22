@@ -18,11 +18,9 @@ MOST_COUNT := (1 << 32) - 1
 PAIR_FACTOR := 1 << 32
 MOST_FIELD := (1 << 32) - 1
 
-FALSE := 0
-TRUE := 1
-UNSETTLED := 2
-CONTINUE := 3
-answer(holds: bool) as int := if holds then TRUE else FALSE
+# what one step of a comparison finds; Moved: undecided, but the sides are reduced further
+enum Sameness { Different, Same, Unsettled, Moved }
+answer(holds: bool) as Sameness := if holds then Sameness.Same else Sameness.Different
 
 plain_constant(dotted: text) as int := constant(named(dotted), EMPTY)
 nat_type = plain_constant("Nat")
@@ -43,28 +41,20 @@ quotient_lift = named("Quot.lift")
 quotient_induction = named("Quot.ind")
 quotient_maker = named("Quot.mk")
 
-ADD := 1
-SUBTRACT := 2
-MULTIPLY := 3
-POWER := 4
-COMMON_DIVISOR := 5
-REMAINDER := 6
-DIVIDE := 7
-EQUAL := 8
-AT_MOST := 9
-BIT_AND := 10
-BIT_OR := 11
-BIT_XOR := 12
-SHIFT_LEFT := 13
-SHIFT_RIGHT := 14
-# in the order of their numbers above
-NAT_OPERATIONS := ["add", "sub", "mul", "pow", "gcd", "mod", "div", "beq", "ble", "land", "lor", "xor", "shiftLeft", "shiftRight"]
-operations_numbered() as map<int, int> := {
-	numbered: map<int, int> = {}
-	for at in 0 .. #NAT_OPERATIONS { numbered[plain_constant("Nat.${NAT_OPERATIONS[at]}")] = at + 1 }
-	numbered
+# the functions on numerals that Lean's kernel computes itself, each spelled as in Lean's `Nat`
+enum NatOperation {
+	Add = "add", Subtract = "sub", Multiply = "mul", Power = "pow", CommonDivisor = "gcd", Remainder = "mod", Divide = "div", Equal = "beq", AtMost = "ble"
+	BitAnd = "land", BitOr = "lor", BitXor = "xor", ShiftLeft = "shiftLeft", ShiftRight = "shiftRight"
 }
-nat_operations = operations_numbered()
+operations_by_constant() as map<int, NatOperation> := {
+	found: map<int, NatOperation> = {}
+	for at in 0 to (NatOperation.ShiftRight as index) {
+		operation = at as NatOperation
+		found[plain_constant("Nat.${operation as text}")] = operation
+	}
+	found
+}
+nat_operations = operations_by_constant()
 # pairs of numerals on which a function's own definition has to give what the kernel computes for its name
 SAMPLES := [[0, 0], [0, 3], [3, 0], [2, 3], [3, 3], [7, 2]]
 
@@ -84,7 +74,7 @@ class Checker {
 	depth: int = 0
 	steps: int = 0
 	eager: bool = no
-	safety: int = SAFE
+	safety: Safety = Safety.Safe
 	computes: bool = yes
 	declared_levels: list<int> = []
 	levels_declared: bool = no
@@ -102,7 +92,7 @@ forget_findings() := {
 	checker.steps = 0
 }
 # a checker with nothing in its caches, for a declaration of this safety
-new_checker(safety: int) := {
+new_checker(safety: Safety) := {
 	checker.local_types = []
 	checker.local_values = []
 	checker.local_names = []
@@ -219,8 +209,8 @@ constant_type(term: int, checking: bool) as int := {
 	given = list_items(term_second(term))
 	if #of.parameters != #given { raise "incorrect number of universe levels parameters for '${name_text(of.name)}', #${#of.parameters} expected, #${#given} provided" }
 	if checking {
-		if of.safety == UNSAFE and checker.safety != UNSAFE { raise "invalid declaration, it uses unsafe declaration '${name_text(of.name)}'" }
-		if of.safety == PARTIAL and checker.safety == SAFE { raise "invalid declaration, safe declaration must not contain partial declaration '${name_text(of.name)}'" }
+		if of.safety == Safety.Unsafe and checker.safety != Safety.Unsafe { raise "invalid declaration, it uses unsafe declaration '${name_text(of.name)}'" }
+		if of.safety == Safety.Partial and checker.safety == Safety.Safe { raise "invalid declaration, safe declaration must not contain partial declaration '${name_text(of.name)}'" }
 		for level in given { check_level(level) }
 	}
 	type_with_levels(of, term_second(term))
@@ -456,7 +446,7 @@ is_constructor_applied(term: int) as bool := {
 	head = head_of(term)
 	if term_kind(head) != CONSTANT { return no }
 	of = constants.get(term_first(head))
-	if of == ø then no else of.kind == CONSTRUCTOR
+	if of == ø then no else of.kind == ConstantKind.Constructor
 }
 natural_as_constructor(term: int) as int := {
 	value = natural_value(term)
@@ -556,20 +546,20 @@ nat_computed(term: int) as int := {
 	if not is_numeral(right) { return NO_TERM }
 	operated(operation, numeral_value(left), numeral_value(right))
 }
-operated(operation: int, left: int, right: int) as int := {
-	if operation == ADD { return sized(left + right) }
-	if operation == SUBTRACT { return natural(max(left - right, 0)) }
-	if operation == MULTIPLY { return sized(left * right) }
-	if operation == POWER { return sized(power(left, right)) }
-	if operation == COMMON_DIVISOR { return natural(common_divisor(left, right)) }
-	if operation == REMAINDER { return natural(if right == 0 then left else left % right) }
-	if operation == DIVIDE { return natural(if right == 0 then 0 else left ÷ right) }
-	if operation == EQUAL { return if left == right then true_value else false_value }
-	if operation == AT_MOST { return if left <= right then true_value else false_value }
-	if operation == BIT_AND { return natural(left & right) }
-	if operation == BIT_OR { return natural(left | right) }
-	if operation == BIT_XOR { return natural(left xor right) }
-	if operation == SHIFT_LEFT { return sized(shifted_left(left, right)) }
+operated(operation: NatOperation, left: int, right: int) as int := {
+	if operation == NatOperation.Add { return sized(left + right) }
+	if operation == NatOperation.Subtract { return natural(max(left - right, 0)) }
+	if operation == NatOperation.Multiply { return sized(left * right) }
+	if operation == NatOperation.Power { return sized(power(left, right)) }
+	if operation == NatOperation.CommonDivisor { return natural(common_divisor(left, right)) }
+	if operation == NatOperation.Remainder { return natural(if right == 0 then left else left % right) }
+	if operation == NatOperation.Divide { return natural(if right == 0 then 0 else left ÷ right) }
+	if operation == NatOperation.Equal { return if left == right then true_value else false_value }
+	if operation == NatOperation.AtMost { return if left <= right then true_value else false_value }
+	if operation == NatOperation.BitAnd { return natural(left & right) }
+	if operation == NatOperation.BitOr { return natural(left | right) }
+	if operation == NatOperation.BitXor { return natural(left xor right) }
+	if operation == NatOperation.ShiftLeft { return sized(shifted_left(left, right)) }
 	natural(if right >= bit_bound(left) then 0 else left >> right)
 }
 # the samples on which the function defined gives something else than the kernel computes for its name; none for other names
@@ -578,7 +568,7 @@ odd_samples(name: int) as list<list<int>> := {
 	operation = nat_operations.get(function)
 	if operation == ø { return [] }
 	SAMPLES.filter(sample => {
-		new_checker(SAFE)
+		new_checker(Safety.Safe)
 		checker.computes = no
 		computed = operated(operation, sample[0], sample[1])
 		try { not is_same(applied(function, sample.map(natural)), computed) } catch why { yes }
@@ -619,17 +609,17 @@ is_same_core(left: int, right: int) as bool := {
 }
 compared(left: int, right: int) as bool := {
 	found = quickly_same(left, right)
-	if found != UNSETTLED { return found == TRUE }
+	if found != Sameness.Unsettled { return found == Sameness.Same }
 	if (checker.eager or not holds_free(left)) and right == true_value and whnf(left) == true_value { return yes }
 	sides = Sides(whnf_core(left, no, yes), whnf_core(right, no, yes))
 	if sides.left != left or sides.right != right {
 		found = quickly_same(sides.left, sides.right)
-		if found != UNSETTLED { return found == TRUE }
+		if found != Sameness.Unsettled { return found == Sameness.Same }
 	}
 	found = same_as_proofs(sides.left, sides.right)
-	if found != UNSETTLED { return found == TRUE }
+	if found != Sameness.Unsettled { return found == Sameness.Same }
 	found = same_by_unfolding(sides)
-	if found != UNSETTLED { return found == TRUE }
+	if found != Sameness.Unsettled { return found == Sameness.Same }
 	one = sides.left
 	other = sides.right
 	if one == other { return yes }
@@ -646,18 +636,18 @@ compared(left: int, right: int) as bool := {
 	if same_applications(one, other) or same_by_eta(one, other) or same_by_eta(other, one) { return yes }
 	if same_as_structure(one, other) or same_as_structure(other, one) { return yes }
 	found = same_as_text(one, other)
-	if found == UNSETTLED { found = same_as_text(other, one) }
-	if found != UNSETTLED { return found == TRUE }
+	if found == Sameness.Unsettled { found = same_as_text(other, one) }
+	if found != Sameness.Unsettled { return found == Sameness.Same }
 	same_as_units(one, other)
 }
-quickly_same(left: int, right: int) as int := {
-	if left == right or checker.same_pairs.get(pair_key(left, right)) != ø { return TRUE }
+quickly_same(left: int, right: int) as Sameness := {
+	if left == right or checker.same_pairs.get(pair_key(left, right)) != ø { return Sameness.Same }
 	kind = term_kind(left)
-	if kind != term_kind(right) { return UNSETTLED }
+	if kind != term_kind(right) { return Sameness.Unsettled }
 	if is_binder(kind) { return answer(same_binders(left, right, kind)) }
 	if kind == MARKED { return answer(is_same(term_first(left), term_first(right))) }
 	if kind == SORT { return answer(same_level(term_first(left), term_first(right))) }
-	if kind == NATURAL or kind == STRING then FALSE else UNSETTLED
+	if kind == NATURAL or kind == STRING then Sameness.Different else Sameness.Unsettled
 }
 same_binders(left: int, right: int, kind: int) as bool := {
 	locals: list<int> = []
@@ -672,15 +662,15 @@ same_binders(left: int, right: int, kind: int) as bool := {
 	}
 	is_same(filled(one, locals), filled(other, locals))
 }
-same_as_proofs(left: int, right: int) as int := {
+same_as_proofs(left: int, right: int) as Sameness := {
 	left_type = infer(left)
-	if not is_proposition(left_type) { return UNSETTLED }
+	if not is_proposition(left_type) { return Sameness.Unsettled }
 	answer(is_same(left_type, infer(right)))
 }
-same_by_unfolding(sides: Sides) as int := {
+same_by_unfolding(sides: Sides) as Sameness := {
 	while yes {
 		found = same_successors(sides.left, sides.right)
-		if found != UNSETTLED { return found }
+		if found != Sameness.Unsettled { return found }
 		if checker.eager or not (holds_free(sides.left) or holds_free(sides.right)) {
 			computed = nat_computed(sides.left)
 			if computed != NO_TERM { return answer(is_same_core(computed, sides.right)) }
@@ -690,21 +680,21 @@ same_by_unfolding(sides: Sides) as int := {
 		refuse_native(sides.left)
 		refuse_native(sides.right)
 		found = unfolding_step(sides)
-		if found != CONTINUE { return found }
+		if found != Sameness.Moved { return found }
 	}
-	UNSETTLED
+	Sameness.Unsettled
 }
 is_zero_numeral(term: int) as bool := term == nat_zero or (term_kind(term) == NATURAL and natural_value(term) == 0)
 predecessor(term: int) as int := {
 	if term_kind(term) == NATURAL { return if natural_value(term) == 0 then NO_TERM else natural(natural_value(term) - 1) }
 	if term_kind(term) == APPLY and term_first(term) == nat_successor then term_second(term) else NO_TERM
 }
-same_successors(left: int, right: int) as int := {
-	if is_zero_numeral(left) and is_zero_numeral(right) { return TRUE }
+same_successors(left: int, right: int) as Sameness := {
+	if is_zero_numeral(left) and is_zero_numeral(right) { return Sameness.Same }
 	one = predecessor(left)
-	if one == NO_TERM { return UNSETTLED }
+	if one == NO_TERM { return Sameness.Unsettled }
 	other = predecessor(right)
-	if other == NO_TERM then UNSETTLED else answer(is_same_core(one, other))
+	if other == NO_TERM then Sameness.Unsettled else answer(is_same_core(one, other))
 }
 unfolded_on(term: int) as int := whnf_core(unfolding(term), no, yes)
 # a projection applied, reduced; NO_TERM if the term is none or stays as it is
@@ -713,11 +703,11 @@ projection_reduced(term: int) as int := {
 	reduced = whnf_core(term, no, no)
 	if reduced == term then NO_TERM else reduced
 }
-# one definition checker.unfolded, that of the greater height; TRUE, FALSE, CONTINUE, or UNSETTLED if there is none
-unfolding_step(sides: Sides) as int := {
+# one definition checker.unfolded, that of the greater height; Unsettled if there is none
+unfolding_step(sides: Sides) as Sameness := {
 	one = unfoldable(sides.left)
 	other = unfoldable(sides.right)
-	if one == ø and other == ø { return UNSETTLED }
+	if one == ø and other == ø { return Sameness.Unsettled }
 	if other == ø {
 		reduced = projection_reduced(sides.right)
 		if reduced == NO_TERM { sides.left = unfolded_on(sides.left) } else { sides.right = reduced }
@@ -728,7 +718,7 @@ unfolding_step(sides: Sides) as int := {
 		if one.name == other.name and one.hint >= 0 and one.hint < ABBREVIATION and term_kind(sides.left) == APPLY and term_kind(sides.right) == APPLY {
 			key = pair_key(sides.left, sides.right)
 			if checker.different_pairs.get(key) == ø {
-				if same_levels(term_second(head_of(sides.left)), term_second(head_of(sides.right))) and same_arguments(sides.left, sides.right) { return TRUE }
+				if same_levels(term_second(head_of(sides.left)), term_second(head_of(sides.right))) and same_arguments(sides.left, sides.right) { return Sameness.Same }
 				checker.different_pairs[key] = yes
 			}
 		}
@@ -736,7 +726,7 @@ unfolding_step(sides: Sides) as int := {
 		sides.right = unfolded_on(sides.right)
 	}
 	found = quickly_same(sides.left, sides.right)
-	if found == UNSETTLED then CONTINUE else found
+	if found == Sameness.Unsettled then Sameness.Moved else found
 }
 # compared from the last argument to the first
 same_arguments(left: int, right: int) as bool := {
@@ -750,9 +740,9 @@ same_arguments(left: int, right: int) as bool := {
 	term_kind(one) != APPLY and term_kind(other) != APPLY
 }
 same_projected(sides: Sides, structure: int, field: int) as bool := {
-	found = CONTINUE
-	while found == CONTINUE { found = unfolding_step(sides) }
-	if found == TRUE { return yes }
+	found = Sameness.Moved
+	while found == Sameness.Moved { found = unfolding_step(sides) }
+	if found == Sameness.Same { return yes }
 	if field <= MOST_FIELD {
 		one = field_of(sides.left, structure, field)
 		if one != NO_TERM {
@@ -791,8 +781,8 @@ same_as_structure(left: int, right: int) as bool := {
 	}
 	yes
 }
-same_as_text(left: int, right: int) as int := {
-	if term_kind(left) != STRING or term_kind(right) != APPLY or term_first(right) != string_of_list { return UNSETTLED }
+same_as_text(left: int, right: int) as Sameness := {
+	if term_kind(left) != STRING or term_kind(right) != APPLY or term_first(right) != string_of_list { return Sameness.Unsettled }
 	answer(is_same_core(whnf(string_as_constructor(left)), right))
 }
 # two values of a structure without fields

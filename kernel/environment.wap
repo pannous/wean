@@ -2,18 +2,8 @@
 use store
 use substitute
 
-AXIOM := 1
-DEFINITION := 2
-THEOREM := 3
-OPAQUE := 4
-QUOTIENT := 5
-INDUCTIVE := 6
-CONSTRUCTOR := 7
-RECURSOR := 8
-
-SAFE := 0
-PARTIAL := 1
-UNSAFE := 2
+enum ConstantKind { Axiom, Definition, Theorem, Opaque, Quotient, Inductive, Constructor, Recursor }
+enum Safety { Safe, Partial, Unsafe }
 
 # how willingly a definition is unfolded: of two different ones the more willing goes first; between these the definition's height
 NEVER_FIRST := -1
@@ -24,7 +14,7 @@ class Family { parameters: int; indices: int; constructors: list<int>; recursive
 class Constructor { family: int; place: int; parameters: int; fields: int }
 class Rule { constructor: int; fields: int; value: int }
 class Recursor { family: int; parameters: int; indices: int; motives: int; minors: int; rules: list<Rule>; by_type_alone: bool; all: list<int> }
-class Constant { name: int; kind: int; parameters: list<int>; type: int; value: int = 0; hint: int = NEVER_FIRST; safety: int = SAFE; family: Family? = ø; constructor: Constructor? = ø; recursor: Recursor? = ø }
+class Constant { name: int; kind: ConstantKind; parameters: list<int>; type: int; value: int = 0; hint: int = NEVER_FIRST; safety: Safety = Safety.Safe; family: Family? = ø; constructor: Constructor? = ø; recursor: Recursor? = ø }
 
 constants: map<int, Constant> = {}
 # held_terms: the last term a constant consists of, so that and all before it stay in the store.
@@ -67,7 +57,7 @@ unfoldable(term: int) as Constant? := {
 	if term_kind(head) != CONSTANT { return ø }
 	found = constants.get(term_first(head))
 	if found == ø { return ø }
-	if (found.kind == DEFINITION or found.kind == THEOREM) and #list_items(term_second(head)) == #found.parameters then found else ø
+	if (found.kind == ConstantKind.Definition or found.kind == ConstantKind.Theorem) and #list_items(term_second(head)) == #found.parameters then found else ø
 }
 # a part of the constant, its type or its value, with these levels
 part_with_levels(of: Constant, part: int, level_list: int) as int := with_levels(part, of.parameters, level_list, environment_state.all_renewed or of.name in environment_state.renewed)
