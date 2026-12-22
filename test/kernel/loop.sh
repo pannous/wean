@@ -195,8 +195,8 @@ while :; do
 			[ -z "$group_pid" ] || ! kill -0 "$group_pid" 2>/dev/null || { stop "$group_pid"; report "$running" "cut short by ${sha:0:9}"; }
 			running=$sha
 			rm -f "$LOOP/$sha/fast"
-			start run_commit "$sha"; group_pid=$started_pid
 			prune
+			start run_commit "$sha"; group_pid=$started_pid
 		fi
 	fi
 	[ "${1-}" != --once ] || { wait "$group_pid"; group_pid=; exit; }
