@@ -76,6 +76,17 @@ def unfoldable? (term : Term) : KernelM (Option (Constant × Hint)) := do
   if constant.parameters.length != levels.length then return none
   return constant.hint?.map (constant, ·)
 
+/-- The function applied to the items; as many of its lambdas as there are items for are filled at once, without the
+applications in between ever being made. -/
+def filledOrApplied (function : Term) (items : Array Term) : KernelM Term := do
+  let mut body := function
+  let mut taken := 0
+  while taken < items.size do
+    let .binder .lambda _ _ inner := body.form | break
+    body := inner
+    taken := taken + 1
+  applied (← filled body items 0 taken) items taken
+
 /-- The head's definition unfolded. -/
 def unfolded? (term : Term) : KernelM (Option Term) := do
   let some (constant, _) ← unfoldable? term | return none
@@ -88,7 +99,7 @@ def unfolded? (term : Term) : KernelM (Option Term) := do
       let made ← constant.withLevels (← valueOf constant) levels
       modifyFindings fun findings => { findings with unfolded := findings.unfolded.add (head, made) }
       pure made
-  applied value term.arguments
+  filledOrApplied value term.arguments
 
 /-- A lambda applied, reduced where that only drops arguments or picks one. -/
 def betaIfCheap (term : Term) : KernelM Term := do
@@ -290,15 +301,7 @@ partial def headStep (term : Term) (cheap : Bool) : KernelM (Option Term) := do
   | _ =>
     let head ← whnfCore term.head cheap
     let items := term.arguments
-    if let .binder .lambda _ _ body := head.form then
-      let mut body := body
-      let mut taken := 1
-      while taken < items.size do
-        let .binder .lambda _ _ inner := body.form | break
-        body := inner
-        taken := taken + 1
-      return ← applied (← filled body items 0 taken) items taken
-    if head != term.head then return ← applied head items
+    if head.isLambda || head != term.head then return ← filledOrApplied head items
     let made ← recursionStep head items
     if made.isSome then recordUnfolding head
     return made
@@ -346,9 +349,9 @@ partial def recursorStep (constant : Constant) (levels : List Level) (recursor :
   let given := major.arguments
   if rule.fields > given.size || levels.length != constant.parameters.length then return none
   let value ← constant.withLevels rule.value levels
-  let value ← applied value items 0 (recursor.parameters + recursor.motives + recursor.minors)
-  let value ← applied value given (given.size - rule.fields)
-  applied value items (recursor.majorPlace + 1)
+  let before := items.extract 0 (recursor.parameters + recursor.motives + recursor.minors)
+  let fields := given.extract (given.size - rule.fields) given.size
+  filledOrApplied value (before ++ fields ++ items.extract (recursor.majorPlace + 1) items.size)
 
 /-- For a type with one possible value, equality above all: the constructor by the type alone, if the types agree. -/
 partial def constructorByType (term : Term) (recursor : Recursor) : KernelM Term := do
