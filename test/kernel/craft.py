@@ -467,6 +467,11 @@ def uses_of_odd_levels(f, at, one, other):
     f.axiom(f"proof{at}", Pi(S(one), A(C(f"takes{at}", *named), V(0))), levels=named)
     f.inductive(1, (f"Holds{at}", Pi(S(one), S(succ(mx(one, other)))), [(f"Holds{at}.mk", Pi(S(one), S(other), A(C(f"Holds{at}", *named), V(1))))]), levels=named)
     f.inductive(0, (f"Rec{at}", S(succ(succ(mx(one, other)))), [(f"Rec{at}.mk", Pi(A(C("List", succ(mx(one, other))), C(f"Rec{at}", *named)), C(f"Rec{at}", *named)))]), levels=named)
+    size = S(succ(mx(one, other)))
+    f.inductive(1, (f"Box{at}", Pi(size, size), [(f"Box{at}.mk", Pi(size, V(0), S(other), Pi(S(one), S(other)), A(C(f"Box{at}", *named), V(3))))]), levels=named)
+    for name, given in {"Nested": named, "NestedTurned": [v, u, "w"]}.items():
+        within = level_with(succ(mx(one, other)), dict(zip(named, given)))
+        f.inductive(0, (f"{name}{at}", S(within), [(f"{name}{at}.mk", Pi(A(C(f"Box{at}", *given), C(f"{name}{at}", *named)), C(f"{name}{at}", *named)))]), levels=named)
     for way, given in {"alike": named, "turned": [v, u, "w"], "fixed": [u, 0, succ(v)]}.items():
         given_to = dict(zip(named, given))
         for of, level in {"one": one, "other": other}.items():
