@@ -18,6 +18,7 @@ wean starts as a copy of wap (/Users/me/dev/angles/wap), a self-hosted language 
 - `kernel/`: Lean's kernel: levels, terms, reduction, inductive types, the checker of exported declarations (lean4export)  
 - `parser/`: Lean's syntax: tokens, parser combinators, the grammar a file adds by `syntax`, `notation` and `macro`, modules and their imports. `parser/builtin.txt` is made by `parser/extract.wap` from Lean's source, never written by hand.  
 - `wap/`: the compiler wean is built with, still wap's: parse → rules → bind → type → elaborate → emit. Its parts go as Lean's own replace them (notes/plan.md).  
+- `wean/`: wean's own source in Lean syntax, for what Lean itself has not in Lean: kernel, then WebAssembly emitter and runtime. Each file replaces its wap version once wean compiles it.  
 - `lib/`: modules that programs import; `scripts/`: builds, seed, counts  
 - `test/kernel/`, `test/parser/`: comparisons with Lean; `test/wap/`: the compiler's own tests  
 - `lean/`: Lean's source, read only, out of git  
@@ -69,3 +70,6 @@ Progress is measured by the `.lean` files in `lean/` (src/Init, src/Std, src/Lea
 - README.md is the user's: propose changes, don't make them.  
 - Files named to the user are written with their full path, so that they can be clicked.  
 - Questions for the user go through a multiple-choice popup in the day, and into open-decisions.md at night (until 10:00); work goes on meanwhile.  
+
+This main thread should be for implementation. Do all tests and background tasks with background agents or cloud agents, but don't block yourself.  
+don't inform the supervisor about the status. I will check here myself. Only tell them if you find something that needs to be fixed in WAP or something that's really interesting and can maybe be cherry-picked from here.  
