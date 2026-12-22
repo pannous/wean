@@ -1,8 +1,9 @@
 import Backend.Emit
 
 /-!
-The compiler of Lean programs to WebAssembly: `backend <Module> <program.wasm> [<function>]`. The program runs the
-function, `main` if none is named. The module and the runtime are found
+The compiler of Lean programs to WebAssembly: `backend [--whole] <Module> <program.wasm> [<function>]`. The program runs
+the function, `main` if none is named. With `--whole` a program that interprets holds all of the library it may ask for,
+used or not: it is larger, and interprets only what is new. The module and the runtime are found
 in LEAN_PATH, already elaborated.
 -/
 
@@ -47,10 +48,14 @@ partial def withImports (known : NameSet) (module : Name) : IO NameSet := do
   if known.contains module then return known
   (← importsOf module).foldlM withImports (known.insert module)
 
-def usage : String := "usage: backend <Module> <program.wasm> [<function>]"
+def wholeOption : String := "--whole"
+def usage : String := "usage: backend [--whole] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
-  let target :: output :: named := arguments | IO.eprintln usage; return 2
+  let (options, words) := arguments.partition (·.startsWith "--")
+  let whole := options.contains wholeOption
+  unless options.all (· == wholeOption) do IO.eprintln usage; return 2
+  let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
     | [] => pure `main
     | [name] => pure name.toName
@@ -63,7 +68,7 @@ def main (arguments : List String) : IO UInt32 := do
   let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1)
   let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
   let env ← importModules (modules.map ({ module := · })).toArray {}
-  let (module, missing) ← moduleOf env (imported.erase target) main
+  let (module, missing) ← moduleOf env (imported.erase target) main whole
   IO.FS.writeBinFile output module.bytes
   for name in missing do IO.eprintln s!"nobody provides {name}"
   return 0

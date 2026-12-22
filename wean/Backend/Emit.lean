@@ -745,6 +745,17 @@ def makeExternalsKnown (externals : Array Name) : Emitter Unit := do
           catch fault => faults := faults.push (toString fault)
   unless faults.isEmpty do refuse ("\n".intercalate faults.toList)
 
+/-- All functions that the program can ask for by name become part of it, as Lean's own programs hold its whole library:
+what a program does not hold it interprets. -/
+def takeAllAsked : Emitter Unit := do
+  let { env, asked, .. } ← read
+  for isAsked in asked, index in 0...asked.size do
+    unless isAsked do continue
+    for declaration in IR.declMapExt.getModuleIREntries env index do
+      let .fdecl (f := name) .. := declaration | continue
+      if Compiler.LCNF.isBoxedName name then continue
+      if let .constant ← calleeOf name then discard <| partIndexOf (.constant name)
+
 /-- A row of the static data for each key: the key, and what belongs to it. Their number stands before them, and they are
 in the order of the keys. -/
 def tableOf (rows : Array (UInt64 × Nat)) : Emitter Nat := do
@@ -826,8 +837,8 @@ def dataFrom (data : Array Data) : ByteArray :=
     (address - dataAt - row.size).fold (init := row) (fun _ _ row => row.push 0) ++ bytes
 
 /-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
-name. -/
-def moduleOf (env : Environment) (provided : NameSet) (main : Name) : IO (Wasm.Module × Array String) := do
+name; a `whole` program holds all of it. -/
+def moduleOf (env : Environment) (provided : NameSet) (main : Name) (whole : Bool) : IO (Wasm.Module × Array String) := do
   let write : Emitter Wasm.Module := do
     -- the landmarks, known at the end
     let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
@@ -840,6 +851,7 @@ def moduleOf (env : Environment) (provided : NameSet) (main : Name) : IO (Wasm.M
       | some name => pure #[⟨"worker", .function, ← partIndexOf (.body name)⟩]
       | none => pure #[]
     makeExternalsKnown ((entriesOf env externAttr).map (·.1))
+    if whole then takeAllAsked
     let functions ← writeParts #[]
     let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place))
     let modules ← tableOf (← modulesAsked)

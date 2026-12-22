@@ -92,7 +92,7 @@ makeSeed() {
 		build
 		backendByItself
 		cmp -s "$seed/new.wasm" "$seed/backend.wasm" || { changed=backend; seedWith "$seed/new.wasm" backend "$(sourcesOf backend)"; }
-		make "$tree/wean/Command.lean"
+		makeCommand
 		cmp -s "$made/program_Command.wasm" "$seed/lean.wasm" || { changed+=" lean"; seedWith "$made/program_Command.wasm" lean "$(sourcesOf lean)"; }
 		[ -n "$changed" ] || break
 		echo "round $round: other bytes of $changed" >&2
@@ -122,8 +122,10 @@ pack() { # <program>
 	mv "$1.packed" "$1"
 	rm "$1.cwasm"
 }
+# options of the backend for the next programs
+backendOptions=()
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
-	"$seed/bin/backend" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
+	"$seed/bin/backend" "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
 	"$host" compile "$2.wasm" "$2.cwasm"
 	launcher "$2.cwasm" "$2"
 }
@@ -142,9 +144,15 @@ start() { # <file.lean> <argument>…
 }
 # a folder as Lean's own, where the command finds the library from its own place
 home=$tree/data/lean/wean
+# the command that compiles and runs everything holds the whole library
+makeCommand() {
+	local backendOptions=(--whole)
+	make "$tree/wean/Command.lean"
+}
 wean() {
 	mkdir -p "$home/bin"
-	ownCommand Command wean
+	makeCommand
+	place "$(nameOf Command.lean)" wean
 	ln -sfn "$(dirname "$bin")/lib" "$home/lib"
 	ln -sf wean "$home/bin/lean"
 	ln -sfn "$(dirname "$bin")/include" "$home/include"
