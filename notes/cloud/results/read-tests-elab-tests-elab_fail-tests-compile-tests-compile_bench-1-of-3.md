@@ -1,210 +1,136 @@
 # read: tests/elab tests/elab_fail tests/compile tests/compile_bench, part 1 of 3
 
-Commit 6317861, Linux x86_64, 1183 of 1183 files, 2026-12-22 14:07:08.
+Commit a64bc5d, Linux x86_64, 1183 of 1183 files, 2026-12-22 15:07:05.
 
 ```
-differs	lean/tests/compile/file_read_overflow.lean	exit 134: 0a1 > Error: the program gave the host a place outside its memory 
-differs	lean/tests/compile_bench/parser.lean	exit 1: 0a1,9 > ../../src/Init/Prelude.lean:665:0: error: unexpected identifier; expected command >  > ../../src/Init/Prelude.lean:2137:0: error: unexpected identifier; expected command 
-differs	lean/tests/elab/10687.lean	exit 0: 4,5d3 < tracing: foo < 5 8a7,8 
-differs	lean/tests/elab/async_base_functions.lean	exit 1: 0a1,5 > PANIC at racer elab.async_base_functions:36:2: assertion violation: ( __do_lift._@.elab.async_base_functions.737594841._hygCtx._hyg.47.0 ) == 10 >  >  
+differs	lean/tests/compile_bench/incr_header_load.lean	exit 1: 0a1,5 > uncaught exception: process 'lean' exited with code 1 > stderr: > uncaught exception: no such file or directory (error code: 2) 
 differs	lean/tests/elab/async_dns.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.DNS.getAddrInfo' 
 differs	lean/tests/elab/async_select_socket.lean	exit 1: 1,2c1 < sending client < sending client --- 
 differs	lean/tests/elab/async_surface_sleep.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.Timer.mk' 
 differs	lean/tests/elab/async_tcp_half.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.TCP.Socket.new' 
-differs	lean/tests/elab/currentDir.lean	exit 1: 0a1,3 > /home/user/wean/lean/tests/elab > /home/user/wean/lean/tests/elab/.. > currentDir.lean:18:0-18:5: error: expected /home/user/wean/lean/tests, got /home/user/wean/lean/tests/elab/.. 
-differs	lean/tests/elab/file_not_found.lean	exit 1: 0a1,10 > file_not_found.lean:48:0-48:5: error: unsupported operation (error code: 95, wASI has no rights of files) > file_not_found.lean:47:0-47:11: error: ❌️ Docstring on `#guard_msgs` do
+differs	lean/tests/elab/file_not_found.lean	exit 1: 0a1,5 > file_not_found.lean:53:0-53:5: error: expected an error, but the action succeeded > file_not_found.lean:52:0-52:11: error: ❌️ Docstring on `#guard_msgs` does not match generated me
 differs	lean/tests/elab/float_conversions.lean	exit 1: 0a1,10 > float_conversions.lean:181:0-181:5: error: check failed > float_conversions.lean:180:0-180:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  
-differs	lean/tests/elab/grind_clean_den.lean	exit 1: 0a1,9 > grind_clean_den.lean:24:73-24:78: error: kernel type checker failed at >   IsCharP α 0 > with error message 
-differs	lean/tests/elab/grind_pp_attr.lean	exit 1: 0a1,72 > @[grind =] > example := >   0 
-differs	lean/tests/elab/ioNulBytes.lean	exit 1: 0a1 > ioNulBytes.lean:15:0-15:5: error: unsupported operation (error code: 95, wASI has no rights of files) 
-differs	lean/tests/elab/isDefEqProjIssue.lean	exit 1: 0a1,8 > isDefEqProjIssue.lean:60:0-60:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  > - error: (deterministic) timeout at `whnf`, maximum number of heartbea
-differs	lean/tests/elab/issue_14576_min.lean	exit 1: 0a1,10 > (w : W) → L (E w) w.1.1 → E w > issue_14576_min.lean:30:0-30:5: error: (kernel) invalid projection >   w✝⁷.1 
-differs	lean/tests/elab/kernelMaxRecDepth.lean	exit 1: 0a1,4 > kernelMaxRecDepth.lean:25:0-25:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  > - error: (kernel) deep recursion detected, use `set_option maxRecDept
 differs	lean/tests/elab/kernel_maxheartbeats.lean	exit 1: 0a1,11 > kernel_maxheartbeats.lean:13:0-13:8: error: (kernel) declaration type mismatch, 'ack_4_4' has type >   100000 = 100000 > but it is expected to have type 
 differs	lean/tests/elab/libuv.lean	exit 1: 0a1,5 > 0 > libuv.lean:5:0-5:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  
 differs	lean/tests/elab/net_addr.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Net.IPv4Addr.toString' 
-differs	lean/tests/elab/sharecommon.lean	exit 1: 0a1,48 > sharecommon.lean:28:0-28:5: error: check failed > sharecommon.lean:27:0-27:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  
-differs	lean/tests/elab/task_iterators.lean	exit 1: 0a1,31 > Values in original order: [(1, false), (2, false), (3, false)] > FAILED: Task 1 did not see Task 2 complete (suggests sequential execution) > task_iterators.lean:118:0-118:11: error: 
-differs	lean/tests/elab/thunk.lean	exit 0: 1,2d0 < 1 < 2 5d2 
-differs	lean/tests/elab/try_heartbeats.lean	exit 1: 0a1,23 > try_heartbeats.lean:37:0-37:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  > - error: (deterministic) timeout at `«tactic execution»`, maximum num
 lacking	lean/tests/compile/compact_closure.lean	nobody provides Lean.CompactedRegion.save 
-lacking	lean/tests/compile/incr_cli_snapshot.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/compile/incr_cli_snapshot.lean	nobody provides Lean.CompactedRegion.save 
 lacking	lean/tests/compile_bench/http_server_tcp.lean	nobody provides Std.Internal.UV.TCP.Socket.new 
-lacking	lean/tests/compile_bench/incr_header_load.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/compile_bench/watchdogRss.lean	nobody provides IO.Process.spawn 
 lacking	lean/tests/elab/async_http_dispatch.lean	nobody provides Std.Internal.UV.Timer.mk 
 lacking	lean/tests/elab/async_http_fuzz.lean	nobody provides Std.Internal.UV.Timer.mk 
 lacking	lean/tests/elab/async_http_hang_regressions.lean	nobody provides Std.Internal.UV.Timer.mk 
 lacking	lean/tests/elab/async_http_request_line.lean	nobody provides Std.Internal.UV.Timer.mk 
 lacking	lean/tests/elab/async_http_trailers.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/bv_arith.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_bitwise.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_decide_rewriter.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_decide_shift_symbolic.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_decide_types.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_errors.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_inequality.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_parametric_struct.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_reflection_stress.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_sint.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_substructure.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/bv_uninterpreted.lean	nobody provides IO.Process.spawn 
-lacking	lean/tests/elab/replayConst.lean	nobody provides IO.Process.spawn 
-too-slow	lean/tests/elab/sync_recursive_mutex.lean	over 120 s 
-   1134 alike
-     24 differs
-     23 lacking
+not-made	lean/tests/compile/expr.lean	 
+not-made	lean/tests/compile/link_lake.lean	 
+not-made	lean/tests/compile_bench/parser.lean	 
+not-made	lean/tests/compile_bench/watchdogRss.lean	 
+   1160 alike
+     10 differs
+      8 lacking
       1 left-out
-      1 too-slow
+      4 not-made
 ```
+
+`main` at a93946a, seed wean-seed-2026-12-22-6a13426f, Lean 4.34.1, wasmtime 51.0.2. The checks of section 2 gave the answers it asks for.
 
 ## The causes
 
-| cause | files |  
-|---|---|  
-| no process is started | 16 |  
-| nothing of libuv | 12 |  
-| `dbg_trace` goes past the redirected stderr | 3 |  
-| heartbeats are not counted | 3 |  
-| tasks run one after another | 3 |  
-| no access rights of files | 2 |  
-| one each: a free variable in two objects, the kernel's recursion limit, `shareCommon`, the current folder, a read too big for memory, the start of a program that uses `Lean`, the 32-bit word, `Lean.CompactedRegion.save` missing (`compact_closure.lean`), a name in a message | 9 |  
+| cause | files |
+|---|---|
+| nothing of libuv: `Std.Internal.UV.*`, `Std.Net.IPv4Addr.toString`, `Lean.libUVVersion` | 12: `async_dns`, `async_select_socket`, `async_surface_sleep`, `async_tcp_half`, `libuv`, `net_addr`, `http_server_tcp`, five `async_http_*` |
+| wasmtime takes over 120 s to translate a program that holds all of Lean | 4: `expr`, `link_lake`, `parser`, `watchdogRss` |
+| `Lean.CompactedRegion.save` is missing | 3: `compact_closure`, `incr_cli_snapshot`, `incr_header_load` |
+| the word has 32 bits | 1: `float_conversions` |
+| the kernel's heartbeats are counted in larger steps than Lean's | 1: `kernel_maxheartbeats` |
+| the box: root may write a read-only file, and Lean itself fails there alike | 1: `file_not_found` |
+
+`async_dns.lean` fails in Lean too on this box, which has no name server; wean ends earlier, at the missing `getAddrInfo`.
 
 ## Verdicts
 
-No case was seen where wean accepts a false declaration. Two of its kernel's answers differ from Lean's:
+No case was seen where wean accepts a false declaration. **Accepted by wean, refused by Lean: only by a limit.** Lean counts small allocations as heartbeats, wean's kernel compares the same number with its own steps (`mostSteps`, `wean/Kernel/Environment.lean`, `wean/Kernel/Check.lean:29`), of which it takes fewer. So a true declaration passes under a limit that stops Lean:
 
-**Refused by wean, accepted by Lean: one free variable in two objects is two locals.** `grind_clean_den.lean`, "application type mismatch: argument has type `Field α`, expected `Field α`".
+```lean
+import Lean
+open Lean
+def sum : Nat → Nat
+  | 0 => 0
+  | n+1 => (sum n + n) % 7
+#eval show CoreM Unit from do
+  let n := mkApp (mkConst ``sum) (mkRawNatLit 300)
+  let nat := mkConst ``Nat
+  let eq := mkApp3 (mkConst ``Eq [1]) nat n (mkRawNatLit (sum 300))
+  let value := mkApp2 (mkConst ``Eq.refl [1]) nat (mkRawNatLit (sum 300))
+  for most in [100, 1000, 3000, 10000, 30000, 100000, 1000000] do
+    let made := (← getEnv).addDeclCore most.toUSize 0 (.thmDecl { name := `t, levelParams := [], type := eq, value }) none
+    IO.println s!"{most} {match made with | .ok _ => "added" | .error .deterministicTimeout => "timeout" | .error _ => "other"}"
+```
+
+At 10000 Lean says `timeout` and wean `added`; below both say `timeout`, above both `added`.
+
+In `kernel_maxheartbeats.lean` both refuse, for different reasons:
 
 ```lean
 import Lean
 open Lean Meta
-run_meta
-  withLocalDeclD `a (.const ``Nat []) fun a => do
-    let copy := Expr.fvar ⟨a.fvarId!.name⟩  -- the same free variable, in another object
-    let same := Kernel.isDefEq (← getEnv) (← getLCtx) a copy
-    logInfo m!"{a == copy} {same.toOption}"
+def fib : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | n + 2 => fib (n + 1) + fib n
+set_option maxHeartbeats 500
+run_meta do
+  let type ← mkEq (← mkAppM ``fib #[mkNatLit 10000]) (mkNatLit 100000)
+  addDecl <| .thmDecl { name := `t, levelParams := [], type, value := ← mkEqRefl (mkNatLit 100000) }
 ```
 
-wean: `true some (false)`. Lean: `true some (true)`. `termOf` (`wean/Kernel/Environment.lean`) keeps what it has read by the pointer of the expression, and `localFor` makes a new local without asking whether the `FVarId` is already in `locals`. Every question with a context is concerned: `Kernel.isDefEq`, `Kernel.whnf`, `Kernel.check`. As a user meets it (with the variables written as binders of the example itself the test's own example passes):
-
-```lean
-open Std Lean.Grind
-variable {α : Type} [Field α] [LE α] [LT α] [LawfulOrderLT α] [IsLinearOrder α] [OrderedRing α]
-example (a b : α) (h : a < b / (3/2)) : 3 * a < 2*b := by grind
-```
-
-wean: `kernel type checker failed at IsCharP α 0`. Lean: no message.
-
-**Accepted by wean, refused by Lean: only by a limit.** `kernelMaxRecDepth.lean`: under `maxRecDepth 256` Lean's kernel refuses `Nat.succ` nested 8000 deep with `(kernel) deep recursion detected`, wean's adds it. The declaration is true, and Lean accepts it with a higher limit. `elaboratorAdd` (`wean/Runtime/Kernel.lean`) takes `_mostHeartbeats` and `_deepest` and uses neither. `kernel_maxheartbeats.lean` is the same for heartbeats: both refuse, Lean with `(kernel) deterministic timeout`, wean with `declaration type mismatch`.
+Lean: `(kernel) deterministic timeout`. wean: `(kernel) declaration type mismatch, 't' has type 100000 = 100000 but it is expected to have type fib 10000 = 100000`.
 
 ## The other causes, smallest reproducers
 
 Each is what `data/lean/wean/bin/lean` and Lean 4.34.1 say of the file.
 
-**No process is started** (`IO.Process.spawn`: the `bv_decide` tests, and the tests that call `lean`).
+**Nothing of libuv.** The commits 58a864f, f506e5d and 7a50f1f, which came to `main` while this part ran, are about this and are not measured here.
 
 ```lean
-#eval IO.Process.spawn { cmd := "true" } >>= (·.wait)
+import Std.Internal.UV.Timer
+#eval show IO Unit from do let _ ← Std.Internal.UV.Timer.mk 1 false; IO.println "made"
 ```
-wean: `Could not find native implementation of external declaration 'IO.Process.spawn'`. Lean: `0`.
-
-**Nothing of libuv** (`Std.Internal.UV.*`: timers, TCP, DNS; `Std.Net.IPv4Addr.toString` too).
+wean: `Could not find native implementation of external declaration 'Std.Internal.UV.Timer.mk'`. Lean: `made`. The same with `Std.Internal.UV.TCP` and `TCP.Socket.new`.
 
 ```lean
-import Std.Async.Timer
-#eval (do Std.Async.sleep 10; IO.println "slept" : Std.Async.Async Unit).block
+import Std.Net.Addr
+#eval (Std.Net.IPv4Addr.ofParts 127 0 0 1).toString
 ```
-wean: `nobody provides Std.Internal.UV.Timer.mk`. Lean: `slept`.
-
-**`dbg_trace` goes past the redirected stderr** (`10687.lean`, `grind_pp_attr.lean`, `thunk.lean`), so `#guard_msgs` does not see it and it comes out before the messages of earlier commands.
+wean: `Could not find native implementation of external declaration 'Std.Net.IPv4Addr.toString'`. Lean: `"127.0.0.1"`.
 
 ```lean
-import Lean
-/-- info: seen -/
-#guard_msgs in
-run_cmd dbg_trace "seen"
+import Lean.Runtime
+#eval Lean.libUVVersion >>> 16
 ```
-wean: prints `seen`, then the docstring does not match. Lean: no message.
+wean: `0`. Lean: `1`. `Lean.openSSLVersion >>> 28` is likewise `0` in wean and `3` in Lean.
 
-**Heartbeats are not counted** (`isDefEqProjIssue.lean`, `kernel_maxheartbeats.lean`, `try_heartbeats.lean`): `lean_io_get_num_heartbeats` always gives 0, so `maxHeartbeats` stops nothing.
-
-```lean
-def f : Nat → Nat | 0 => 0 | n+1 => f n + 1
-set_option maxHeartbeats 1 in
-example : f 50 = 50 := by simp [f]
-```
-wean: accepted. Lean: `(deterministic) timeout at isDefEq, maximum number of heartbeats (1) has been reached`.
-
-**Tasks run one after another**, a sleeping one holds up the rest (`async_base_functions.lean`, `task_iterators.lean`; `sync_recursive_mutex.lean` never ends, as one task sleeps in a loop until another sets a reference).
+**`Lean.CompactedRegion.save` is missing**, and with it `--incr-save` and `--incr-header-save` of the command.
 
 ```lean
-def race : IO Unit := do
-  let r ← IO.mkRef #[]
-  let a ← IO.asTask (do IO.sleep 400; r.modify (·.push "slow"))
-  let b ← IO.asTask (do IO.sleep 50; r.modify (·.push "fast"))
-  let first ← IO.waitAny [a.map fun _ => "slow", b.map fun _ => "fast"]
-  IO.println s!"first {first}"
-  discard <| IO.wait a; discard <| IO.wait b
-  IO.println s!"{← r.get}"
-#eval race
-```
-wean: `first slow`, `#[slow, fast]`. Lean: `first fast`, `#[fast, slow]`.
-
-**No access rights of files** (`file_not_found.lean`, `ioNulBytes.lean`).
-
-```lean
-#eval do
+import Lean.CompactedRegion
+#eval show IO Unit from do
   let (_, path) ← IO.FS.createTempFile
-  IO.setAccessRights path { user := { read := true } }
-  IO.println "set"
+  let _ ← unsafe Lean.CompactedRegion.save path `x "kept" #[] none
+  IO.println "saved"
 ```
-wean: `unsupported operation (error code: 95, wASI has no rights of files)`. Lean: `set`.
+wean: `Could not find native implementation of external declaration 'Lean.CompactedRegion.save'`. Lean: `saved`.
 
-**`shareCommon` shares nothing** (`sharecommon.lean`), as `wean/Runtime/World.lean` says of itself.
+**The word has 32 bits.**
 
 ```lean
-import Lean
-unsafe def go : IO Unit := do
-  let n ← IO.mkRef 1000
-  let a := toString (← n.get); let b := toString (← n.get)
-  let (a, b) := (ShareCommon.shareCommon' (a, b))
-  IO.println (ptrAddrUnsafe a == ptrAddrUnsafe b)
-#eval go
+#eval (4000000000 : Float).toISize
+#eval (5000000000 : Float).toUSize
 ```
-wean: `false`. Lean: `true`.
+wean: `2147483647`, `4294967295`. Lean: `4000000000`, `5000000000`.
 
-**The current folder is not normalized** (`currentDir.lean`).
+**A program that holds all of Lean takes long to translate.** `import Lean` with an empty `main` becomes about 109 MB of WebAssembly. `scripts/wasm.sh make` took 98 s for `link_lake`, 100 s for `expr`, 90 s for `watchdogRss` and 93 s for `parser` with two at once, and 5 to 6 GB of memory each. With four at once they pass the 120 s that `test/backend/compare.sh` gives, and the row has no message. Their own answers are being measured with two at once.
 
-```lean
-#eval do
-  let here ← IO.Process.getCurrentDir
-  IO.Process.setCurrentDir ".."
-  let there ← IO.Process.getCurrentDir
-  IO.Process.setCurrentDir here
-  IO.println there
-```
-wean: `/home/user/wean/..`. Lean: `/home/user`.
+## Against the part before, at 6317861
 
-**A read too big for memory stops the program** (`file_read_overflow.lean`).
-
-```lean
-def two : IO Unit := do
-  let (h, _) ← IO.FS.createTempFile
-  try discard <| h.read ((0 : USize) - 1); IO.println "read"
-  catch e => IO.println s!"caught {e}"
-#eval two
-```
-wean: `Error: the program gave the host a place outside its memory`. Lean: `caught resource exhausted (error code: 12, not enough memory)`.
-
-**A program that uses `Lean` starts only the modules it imports** (`compile_bench/parser.lean`): `import Lean.Parser.Module` alone does not know `grind_pattern`, whose parser is in `Lean.Meta.Tactic.Grind.Parser`. With `import Lean` the same program reads `Init/Prelude.lean` without an error. Lean's compiler calls `lean_initialize` for such a program (`src/Lean/Compiler/LCNF/EmitC.lean:1019`).
-
-**The word has 32 bits** (`float_conversions.lean`): `#eval (4000000000 : Float).toISize` gives `2147483647`, Lean's 64-bit build `4000000000`. The test itself assumes 64 bits here.
-
-**Only in form** (`issue_14576_min.lean`): the same refusal, but the message names the local `w✝⁷.1` where Lean writes `w.1`.
-
-## The box
-
-nproc 4, 16 GB of memory, 22 minutes for the part, 2 for `scripts/wasm.sh wean`. Every step of the note worked as written, the seed's 404 for a Linux archive foretold. `RUNNERS` was 3, but the comparison of `read` does not look at it: `AT_ONCE` is `nproc`, so 4 ran at once.
-
-Lean 4.34.1 itself was run on the 41 files of `tests/elab` that are not alike. Two fail there too, by the box: `async_dns.lean` (no name server) and the second half of `file_not_found.lean` (root may write a read-only file). These say nothing against wean until they are run elsewhere.
+1160 alike, then 1134. All reproducers of the earlier reports of parts 1 to 3 were run again. Those that still differ: libuv, `openSSLVersion`, the 32-bit word, and two that time out as Lean does but name another place (`whnf` or `transform` for `isDefEq`), as the elaborator's heartbeats are not counted one for one. Processes, `dbg_trace`, `shareCommon`, access rights, the current folder, waiting tasks, one free variable in two objects and the kernel's depth limit now give Lean's answers.
