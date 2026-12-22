@@ -1,0 +1,713 @@
+/* Inductive declarations: checked, and their constructors and recursors made (lean/src/kernel/inductive.cpp), in the
+   order of Lean's kernel.
+
+   A type that occurs inside another family's parameters (`List T` in a constructor of `T`) is nested. Such a declaration
+   is first made with a copy of `List T` beside `T`, an auxiliary type under `_nested`; what comes out is translated back
+   to `List T`, checked again, and only that is kept. */
+use store
+use levels
+use substitute
+use environment
+use check
+use declare
+
+class StatedConstructor { name: int; type: int }
+class StatedType { name: int; type: int; constructors: list<StatedConstructor> }
+
+# the parameter counts a Lean `Nat` holds without a big number; of those the kernel reads 32 bits
+SMALL_COUNTS := 1 << 63
+auxiliary_prefix = named("_nested")
+# what marks a binder's type for the elaborator, by its count of arguments: the first argument is the type meant
+type_annotations: map<int, int> = {}
+type_annotations[named("outParam")] = 1
+type_annotations[named("semiOutParam")] = 1
+type_annotations[named("optParam")] = 2
+type_annotations[named("autoParam")] = 2
+
+# checks the types declared together and adds them, their constructors and their recursors
+declare_inductive(level_parameters: list<int>, parameters: int, types: list<StatedType>, safety: int) := {
+	additions.names = []
+	try { add_inductive(level_parameters, parameters, types, safety) } catch why {
+		withdraw_additions()
+		raise "${why}"
+	}
+}
+add_inductive(level_parameters: list<int>, parameters: int, types: list<StatedType>, safety: int) := {
+	refuse_auxiliary_names(types)
+	if parameters >= SMALL_COUNTS { raise "invalid inductive datatype, number of parameters is too big" }
+	count = parameters & MOST_COUNT
+	level_list = list_number(level_parameters.map(parameter))
+	refuse_uneven_occurrences(types, count, level_list)
+	new_checker(safety)
+	unnested = without_nesting(types, count, level_list)
+	add_plain_inductive(Block(level_parameters, count, unnested.types, safety, #unnested.nested, level_list, search_for(unnested.types.map(type => type.name))))
+	if #unnested.nested > 0 { restore_nesting(unnested, types, level_parameters) }
+}
+
+# --- what is added, so that a refusal can take it back
+
+class Additions { names: list<int> = [] }
+additions = Additions()
+add_new(made: Constant) := {
+	refuse_twice(made.name)
+	add_constant(made)
+	additions.names.add(made.name)
+}
+withdraw_additions() := {
+	for name in additions.names { forget_constant(name) }
+	additions.names = []
+}
+# what the checker remembers was found with fewer constants; its locals stay
+forget_findings() := {
+	checker.inferred = {}
+	checker.checked = {}
+	checker.heads = {}
+	checker.normals = {}
+	checker.unfolded = {}
+	checker.same_pairs = {}
+	checker.different_pairs = {}
+	checker.steps = 0
+}
+
+# --- names
+
+recursor_name(type: int) as int := name_of_text(type, "rec")
+numbered_name(name: int, number: int) as int := {
+	if name_is_text(name) then name_of_text(name_prefix(name), "${name_part(name)}_${number}") else name_of_text(name, "_${number}")
+}
+with_last_part_of(prefix: int, name: int) as int := if name_is_text(name) then name_of_text(prefix, name_part(name)) else name_of_number(prefix, name_number(name))
+joined_name(prefix: int, name: int) as int := if name == ANONYMOUS then prefix else with_last_part_of(joined_name(prefix, name_prefix(name)), name)
+# the name with `prefix` at its start replaced; a name that doesn't start with it stays
+with_other_prefix(name: int, prefix: int, other: int) as int := {
+	if name == prefix { return other }
+	if name == ANONYMOUS then name else with_last_part_of(with_other_prefix(name_prefix(name), prefix, other), name)
+}
+starts_with(name: int, prefix: int) as bool := name == prefix or (name != ANONYMOUS and starts_with(name_prefix(name), prefix))
+
+# the item's first place, -1 if it is not among them
+place_among(items: list<int>, item: int) as int := {
+	for at in 0 .. #items { if items[at] == item { return at } }
+	-1
+}
+
+# --- a search for a part of a term, which remembers the terms searched
+
+class Search { meets: (int) -> bool; known: map<int, bool> }
+search_for(names: list<int>) as Search := Search(part => term_kind(part) == CONSTANT and term_first(part) in names, {})
+occurs(search: Search, term: int) as bool := {
+	if search.meets(term) { return yes }
+	kind = term_kind(term)
+	if kind < APPLY or kind == NATURAL or kind == STRING { return no }
+	known = search.known.get(term)
+	if known != ø { return known }
+	found = occurs_inside(search, term, kind)
+	search.known[term] = found
+	found
+}
+occurs_inside(search: Search, term: int, kind: int) as bool := {
+	if kind == PROJECTION { return occurs(search, term_third(term)) }
+	if occurs(search, term_first(term)) or occurs(search, term_second(term)) { return yes }
+	kind == LET and occurs(search, term_third(term))
+}
+
+# --- what is refused before anything is computed
+
+refuse_auxiliary_names(types: list<StatedType>) := {
+	search = Search(part => {
+		kind = term_kind(part)
+		(kind == CONSTANT or kind == PROJECTION) and starts_with(term_first(part), auxiliary_prefix)
+	}, {})
+	for type in types {
+		refuse_occurrence(search, type.name, type.type)
+		for constructor in type.constructors { refuse_occurrence(search, constructor.name, constructor.type) }
+	}
+}
+refuse_occurrence(search: Search, name: int, type: int) := {
+	if occurs(search, type) { raise "invalid declaration '${name_text(name)}', it uses the reserved prefix '${name_text(auxiliary_prefix)}'" }
+}
+/* Every occurrence of a declared type in a constructor's stated type is applied to the declaration's own levels and
+   parameters. Later checks see the types reduced, and reduction can make a wrong occurrence disappear. */
+class Evenness { declared: list<int>; occurring: Search; count: int; level_list: int; visited: map<int, bool> = {} }
+refuse_uneven_occurrences(types: list<StatedType>, count: int, level_list: int) := {
+	declared = types.map(type => type.name)
+	of = Evenness(declared, search_for(declared), count, level_list)
+	for type in types { for constructor in type.constructors { refuse_uneven(of, constructor.type, 0) } }
+}
+# `depth` is the count of binders above the term
+refuse_uneven(of: Evenness, term: int, depth: int) := {
+	if not occurs(of.occurring, term) { return }
+	key = term * PAIR_FACTOR + depth
+	if of.visited.get(key) != ø { return }
+	of.visited[key] = yes
+	kind = term_kind(term)
+	head = head_of(term)
+	if term_kind(head) == CONSTANT and term_first(head) in of.declared and argument_count(term) <= of.count {
+		if not is_even(of, head, arguments(term), depth) { raise "invalid occurrence of datatype '${name_text(term_first(head))}' being declared: it must be applied to the parameters and universe levels of the mutual declaration" }
+		return
+	}
+	if kind == PROJECTION { refuse_uneven(of, term_third(term), depth); return }
+	refuse_uneven(of, term_first(term), depth)
+	refuse_uneven(of, term_second(term), if is_binder(kind) then depth + 1 else depth)
+	if kind == LET { refuse_uneven(of, term_third(term), depth + 1) }
+}
+is_even(of: Evenness, head: int, items: list<int>, depth: int) as bool := {
+	if #items != of.count or depth < of.count or term_second(head) != of.level_list { return no }
+	for at in 0 .. #items { if items[at] != bound(depth - 1 - at) { return no } }
+	yes
+}
+
+# --- function types opened: a local for each binder
+
+# the type an annotated type means
+without_annotations(type: int) as int := {
+	head = head_of(type)
+	if term_kind(head) != CONSTANT { return type }
+	count = type_annotations.get(term_first(head))
+	if count == ø { return type }
+	if argument_count(type) != count { return type }
+	without_annotations(arguments(type)[0])
+}
+plain_local(type: int, name: int) as int := new_local(without_annotations(type), NO_TERM, name)
+
+# the locals of all binders, the domain each binder states, and what the function gives
+class Opened { locals: list<int>; domains: list<int>; result: int }
+# opened as far as it is written, the first binders by the locals given
+opened(type: int, given: list<int>) as Opened := {
+	locals: list<int> = []
+	domains: list<int> = []
+	body = type
+	while term_kind(body) == PI {
+		domain = filled(term_first(body), locals)
+		domains.add(domain)
+		locals.add(if #locals < #given then given[#locals] else plain_local(domain, binder_names[body - 1]))
+		body = term_second(body)
+	}
+	Opened(locals, domains, filled(body, locals))
+}
+# opened as far as it reduces to a function type; `compared`: the given locals have to be of the types stated
+opened_reduced(type: int, given: list<int>, compared: bool) as Opened := {
+	locals: list<int> = []
+	domains: list<int> = []
+	normal = whnf(type)
+	while term_kind(normal) == PI {
+		domain = term_first(normal)
+		domains.add(domain)
+		if #locals < #given {
+			local = given[#locals]
+			if compared and not is_same(domain, local_type(local)) { raise "parameters of all inductive datatypes must match" }
+			locals.add(local)
+		} else { locals.add(plain_local(domain, binder_names[normal - 1])) }
+		normal = whnf(filled_with(term_second(normal), locals[#locals - 1]))
+	}
+	Opened(locals, domains, normal)
+}
+
+# --- types declared together, none nested
+
+# an application of the declared type of that place, to the parameters and these indices
+class Occurrence { place: int; indices: list<int> }
+# a field that holds a value of a declared type, or a function to one with these arguments
+class RecursiveField { field: int; arguments: list<int>; occurrence: Occurrence }
+# what a recursor does for one constructor
+class Case { constructor: int; fields: list<int>; recursive_fields: list<RecursiveField>; result: Occurrence; minor: int = NO_TERM }
+class Elimination { motive: int; indices: list<int>; major: int; cases: list<Case> = [] }
+class Block {
+	level_parameters: list<int>
+	count: int
+	types: list<StatedType>
+	safety: int
+	nested: int
+	level_list: int
+	occurring: Search
+	parameters: list<int> = []
+	index_counts: list<int> = []
+	type_constants: list<int> = []
+	result_level: int = LEVEL_ZERO
+	elimination_level: int = LEVEL_ZERO
+	by_type_alone: bool = no
+	eliminations: list<Elimination> = []
+}
+add_plain_inductive(of: Block) := {
+	refuse_repeated_levels(of.level_parameters)
+	check_types(of)
+	declare_types(of)
+	forget_findings()
+	check_constructors(of)
+	declare_constructors(of)
+	forget_findings()
+	if not only_proves(of) { of.elimination_level = parameter(new_level_name(of.level_parameters)) }
+	of.by_type_alone = is_known_by_type(of)
+	add_eliminations(of)
+	add_cases(of)
+	declare_recursors(of)
+	forget_findings()
+	check_recursors(of)
+}
+
+check_types(of: Block) := {
+	for type in of.types {
+		is_first = #of.type_constants == 0
+		refuse_twice(type.name)
+		refuse_twice(recursor_name(type.name))
+		check(type.type, of.level_parameters)
+		shape = opened_reduced(type.type, of.parameters, not is_first)
+		if #shape.locals < of.count { raise "number of parameters mismatch in inductive datatype declaration" }
+		if is_first { of.parameters = shape.locals.take(of.count) }
+		of.index_counts.add(#shape.locals - of.count)
+		level = term_first(ensure_sort(shape.result))
+		if is_first { of.result_level = level }
+		if not same_level(level, of.result_level) { raise "mutually inductive types must live in the same universe" }
+		of.type_constants.add(constant(type.name, of.level_list))
+	}
+}
+domains_as_written(type: int) as list<int> := {
+	domains: list<int> = []
+	body = type
+	while term_kind(body) == PI { domains.add(term_first(body)); body = term_second(body) }
+	domains
+}
+declare_types(of: Block) := {
+	recursive = no
+	reflexive = no
+	for type in of.types { for constructor in type.constructors { for domain in domains_as_written(constructor.type) {
+		if occurs(of.occurring, domain) {
+			recursive = yes
+			if term_kind(domain) == PI { reflexive = yes }
+		}
+	} } }
+	all = of.types.map(type => type.name)
+	for at in 0 .. #of.types {
+		type = of.types[at]
+		family = Family(of.count, of.index_counts[at], type.constructors.map(constructor => constructor.name), recursive, reflexive, of.nested, all)
+		add_new(Constant(type.name, INDUCTIVE, of.level_parameters, type.type, safety: of.safety, family: family))
+	}
+}
+
+# the declared type of that place applied to the parameters and to indices in which no declared type occurs
+is_occurrence(of: Block, term: int, place: int) as bool := {
+	if head_of(term) != of.type_constants[place] { return no }
+	items = arguments(term)
+	if #items != of.count + of.index_counts[place] { return no }
+	for at in 0 .. of.count { if items[at] != of.parameters[at] { return no } }
+	for at in of.count .. #items { if occurs(of.occurring, items[at]) { return no } }
+	yes
+}
+occurrence_in(of: Block, term: int) as Occurrence? := {
+	for place in 0 .. #of.types {
+		if is_occurrence(of, term, place) { return Occurrence(place, arguments(term).drop(of.count)) }
+	}
+	ø
+}
+# a declared type may be what a field's function gives, never what it takes
+refuse_negative(of: Block, domain: int, constructor: int, place: int) := {
+	type = whnf(domain)
+	while occurs(of.occurring, type) {
+		if term_kind(type) != PI {
+			if occurrence_in(of, type) == ø { raise "arg #${place} of '${name_text(constructor)}' contains a non valid occurrence of the datatypes being declared" }
+			return
+		}
+		if occurs(of.occurring, term_first(type)) { raise "arg #${place} of '${name_text(constructor)}' has a non positive occurrence of the datatypes being declared" }
+		type = whnf(filled_with(term_second(type), plain_local(term_first(type), binder_names[type - 1])))
+	}
+}
+check_constructors(of: Block) := {
+	for place in 0 .. #of.types {
+		found: list<int> = []
+		for constructor in of.types[place].constructors {
+			if constructor.name in found { raise "duplicate constructor name '${name_text(constructor.name)}'" }
+			found.add(constructor.name)
+			check_constructor(of, constructor, place)
+		}
+	}
+}
+check_constructor(of: Block, constructor: StatedConstructor, place: int) := {
+	refuse_twice(constructor.name)
+	check(constructor.type, of.level_parameters)
+	shape = opened(constructor.type, of.parameters)
+	for at in 0 .. #shape.domains {
+		domain = shape.domains[at]
+		if at < of.count {
+			if not is_same(domain, local_type(of.parameters[at])) { raise "arg #${at + 1} of '${name_text(constructor.name)}' does not match inductive datatypes parameters'" }
+		} else {
+			level = sort_of(domain)
+			if not (is_at_least(of.result_level, level) or is_zero(of.result_level)) { raise "universe level of type_of(arg #${at + 1}) of '${name_text(constructor.name)}' is too big for the corresponding inductive datatype" }
+			if of.safety != UNSAFE { refuse_negative(of, domain, constructor.name, at + 1) }
+		}
+	}
+	if not is_occurrence(of, shape.result, place) { raise "invalid return type for '${name_text(constructor.name)}'" }
+}
+# the level of the sort a type belongs to
+sort_of(type: int) as int := term_first(ensure_sort(infer(type)))
+declare_constructors(of: Block) := {
+	for type in of.types { for at in 0 .. #type.constructors {
+		constructor = type.constructors[at]
+		facts = Constructor(type.name, at, of.count, #domains_as_written(constructor.type) - of.count)
+		add_new(Constant(constructor.name, CONSTRUCTOR, of.level_parameters, constructor.type, safety: of.safety, constructor: facts))
+	} }
+}
+
+# --- what a recursor may give
+
+/* Whether the recursor gives proofs only: of a proposition, unless it has no constructor, or a single one that tells
+   nothing its type doesn't: each field is a proof or stands itself among the result's arguments. */
+only_proves(of: Block) as bool := {
+	if is_not_zero(of.result_level) { return no }
+	if #of.types > 1 { return yes }
+	constructors = of.types[0].constructors
+	if #constructors > 1 { return yes }
+	if #constructors == 0 { return no }
+	shape = opened(constructors[0].type, [])
+	untold: list<int> = []
+	for at in of.count .. #shape.locals { if not is_zero(sort_of(shape.domains[at])) { untold.add(shape.locals[at]) } }
+	told = arguments(shape.result)
+	not untold.all(field => field in told)
+}
+new_level_name(taken: list<int>) as int := {
+	first = named("u")
+	name = first
+	number = 1
+	while name in taken { name = numbered_name(first, number); number += 1 }
+	name
+}
+# a proposition of one constructor without fields: its only value is known by the type
+is_known_by_type(of: Block) as bool := {
+	if #of.types != 1 or not is_zero(of.result_level) or #of.types[0].constructors != 1 { return no }
+	#domains_as_written(of.types[0].constructors[0].type) <= of.count
+}
+
+# --- the recursors' parts
+
+add_eliminations(of: Block) := {
+	for at in 0 .. #of.types {
+		indices = opened_reduced(of.types[at].type, of.parameters, no).locals.drop(of.count)
+		major = plain_local(applied(applied(of.type_constants[at], of.parameters), indices), named("t"))
+		motive_name = named("motive")
+		motive = plain_local(binding_locals(PI, indices.concat([major]), sort(of.elimination_level)), if #of.types > 1 then numbered_name(motive_name, at + 1) else motive_name)
+		of.eliminations.add(Elimination(motive, indices, major))
+	}
+}
+sure_occurrence(of: Block, term: int) as Occurrence := {
+	found = occurrence_in(of, term)
+	if found == ø { raise "an application of a declared type expected" }
+	found
+}
+recursive_field(of: Block, field: int) as RecursiveField := {
+	shape = opened_reduced(local_type(field), [], no)
+	RecursiveField(field, shape.locals, sure_occurrence(of, shape.result))
+}
+is_recursive(of: Block, domain: int) as bool := occurrence_in(of, opened_reduced(domain, [], no).result) != ø
+case_of(of: Block, constructor: StatedConstructor) as Case := {
+	shape = opened(constructor.type, of.parameters)
+	recursive_fields: list<RecursiveField> = []
+	for at in of.count .. #shape.locals { if is_recursive(of, shape.domains[at]) { recursive_fields.add(recursive_field(of, shape.locals[at])) } }
+	Case(constructor.name, shape.locals.drop(of.count), recursive_fields, sure_occurrence(of, shape.result))
+}
+motive_for(of: Block, occurrence: Occurrence, value: int) as int := apply(applied(of.eliminations[occurrence.place].motive, occurrence.indices), value)
+constructed(of: Block, case: Case) as int := applied(applied(constant(case.constructor, of.level_list), of.parameters), case.fields)
+hypothesis(of: Block, recursive: RecursiveField) as int := {
+	type = binding_locals(PI, recursive.arguments, motive_for(of, recursive.occurrence, applied(recursive.field, recursive.arguments)))
+	field_name = checker.local_names#term_first(recursive.field)
+	plain_local(type, hypothesis_name(field_name))
+}
+hypothesis_name(field: int) as int := {
+	if field != ANONYMOUS and name_is_text(field) then name_of_text(name_prefix(field), name_part(field) + "_ih") else name_of_text(field, "_ih")
+}
+add_cases(of: Block) := {
+	for at in 0 .. #of.types { for constructor in of.types[at].constructors {
+		case = case_of(of, constructor)
+		hypotheses = case.recursive_fields.map(recursive => hypothesis(of, recursive))
+		type = binding_locals(PI, case.fields.concat(hypotheses), motive_for(of, case.result, constructed(of, case)))
+		case.minor = plain_local(type, with_other_prefix(constructor.name, of.types[at].name, ANONYMOUS))
+		of.eliminations[at].cases.add(case)
+	} }
+}
+
+# --- recursors
+
+motives_of(of: Block) as list<int> := of.eliminations.map(elimination => elimination.motive)
+minors_of(of: Block) as list<int> := {
+	minors: list<int> = []
+	for elimination in of.eliminations { for case in elimination.cases { minors.add(case.minor) } }
+	minors
+}
+# what all recursors of the declaration take first
+shared_arguments(of: Block) as list<int> := of.parameters.concat(motives_of(of)).concat(minors_of(of))
+gives_proofs(of: Block) as bool := level_kind(of.elimination_level) != PARAMETER
+recursor_level_parameters(of: Block) as list<int> := if gives_proofs(of) then of.level_parameters else [level_left(of.elimination_level)].concat(of.level_parameters)
+recursor_applied(of: Block, shared: list<int>, occurrence: Occurrence, value: int) as int := {
+	level_list = if gives_proofs(of) then of.level_list else listed(of.elimination_level, of.level_list)
+	apply(applied(applied(constant(recursor_name(of.types[occurrence.place].name), level_list), shared), occurrence.indices), value)
+}
+rule_of(of: Block, case: Case, shared: list<int>) as Rule := {
+	recursions = case.recursive_fields.map(recursive => binding_locals(LAMBDA, recursive.arguments,
+		recursor_applied(of, shared, recursive.occurrence, applied(recursive.field, recursive.arguments))))
+	value = applied(applied(case.minor, case.fields), recursions)
+	Rule(case.constructor, #case.fields, binding_locals(LAMBDA, shared.concat(case.fields), value))
+}
+declare_recursors(of: Block) := {
+	shared = shared_arguments(of)
+	all = of.types.map(type => type.name)
+	motives = #motives_of(of)
+	minors = #minors_of(of)
+	for at in 0 .. #of.types {
+		elimination = of.eliminations[at]
+		result = motive_for(of, Occurrence(at, elimination.indices), elimination.major)
+		type = binding_locals(PI, shared.concat(elimination.indices).concat([elimination.major]), result)
+		rules = elimination.cases.map(case => rule_of(of, case, shared))
+		add_recursor(recursor_name(of.types[at].name), recursor_level_parameters(of), type, of.safety,
+			Recursor(ANONYMOUS, of.count, #elimination.indices, motives, minors, rules, of.by_type_alone, all))
+	}
+}
+add_recursor(name: int, level_parameters: list<int>, type: int, safety: int, recursor: Recursor) := {
+	recursor.family = major_family(type, major_place(recursor))
+	add_new(Constant(name, RECURSOR, level_parameters, type, safety: safety, recursor: recursor))
+}
+# each recursor's type is one, and each of its rules gives what that type says
+check_recursors(of: Block) := {
+	shared = shared_arguments(of)
+	for at in 0 .. #of.types {
+		check(constant_named(recursor_name(of.types[at].name)).type, recursor_level_parameters(of))
+		for case in of.eliminations[at].cases {
+			before = recursor_applied(of, shared, Occurrence(at, case.result.indices), constructed(of, case))
+			expected = infer(before)
+			if not is_same(infer(whnf(before)), expected) { raise "generated recursor computation rule for '${name_text(case.constructor)}' is not type-preserving" }
+		}
+	}
+}
+
+# --- nested types replaced by auxiliary ones
+
+/* The types to declare, the auxiliary ones last. For each of those its name and the application it stands for, in which
+   the parameters are the locals here. */
+class Unnested {
+	types: list<StatedType>
+	count: int
+	level_list: int
+	parameters: list<int>
+	occurring: Search
+	declared: list<int>
+	nested: list<int> = []
+	auxiliary: list<int> = []
+	next_number: int = 1
+}
+without_nesting(types: list<StatedType>, count: int, level_list: int) as Unnested := {
+	if #types == 0 { raise "invalid empty (mutual) inductive datatype declaration, it must contain at least one inductive type." }
+	declared = types.map(type => type.name)
+	of = Unnested(types.concat([]), count, level_list, parameters_opened(types[0].type, count).locals, search_for(declared), declared)
+	at = 0
+	# the list grows on the way
+	while at < #of.types {
+		type = of.types[at]
+		constructors: list<StatedConstructor> = []
+		for constructor in type.constructors { constructors.add(StatedConstructor(constructor.name, type_without_nesting(of, constructor.type))) }
+		of.types[at] = StatedType(type.name, type.type, constructors)
+		at += 1
+	}
+	of
+}
+# a type's parameters opened, as many as declared
+parameters_opened(type: int, count: int) as Opened := {
+	missing = "invalid inductive datatype declaration, incorrect number of parameters"
+	if #domains_as_written(type) < count { raise missing }
+	binders_opened(type, count, missing)
+}
+# the first binders of a function or a function type opened, their types as stated; `missing` is why it is refused with fewer
+binders_opened(term: int, count: int, missing: text) as Opened := {
+	locals: list<int> = []
+	domains: list<int> = []
+	body = term
+	while #locals < count {
+		if not is_binder(term_kind(body)) { raise missing }
+		domain = filled(term_first(body), locals)
+		domains.add(domain)
+		locals.add(new_local(domain, NO_TERM, binder_names[body - 1]))
+		body = term_second(body)
+	}
+	Opened(locals, domains, filled(body, locals))
+}
+type_without_nesting(of: Unnested, type: int) as int := {
+	shape = parameters_opened(type, of.count)
+	changed = replaced(shape.result, 0, new_stamp(), (part, offset) => without_nested_head(of, shape.locals, part))
+	binding_locals(PI, shape.locals, changed)
+}
+# `I Ds is` with a declared type in `Ds` as `Iaux As is`, a part without any as it is, NO_TERM to look inside
+without_nested_head(of: Unnested, locals: list<int>, term: int) as int := {
+	if not occurs(of.occurring, term) { return term }
+	family = nesting_family(of, term)
+	if family == ø { return NO_TERM }
+	items = arguments(term)
+	head = head_of(term)
+	nested = applied_from(head, items, 0, family.parameters)
+	place = place_among(of.nested, moved(nested, locals, of.parameters))
+	name = if place >= 0 then of.auxiliary[place] else add_auxiliary_types(of, locals, family, head, items)
+	applied_from(applied(constant(name, of.level_list), locals), items, family.parameters, #items)
+}
+# the term about some locals said about others
+moved(term: int, locals: list<int>, others: list<int>) as int := filled(closed_over(term, locals, #locals), others)
+known_constant(name: int) as Constant? := {
+	found = constants.get(name)
+	if found == ø and unsettled.get(name) != ø { give_up("uses ${name_text(name)}, which has no verdict") }
+	found
+}
+# the family a term applies, if a declared type occurs in its parameters
+nesting_family(of: Unnested, term: int) as Family? := {
+	head = head_of(term)
+	if term_kind(term) != APPLY or term_kind(head) != CONSTANT { return ø }
+	known = known_constant(term_first(head))
+	if known == ø { return ø }
+	family = known.family
+	if family == ø { return ø }
+	items = arguments(term)
+	if family.parameters > #items { return ø }
+	given = items.take(family.parameters)
+	if not given.any(item => occurs(of.occurring, item)) { return ø }
+	if given.any(item => loose(item) > 0) { raise "invalid nested inductive datatype '${name_text(term_first(head))}', nested inductive datatypes parameters cannot contain local variables." }
+	family
+}
+# copies the family and those declared with it, their parameters filled; gives the copy's name
+add_auxiliary_types(of: Unnested, locals: list<int>, family: Family, head: int, items: list<int>) as int := {
+	level_list = term_second(head)
+	values = items.take(family.parameters)
+	specialized = name => binding_locals(PI, locals, parameters_filled(type_at_levels(name, level_list), values))
+	made = ANONYMOUS
+	for name in family.all {
+		copy = new_auxiliary_name(of, name)
+		of.nested.add(moved(applied(constant(name, level_list), values), locals, of.parameters))
+		of.auxiliary.add(copy)
+		if name == term_first(head) { made = copy }
+		type = specialized(name)
+		constructors: list<StatedConstructor> = []
+		# their types still speak of the family itself: that is replaced when it is their turn
+		for constructor in (constant_named(name).family)!.constructors { constructors.add(StatedConstructor(with_other_prefix(constructor, name, copy), specialized(constructor))) }
+		of.types.add(StatedType(copy, type, constructors))
+		of.declared.add(copy)
+		of.occurring.known = {}
+	}
+	made
+}
+type_at_levels(name: int, level_list: int) as int := {
+	known = constant_named(name)
+	if #known.parameters != #list_items(level_list) { raise "incorrect number of universe levels parameters for '${name_text(name)}'" }
+	type_with_levels(known, level_list)
+}
+new_auxiliary_name(of: Unnested, name: int) as int := {
+	made = ANONYMOUS
+	while made == ANONYMOUS or constants.get(made) != ø {
+		made = numbered_name(joined_name(auxiliary_prefix, name), of.next_number)
+		of.next_number += 1
+	}
+	made
+}
+parameters_filled(type: int, values: list<int>) as int := {
+	body = type
+	for value in values {
+		if term_kind(body) != PI { raise "invalid nested inductive datatype, ill-formed declaration" }
+		body = term_second(body)
+	}
+	filled(body, values)
+}
+
+# --- and back
+
+# what was made with the auxiliary types, and the names of the recursors that stay
+class Restoration { from_types: Unnested; made: map<int, Constant>; recursor_names: map<int, int> }
+
+restore_nesting(unnested: Unnested, types: list<StatedType>, level_parameters: list<int>) := {
+	made: map<int, Constant> = {}
+	for name in additions.names { made[name] = constant_named(name) }
+	withdraw_additions()
+	forget_findings()
+	first_recursor = recursor_name(types[0].name)
+	recursor_names: map<int, int> = {}
+	for at in 0 .. #unnested.auxiliary { recursor_names[recursor_name(unnested.auxiliary[at])] = numbered_name(first_recursor, at + 1) }
+	of = Restoration(unnested, made, recursor_names)
+	all = types.map(type => type.name)
+	recursors: list<int> = []
+	for type in types {
+		add_restored_type(of, type, all)
+		recursors.add(add_restored_recursor(of, recursor_name(type.name), all))
+	}
+	for name in unnested.auxiliary { recursors.add(add_restored_recursor(of, recursor_name(name), all)) }
+	# the parameters of a nested type are not in the auxiliary declaration, so nothing has checked them yet
+	for nested in unnested.nested { check(nested, level_parameters) }
+	forget_findings()
+	for type in types { for constructor in type.constructors { check(constant_named(constructor.name).type, level_parameters) } }
+	for name in recursors {
+		known = constant_named(name)
+		check(known.type, known.parameters)
+		for rule in (known.recursor)!.rules { check(rule.value, known.parameters) }
+	}
+}
+add_restored_type(of: Restoration, type: StatedType, all: list<int>) := {
+	known = of.made.get(type.name)!
+	family = known.family!
+	family.all = all
+	add_new(known)
+	for name in family.constructors {
+		constructor = of.made.get(name)!
+		constructor.type = restored(of, constructor.type, no)
+		add_new(constructor)
+	}
+}
+# gives the name the recursor has now
+add_restored_recursor(of: Restoration, name: int, all: list<int>) as int := {
+	known = of.made.get(name)!
+	recursor = known.recursor!
+	kept_name = of.recursor_names.get(name)
+	new_name = if kept_name == ø then name else kept_name
+	rules: list<Rule> = []
+	for rule in recursor.rules {
+		constructor = if new_name == name then rule.constructor else restored_constructor(of, rule.constructor)
+		rules.add(Rule(constructor, rule.fields, restored(of, rule.value, yes)))
+	}
+	add_recursor(new_name, known.parameters, restored(of, known.type, yes), known.safety,
+		Recursor(ANONYMOUS, recursor.parameters, recursor.indices, recursor.motives, recursor.minors, rules, recursor.by_type_alone, all))
+	new_name
+}
+# the place among the auxiliary types of the one that has this constructor, -1 if none has
+auxiliary_place(of: Restoration, constructor: int) as int := {
+	known = of.made.get(constructor)
+	if known == ø { return -1 }
+	facts = known.constructor
+	if facts == ø then -1 else place_among(of.from_types.auxiliary, facts.family)
+}
+restored_constructor(of: Restoration, name: int) as int := {
+	place = auxiliary_place(of, name)
+	if place < 0 { raise "failed to restore nested inductive types, '${name_text(name)}' is not a constructor of an auxiliary type" }
+	constructor_of_nested(of, name, place)
+}
+constructor_of_nested(of: Restoration, name: int, place: int) as int := {
+	head = head_of(of.from_types.nested[place])
+	if term_kind(head) != CONSTANT { raise "failed to restore nested inductive types, nested occurrence is not an inductive type application" }
+	with_other_prefix(name, of.from_types.auxiliary[place], term_first(head))
+}
+# a function or function type over the parameters, with the nested types for the auxiliary ones
+restored(of: Restoration, term: int, with_recursors: bool) as int := {
+	unnested = of.from_types
+	shape = binders_opened(term, unnested.count, "failed to restore nested inductive types, fewer binders than parameters")
+	nested = unnested.nested.map(type => moved(type, unnested.parameters, shape.locals))
+	changed = replaced(shape.result, 0, new_stamp(), (part, offset) => {
+		if with_recursors and term_kind(part) == CONSTANT {
+			kept_name = of.recursor_names.get(term_first(part))
+			if kept_name != ø { return constant(kept_name, term_second(part)) }
+		}
+		restored_head(of, nested, part)
+	})
+	binding_locals(term_kind(term), shape.locals, changed)
+}
+# an auxiliary type or its constructor applied, as the nested one applied; NO_TERM if the term is neither
+restored_head(of: Restoration, nested: list<int>, term: int) as int := {
+	head = head_of(term)
+	if term_kind(head) != CONSTANT { return NO_TERM }
+	name = term_first(head)
+	count = of.from_types.count
+	place = place_among(of.from_types.auxiliary, name)
+	is_type = place >= 0
+	if not is_type { place = auxiliary_place(of, name) }
+	if place < 0 { return NO_TERM }
+	items = arguments(term)
+	if #items < count { raise "failed to restore nested inductive types, auxiliary ${if is_type then "type" else "constructor"} is not applied to all parameters" }
+	made = nested[place]
+	if not is_type { made = applied(constant(constructor_of_nested(of, name, place), term_second(head_of(made))), arguments(made)) }
+	applied_from(made, items, count, #items)
+}
