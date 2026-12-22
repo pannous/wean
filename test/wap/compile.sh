@@ -13,7 +13,7 @@ data=$(wap_tree_data "$tree") || exit 1
 store=$(wap_builds_found "$tree")
 # wap's seed, wap built by itself, beside the native wap with its types module and kernel (scripts/refresh-seed.sh)
 seed=$(wap_seed_found)
-[ -f "$seed" ] || { echo "no wap seed at $seed: scripts/refresh-seed.sh --adopt takes one" >&2; exit 2; }
+[ -f "$seed" ] || { echo "no wap seed at $seed: scripts/refresh-seed.sh --fetch gets one" >&2; exit 2; }
 # wap's compiler built by itself <n> times into <folder>, a folder holding it already kept; prints the module, or the
 # failed step's error. A module reads its types module beside itself (the host reads no link out of a folder): wap0.wasm
 # is the source compiled by the seed beside the seed's types module, so a rule form the tree's types module is the first

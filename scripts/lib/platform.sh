@@ -28,12 +28,12 @@ landing_run() {
 test_runners() {
 	if [ "$(uname)" = Darwin ] && ! landing_run "$@"; then echo 1; else echo $(( $(getconf _NPROCESSORS_ONLN) - FREE_CORES )); fi
 }
-# wean's seed: a native wap with its wap-seed/ and lib/ beside it, first copied from wap's (scripts/refresh-seed.sh
-# --adopt), then built by wean itself. It is put before every other wap on PATH once: what a test puts before it stays
+# wean's seed: a native wap with its wap-seed/ and lib/ beside it, fetched from its release or copied from
+# another folder (scripts/refresh-seed.sh --fetch, --adopt), then built by wean itself. It is put before every other wap on PATH once: what a test puts before it stays
 WEAN_SEED=$WEAN_TREE/data/seed
 [ "${WEAN_SEED_LEADS:-}" = "$WEAN_SEED" ] || export WEAN_SEED_LEADS=$WEAN_SEED PATH=$WEAN_SEED:$PATH
 # seed_required: ends the script where wean has no seed: another wap on PATH is never used in its place
-seed_required() { [ -x "$WEAN_SEED/wap" ] && [ -f "$WEAN_SEED/wap-seed/wap.wasm" ] || { echo "no seed at $WEAN_SEED: scripts/refresh-seed.sh --adopt <folder of a native wap> takes one" >&2; exit 2; }; }
+seed_required() { [ -x "$WEAN_SEED/wap" ] && [ -f "$WEAN_SEED/wap-seed/wap.wasm" ] || { echo "no seed at $WEAN_SEED: scripts/refresh-seed.sh --fetch gets the one $WEAN_TREE/wap-seed.lock names" >&2; exit 2; }; }
 # the compilers built from this tree, each in a folder named by the hash of its inputs (test/wap/compile.sh)
 WAP_STORE=$WEAN_TREE/data/builds
 # wap_store_found: the store's real path

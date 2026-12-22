@@ -6,17 +6,24 @@
 # seed once it compiles and runs hello: no identical bytes asked, a fixpoint is only reported. A
 # compiler source word new in the tree's types module reaches the source a seed later: such a change lands after a
 # refresh. The native wap is rebuilt from the tree's driver by the new seed. The seed is this tree's own, in data/seed
-# (scripts/lib/platform.sh WEAN_SEED): nothing is published, and nothing outside the tree is written. The one it replaces
+# (scripts/lib/platform.sh WEAN_SEED): nothing outside the tree is written. The one it replaces
 # is kept in data/seeds/<its name>, and wap-seed.lock names the new one, committed in the tree.
 # usage: scripts/refresh-seed.sh [--check]          (--check: run the stages, replace nothing)
 #        scripts/refresh-seed.sh --adopt <folder>   the seed copied from a native wap's folder (~/dev/bin), where
 #                                                   wap-seed.lock names that very compiler
+#        scripts/refresh-seed.sh --publish          the seed as a GitHub release, named as in wap-seed.lock
+#        scripts/refresh-seed.sh --fetch            that release as the seed of a tree that has none
 # The modules run on the native wap on PATH (scripts/lib/wap-host.sh). A stage takes about half a minute.
 set -u -o pipefail
 STAGES="A B C"
 LOCK=wap-seed.lock
 # what the new seeds are named by, before their date and hash
 SEED_NAME=wean-seed
+RELEASE_REPOSITORY=pannous/wean
+# what a run writes into the seed's folder and makes again: compiled machine code and its locks
+SEED_CACHES=('*.cwasm' '.tools.lock.*')
+# what no published file may hold, beside the mail address git commits with
+SECRETS='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{32,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY'
 # how much more the new compiler may cost than the seed compiling wap's source, in percent, before the new seed is
 # refused as slower; each is timed this many times in turns and counted by its best, so a busy machine, which slows a
 # run by up to twice as much an hour later, slows both alike
@@ -25,15 +32,47 @@ TIMING_ROUNDS=2
 source "$(dirname "$0")/lib/wap-beside.sh"
 tree=$WEAN_TREE
 hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
-if [ "${1-}" = --adopt ]; then
-	from=$(cd "${2:?usage: refresh-seed.sh --adopt <folder of a native wap>}" && pwd) || exit 2
-	[ ! -e "$WEAN_SEED" ] || { echo "refresh-seed: $WEAN_SEED is there already" >&2; exit 2; }
-	[ "$(hash_of "$from/wap-seed/wap.wasm")" = "$(cut -d' ' -f2 "$tree/$LOCK")" ] || { echo "refresh-seed: $from holds another compiler than $LOCK names" >&2; exit 1; }
-	adopting=$WEAN_SEED.$$
-	mkdir -p "$adopting/lib" && cp -c "$from/wap" "$adopting/" && cp -cR "$from/wap-seed" "$adopting/" && cp -c "$from/lib/libwarp_wasmtime.dylib" "$adopting/lib/" &&
-		mv "$adopting" "$WEAN_SEED" && echo "refresh-seed: $WEAN_SEED copied from $from"
-	exit
-fi
+stop() { echo "refresh-seed: $*" >&2; exit 1; }
+seed_name() { cut -d' ' -f1 "$tree/$LOCK"; }
+# the archive's name on this machine, as it holds a native program
+seed_archive() { echo "$(seed_name)-$(uname -s)-$(uname -m).tar.gz"; }
+seed_absent() { [ ! -e "$WEAN_SEED" ] || stop "$WEAN_SEED is there already"; }
+is_locked_seed() { [ "$(hash_of "$1/wap-seed/wap.wasm")" = "$(cut -d' ' -f2 "$tree/$LOCK")" ]; }
+case ${1-} in
+	--adopt)
+		from=$(cd "${2:?usage: refresh-seed.sh --adopt <folder of a native wap>}" && pwd) || exit 2
+		seed_absent
+		is_locked_seed "$from" || stop "$from holds another compiler than $LOCK names"
+		adopting=$WEAN_SEED.$$
+		mkdir -p "$adopting/lib" && cp -c "$from/wap" "$adopting/" && cp -cR "$from/wap-seed" "$adopting/" && cp -c "$from/lib/libwarp_wasmtime.dylib" "$adopting/lib/" &&
+			mv "$adopting" "$WEAN_SEED" && echo "refresh-seed: $WEAN_SEED copied from $from"
+		exit ;;
+	--publish)
+		seed_required
+		is_locked_seed "$WEAN_SEED" || stop "$WEAN_SEED holds another compiler than $LOCK names"
+		git -C "$tree" diff --quiet origin/main -- "$LOCK" || stop "origin's main names another seed than $LOCK here: push first"
+		publishing=$(mktemp -d "$tree/data/publish-seed.XXXXXX") || exit 2
+		trap 'rm -rf "$publishing"' EXIT
+		archive=$publishing/$(seed_archive)
+		COPYFILE_DISABLE=1 tar -C "$WEAN_SEED" "${SEED_CACHES[@]/#/--exclude=}" --no-xattrs --uid 0 --gid 0 --uname '' --gname '' -czf "$archive" . &&
+			mkdir "$publishing/unpacked" && tar -C "$publishing/unpacked" -xzf "$archive" || stop "no archive was made"
+		mail=$(git -C "$tree" config user.email) || stop "git knows no mail address to search the archive for"
+		leaks=$(grep -rlaF -e "$mail" "$publishing/unpacked"; grep -rlaE -e "$SECRETS" "$publishing/unpacked")
+		[ -z "$leaks" ] || stop "not published, a mail address or a secret is in: $leaks"
+		gh release create "$(seed_name)" "$archive" -R "$RELEASE_REPOSITORY" --target "$(git -C "$tree" rev-parse origin/main)" --title "$(seed_name)" \
+			--notes "The compiler wean is built with, as $LOCK names it. \`scripts/refresh-seed.sh --fetch\` puts it into a clone."
+		exit ;;
+	--fetch)
+		seed_absent
+		mkdir -p "$tree/data" && fetching=$(mktemp -d "$tree/data/fetch-seed.XXXXXX") || exit 2
+		trap 'rm -rf "$fetching"' EXIT
+		url=https://github.com/$RELEASE_REPOSITORY/releases/download/$(seed_name)/$(seed_archive)
+		curl -fsSL --retry 3 -o "$fetching/archive" "$url" || stop "nothing fetched from $url"
+		mkdir "$fetching/seed" && tar -C "$fetching/seed" -xzf "$fetching/archive" || stop "$url does not unpack"
+		is_locked_seed "$fetching/seed" || stop "$url holds another compiler than $LOCK names"
+		mv "$fetching/seed" "$WEAN_SEED" && echo "refresh-seed: $WEAN_SEED fetched, $(seed_name)"
+		exit ;;
+esac
 check=
 [ "${1-}" = --check ] && { check=1; shift; }
 seed_required
@@ -144,7 +183,7 @@ if [ -n "$check" ]; then
 	exit 0
 fi
 # the seed replaced is kept, by its name, so every link of the seed chain stays; the new one moves into its place
-kept=$tree/data/seeds/$(cut -d' ' -f1 "$tree/$LOCK")
+kept=$tree/data/seeds/$(seed_name)
 mkdir -p "$(dirname "$kept")" && mv "$WEAN_SEED" "$kept" && mv "$staged" "$WEAN_SEED" || { echo "refresh-seed: the install broke off; the old seed is $kept" >&2; exit 1; }
 sha=$(hash_of "$seed")
 name=$SEED_NAME-$(date +%Y-%m-%d)-${sha:0:8}
