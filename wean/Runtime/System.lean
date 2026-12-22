@@ -111,6 +111,8 @@ inductive Origin where
 
 /-- The most that `getentropy` gives at once. -/
 @[inline] def mostEntropy : Address := 256
+/-- The most bytes that one `read` or `write` is asked for: macOS refuses counts from `2 ^ 31` on. -/
+@[inline] def mostAtOnce : Address := 0x40000000
 /-- The longest path of any system, with the byte that ends it. -/
 @[inline] def pathRoom : Address := 4096
 

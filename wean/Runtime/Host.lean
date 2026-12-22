@@ -20,13 +20,13 @@ unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := return @valueAt _ 
 /-- Reads what there is, up to `size` bytes; none are at the end. -/
 partial def readSome (file place size : Address) : IO Address := do
   waitUntilReady file .reading
-  let count ← C.read file.toUInt64 place size.toUInt64
+  let count ← C.read file.toUInt64 place (min size mostAtOnce).toUInt64
   if failedWide count && (← wouldWait) then readSome file place size else return (← given count).toUInt32
 
 partial def writeWhole (file bytes size : Address) : IO Unit := do
   if size == 0 then return
   waitUntilReady file .writing
-  let count ← C.write file.toUInt64 bytes size.toUInt64
+  let count ← C.write file.toUInt64 bytes (min size mostAtOnce).toUInt64
   let written ← if failedWide count && (← wouldWait) then pure 0 else do pure (← given count).toUInt32
   writeWhole file (bytes + written) (size - written)
 
