@@ -69,13 +69,13 @@ theorem t : USize.size = 4294967296 ∨ USize.size = 18446744073709551616 := by 
 - Lean: `.olean` of 5056 bytes
 - wean: 4816 bytes
 
-The first object that differs is the type of `h`: in wean it is the type of `t`, in Lean a copy with the same content. The same number twice in one file, or twice from `2 ^ 64`, gives equal bytes (13 small theorems and definitions tried).
+The first object that differs is the type of `h`: in wean it is the type of `t`, in Lean a copy with the same content. The same number twice in one file, or twice from `2 ^ 64`, gives equal bytes (17 small theorems and definitions without an import's number beside its own tried).
 
 Lean's `lean_sharecommon_eq` (`lean/src/runtime/sharecommon.cpp:12`) compares sizes before values. For a number of a loaded file `lean_object_data_byte_size` (`lean/src/runtime/object.cpp:238`) is the size written in the file, with the limbs behind it; for one on the heap it is that of the small object, without them. So they are never equal there, and all that stands on them is kept twice. This was read in the source, not tried in a debugger.
 
 ### 3. Lean's own binary differs too (1 module)
 
-`Lean.Elab.App`: `.olean.private`, `.ir`, `.ilean`. wean's six files are those of the toolchain's `lean`, byte for byte. Between shipped and made here the first object that differs is the value of a private theorem `elabNamedPattern_1`.
+`Lean.Elab.App`: `.olean.private`, `.ir`, `.ilean`. wean's six files are those of the toolchain's `lean`, byte for byte. Between shipped and made here the first object that differs is the value of the definition `elabNamedPattern_1`.
 
 ### Not seen in a module, but still different
 
