@@ -35,7 +35,7 @@ structure Stated where
   name : Name
   declaration : Declaration
   /-- What differs between the file and the environment the declaration made, if anything. -/
-  difference : Environment → M (Option String) := fun _ => pure none
+  difference : Kernel.Environment → M (Option String) := fun _ => pure none
 
 abbrev Fields := Std.TreeMap.Raw String Json
 
@@ -73,7 +73,7 @@ def statedInductive (data : Fields) : M Stated := do
   let difference env := do
     for (part, stated) in types.map ("type", ·) ++ ctors.map ("constructor", ·) ++ recursors.map ("recursor", ·) do
       let name ← nameAt stated "name"
-      let some info := env.constants.find? name | return some s!"{part} {name} is not made"
+      let some info := env.find? name | return some s!"{part} {name} is not made"
       if info.levelParams != (← namesAt stated "levelParams") then return some s!"{name} levelParams"
       if info.type != (← typeAt stated) then return some s!"{name} type"
       let flag := unequal stated <| match info with
@@ -106,7 +106,7 @@ def statedConstant (info : ConstantInfo) : M Stated := do
     | .opaqueInfo value => pure <| .opaqueDecl value
     | .quotInfo _ => pure .quotDecl
     | _ => fail s!"{info.name} stands outside its type's declaration"
-  let difference env := pure <| match env.constants.find? info.name with
+  let difference env := pure <| match env.find? info.name with
     | none => some "is not made"
     | some made => if made.levelParams == info.levelParams && made.type == info.type then none else some "type"
   return { name := info.name, declaration, difference }
@@ -123,16 +123,13 @@ def statedBy (line : String) : M (Option Stated) := do
   | none => return none
   | some name => return some (← statedConstant state.constMap[name]!)
 
-partial def judgeLines (env : Environment) : M Unit := do
+partial def judgeLines (env : Kernel.Environment) : M Unit := do
   let line ← (← get).stream.getLine
   if line.isEmpty then return
-  let stated ← try statedBy line catch problem =>
-    IO.println s!"unreadable: {problem}"
-    return
-  let some stated := stated | judgeLines env
+  let some stated ← statedBy line | judgeLines env
   -- the four parts of the quotient are four lines of the file and one declaration of the kernel
-  let known := stated.declaration matches .quotDecl && (env.constants.find? ``Quot) matches some (.quotInfo _)
-  let after : Except String Environment := if known then .ok env else
+  let known := stated.declaration matches .quotDecl && (env.find? ``Quot) matches some (.quotInfo _)
+  let after : Except String Kernel.Environment := if known then .ok env else
     (env.addDeclCore 0 0 stated.declaration none).mapError reasonOf
   match after with
   | .error reason =>
@@ -147,4 +144,6 @@ partial def judgeLines (env : Environment) : M Unit := do
 def main (files : List String) : IO Unit := do
   for file in files do
     IO.FS.withFile file .read fun handle => do
-      let _ ← M.run (do parseMdata; judgeLines (← mkEmptyEnvironment)) (.ofHandle handle)
+      -- caught here and not at each line: whoever catches keeps the state before, and all its tables would be copied
+      try discard <| M.run (do parseMdata; judgeLines (← mkEmptyEnvironment).toKernelEnv) (.ofHandle handle)
+      catch problem => IO.println s!"unreadable: {problem}"
