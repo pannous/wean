@@ -1,0 +1,9 @@
+wean
+Licensed under the GNU Affero General Public License, version 3 or (at your option) any later version: see LICENSE.
+
+What comes from wap (https://github.com/pannous/wap), among it the compiler, its library and its tests, is under the same license.
+
+The kernel (kernel/) follows the C++ sources of Lean 4's kernel (https://github.com/leanprover/lean4, src/kernel), rewritten in wap's language, and so is a modified work of them. Those sources are under the Apache License, version 2.0: see LICENSE-APACHE. Their copyright lines:
+  Copyright (c) 2013-2015 Microsoft Corporation. All rights reserved.
+  Copyright (c) 2018 Microsoft Corporation. All rights reserved.
+wean is a project of its own, not affiliated with the Lean FRO or Microsoft.

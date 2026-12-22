@@ -1,0 +1,4 @@
+use store
+n = 5
+print "n is ${n}"
+print "text ${"abc"}"
