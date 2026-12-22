@@ -1,0 +1,326 @@
+import Runtime.Instructions
+import Backend.Layout
+
+/-!
+The heap: blocks, counts, constructors and closures. What allocates, frees or counts works on scalars only and is tail
+recursive, for it may not allocate itself.
+-/
+
+namespace Runtime
+open Backend.Layout
+
+@[inline] def _root_.USize.past (base : Address) (offset : Nat) : Address := base + offset.toUSize
+@[inline] def word (index : Address) : Address := index * wordBytes.toUSize
+
+@[inline] def isSmall (x : Address) : Bool := x &&& 1 != 0
+@[inline] def small (value : Address) : Address := value <<< 1 ||| 1
+@[inline] def smallValue (x : Address) : Address := x >>> 1
+@[inline] def nothing : Address := 1
+
+/-! ## Blocks
+
+A block of up to `mostSmall` bytes is freed into the list of its size in words of 8 bytes; a larger one has a power of
+two as its size, and its class stands before the object. The runtime's own words lie at `runtimeAt`. -/
+
+@[inline] def mostSmall : Nat := 512
+@[inline] def smallListsAt : Nat := runtimeAt
+@[inline] def largeListsAt : Nat := smallListsAt + (mostSmall / 8 + 1) * wordBytes
+@[inline] def topAt : Nat := largeListsAt + 32 * wordBytes
+/-- Free for the other parts of the runtime. -/
+@[inline] def sharedAt : Nat := topAt + wordBytes
+@[inline] def sharedEnd : Nat := sharedAt + 64
+@[inline] def largeHeader : Nat := 8
+/-- What growing the memory gives when the host has no more. -/
+@[inline] def refused : Address := 0xffffffff
+@[inline] def pageShift : Nat := 16
+
+@[inline] def aligned (bytes : Address) : Address := (bytes + 7) &&& 0xfffffff8
+
+/-- New memory after all that is in use. -/
+def extend (bytes : Address) : BaseIO Address := do
+  let known ← load topAt.toUSize
+  let start ← if known == 0 then heapStart else pure known
+  let stop := start + bytes
+  if stop < start then trap else
+  let pages ← memoryPages
+  let needed := (stop - 1) >>> pageShift.toUSize + 1
+  if needed > pages then
+    -- an eighth more than asked for, so that growing stays rare
+    let more := needed - pages
+    if (← growMemory (more + pages >>> 3)) == refused then
+      if (← growMemory more) == refused then discard trap
+  store topAt.toUSize stop
+  return start
+
+/-- Takes the first block of a list, or new memory. -/
+@[inline] def takeFrom (list bytes : Address) : BaseIO Address := do
+  let first ← load list
+  if first == 0 then extend bytes else
+  store list (← load first)
+  return first
+
+@[inline] def putInto (list block : Address) : BaseIO Unit := do
+  store block (← load list)
+  store list block
+
+@[inline] def smallList (bytes : Address) : Address := (bytes >>> 1).past smallListsAt
+@[inline] def largeList (power : Address) : Address := (word power).past largeListsAt
+
+/-- The room of an object of `bytes`, whose header says how it is freed; `other` and `tag` are its kind's. -/
+@[export wean_allocate]
+def allocate (bytes other tag : Address) : BaseIO Address := do
+  if bytes <= mostSmall.toUSize then
+    let bytes := aligned bytes
+    let x ← takeFrom (smallList bytes) bytes
+    store x 1
+    store (x.past sizeAt) (bytes ||| other <<< 16 ||| tag <<< 24)
+    return x
+  else
+    let power := 32 - leadingZeros (bytes + largeHeader.toUSize - 1)
+    let block ← takeFrom (largeList power) (1 <<< power)
+    store block power
+    let x := block.past largeHeader
+    store x 1
+    store (x.past sizeAt) (other <<< 16 ||| tag <<< 24)
+    return x
+
+/-- How many bytes an object can grow to where it is. -/
+def roomOf (x : Address) : BaseIO Address := do
+  let bytes ← load16 (x.past sizeAt)
+  if bytes != 0 then return bytes
+  return 1 <<< (← load (x - largeHeader.toUSize)) - largeHeader.toUSize
+
+/-- Gives an object's own memory back, whatever its fields hold. -/
+@[export lean_del_object]
+def release (x : Address) : BaseIO Unit := do
+  let bytes ← load16 (x.past sizeAt)
+  if bytes != 0 then putInto (smallList bytes) x else
+  let block := x - largeHeader.toUSize
+  putInto (largeList (← load block)) block
+
+@[inline] def tagOf (x : Address) : BaseIO Address := load8 (x.past tagAt)
+@[inline] def otherOf (x : Address) : BaseIO Address := load8 (x.past otherAt)
+@[inline] def isTag (tag : Address) (kind : Tag) : Bool := tag == kind.code.toUSize
+
+/-! ## Fields
+
+Where the counted fields of an object lie: from `fieldsStart` on, `fieldCount` words. -/
+
+/-- Arrays: how many values are there, for how many there is room, and the values. -/
+@[inline] def arraySizeAt : Nat := 8
+@[inline] def arrayCapacityAt : Nat := 12
+@[inline] def arrayValuesAt : Nat := 16
+
+def fieldsStart (tag : Address) : Address :=
+  if isTag tag .closure then closureValuesAt.toUSize
+  else if isTag tag .array then arrayValuesAt.toUSize
+  else fieldsAt.toUSize
+
+def fieldCount (x tag : Address) : BaseIO Address := do
+  if tag < Tag.closure.code.toUSize then otherOf x
+  else if isTag tag .closure then load16 (x.past fixedAt)
+  else if isTag tag .array then load (x.past arraySizeAt)
+  else if isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber then return 0
+  -- a thunk has its value and its function, a task its value and what waits for it, a reference its value
+  else if isTag tag .reference then return 1
+  else return 2
+
+/-! ## Counts -/
+
+/-- Takes one owner from each field and puts what nobody owns any more before `waiting`, which is linked by the
+counts. A thunk's field may be empty. -/
+partial def dropFields (field stop waiting : Address) : BaseIO Address := do
+  if field == stop then return waiting
+  let x ← load field
+  let next := field.past wordBytes
+  if isSmall x || x == 0 then dropFields next stop waiting else
+  let count ← load x
+  if count == 1 then
+    store x waiting
+    dropFields next stop x
+  else
+    if count != lasting.toUSize then store x (count - 1)
+    dropFields next stop waiting
+
+partial def freeAll (waiting : Address) : BaseIO Unit := do
+  if waiting == 0 then return
+  let next ← load waiting
+  let tag ← tagOf waiting
+  let start := waiting + fieldsStart tag
+  let next ← dropFields start (start + word (← fieldCount waiting tag)) next
+  release waiting
+  freeAll next
+
+def free (x : Address) : BaseIO Unit := do
+  store x 0
+  freeAll x
+
+@[export lean_dec_ref]
+def drop (x : Address) : BaseIO Unit := do
+  let count ← load x
+  if count == 1 then free x
+  else if count != lasting.toUSize then store x (count - 1)
+
+@[export lean_dec]
+def dropValue (x : Address) : BaseIO Unit := do
+  unless isSmall x do drop x
+
+@[export lean_inc_ref_n]
+def keepMany (x : Address) (more : Address) : BaseIO Unit := do
+  let count ← load x
+  if count != lasting.toUSize then store x (count + more)
+
+@[export lean_inc_n]
+def keepValueMany (x : Address) (more : Address) : BaseIO Unit := do
+  unless isSmall x do keepMany x more
+
+@[export lean_inc_ref]
+def keep (x : Address) : BaseIO Unit := keepMany x 1
+
+@[export lean_inc]
+def keepValue (x : Address) : BaseIO Unit := keepValueMany x 1
+
+@[inline] def isExclusive (x : Address) : BaseIO Bool := return (← load x) == 1
+
+/-! ## Lasting objects
+
+While an object waits for its fields to be marked, its count is a link to the next one with the highest bit set; no
+count and no address is that large once shifted. -/
+
+@[inline] def linkBit : Address := 0x80000000
+@[inline] def linkTo (x : Address) : Address := linkBit ||| x >>> 3
+@[inline] def linked (link : Address) : Address := link <<< 3
+
+partial def markFields (field stop waiting : Address) : BaseIO Address := do
+  if field == stop then return waiting
+  let x ← load field
+  let next := field.past wordBytes
+  if isSmall x || x == 0 then markFields next stop waiting else
+  let count ← load x
+  if count == lasting.toUSize || count >= linkBit then markFields next stop waiting else
+  store x (linkTo waiting)
+  markFields next stop x
+
+partial def markAll (waiting : Address) : BaseIO Unit := do
+  if waiting == 0 then return
+  let next := linked (← load waiting)
+  let tag ← tagOf waiting
+  let start := waiting + fieldsStart tag
+  let next ← markFields start (start + word (← fieldCount waiting tag)) next
+  store waiting lasting.toUSize
+  markAll next
+
+@[export lean_mark_persistent]
+def markLasting (x : Address) : BaseIO Unit := do
+  if isSmall x then return
+  if (← load x) == lasting.toUSize then return
+  store x (linkTo 0)
+  markAll x
+
+/-! ## Constructors -/
+
+@[export lean_alloc_ctor]
+def newConstructor (tag fields scalarBytes : Address) : BaseIO Address :=
+  allocate (fieldsAt.toUSize + word fields + scalarBytes) fields tag
+
+@[inline] def fieldPlace (x index : Address) : Address := (x + word index).past fieldsAt
+@[inline] def fieldOf (x index : Address) : BaseIO Address := load (fieldPlace x index)
+
+/-- An object that holds one value. -/
+def newWith (tag value : Address) : BaseIO Address := do
+  let x ← newConstructor tag 1 0
+  store (x.past fieldsAt) value
+  return x
+
+def newPair (tag first second : Address) : BaseIO Address := do
+  let x ← newConstructor tag 2 0
+  store (x.past fieldsAt) first
+  store (fieldPlace x 1) second
+  return x
+
+/-! ## Boxes of what does not fit into a small number -/
+
+@[export lean_box_uint32]
+def boxWord (value : Address) : BaseIO Address := do
+  let x ← newConstructor 0 0 4
+  store (x.past fieldsAt) value
+  return x
+@[export lean_box_usize] def boxSize (value : Address) : BaseIO Address := boxWord value
+@[export lean_unbox_uint32] def unboxWord (x : Address) : BaseIO Address := load (x.past fieldsAt)
+@[export lean_unbox_usize] def unboxSize (x : Address) : BaseIO Address := load (x.past fieldsAt)
+
+@[export lean_box_uint64]
+def boxLong (value : UInt64) : BaseIO Address := do
+  let x ← newConstructor 0 0 8
+  store64 (x.past fieldsAt) value
+  return x
+@[export lean_unbox_uint64] def unboxLong (x : Address) : BaseIO UInt64 := load64 (x.past fieldsAt)
+
+@[export lean_box_float]
+def boxFloat (value : Float) : BaseIO Address := do
+  let x ← newConstructor 0 0 8
+  storeFloat (x.past fieldsAt) value
+  return x
+@[export lean_unbox_float] def unboxFloat (x : Address) : BaseIO Float := loadFloat (x.past fieldsAt)
+
+@[export lean_box_float32]
+def boxFloat32 (value : Float32) : BaseIO Address := do
+  let x ← newConstructor 0 0 4
+  storeFloat32 (x.past fieldsAt) value
+  return x
+@[export lean_unbox_float32] def unboxFloat32 (x : Address) : BaseIO Float32 := loadFloat32 (x.past fieldsAt)
+
+/-! ## Closures -/
+
+@[export lean_alloc_closure]
+def newClosure (function arity fixed : Address) : BaseIO Address := do
+  let x ← allocate (closureValuesAt.toUSize + word fixed) 0 Tag.closure.code.toUSize
+  store (x.past functionAt) function
+  store16 (x.past arityAt) arity
+  store16 (x.past fixedAt) fixed
+  return x
+
+partial def keepFrom (field stop : Address) : BaseIO Unit := do
+  if field == stop then return
+  keepValue (← load field)
+  keepFrom (field.past wordBytes) stop
+
+/-- Copies the values a closure holds to `to` and takes the caller's hold of the closure away. -/
+def takeFixed (closure fixed to : Address) : BaseIO Unit := do
+  let values := closure.past closureValuesAt
+  copy to values (word fixed)
+  if ← isExclusive closure then release closure else
+  keepFrom values (values + word fixed)
+  drop closure
+
+/-- Calls a closure with the `count` arguments that lie at `argumentsAt`. The values it holds go before them. With more
+arguments than it takes, the rest is kept aside and goes to its result. -/
+@[export lean_apply]
+partial def apply (closure count : Address) : BaseIO Address := do
+  let arguments := argumentsAt.toUSize
+  let arity ← load16 (closure.past arityAt)
+  let fixed ← load16 (closure.past fixedAt)
+  let wanted := arity - fixed
+  if count < wanted then
+    let longer ← newClosure (← load (closure.past functionAt)) arity (fixed + count)
+    let values := longer.past closureValuesAt
+    takeFixed closure fixed values
+    copy (values + word fixed) arguments (word count)
+    return longer
+  let function ← load (closure.past functionAt)
+  let start := arguments - word fixed
+  if start < sharedEnd.toUSize then trap else
+  if count == wanted then
+    takeFixed closure fixed start
+    callAt start function
+  else
+    let rest := count - wanted
+    let aside ← allocate (fieldsAt.toUSize + word rest) 0 0
+    copy (aside.past fieldsAt) (arguments + word wanted) (word rest)
+    takeFixed closure fixed start
+    let result ← callAt start function
+    copy arguments (aside.past fieldsAt) (word rest)
+    release aside
+    apply result rest
+
+end Runtime

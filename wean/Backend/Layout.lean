@@ -1,0 +1,64 @@
+/-!
+How objects lie in memory on wasm32, as in `lean.h` with words of 4 bytes. The emitter and the runtime share this file.
+A pointer whose last bit is set is a small number in its other 31 bits.
+-/
+
+namespace Backend.Layout
+
+@[inline] def wordBytes : Nat := 4
+
+/-! The header: the count, the bytes of small objects, one byte for the kind's own use, and the tag. -/
+@[inline] def countAt : Nat := 0
+@[inline] def sizeAt : Nat := 4
+@[inline] def otherAt : Nat := 6
+@[inline] def tagAt : Nat := 7
+/-- Where the fields begin. -/
+@[inline] def fieldsAt : Nat := 8
+
+/-- The count of an object that lasts for the whole run. -/
+@[inline] def lasting : Nat := 0
+
+inductive Tag where
+  | closure | array | structArray | scalarArray | string | bigNumber | thunk | task | reference
+  deriving BEq
+
+/-- Constructors have the tags below. -/
+@[inline] def Tag.code : Tag → Nat
+  | .closure => 245
+  | .array => 246
+  | .structArray => 247
+  | .scalarArray => 248
+  | .string => 249
+  | .bigNumber => 250
+  | .thunk => 251
+  | .task => 252
+  | .reference => 253
+
+/-! A closure: its function's place in the table, how many arguments that takes, how many are here, and these. -/
+@[inline] def functionAt : Nat := 8
+@[inline] def arityAt : Nat := 12
+@[inline] def fixedAt : Nat := 14
+@[inline] def closureValuesAt : Nat := 16
+
+/-! A text: its bytes with the closing zero, the bytes there is room for, its characters, and the bytes. -/
+@[inline] def textSizeAt : Nat := 8
+@[inline] def textCapacityAt : Nat := 12
+@[inline] def textLengthAt : Nat := 16
+@[inline] def textBytesAt : Nat := 20
+
+/-! A big number: the sign in `other`, how many limbs of 32 bits, and these, the lowest first. -/
+@[inline] def limbCountAt : Nat := 8
+@[inline] def limbsAt : Nat := 12
+@[inline] def limbBits : Nat := 32
+
+/-- Small natural numbers are below. -/
+@[inline] def smallLimit : Nat := 0x80000000
+
+/-! The low memory: the runtime's own words, the arguments of a closure's call with room before them for those the
+closure holds, and the static data. -/
+@[inline] def runtimeAt : Nat := 16
+@[inline] def argumentsAt : Nat := 2064
+@[inline] def dataAt : Nat := 4096
+@[inline] def mostArguments : Nat := (dataAt - argumentsAt) / wordBytes
+
+end Backend.Layout

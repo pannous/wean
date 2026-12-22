@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# scripts/runtime.sh: elaborates the runtime (wean/Runtime) into data/lean/runtime, where the backend finds it.
+# Not by lake: that would emit C, which the runtime's WebAssembly instructions have none of.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+OUT=$PWD/data/lean/runtime
+lean=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' wean/lean-toolchain)/bin/lean
+export LEAN_PATH=$OUT
+declare -A done=()
+build() { # a module after those it imports, if it or one of them is newer than what was made of it
+	local module=$1 file=wean/${1//.//}.lean made=$OUT/${1//.//}.olean needed newest=no
+	[ -n "${done[$module]:-}" ] && return
+	for needed in $(sed -nE 's/^import ((Runtime|Backend)[A-Za-z.]*)$/\1/p' "$file"); do
+		build "$needed"
+		[ "$OUT/${needed//.//}.olean" -nt "$made" ] && newest=yes
+	done
+	if [ $newest = yes ] || [ "$file" -nt "$made" ]; then
+		mkdir -p "$(dirname "$made")"
+		"$lean" -R wean -o "$made" "$file"
+	fi
+	done[$module]=1
+}
+build Runtime

@@ -1,0 +1,737 @@
+import Backend.Layout
+import Backend.Pattern
+import Lean.Compiler.IR.CompilerM
+import Lean.Compiler.ExportAttr
+import Lean.Compiler.InitAttr
+
+/-!
+Lean's IR to one WebAssembly module (notes/backend.md). What a construct means is what `LCNF/EmitC.lean` and `lean.h`
+say; what `main` and the initializers reach is emitted, each part when it is first asked for.
+-/
+
+namespace Backend
+open Lean Wasm Layout
+open Lean.IR hiding Expr
+
+/-! ## What is emitted -/
+
+/-- A function of the module. -/
+inductive Part where
+  | body (name : Name)
+  /-- Computes a constant and keeps it. -/
+  | constant (name : Name)
+  /-- What a closure calls: it takes the address of the arguments. -/
+  | entry (name : Name)
+  /-- Stands for a function nobody provides. -/
+  | missing (name : Name)
+  | start
+  deriving BEq, Hashable, Inhabited
+
+def Part.label : Part → String
+  | .body name => toString name
+  | .constant name => s!"constant {name}"
+  | .entry name => s!"entry {name}"
+  | .missing name => s!"missing {name}"
+  | .start => "start"
+
+/-- What a declaration's use becomes. -/
+inductive Callee where
+  | function (index : Nat)
+  | inline (pattern : Pattern)
+  | constant
+  deriving Inhabited
+
+/-- The globals that hold a constant and whether it is computed. -/
+structure Kept where
+  value : Nat
+  ready : Nat
+  deriving Inhabited
+
+structure Program where
+  env : Environment
+  /-- The declarations by the name they are exported under. -/
+  exports : Std.HashMap String Name
+  /-- What initializes a constant; the anonymous name marks an action to run. -/
+  initializers : Std.HashMap Name Name
+  /-- The actions and constants of the start, in order. -/
+  atStart : Array Name
+
+structure State where
+  types : Array FunctionType := #[]
+  typeIndex : Std.HashMap FunctionType Nat := {}
+  imports : Array Wasm.Import := #[]
+  importIndex : Std.HashMap String Nat := {}
+  parts : Array Part := #[]
+  partIndex : Std.HashMap Part Nat := {}
+  elements : Array Nat := #[]
+  elementIndex : Std.HashMap Name Nat := {}
+  globals : Array Global := #[]
+  kept : Std.HashMap Name Kept := {}
+  data : Array Data := #[]
+  dataEnd : Nat := dataAt
+  texts : Std.HashMap String Nat := {}
+  numbers : Std.HashMap Nat Nat := {}
+  /-- What nobody provides. -/
+  missing : Array String := #[]
+
+abbrev Emitter := ReaderT Program <| StateRefT State IO
+
+abbrev Code := Array Instruction
+
+def refuse (message : String) : Emitter α := throw <| IO.userError message
+
+/-! ## Types and declarations -/
+
+/-- `void` and `erased` are not there when the program runs. -/
+def exists? : IRType → Bool
+  | .void | .erased => false
+  | _ => true
+
+def valueType : IRType → Emitter ValueType
+  | .float => return .f64
+  | .float32 => return .f32
+  | .uint64 => return .i64
+  | .struct .. | .union .. => refuse "a value of several parts on the stack is not supported"
+  | _ => return .i32
+
+def zeroOf : ValueType → Instruction
+  | .i32 => .constI32 0
+  | .i64 => .constI64 0
+  | .f32 => .constF32 0
+  | .f64 => .constF64 0
+
+@[extern "lean_ir_find_env_decl"]
+opaque findDeclaration (env : Environment) (name : Name) : Option Decl
+
+def declarationOf (name : Name) : Emitter Decl := do
+  match findDeclaration (← read).env name with
+  | some declaration => return declaration
+  | none => refuse s!"no compiled form of {name}"
+
+def passed (params : Array Param) : Array Param := params.filter (exists? ·.ty)
+
+def functionTypeOf (declaration : Decl) : Emitter FunctionType :=
+  return { params := ← (passed declaration.params).mapM (valueType ·.ty)
+           results := #[← valueType declaration.resultType] }
+
+def typeIndexOf (type : FunctionType) : Emitter Nat := do
+  if let some index := (← get).typeIndex[type]? then return index
+  modifyGet fun state =>
+    let index := state.types.size
+    (index, { state with types := state.types.push type, typeIndex := state.typeIndex.insert type index })
+
+/-- The imports have the first indices, so all are taken in before the first part. -/
+def partIndexOf (part : Part) : Emitter Nat := do
+  if let some index := (← get).partIndex[part]? then return index
+  modifyGet fun state =>
+    let index := state.imports.size + state.parts.size
+    (index, { state with parts := state.parts.push part, partIndex := state.partIndex.insert part index })
+
+def keptOf (name : Name) (type : ValueType) : Emitter Kept := do
+  if let some kept := (← get).kept[name]? then return kept
+  modifyGet fun state =>
+    let value := state.globals.size
+    let kept := { value, ready := value + 1 }
+    (kept, { state with
+      globals := state.globals ++ #[⟨type, true, zeroOf type⟩, ⟨.i32, true, .constI32 0⟩]
+      kept := state.kept.insert name kept })
+
+/-! ## What a use means -/
+
+def wasmBackend : Name := `wasm
+
+/-- How a declaration without a body is provided; what is said for C names a function of the runtime too. A backend
+that a macro names has the macro's scopes. -/
+def externalForm (data : ExternAttrData) : Option ExternEntry :=
+  let entryFor (backend : Name) := data.entries.find? fun entry =>
+    entry.backend == `all || entry.backend.eraseMacroScopes == backend
+  entryFor wasmBackend <|> entryFor `c
+
+/-- The host knows no objects: its function gives a number or nothing. -/
+def hostGives (declaration : Decl) : Bool := declaration.resultType.isScalar
+
+/-- A host's function is named `module.function`. -/
+def importOf (name : String) (declaration : Decl) : Emitter Unit := do
+  let [module, function] := name.splitOn "." | refuse s!"a host's function is named module.function, not {name}"
+  let type ← functionTypeOf declaration
+  let type ← typeIndexOf (if hostGives declaration then type else { type with results := #[] })
+  modify fun state => { state with
+    importIndex := state.importIndex.insert name state.imports.size
+    imports := state.imports.push { module, name := function, type } }
+
+def sameSignature (user provider : Decl) : Emitter Unit := do
+  let (wanted, given) := (← functionTypeOf user, ← functionTypeOf provider)
+  unless wanted == given do
+    refuse s!"{provider.name} is exported for {user.name} with another type: {repr given}, not {repr wanted}"
+  for wanted in passed user.params, given in passed provider.params do
+    if wanted.ty.isPossibleRef && given.ty.isPossibleRef && wanted.borrow != given.borrow then
+      refuse s!"{provider.name} and {user.name} differ in what they borrow"
+
+/-- A literal is a constant's whole value. -/
+def literalOf : Decl → Option Instruction
+  | .fdecl (body := .vdecl x type (.lit (.num value)) (.ret (.var y))) .. =>
+    if x != y then none else
+    match type with
+    | .uint8 | .uint16 | .uint32 | .usize => some (.constI32 value.toUInt32)
+    | .uint64 => some (.constI64 value.toUInt64)
+    | _ => none
+  | _ => none
+
+partial def calleeOf (name : Name) : Emitter Callee := do
+  let declaration ← declarationOf name
+  if (← read).initializers.contains name && declaration.params.isEmpty then return .constant
+  match declaration with
+  | .fdecl .. =>
+    if let some literal := literalOf declaration then
+      return .inline { words := #[.instruction literal], gives := true }
+    if declaration.params.isEmpty then return .constant
+    return .function (← partIndexOf (.body name))
+  | .extern (ext := ext) .. =>
+    match externalForm ext with
+    | some (.inline _ text) =>
+      match patternOf text (passed declaration.params).size with
+      | .ok pattern => return .inline pattern
+      | .error message => refuse s!"{name}: {message}"
+    | some (.standard backend symbol) =>
+      if backend.eraseMacroScopes == wasmBackend then
+        return .inline <| .afterArguments (passed declaration.params).size
+          #[.instruction (.call (← get).importIndex[symbol]!)] (hostGives declaration)
+      match (← read).exports[symbol]? with
+      | some provider =>
+        sameSignature declaration (← declarationOf provider)
+        calleeOf provider
+      | none => lacking name symbol
+    | _ => lacking name (toString name)
+where
+  lacking (name : Name) (symbol : String) : Emitter Callee := do
+    unless (← get).missing.contains symbol do
+      modify fun state => { state with missing := state.missing.push symbol }
+    return .function (← partIndexOf (.missing name))
+
+/-- A function of the runtime by the name it is exported under. -/
+def runtime (symbol : String) : Emitter Instruction := do
+  let some name := (← read).exports[symbol]? | refuse s!"the runtime has no {symbol}"
+  let .function index ← calleeOf name | refuse s!"{symbol} is no function"
+  return .call index
+
+/-- An action of the runtime, whose unit value nobody wants. -/
+def action (symbol : String) (arguments : Array Instruction) : Emitter (Array Instruction) :=
+  return arguments ++ #[← runtime symbol, named "drop"]
+
+/-- Where a closure's function stands in the table. -/
+def elementOf (name : Name) : Emitter Nat := do
+  if let some place := (← get).elementIndex[name]? then return place
+  let index ← partIndexOf (.entry name)
+  modifyGet fun state =>
+    let place := state.elements.size
+    (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert name place })
+
+/-! ## Static data -/
+
+/-- Puts an object that lasts into the static data and gives its address. -/
+def lastingObject (tag : Tag) (other : UInt8) (content : Writer Unit) : Emitter Nat :=
+  modifyGet fun state =>
+    let write : Writer Unit := do
+      littleEndian 4 lasting
+      littleEndian 2 0
+      byte other
+      byte tag.code.toUInt8
+      content
+    let bytes := (write.run .empty).2
+    let address := (state.dataEnd + 7) / 8 * 8
+    (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
+
+def textAt (value : String) : Emitter Nat := do
+  if let some address := (← get).texts[value]? then return address
+  let size := value.utf8ByteSize + 1
+  let address ← lastingObject .string 0 do
+    littleEndian 4 size; littleEndian 4 size; littleEndian 4 value.length
+    raw value.toUTF8; byte 0
+  modify fun state => { state with texts := state.texts.insert value address }
+  return address
+
+partial def limbs (value : Nat) : List Nat :=
+  if value == 0 then [] else value % 2 ^ limbBits :: limbs (value >>> limbBits)
+
+def numberAt (value : Nat) : Emitter Nat := do
+  if let some address := (← get).numbers[value]? then return address
+  let limbs := limbs value
+  let address ← lastingObject .bigNumber 0 do
+    littleEndian 4 limbs.length
+    limbs.forM (littleEndian 4)
+  modify fun state => { state with numbers := state.numbers.insert value address }
+  return address
+
+/-! ## Functions -/
+
+def constant (value : Nat) : Instruction := .constI32 value.toUInt32
+def small (value : Nat) : Instruction := constant (2 * value + 1)
+/-- What stands for a value that does not exist. -/
+def nothing : Instruction := small 0
+def giveBack : Instruction := .plain #[0x0f]
+
+/-- A join point: how many blocks are around its own, and where its arguments go. -/
+structure Join where
+  depth : Nat
+  params : Array Param
+
+structure FunctionState where
+  /-- The types of all locals, the parameters first. -/
+  locals : Array ValueType := #[]
+  /-- Where a variable is, and its type; what does not exist has no place. -/
+  places : Std.HashMap Index (Option Nat × IRType) := {}
+  joins : Std.HashMap Index Join := {}
+
+/-- The function being written, and its parameters. -/
+structure Self where
+  name : Name
+  params : Array Param
+
+abbrev Body := ReaderT Self <| StateRefT FunctionState Emitter
+
+def newLocal (type : ValueType) : Body Nat :=
+  modifyGet fun state => (state.locals.size, { state with locals := state.locals.push type })
+
+/-- Gives a variable its place. -/
+def declare (x : VarId) (type : IRType) : Body (Option Nat) := do
+  let place ← if exists? type then some <$> newLocal (← valueType type) else pure none
+  modify fun state => { state with places := state.places.insert x.idx (place, type) }
+  return place
+
+def placeOf (x : VarId) : Body (Option Nat × IRType) := do
+  match (← get).places[x.idx]? with
+  | some place => return place
+  | none => refuse s!"{(← read).name}: {x} is not declared"
+
+def typeOf (x : VarId) : Body IRType := return (← placeOf x).2
+
+def valueIn (x : VarId) : Body Instruction := do
+  match (← placeOf x).1 with
+  | some place => return .localGet place
+  | none => return nothing
+
+def argument : Arg → Body Instruction
+  | .var x => valueIn x
+  | .erased => return nothing
+
+/-- The arguments a function takes, those that do not exist left out. -/
+def argumentsFor (params : Array Param) (given : Array Arg) : Body Code := do
+  unless params.size == given.size do
+    refuse s!"{(← read).name}: a call with {given.size} arguments, not {params.size}"
+  let mut code := #[]
+  for param in params, value in given do
+    if exists? param.ty then code := code.push (← argument value)
+  return code
+
+/-- Sets the parameters to what is on the stack. -/
+def assignAll (params : Array Param) : Body Code := do
+  let mut code := #[]
+  for param in params.reverse do
+    if let some place := (← placeOf param.x).1 then code := code.push (.localSet place)
+  return code
+
+/-! ### Memory -/
+
+def loadOf : IRType → Nat → Instruction
+  | .uint8 => onMemory "i32.load8_u"
+  | .uint16 => onMemory "i32.load16_u"
+  | .uint64 => onMemory "i64.load"
+  | .float => onMemory "f64.load"
+  | .float32 => onMemory "f32.load"
+  | _ => onMemory "i32.load"
+
+def storeOf : IRType → Nat → Instruction
+  | .uint8 => onMemory "i32.store8"
+  | .uint16 => onMemory "i32.store16"
+  | .uint64 => onMemory "i64.store"
+  | .float => onMemory "f64.store"
+  | .float32 => onMemory "f32.store"
+  | _ => onMemory "i32.store"
+
+def fieldAt (index : Nat) : Nat := fieldsAt + index * wordBytes
+def loadField (index : Nat) : Instruction := onMemory "i32.load" (fieldAt index)
+def storeField (index : Nat) : Instruction := onMemory "i32.store" (fieldAt index)
+
+/-- Whether a value is a small number. -/
+def isSmall (x : Instruction) : Code := #[x, constant 1, named "i32.and"]
+/-- Whether an object has one owner. -/
+def isExclusive (x : Instruction) : Code := #[x, onMemory "i32.load" countAt, constant 1, named "i32.eq"]
+def unboxed (x : Instruction) : Code := #[x, constant 1, named "i32.shr_u"]
+def boxedSmall (x : Instruction) : Code := #[x, constant 1, named "i32.shl", constant 1, named "i32.or"]
+
+/-- How the runtime names the boxes of values that do not fit into a small number. -/
+def wideName : IRType → Option String
+  | .uint32 => some "uint32"
+  | .uint64 => some "uint64"
+  | .usize => some "usize"
+  | .float => some "float"
+  | .float32 => some "float32"
+  | _ => none
+
+def boxOf (type : IRType) (x : Instruction) : Emitter Code :=
+  match wideName type with
+  | some name => return #[x, ← runtime s!"lean_box_{name}"]
+  | none => return if type.isScalar then boxedSmall x else #[x]
+
+def unboxOf (type : IRType) (x : Instruction) : Emitter Code :=
+  match wideName type with
+  | some name => return #[x, ← runtime s!"lean_unbox_{name}"]
+  | none => return if type.isScalar then unboxed x else #[x]
+
+/-! ### Values -/
+
+def inlined (pattern : Pattern) (given : Code) : Emitter Code := do
+  let mut code := #[]
+  for word in pattern.words do
+    match word with
+    | .argument index =>
+      let some value := given[index]? | refuse s!"a pattern asks for argument {index + 1}"
+      code := code.push value
+    | .instruction instruction => code := code.push instruction
+    -- its value is known when all data is there
+    | .heap => code := code.push (.globalGet 0)
+  return if pattern.gives then code else code.push nothing
+
+/-- Reads a constant, which computes it the first time. -/
+def readConstant (name : Name) : Emitter Code := do
+  let kept ← keptOf name (← valueType (← declarationOf name).resultType)
+  return #[.globalGet kept.ready, named "i32.eqz",
+    .branchIf none #[.call (← partIndexOf (.constant name))] #[],
+    .globalGet kept.value]
+
+def callOf (callee : Callee) (name : Name) (given : Code) : Emitter Code :=
+  match callee with
+  | .function index => return given.push (.call index)
+  | .inline pattern => inlined pattern given
+  | .constant => readConstant name
+
+/-- Follows an external constant to the one that provides it. -/
+partial def providerOf (name : Name) : Emitter Name := do
+  let .extern (ext := ext) .. ← declarationOf name | return name
+  let some (.standard _ symbol) := externalForm ext | return name
+  match (← read).exports[symbol]? with
+  | some provider => providerOf provider
+  | none => return name
+
+def fullCall (name : Name) (given : Array Arg) : Body (Callee × Code) := do
+  let callee ← calleeOf name
+  return (callee, ← argumentsFor (← declarationOf name).params given)
+
+def literal (value : LitVal) (type : IRType) : Emitter Instruction :=
+  match value, type with
+  | .str text, _ => constant <$> textAt text
+  | .num value, .float => return .constF64 (Float.ofNat value).toBits
+  | .num value, .float32 => return .constF32 (Float32.ofNat value).toBits
+  | .num value, .uint64 => return .constI64 value.toUInt64
+  | .num value, type =>
+    if type.isScalar then return constant value
+    else if value < smallLimit then return small value
+    else constant <$> numberAt value
+
+def setFields (place : Nat) (fields : Array Arg) : Body Code := do
+  let mut code := #[]
+  for field in fields, at_ in 0...fields.size do
+    code := code ++ #[.localGet place, ← argument field, storeField at_]
+  return code
+
+def allocation (info : CtorInfo) : Emitter Code :=
+  return #[constant info.cidx, constant info.size, constant (info.usize * wordBytes + info.ssize),
+    ← runtime "lean_alloc_ctor"]
+
+/-- Writes the arguments of a closure's call and calls it. -/
+def application (f : VarId) (given : Array Arg) : Body Code := do
+  if given.size > mostArguments then
+    refuse s!"{(← read).name}: a call with {given.size} arguments"
+  let mut code := #[]
+  for value in given, at_ in 0...given.size do
+    code := code ++ #[constant argumentsAt, ← argument value, onMemory "i32.store" (at_ * wordBytes)]
+  return code ++ #[← valueIn f, constant given.size, ← runtime "lean_apply"]
+
+/-- The value of an expression that needs no place of its own. -/
+def valueOf (type : IRType) : IR.Expr → Body Code
+  | .proj index x => return #[← valueIn x, loadField index]
+  | .uproj index x => return #[← valueIn x, loadField index]
+  | .sproj words offset x => return #[← valueIn x, loadOf type (fieldAt words + offset)]
+  | .fap name given => do
+    let (callee, given) ← fullCall name given
+    callOf callee (← providerOf name) given
+  | .ap f given => application f given
+  | .box from_ x => do boxOf from_ (← valueIn x)
+  | .unbox x => do unboxOf type (← valueIn x)
+  | .lit value => return #[← literal value type]
+  | .isShared x => return isExclusive (← valueIn x) |>.push (named "i32.eqz")
+  | .ctor info _ => return #[if type.isScalar then constant info.cidx else small info.cidx]
+  | _ => do refuse s!"{(← read).name}: an expression that needs a place"
+
+/-- Takes the fields out of an object with one owner, for its place to be used again. -/
+def released (count : Nat) (x : Instruction) : Emitter Code := do
+  let mut code := #[]
+  for at_ in 0...count do
+    code := code ++ (← action "lean_dec" #[x, loadField at_]) ++ #[x, nothing, storeField at_]
+  return code
+
+/-- Puts the value of an expression into a place. -/
+def assign (place : Nat) (type : IRType) (value : IR.Expr) : Body Code := do
+  match value with
+  | .ctor info fields =>
+    if info.isRef && !type.isScalar then
+      return (← allocation info).push (.localSet place) ++ (← setFields place fields)
+  | .reuse x info newTag fields =>
+    let x ← valueIn x
+    let retag := if newTag then #[x, constant info.cidx, onMemory "i32.store8" tagAt] else #[]
+    return isSmall x ++ #[.branchIf (some .i32) (← allocation info) (retag.push x), .localSet place]
+      ++ (← setFields place fields)
+  | .reset count x =>
+    let x ← valueIn x
+    return isExclusive x ++ #[.branchIf (some .i32) ((← released count x).push x)
+      ((← action "lean_dec_ref" #[x]).push nothing), .localSet place]
+  | .pap name fixed =>
+    let declaration ← declarationOf name
+    let mut code := #[constant (← elementOf name), constant declaration.params.size, constant fixed.size,
+      ← runtime "lean_alloc_closure", .localSet place]
+    for value in fixed, at_ in 0...fixed.size do
+      code := code ++ #[.localGet place, ← argument value, onMemory "i32.store" (closureValuesAt + at_ * wordBytes)]
+    return code
+  | _ => pure ()
+  return (← valueOf type value).push (.localSet place)
+
+/-! ### Control -/
+
+/-- The number a `case` looks at. -/
+def tagOf (x : VarId) (type : IRType) : Body Code := do
+  let x ← valueIn x
+  if type.isScalar then return #[x]
+  let ofObject := #[x, onMemory "i32.load8_u" tagAt]
+  match type with
+  | .tagged => return unboxed x
+  | .object => return ofObject
+  | _ => return isSmall x ++ #[.branchIf (some .i32) (unboxed x) ofObject]
+
+/-- A call whose value is the function's own, if that is what comes next. -/
+def lastCall (x : VarId) (value : IR.Expr) (rest : FnBody) (depth : Nat) : Body (Option Code) := do
+  let .ret (.var y) := rest | return none
+  unless x == y do return none
+  match value with
+  | .fap name given =>
+    if name == (← read).name then
+      let params := (← read).params
+      return some <| (← argumentsFor params given) ++ (← assignAll params) ++ #[.jump (depth - 1)]
+    let (.function index, given) ← fullCall name given | return none
+    return some <| given.push (.returnCall index)
+  | .ap f given =>
+    let code ← application f given
+    let some (.call index) := code.back? | return none
+    return some <| code.pop.push (.returnCall index)
+  | _ => return none
+
+/-- The code of a body, after `done`. `depth` counts the blocks around it: a label is named by how many lie between. -/
+partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
+  | .vdecl x type value rest => do
+    if let some call ← lastCall x value rest depth then return done ++ call
+    match ← declare x type with
+    | some place => codeOf depth (done ++ (← assign place type value)) rest
+    | none => codeOf depth (done ++ (← valueOf type value).push (named "drop")) rest
+  | .jdecl join params body rest => do
+    params.forM fun param => discard <| declare param.x param.ty
+    modify fun state => { state with joins := state.joins.insert join.idx { depth, params } }
+    let before ← codeOf (depth + 1) #[] rest
+    codeOf depth (done.push (.block none before)) body
+  | .set x index value rest => do
+    codeOf depth (done ++ #[← valueIn x, ← argument value, storeField index]) rest
+  | .setTag x tag rest => do
+    codeOf depth (done ++ #[← valueIn x, constant tag, onMemory "i32.store8" tagAt]) rest
+  | .uset x index value rest => do
+    codeOf depth (done ++ #[← valueIn x, ← valueIn value, storeField index]) rest
+  | .sset x words offset value type rest => do
+    codeOf depth (done ++ #[← valueIn x, ← valueIn value, storeOf type (fieldAt words + offset)]) rest
+  | .inc x count checked _ rest => do
+    let symbol := if checked then "lean_inc" else "lean_inc_ref"
+    let x ← valueIn x
+    let call ← if count == 1 then action symbol #[x] else action (symbol ++ "_n") #[x, constant count]
+    codeOf depth (done ++ call) rest
+  | .dec x _ checked _ rest => do
+    codeOf depth (done ++ (← action (if checked then "lean_dec" else "lean_dec_ref") #[← valueIn x])) rest
+  | .del x rest => do codeOf depth (done ++ (← action "lean_del_object" #[← valueIn x])) rest
+  | .case _ x type alternatives => do choice depth done (← tagOf x type) alternatives
+  | .ret value => return done ++ #[← argument value, giveBack]
+  | .jmp join given => do
+    let some target := (← get).joins[join.idx]? | refuse s!"{(← read).name}: {join} is not declared"
+    return done ++ (← argumentsFor target.params given) ++ (← assignAll target.params)
+      ++ #[.jump (depth - 1 - target.depth)]
+  | .unreachable => return done.push (named "unreachable")
+where
+  /-- The last alternative is taken for every other tag. -/
+  choice (depth : Nat) (done tag : Code) (alternatives : Array Alt) : Body Code := do
+    match alternatives with
+    | #[] => return done.push (named "unreachable")
+    | #[only] => codeOf depth done only.body
+    | #[.ctor info first, second] =>
+      let (yes, no) := (← codeOf (depth + 1) #[] first, ← codeOf (depth + 1) #[] second.body)
+      if info.cidx == 0 then return done ++ tag ++ #[.branchIf none no yes, named "unreachable"]
+      return done ++ tag ++ #[constant info.cidx, named "i32.eq", .branchIf none yes no, named "unreachable"]
+    | _ =>
+      let last := alternatives.size - 1
+      let mut labels := #[]
+      for alternative in alternatives.pop, at_ in 0...last do
+        let .ctor info _ := alternative | refuse s!"{(← read).name}: a default before the last case"
+        let missing := info.cidx + 1 - labels.size
+        labels := (labels ++ Array.replicate missing last).set! info.cidx at_
+      let mut code := tag.push (.jumpTable labels last)
+      for alternative in alternatives, at_ in 0...alternatives.size do
+        code ← codeOf (depth + last - at_) #[.block none code] alternative.body
+      return done ++ code
+
+/-- A function whose parameters are the first locals. -/
+def functionWith (type : FunctionType) (self : Self) (body : Body Code) : Emitter Function := do
+  let write : Body Code := do
+    self.params.forM fun param => discard <| declare param.x param.ty
+    body
+  let (body, state) ← (write.run self).run { locals := #[] }
+  return { type := ← typeIndexOf type, locals := state.locals.extract type.params.size, body }
+
+def bodyOf (name : Name) : Emitter Function := do
+  let declaration ← declarationOf name
+  let .fdecl (xs := params) (body := body) .. := declaration | refuse s!"{name} has no body"
+  functionWith (← functionTypeOf declaration) { name, params } do
+    return #[.loop none (← codeOf 1 #[] body), named "unreachable"]
+
+def entryType : FunctionType := ⟨#[.i32], #[.i32]⟩
+
+/-- Reads the arguments from where the caller put them. -/
+def entryOf (name : Name) : Emitter Function := do
+  let declaration ← declarationOf name
+  let mut given := #[]
+  for param in declaration.params, at_ in 0...declaration.params.size do
+    if exists? param.ty then
+      if param.ty.isScalar then refuse s!"a closure of {name}, which takes values without a box"
+      given := given ++ #[.localGet 0, onMemory "i32.load" (at_ * wordBytes)]
+  let code ← callOf (← calleeOf name) name given
+  functionWith entryType { name, params := #[] } (return code)
+
+/-- Ends the program with an action's error; its value otherwise. -/
+def actionValue (name : Name) (place : Nat) : Emitter Code := do
+  let result ← callOf (← calleeOf name) name #[]
+  return result ++ #[.localTee place, onMemory "i32.load8_u" tagAt,
+    .branchIf none (← action "wean_finish" #[.localGet place, constant 0]) #[],
+    .localGet place, loadField 0]
+
+def constantOf (name : Name) : Emitter Function := do
+  let declaration ← declarationOf name
+  let type := declaration.resultType
+  let kept ← keptOf name (← valueType type)
+  functionWith ⟨#[], #[]⟩ { name, params := #[] } do
+    let value ← match (← read' name) with
+      | some initializer =>
+        let place ← newLocal .i32
+        return (← actionValue initializer place) ++ (← keep type kept place)
+      | none =>
+        match declaration with
+        | .fdecl .. => pure #[.call (← partIndexOf (.body name))]
+        | .extern .. => callOf (← calleeOf name) name #[]
+    return value.push (.globalSet kept.value) ++ (← lasts type kept)
+where
+  read' (name : Name) : Emitter (Option Name) := return (← read).initializers[name]?
+  keep (type : IRType) (kept : Kept) (place : Nat) : Emitter Code :=
+    return #[.localSet place] ++ (← unboxOf type (.localGet place)) ++ #[.globalSet kept.value] ++ (← lasts type kept)
+  /-- A constant is never freed. -/
+  lasts (type : IRType) (kept : Kept) : Emitter Code :=
+    do
+    let mark ← if type.isScalar then pure #[] else action "lean_mark_persistent" #[.globalGet kept.value]
+    return mark ++ #[constant 1, .globalSet kept.ready]
+
+/-- Names on the way out what the program lacks. -/
+def missingOf (name : Name) : Emitter Function := do
+  let text ← textAt (toString name)
+  functionWith (← functionTypeOf (← declarationOf name)) { name, params := #[] } do
+    return #[constant text, ← runtime "wean_missing", named "unreachable"]
+
+def mainName : Name := `main
+
+/-- Whether `main` gives the program's exit code. -/
+def givesCode (env : Environment) : Bool :=
+  match env.find? mainName with
+  | some info => info.type.getForallBody.appArg!.constName? == some ``UInt32
+  | none => false
+
+/-- Runs the initializers, then `main`. -/
+def startOf : Emitter Function := do
+  let mut code := #[]
+  for name in (← read).atStart do
+    if (← declarationOf name).params.isEmpty && !(← read).initializers[name]!.isAnonymous then
+      code := code ++ (← readConstant name).push (named "drop")
+    else
+      code := code ++ (← actionValue name 0).push (named "drop")
+  let main ← declarationOf mainName
+  let given ← if (passed main.params).isEmpty then pure #[] else pure #[← runtime "wean_arguments"]
+  let result ← callOf (← calleeOf mainName) mainName given
+  code := code ++ (← action "wean_finish" (result.push (constant (givesCode (← read).env).toNat)))
+  functionWith ⟨#[], #[]⟩ { name := `start, params := #[] } do
+    discard <| newLocal .i32
+    return code
+
+def partCode : Part → Emitter Function
+  | .body name => bodyOf name
+  | .constant name => constantOf name
+  | .entry name => entryOf name
+  | .missing name => missingOf name
+  | .start => startOf
+
+/-! ## The program -/
+
+/-- All entries of an attribute, module by module, the imports first. -/
+def entriesOf [Inhabited α] (env : Environment) (marks : ParametricAttribute α) : Array (Name × α) :=
+  env.header.modules.mapIdx (fun index _ => marks.ext.getModuleEntries env index) |>.flatten
+
+/-- What the start runs: of each module the builtin initializers, then the others, in their own order. -/
+def initializersOf (env : Environment) : Array (Name × Name) := Id.run do
+  let mut found := #[]
+  for module in env.header.modules, index in 0...env.header.modules.size do
+    if module.irPhases == .comptime then continue
+    let regular := regularInitAttr.ext.getModuleEntries env index
+    let others := (regularInitAttr.ext.getModuleIREntries env index).filter (!regular.contains ·)
+    found := found ++ builtinInitAttr.ext.getModuleEntries env index ++ regular ++ others
+  return found
+
+def programOf (env : Environment) : Program :=
+  let initializers := initializersOf env
+  { env
+    exports := .ofList <| (entriesOf env exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
+    initializers := .ofList initializers.toList
+    atStart := initializers.map (·.1) }
+
+/-- The functions of the host that the runtime declares. -/
+def takeImports : Emitter Unit := do
+  for (name, data) in entriesOf (← read).env externAttr do
+    if let some (.standard backend symbol) := externalForm data then
+      if backend.eraseMacroScopes == wasmBackend then importOf symbol (← declarationOf name)
+
+partial def writeParts (done : Array Function) : Emitter (Array Function) := do
+  match (← get).parts[done.size]? with
+  | some part => writeParts (done.push (← partCode part))
+  | none => return done
+
+def pageBytes : Nat := 0x10000
+
+/-- The module, and what the program calls that nobody provides. -/
+def moduleOf (env : Environment) : IO (Wasm.Module × Array String) := do
+  let write : Emitter Wasm.Module := do
+    -- the heap's start, known at the end
+    modify fun state => { state with globals := #[⟨.i32, false, constant 0⟩] }
+    -- the runtime's `call_indirect 0` means this one
+    discard <| typeIndexOf entryType
+    takeImports
+    let start ← partIndexOf .start
+    let functions ← writeParts #[]
+    let state ← get
+    let heap := (state.dataEnd + 15) / 16 * 16
+    return {
+      types := state.types, imports := state.imports, functions, elements := state.elements
+      pages := heap / pageBytes + 1
+      globals := state.globals.set! 0 ⟨.i32, false, constant heap⟩
+      exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, start⟩]
+      data := state.data
+      names := state.parts.mapIdx fun at_ part => (state.imports.size + at_, part.label) }
+  let (module, state) ← (write.run (programOf env)).run {}
+  return (module, state.missing)
+
+end Backend

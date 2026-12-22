@@ -79,6 +79,10 @@ structure Pattern where
   gives : Bool
   deriving Inhabited
 
+/-- All arguments in their order, then the words. -/
+def Pattern.afterArguments (arity : Nat) (words : Array Word) (gives : Bool) : Pattern :=
+  { words := (Array.range arity).map Word.argument ++ words, gives }
+
 private def leavesNothing (word : String) : Bool :=
   (word.splitOn ".store").length > 1 || word == "memory.copy" || word == "memory.fill"
 
@@ -96,6 +100,10 @@ private partial def wordsOf : List String → Except String (List Word)
       return .instruction (.constI32 value.toUInt32) :: (← wordsOf rest)
     if let ("i64.const", some value) := (word, next.toNat?) then
       return .instruction (.constI64 value.toUInt64) :: (← wordsOf rest)
+    if let ("f64.const", some value) := (word, next.toInt?) then
+      return .instruction (.constF64 (Float.ofInt value).toBits) :: (← wordsOf rest)
+    if let ("f32.const", some value) := (word, next.toInt?) then
+      return .instruction (.constF32 (Float32.ofInt value).toBits) :: (← wordsOf rest)
     if let ("call_indirect", some type) := (word, next.toNat?) then
       return .instruction (.callIndirect type) :: (← wordsOf rest)
     return (← single word) :: (← wordsOf (next :: rest))
@@ -109,9 +117,9 @@ where
 
 def patternOf (text : String) (arity : Nat) : Except String Pattern := do
   let parts := (text.splitOn " ").filter (· != "")
-  let words ← wordsOf parts
+  let words := (← wordsOf parts).toArray
+  let gives := !(parts.getLast?.any leavesNothing)
   let named := words.any fun | .argument _ => true | _ => false
-  let all := (List.range arity).map Word.argument
-  return { words := (if named then words else all ++ words).toArray, gives := !(parts.getLast?.any leavesNothing) }
+  return if named then { words, gives } else .afterArguments arity words gives
 
 end Backend
