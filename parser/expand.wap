@@ -289,18 +289,20 @@ appended(left: Syntax, right: Syntax) as Syntax := {
 	if is_kind(left, NULL_KIND) { return node(NULL_KIND, items_in(left) + items_in(right)) }
 	if is_kind(left, QUOTED_NAME) then name_value(joined_name(name_in(left), name_in(right))) else text_value(shown_text(left) + shown_text(right))
 }
+# `value.first.second arguments`: the arguments are the last method's
+chained(value: Syntax, methods: list<text>, arguments: list<Syntax>, within: Evaluation) as Syntax := {
+	made: Syntax = value
+	for at in 0 .. #methods { made = method_value(made, methods[at], if at == #methods - 1 then arguments else [], within) }
+	made
+}
 # a function or method with its arguments, which are not evaluated yet
 called_value(head: Syntax, arguments: list<Syntax>, within: Evaluation) as Syntax := {
-	if is_kind(head, TERM + "proj") { return method_value(value_of(head.children[0], within), head.children[2].word, arguments, within) }
+	if is_kind(head, TERM + "proj") { return chained(value_of(head.children[0], within), name_parts(head.children[2].word), arguments, within) }
 	if head.form != Form.Identifier { return unsupported_value(head) }
 	parts = name_parts(head.word)
 	for count in 0 .. #parts {
 		holder = within.known.get(name_text(parts.slice(0 .. #parts - count).join(".")))
-		if holder != ø {
-			made: Syntax = holder
-			for at in #parts - count .. #parts { made = method_value(made, parts[at], if at == #parts - 1 then arguments else [], within) }
-			return made
-		}
+		if holder != ø { return chained(holder, parts.slice(#parts - count .. #parts), arguments, within) }
 	}
 	name = parts.last
 	if name == "throwUnsupported" or name == "throwUnsupportedSyntax" { raise UNSUPPORTED }
@@ -337,6 +339,7 @@ method_value(value: Syntax, method: text, arguments: list<Syntax>, within: Evalu
 		given = arguments[0]
 		if method == "push" { return node(NULL_KIND, value.children + [value_of(given, within)]) }
 		if method == "map" or method == "mapM" { return node(NULL_KIND, items_in(value).map(item => applied(given, item, within))) }
+		if method == "modifyBase" { return applied(given, value, within) }
 		if method == "isOfKind" { return truth_value(name_value(kind_of(value)).word == QUOTED_NAME and kind_of(value) == name_in(value_of(given, within))) }
 		if method == "getD" { return if #items_in(value) > 0 then items_in(value)[0] else value_of(given, within) }
 		if method == "appendAfter" { return with_last_part(name_in(value), part => part + text_in(value_of(given, within))) }

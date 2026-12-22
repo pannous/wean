@@ -452,8 +452,8 @@ binder_parameters(binders: Syntax) as text := {
 	}
 	listed.join(";")
 }
-# a value without a type that is a parser by its head: `x.binary …`
-is_described(value: Syntax) as bool := is_kind(value, TERM + "app") and value.children[0].form == Form.Identifier and method_of(bare(value.children[0].word), naming.spaces, EVERYWHERE) != ø
+# a value without a type that is a parser by its name, `Term.binder`, or by its head, `x.binary …`
+is_described(value: Syntax) as bool := value.form == Form.Identifier and definition_of(bare(value.word), naming.spaces, EVERYWHERE) != ø or is_kind(value, TERM + "app") and value.children[0].form == Form.Identifier and method_of(bare(value.children[0].word), naming.spaces, EVERYWHERE) != ø
 declare_parser(command: Syntax) := {
 	definition = command.children[1]
 	if not is_kind(definition, COMMAND + "definition") and not is_kind(definition, COMMAND + "abbrev") { return }
