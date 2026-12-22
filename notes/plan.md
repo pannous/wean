@@ -51,7 +51,7 @@ The new kernel is a folder of its own, `/kernel`, in wap's language. Changing `w
 
    *Oracle*: a Lean program (tests only, `test/kernel/oracle.sh`), built by 4.34.1, that reads the same file and gives each declaration to Lean's own kernel. The arena's own expectations are for later kernels and count for nothing here. It judges three kinds of files: real modules; the kernel arena's small ones, good and bad; and real ones with a mutation (a swapped argument, level or index), which look for "wean accepts, Lean refuses".  
 
-**2. Runtime and backend**: Lean's intermediate representation (`src/Lean/Compiler/IR`) to WebAssembly, and `lean.h`'s objects, big naturals, strings, arrays, tasks and IO on it. First one small function, all the way to its output; and the list of the C++ functions behind `@[extern]`, about 900 names in `src/`.  
+**2. Lean to wap's WebAssembly backend** (the emitter, collector and host are wap's and stay): Lean's intermediate representation (`src/Lean/Compiler/IR`) to what the emitter takes, and `lean.h`'s objects, big naturals, strings, arrays, tasks and IO on it. First one small function, all the way to its output; and the list of the C++ functions behind `@[extern]`, about 900 names in `src/`.  
 
 **3. Parser**: Lean's tokens and `Syntax` trees, extensible while a file is read; `Init`'s own `syntax` and `macro_rules` need it from the first page.  
 
@@ -59,9 +59,9 @@ The new kernel is a folder of its own, `/kernel`, in wap's language. Changing `w
 
 **5. The compiler's own source to Lean syntax**, piece by piece, starting with `/kernel`: small, without effects, and first to be checked by itself.  
 
-**Changed on 2026-12-22, after the user asked for syntax first: step 3 (parser) comes before step 2 (backend).** Reading a file needs no running Lean code as long as its `syntax`, `notation` and `infix` lines are taken as grammar; the count of files that parse shows progress at once. What a macro *means* still needs step 2, so elaboration waits for it. Correctness waits for nobody's order: the kernel judges last whatever comes before it, and a form not understood is refused aloud.  
+**Changed on 2026-12-22, after the user asked for syntax first: step 3 (parser) comes before step 2.** Reading a file needs no running Lean code as long as its `syntax`, `notation` and `infix` lines are taken as grammar; the count of files that parse shows progress at once. What a macro *means* still needs step 2, so elaboration waits for it. Correctness waits for nobody's order: the kernel judges last whatever comes before it, and a form not understood is refused aloud.  
 
-The first order, and its reason: This puts the backend *before* the parser, unlike the order suggested. The reason is that compatibility forces it: a Lean file may define its own syntax, macros, tactics and commands as Lean programs over `Lean.Elab`, and `Init` does so early. So wean must *run* Lean code before it can elaborate the second half of `Init`, and must offer the same `Lean.Elab` interface.  
+The first order, and its reason: This puts step 2 *before* the parser, unlike the order suggested. The reason is that compatibility forces it: a Lean file may define its own syntax, macros, tactics and commands as Lean programs over `Lean.Elab`, and `Init` does so early. So wean must *run* Lean code before it can elaborate the second half of `Init`, and must offer the same `Lean.Elab` interface.  
 
 ## The question that decides steps 3 and 4  
 
