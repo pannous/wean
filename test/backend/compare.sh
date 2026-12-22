@@ -54,7 +54,7 @@ module() { # <file.lean>: the row of a module of Lean's library
 	rm -f "$at.olean" "$at.olean.server" "$at.olean.private" "$at.ilean"
 }
 one() { # <file.lean>: its row: result, file, detail
-	local file=$1 name out status expected exit_wanted
+	local file=$1 name out status=0 expected exit_wanted
 	if isModule "$file"; then module "$file"; return; fi
 	name=$(basename "$file" .lean) out=$made/program_$name.out expected=$file.out.expected
 	if [ -f "$file.no_compile" ] || [ -f "$file.no_compile_test" ] || [ -f "$file.no_test" ]; then row left-out "Lean does not compile it either"; return; fi
@@ -68,7 +68,11 @@ one() { # <file.lean>: its row: result, file, detail
 	if isRead "$file"; then
 		start=("$reader" "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
 		[[ $file == */elab_fail/* ]] || start=("${start[@]:0:1}" -Dcompiler.postponeCompile=false "${start[@]:1}")
-	elif ! timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1; then row not-made "$(head -n 3 "$out")"; return; fi
+	else
+		timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1 || status=$?
+		# 124: it took too long, 137: the system had no memory left
+		[ "$status" = 0 ] || { row not-made "exit $status of $MAKING_SECONDS s at most: $(head -n 3 "$out")"; return; }
+	fi
 	ulimit -s $STACK_KB
 	status=0
 	timeout "$SECONDS_EACH" "${start[@]}" >"$out" 2>&1 || status=$?
