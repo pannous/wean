@@ -16,8 +16,9 @@
 - **wean's parser** (`wap parser/main.wap <file.lean>`), its syntax trees beside Lean's, command by command (`test/parser/compare.sh`):  
   - `Init`: 648 of 648 files whole, 39309 commands  
   - `Std`: 488 of 488 files whole, 34078 commands  
-  - `Lean`: 1203 of 1217 files whole, 28343 of 28566 commands (parser of 5002cdc, `open … hiding` repaired since)  
-  - `tests/elab`: the last of 4 parts 783 of 783 files whole, 12960 commands; the other three 2054 of 2350 before that repair  
+  - `Lean`: 1217 of 1217 files whole, 28566 commands  
+  - `tests/elab`: 3130 of 3133 files whole, 51214 of 51296 commands; the other three (`newdo`, `1039`, `frontend_meeting_2022_09_13`) are refused aloud  
+  - in no file of these, found by a probe: where a file replaces the elaborator of `open` or `end`, wean reads on by Lean's own effect  
 - **Lean's own frontend as WebAssembly** (`bash scripts/wasm.sh wean`): Lean's parser, elaborator, tactics and interpreter, unchanged, compiled by wean's backend, on wean's runtime in Lean and its host in C. `data/lean/wean/bin/lean <args>` is called as `lean` is. Its output beside Lean's (`test/backend/compare.sh`):  
   - `tests/elab`, every 80th file: 39 of 39 alike  
   - `tests/compile` and `tests/compile_bench`, every 6th file: 15 alike, 1 needs sockets, 1 left out  

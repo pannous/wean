@@ -5,3 +5,4 @@
 - `type_by_kind` in `kernel/check.wap` does not refuse numerals over 128 MB, as Lean does.  
 - `test/kernel/loop.sh` takes only `kernel/` into its snapshots, not wean's kernel in Lean (`wean/Kernel/`).  
 - The host on warp's own engine: `libwarp_wasmtime` has shared memories and all that `host/host.c` calls but `wasmtime_config_async_stack_size_set`, which only an engine built with async needs (`WASMTIME_FEATURE_ASYNC`). Once a release of warp's toolchain carries it with its C headers, `engineFolder` in `scripts/wasm.sh` takes it on the Mac and in the cloud, and `notes/cloud/compare.md` needs no other download.  
+- **Worst kind, wean's parser**: a file that replaces the elaborator of a built-in command (`@[command_elab Lean.Parser.Command.open]`, `….end`) is read on by Lean's own effect of that command; it is to be refused aloud. Example: `notes/cloud/results/parser-tests-elab-2-of-4.md`.  
