@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# test/kernel/loop.sh: every commit that touches kernel/ is compared with Lean's kernel while editing goes on.
-#   loop.sh          runs until it is stopped (Ctrl-C or kill): waits for commits, compares each
-#   loop.sh --once   the newest such commit only
-# It runs a copy of the commit's kernel/ in data/loop/<sha>/, never the working tree. A new commit ends the old one's
-# run once the fast groups are through; Lean's verdicts on the modules, made once beside it, go on. Read data/loop/latest.txt; every group's counts stay in data/loop/history.tsv.
+# test/kernel/loop.sh: every commit that touches wean's kernel, or its parser, is compared with Lean's while editing goes on.
+#   loop.sh [kernel|parser]          runs until it is stopped (Ctrl-C or kill): waits for commits, compares each
+#   loop.sh [kernel|parser] --once   the newest such commit only
+# It runs a copy of the commit's kernel/ and parser/, never the working tree. A new commit ends the old one's run once the
+# fast groups are through; Lean's verdicts on the kernel's modules, made once beside it, go on. Read data/loop/latest.txt
+# for the kernel, data/loop/parser.txt for the parser; every group's counts stay in history.tsv beside the copies
+# (data/loop, data/loop/parser).
 set -uo pipefail
 POLL_SECONDS=5
 SNAPSHOTS_KEPT=5
@@ -15,13 +17,26 @@ STOP_SECONDS=5          # what a stopped run gets to end by itself
 # whole modules, the smaller first; each holds all it imports, so one that does not finish ends the list
 MODULES=(Init.SizeOf Init.Core Init.WF Init.Data.List.Basic Init.Data.Array.Basic Init.Omega Init.Data.BitVec.Lemmas Init)
 MUTANT_SOURCE=Init.WF
-FAST_GROUPS=(arena mutants Init.Prelude)
+PARSER_SECONDS=20       # wean's time to read one file
+REASONS_SHOWN=30
+PARSER_RUNNERS=2
 
+subject=kernel
+case ${1-} in kernel | parser) subject=$1; shift ;; esac
 HERE=$(cd -P "$(dirname "$0")" && pwd -P); TREE=$(cd "$HERE/../.." && pwd -P)
-LOOP=$TREE/data/loop; ORACLE=$TREE/data/oracle; MUTANTS=$TREE/data/mutants; LOCK=$LOOP/pid
+LOOP=$TREE/data/loop; LATEST=$LOOP/latest.txt; COMPARE=$TREE/test/$subject/compare.sh
+FAST_GROUPS=(arena crafted mutants Init.Prelude twins)
+TWIN_SOURCES=(Init.Prelude Init.Core)  # whole modules, each declaration followed by mutants of it
+CLASSES=(alike worst stricter gave-up missing failed no-oracle)
+if [ "$subject" = parser ]; then
+	LATEST=$LOOP/parser.txt; LOOP=$LOOP/parser
+	FAST_GROUPS=(Init); MODULES=("Init/*" Std Lean tests)
+	CLASSES=(alike worst refused failed other-error no-oracle waiting)
+	NAMES_SHOWN=$REASONS_SHOWN
+fi
+ORACLE=$TREE/data/oracle; MUTANTS=$TREE/data/mutants; CRAFTED=$TREE/data/crafted; TWINS=$TREE/data/twins; LOCK=$LOOP/pid
 HISTORY=$LOOP/history.tsv
 ANSWERED=$LOOP/answered  # a file a module, once Lean judged it: yes or no
-CLASSES=(alike worst stricter gave-up missing failed no-oracle)
 cd "$TREE" || exit 2
 
 # module_file <module>: its export, made once
@@ -30,15 +45,27 @@ module_file() {
 	[ -s "$file" ] || { nice -n 19 bash "$HERE/oracle.sh" export "$1" >"$file.part" && mv "$file.part" "$file"; } || return 1
 	echo "$file"
 }
+# twins_file <module>: its export with mutants beside each declaration, made once
+twins_file() {
+	local file=$TWINS/$1.ndjson source
+	[ -s "$file.tsv" ] || { source=$(module_file "$1") && python3 -I "$HERE/mutate.py" --twins "$file" --source "$source" >&2; } || return 1
+	echo "$file"
+}
 # group_files <group>: one path a line
 group_files() {
-	case $1 in
-		arena) find "$TREE/data/lean-kernel-arena/tests" -mindepth 2 -maxdepth 2 -name '*.ndjson' | sort ;;
-		mutants) find "$MUTANTS" -name '*.ndjson' | sort ;;
+	case $subject/$1 in
+		parser/Init) find "$TREE/lean/src/Init" -maxdepth 1 -name '*.lean' | sort ;;
+		parser/Init/\*) find "$TREE/lean/src/Init" -mindepth 2 -name '*.lean' | sort ;;
+		parser/tests) find "$TREE/lean/tests" -name '*.lean' -type f | sort ;;
+		parser/*) find "$TREE/lean/src/$1" -name '*.lean' | sort ;;
+		*/arena) find "$TREE/data/lean-kernel-arena/tests" -mindepth 2 -maxdepth 2 -name '*.ndjson' | sort ;;
+		*/mutants) find "$MUTANTS" -name '*.ndjson' | sort ;;
+		*/crafted) find "$CRAFTED" -name '*.ndjson' | sort ;;
+		*/twins) for module in "${TWIN_SOURCES[@]}"; do twins_file "$module"; done ;;
 		*) module_file "$1" ;;
 	esac
 }
-newest() { git log -1 --format=%H -- kernel; }
+newest() { git log -1 --format=%H -- "$subject"; }
 
 # report <sha> <state>: latest.txt anew from the results the run has so far
 report() {
@@ -47,42 +74,44 @@ report() {
 		git log -1 --format='%h %s (%cd)' --date=format:'%F %T' "$1"
 		echo "$2"
 		cat "$run/groups" 2>/dev/null
-		find "$run" -name '*.tsv' -exec cat {} + | NAMES_SHOWN=$NAMES_SHOWN bash "$HERE/compare.sh" --summary
-	} >"$LOOP/latest.part"
-	mv "$LOOP/latest.part" "$LOOP/latest.txt"
+		find "$run" -name '*.tsv' -exec cat {} + | NAMES_SHOWN=$NAMES_SHOWN bash "$COMPARE" --summary
+	} >"$LATEST.part"
+	mv "$LATEST.part" "$LATEST"
 }
 
 # run_group <sha> <group> <command…>: the comparison of the group's files, through the command if one is given
 run_group() {
-	local sha=$1 group=$2 run=$LOOP/$1 files=() started=$SECONDS counts seconds=$FAST_SECONDS
+	local sha=$1 group=$2 run=$LOOP/$1 results=$LOOP/$1/${2/\/\*/-inner} files=() started=$SECONDS counts seconds=$FAST_SECONDS
 	shift 2
 	report "$sha" "running: $group"
 	mapfile -t files < <(group_files "$group")
 	[ ${#files[@]} -gt 0 ] || { echo "$group: no files" >>"$run/groups"; return 1; }
 	[ $# -eq 0 ] || seconds=$MODULE_SECONDS
-	[ "$group" != Init.Prelude ] || seconds=$((FAST_SECONDS * 4))
-	WEAN_KERNEL=$run/kernel COMPARE_SECONDS=$seconds "$@" bash "$HERE/compare.sh" --results "$run/$group.tsv" "${files[@]}" >/dev/null 2>"$run/$group.err"
-	[ -f "$run/$group.tsv" ] || { echo "$group: $(tail -n 1 "$run/$group.err")" >>"$run/groups"; return 1; }
+	case $group in Init.Prelude | twins) seconds=$((FAST_SECONDS * 4)) ;; esac
+	[ "$subject" = kernel ] || { seconds=$PARSER_SECONDS; export ASK_LEAN=no RUNNERS=$PARSER_RUNNERS; }
+	WEAN_KERNEL=$run/kernel WEAN_PARSER=$run/parser COMPARE_SECONDS=$seconds "$@" bash "$COMPARE" --results "$results.tsv" "${files[@]}" >/dev/null 2>"$results.err"
+	[ -f "$results.tsv" ] || { echo "$group: $(tail -n 1 "$results.err")" >>"$run/groups"; return 1; }
 	counts=$(awk -F '\t' -v classes="${CLASSES[*]}" '
 		$1 == "alike" { count[$1] += $3; next } { count[$1]++ }
-		END { many = split(classes, class, " "); for (at = 1; at <= many; at++) printf "%s%d", (at > 1 ? "\t" : ""), count[class[at]] }' "$run/$group.tsv")
+		END { many = split(classes, class, " "); for (at = 1; at <= many; at++) printf "%s%d", (at > 1 ? "\t" : ""), count[class[at]] }' "$results.tsv")
 	[ -s "$HISTORY" ] || (IFS=$'\t'; echo "time"$'\t'"sha"$'\t'"group"$'\t'"files"$'\t'"${CLASSES[*]}"$'\t'"seconds") >"$HISTORY"
 	printf '%s\t%s\t%s\t%d\t%s\t%d\n' "$(date '+%F %T')" "${sha:0:9}" "$group" ${#files[@]} "$counts" $((SECONDS - started)) >>"$HISTORY"
 	awk -F '\t' -v group="$group" -v files=${#files[@]} -v classes="${CLASSES[*]}" -v seconds=$((SECONDS - started)) '
 		{ split(classes, class, " "); printf "%s: %d files, %d s,", group, files, seconds; for (at = 1; at <= NF; at++) if ($at || at <= 2) printf " %s %d", class[at], $at; print "" }' <<<"$counts" >>"$run/groups"
-	! grep -q '^failed' "$run/$group.tsv"
+	! grep -q '^failed' "$results.tsv"
 }
 
 run_commit() {
 	local sha=$1 run=$LOOP/$1 group
 	rm -rf "$run"; mkdir -p "$run"
-	git archive "$sha" kernel | tar -x -C "$run"
-	if [ ! -f "$run/kernel/main.wap" ]; then
-		echo "no kernel/main.wap in this commit: nothing to compare" >"$run/groups"
+	git archive "$sha" $(git ls-tree --name-only "$sha" kernel parser) | tar -x -C "$run"
+	if [ ! -f "$run/$subject/main.wap" ]; then
+		echo "no $subject/main.wap in this commit: nothing to compare" >"$run/groups"
 	else
 		for group in "${FAST_GROUPS[@]}"; do run_group "$sha" "$group"; done
 		touch "$run/fast"
 		for group in "${MODULES[@]}"; do
+			[ "$subject" = kernel ] || { run_group "$sha" "$group"; continue; }
 			report "$sha" "waiting for Lean's own verdicts: $group"
 			lean_answered "$group" || { echo "$group: Lean gave no verdicts" >>"$run/groups"; continue; }
 			run_group "$sha" "$group" bash "$TREE/scripts/job-slot.sh" || { echo "$group did not finish: the larger modules, which hold it, were not tried" >>"$run/groups"; break; }
@@ -124,16 +153,19 @@ prune() {
 		while IFS= read -r old; do rm -rf "$old"; done
 }
 
-case ${1-} in '' | --once) ;; *) sed -n '2,6p' "$0" | cut -c3-; exit 2 ;; esac
+case ${1-} in '' | --once) ;; *) sed -n '2,9p' "$0" | cut -c3-; exit 2 ;; esac
 mkdir -p "$LOOP"
 [ ! -s "$LOCK" ] || ! kill -0 "$(cat "$LOCK")" 2>/dev/null || { echo "loop: already running as $(cat "$LOCK")" >&2; exit 2; }
 echo $$ >"$LOCK"
 group_pid='' lean_pid='' sleeper=''
 trap 'stop "$group_pid"; stop "$lean_pid"; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null; rm -f "$LOCK"' EXIT
 trap 'exit 143' TERM INT HUP
-[ -s "$MUTANTS/manifest.tsv" ] || python3 -I "$HERE/mutate.py" --source "$(module_file "$MUTANT_SOURCE")" || exit 2
-rm -rf "$ANSWERED"; mkdir -p "$ANSWERED"
-start ask_lean; lean_pid=$started_pid
+[ "$subject" = parser ] || [ -s "$MUTANTS/manifest.tsv" ] || python3 -I "$HERE/mutate.py" --source "$(module_file "$MUTANT_SOURCE")" || exit 2
+[ "$subject" = parser ] || [ -d "$CRAFTED" ] || python3 -I "$HERE/craft.py" || exit 2
+if [ "$subject" = kernel ]; then
+	rm -rf "$ANSWERED"; mkdir -p "$ANSWERED"
+	start ask_lean; lean_pid=$started_pid
+fi
 
 running=
 while :; do

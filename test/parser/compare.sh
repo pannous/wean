@@ -5,20 +5,24 @@
 #   compare.sh --lean <file.lean>…                   only how Lean's answer ends, a line each: file, tab, last line
 # Lean's answers are kept packed in data/parser/answers by the hash of file and Syntax.lean.
 # Exit: 1 wean reads another tree or goes on where Lean stops, 2 Lean could not be asked, 3 any other difference, 0 all alike.
-# WEAN_PARSER: the folder of the parser to run (default parser/), COMPARE_SECONDS: wean's time for one file.
+# WEAN_PARSER: the folder of the parser to run (default parser/), COMPARE_SECONDS: wean's time for one file,
+# ASK_LEAN=no: files whose answer is not kept yet are counted as waiting, not asked.
 set -uo pipefail
 source "$(dirname "$0")/../beside_lean.sh"
 NAMES_SHOWN=${NAMES_SHOWN:-10}
+TREES_SHOWN=5           # of the files that part in a tree or in the text of an error
 TREE_WIDTH=160          # what is shown of a tree, around the first difference
 LEAN_SECONDS=300
 LEAN_MEMORY_GB=8
 ANSWERS=$TREE/data/parser/answers
 export WEAN_PARSER=${WEAN_PARSER:-$TREE/parser} COMPARE_SECONDS=${COMPARE_SECONDS:-60}
 
+# kept_answer <file>: where its answer is kept, or will be
+kept_answer() { echo "$ANSWERS/$(cat "$HERE/Syntax.lean" "$1" | sha256sum | cut -d' ' -f1).gz"; }
 # lean_answer <file>: the path of the kept answer, made first where there is none
 lean_answer() {
 	local kept fresh status
-	kept=$ANSWERS/$(cat "$HERE/Syntax.lean" "$1" | sha256sum | cut -d' ' -f1).gz
+	kept=$(kept_answer "$1")
 	if [ ! -f "$kept" ]; then
 		fresh=$kept.$$
 		"$TREE/scripts/guarded.sh" --memory-gb "$LEAN_MEMORY_GB" --seconds "$LEAN_SECONDS" nice -n 19 bash "$HERE/oracle.sh" syntax "$1" 2>"$fresh.err" | gzip >"$fresh"
@@ -33,6 +37,7 @@ lean_answer() {
 # Lean's side is the source line; and a row alike with the commands read alike up to there and all of Lean's
 one() {
 	local file=$1 part=$2 lean last status=0
+	if [ "${ASK_LEAN:-yes}" = no ] && [ ! -f "$(kept_answer "$file")" ]; then printf 'waiting\t%s\n' "$file" >"$part.rows"; return; fi
 	if ! lean=$(lean_answer "$file" 2>"$part.err"); then
 		printf 'no-oracle\t%s\t\t%s\t\n' "$file" "$(tail -n 1 "$part.err" | tr '\t' ' ')" >"$part.rows"; return
 	fi
@@ -82,7 +87,7 @@ one() {
 
 # summary: the rows on stdin counted, the other trees and the reasons of the stops with the most files
 summary() {
-	LC_ALL=C awk -F '\t' -v shown="$NAMES_SHOWN" -v width="$TREE_WIDTH" -v tree="$TREE/" '
+	LC_ALL=C awk -F '\t' -v shown="$NAMES_SHOWN" -v trees_shown="$TREES_SHOWN" -v width="$TREE_WIDTH" -v tree="$TREE/" '
 		BEGIN {
 			title["worst"] = "WORST: wean reads another tree, or on where Lean stops"; title["refused"] = "wean stops, Lean goes on"
 			title["other-error"] = "both stop, with other errors"; title["failed"] = "failed runs of wean"; title["no-oracle"] = "Lean could not be asked"
@@ -90,11 +95,12 @@ summary() {
 		}
 		{ sub("^" tree, "", $2) }
 		$1 == "alike" { files++; alike += $3; commands += $4; whole += $5; next }
+		$1 == "waiting" { waiting++; next }
 		{ total[$1]++ }
 		$1 == "no-oracle" { files++ }
 		# one entry a file where each is of its own, one a reason elsewhere
 		$1 == "worst" || $1 == "other-error" {
-			if (total[$1] <= shown) said[$1] = said[$1] "    [" $2 "] command " $3 "\n        Lean: " $4 "\n        wean: " $5 "\n"
+			if (total[$1] <= trees_shown) said[$1] = said[$1] "    [" $2 "] command " $3 "\n        Lean: " $4 "\n        wean: " $5 "\n"
 			next
 		}
 		{
@@ -110,7 +116,7 @@ summary() {
 				class = class_at[at]
 				if (class != "worst" && !total[class]) continue
 				printf "%s: %d files\n%s", title[class], total[class], said[class]
-				if (!kinds[class]) { if (total[class] > shown) printf "    … %d more\n", total[class] - shown; continue }
+				if (!kinds[class]) { if (total[class] > trees_shown) printf "    … %d more\n", total[class] - trees_shown; continue }
 				for (number = 1; number <= kinds[class] && number <= shown; number++) {
 					best = 0
 					for (other = 1; other <= kinds[class]; other++) if ((class, other) in reasons && (!best || times[class, reasons[class, other]] > times[class, reasons[class, best]])) best = other
@@ -120,6 +126,7 @@ summary() {
 				if (kinds[class] > shown) printf "    … %d more reasons\n", kinds[class] - shown
 			}
 			printf "alike: %d of %d files whole, %d of %d commands before the first difference\n", whole, files, alike, commands
+			if (waiting) printf "not compared, Lean not asked yet: %d files\n", waiting
 			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["refused"] + total["failed"] + total["other-error"] ? 3 : 0
 		}'
 }
