@@ -240,9 +240,46 @@ static void provide(void) {
 	if (!memory) stop("the program imports no memory", "");
 }
 
+static uint8_t* content(const char* path, size_t* size) {
+	FILE* file = fopen(path, "rb");
+	struct stat state;
+	if (!file || fstat(fileno(file), &state) != 0) stop(path, strerror(errno));
+	uint8_t* bytes = room(state.st_size + 1);
+	if (fread(bytes, 1, state.st_size, file) != (size_t)state.st_size) stop(path, "not read to its end");
+	fclose(file);
+	*size = state.st_size;
+	return bytes;
+}
+
+// a program of one file is a script of two lines, which calls the host with the script itself, and then the code
+static bool is_script(const char* path) {
+	char start[2] = "";
+	FILE* file = fopen(path, "rb");
+	if (!file) stop(path, strerror(errno));
+	bool begins = fread(start, 1, 2, file) == 2 && start[0] == '#' && start[1] == '!';
+	fclose(file);
+	return begins;
+}
+
+static void load(const char* program) {
+	if (!is_script(program)) {
+		check(wasmtime_module_deserialize_file(engine, program, &module), program);
+		return;
+	}
+	size_t size;
+	uint8_t* bytes = content(program, &size);
+	uint8_t* code = bytes;
+	for (int line = 0; line < 2; line++) {
+		code = memchr(code, '\n', bytes + size - code);
+		if (!code++) stop(program, "a script without a program");
+	}
+	check(wasmtime_module_deserialize(engine, code, bytes + size - code, &module), program);
+	free(bytes);
+}
+
 static void run(const char* program) {
 	make_engine();
-	check(wasmtime_module_deserialize_file(engine, program, &module), program);
+	load(program);
 	provide();
 	new_stack();
 	for (;;) pause();
@@ -250,19 +287,15 @@ static void run(const char* program) {
 
 static void compile(const char* source, const char* target) {
 	make_engine();
-	FILE* file = fopen(source, "rb");
-	struct stat state;
-	if (!file || fstat(fileno(file), &state) != 0) stop(source, strerror(errno));
-	uint8_t* bytes = room(state.st_size + 1);
-	if (fread(bytes, 1, state.st_size, file) != (size_t)state.st_size) stop(source, "not read to its end");
-	fclose(file);
-	check(wasmtime_module_new(engine, bytes, state.st_size, &module), source);
+	size_t size;
+	uint8_t* bytes = content(source, &size);
+	check(wasmtime_module_new(engine, bytes, size, &module), source);
 	wasm_byte_vec_t code;
 	check(wasmtime_module_serialize(module, &code), source);
 	// a program that still runs keeps the file it has
 	char beside[PATH_MAX];
 	snprintf(beside, sizeof beside, "%s.%d", target, (int)getpid());
-	file = fopen(beside, "wb");
+	FILE* file = fopen(beside, "wb");
 	if (!file || fwrite(code.data, 1, code.size, file) != code.size || fclose(file) != 0 || rename(beside, target) != 0) stop(target, strerror(errno));
 }
 

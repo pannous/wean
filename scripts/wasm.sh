@@ -5,7 +5,7 @@
 #                                        what nobody provides goes to its .missing
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
-#   wasm.sh lake                         Lean's lake, beside it, with the tools that it calls
+#   wasm.sh lake                         Lean's lake, beside it, with leanchecker and the tools that it calls
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; there is no C
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 set -euo pipefail
@@ -50,6 +50,13 @@ build() {
 launcher() { # <program.cwasm> <program>
 	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$1" "$2" >"$2"
 	chmod +x "$2"
+}
+# the same in one file, for who copies and moves programs: the code stands behind the script
+pack() { # <program>
+	{ printf '#!/bin/sh\nexec %q run "$0" "$0" "$@"\n' "$host"; cat "$1.cwasm"; } >"$1.packed"
+	chmod +x "$1.packed"
+	mv "$1.packed" "$1"
+	rm "$1.cwasm"
 }
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
 	"$tree/data/lean/bin/backend" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
@@ -139,6 +146,7 @@ link() {
 	[ -z "$shared" ] || { { echo "$NOTE"; tail -q -n +2 "${inputs[@]}"; } >"$output"; return; }
 	LEAN_PATH=$LEAN_PATH:$(awk 'FNR % 4 == 0' "${inputs[@]}" | sort -u | paste -sd : -)
 	translate "$(sed -n 2p "${inputs[0]}")" "$output"
+	pack "$output"
 	rm -f "$output.wasm" "$output.missing"
 }
 command=$1; shift
@@ -151,6 +159,8 @@ lake)
 	build
 	translate LakeMain "$made/lake"
 	place lake lake
+	translate LeanChecker "$made/leanchecker"
+	place leanchecker leanchecker
 	ownCommand CompileModule leanir CompileModule.main
 	for tool in clang leanc; do
 		rm -f "$home/bin/$tool"

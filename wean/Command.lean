@@ -113,7 +113,8 @@ def Asked.process (asked : Asked) (given : Given) : EIO UInt32 Asked := do
     | _ => asked
   return { asked with options := ← asked.options.process given.1 given.2 }
 
-/-- Reads the switches, wherever they stand; after `--run <file>` all belongs to the program. -/
+/-- Reads the switches, wherever they stand; `--run` takes the file from the next word, whatever stood before it, and all
+behind that belongs to the program. -/
 partial def read (asked : Asked) : List String → EIO UInt32 Asked
   | [] => return asked
   | "--" :: rest => return { asked with files := asked.files ++ rest }
@@ -123,7 +124,7 @@ partial def read (asked : Asked) : List String → EIO UInt32 Asked
     let mut asked := asked
     for one in given do
       asked ← asked.process one
-      if asked.options.isRun then return { asked with files := asked.files ++ rest }
+      if asked.options.isRun then return { asked with files := rest.toArray }
     read asked rest
 
 /-- The note in the place of the C that was asked for, once the module is written. -/

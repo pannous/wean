@@ -39,6 +39,8 @@ TESTS=$TREE/lean/tests
 SCRIPTS=(run_test.sh test.sh)
 # not run by Lean's suite either (lean/tests/CMakeLists.txt): what it calls flaky, needs elan or the net, or takes too long
 UNTRIED='/pkg/(signal|test_extern|user_ext)$|/lake/.*(lake-packages|bootstrap|toolchain|online)'
+# what wean says of a package with C of its own, which it refuses
+REFUSES_C='wean has no part in C'
 isModule() { [[ $1 == "$LIBRARY"/* ]]; }
 isRead() { [[ $(basename "$(dirname "$1")") == elab* ]]; }
 isServed() { [[ $(basename "$(dirname "$1")") == server_interactive ]]; }
@@ -90,6 +92,7 @@ folder() { # <folder>: the row of a test that is a folder with a script
 	runFolder "$at" "${reader%/*}" >"$out" 2>&1 || status=$?
 	if [ $status = 0 ]; then row alike ""
 	elif [ $status = 124 ]; then row too-slow "over $FOLDER_SECONDS s"
+	elif grep -q "$REFUSES_C" "$out"; then row with-c "$(grep -m1 "$REFUSES_C" "$out")"
 	elif ! runFolder "$at" "$SHIPPED/../../bin" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
 	else row differs "exit $status: $(grep -v '^$' "$out" | tail -n 3)"; fi
 }
