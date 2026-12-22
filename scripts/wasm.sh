@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/wasm.sh: a Lean program as WebAssembly, by wean's backend.
 #   wasm.sh build                        the backend and the runtime, what changed of them
-#   wasm.sh make <file.lean>             data/lean/programs/program_<name>.wasm, and .cwasm, the host's translation of it;
+#   wasm.sh make <file.lean>             data/lean/programs/program_<name>, which runs its .cwasm, the host's translation of .wasm;
 #                                        what nobody provides goes to its .missing
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
@@ -40,16 +40,22 @@ build() {
 	"$bin/lake" --dir="$tree/wean" build backend >"$made/build.log" 2>&1 || { cat "$made/build.log" >&2; exit 1; }
 	bash "$tree/scripts/runtime.sh"
 }
+# a program that can be called: the host with the program's code, and the program's own place as its name
+launcher() { # <program.cwasm> <program>
+	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$1" "$2" >"$2"
+	chmod +x "$2"
+}
 make() {
 	local name; name=$(nameOf "$1")
 	"$bin/lean" -R "$(dirname "$1")" -o "$made/$name.olean" -Dlinter.all=false "$1" >"$made/$name.messages" || { cat "$made/$name.messages" >&2; return 1; }
 	"$tree/data/lean/bin/backend" "«$name»" "$made/$name.wasm" 2>"$made/$name.missing" || { cat "$made/$name.missing" >&2; return 1; }
 	"$host" compile "$made/$name.wasm" "$made/$name.cwasm"
+	launcher "$made/$name.cwasm" "$made/$name"
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
 	unset LEAN_PATH LEAN_SYSROOT
-	exec "$host" run "$made/$name.cwasm" "$made/$name.cwasm" "$@"
+	exec "$made/$name" "$@"
 }
 # a folder as Lean's own, where the command finds the library from its own place
 home=$tree/data/lean/wean
@@ -58,8 +64,7 @@ wean() {
 	mkdir -p "$home/bin"
 	ln -sfn "$(dirname "$bin")/lib" "$home/lib"
 	mv "$made/program_Command.cwasm" "$home/bin/wean.cwasm"
-	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$home/bin/wean.cwasm" "$home/bin/wean" >"$home/bin/wean"
-	chmod +x "$home/bin/wean"
+	launcher "$home/bin/wean.cwasm" "$home/bin/wean"
 	ln -sf wean "$home/bin/lean"
 	# the solver that Lean brings: its answers are proofs that wean checks
 	ln -sf "$bin/cadical" "$home/bin/cadical"
