@@ -4,7 +4,8 @@
 #   compare.sh --lean <file.ndjson>…                   only Lean's verdicts, a line each: file, tab, verdict
 # Only the verdict's word counts. Lean's are kept in data/oracle/verdicts by the hash of file and oracle.
 # Exit: 1 wean accepts what Lean does not, 2 Lean could not be asked, 3 any other difference, 0 all alike.
-# WEAN_KERNEL: the folder of the kernel to run (default kernel/), COMPARE_SECONDS: wean's time for one file.
+# WEAN_KERNEL: the folder of the kernel to run (default kernel/): one with a main.wap, or a Lean project (wean/), which
+# the installed Lean compiles. COMPARE_SECONDS: wean's time for one file.
 set -uo pipefail
 NAMES_SHOWN=${NAMES_SHOWN:-10}
 VERDICT_WIDTH=100
@@ -13,6 +14,15 @@ COMPARE_SECONDS=${COMPARE_SECONDS:-60}
 source "$(dirname "$0")/../beside_lean.sh"
 VERDICTS=$TREE/data/oracle/verdicts
 export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS LEAN_SECONDS
+WEAN_KERNEL=${WEAN_KERNEL%/}
+if [ -f "$WEAN_KERNEL/lakefile.toml" ]; then kernel=("$TREE/data/lean/bin/kernel"); else kernel=("$SEED" "$WEAN_KERNEL/main.wap"); fi
+
+# kernel_compiled: once, before its runs start side by side
+kernel_compiled() {
+	if [ -f "$WEAN_KERNEL/lakefile.toml" ]; then
+		(cd "$WEAN_KERNEL" && nice -n 19 lake build --quiet) >&2 || { echo "compare: $WEAN_KERNEL does not build" >&2; exit 2; }
+	else compiled_once "$WEAN_KERNEL/main.wap"; fi
+}
 
 # lean_verdicts <file>: the path of the kept verdicts, made first where there are none
 lean_verdicts() {
@@ -34,7 +44,7 @@ one() {
 	local file=$1 part=$2 lean status=0
 	lean=$(lean_verdicts "$file" 2>"$part.err") || { printf 'no-oracle\t%s\t\t%s\t\n' "$file" "$(cat "$part.err")" >"$part.rows"; return; }
 	if [ "$MODE" = lean ]; then awk -v file="$file" '{ print file "\t" $0 }' "$lean" >"$part.rows"; return; fi
-	timeout --foreground "$COMPARE_SECONDS" nice -n 19 "$SEED" "$WEAN_KERNEL/main.wap" "$file" >"$part.wean" 2>"$part.err" || status=$?
+	timeout --foreground "$COMPARE_SECONDS" nice -n 19 "${kernel[@]}" "$file" >"$part.wean" 2>"$part.err" || status=$?
 	LC_ALL=C awk -v file="$file" -v status="$status" -v seconds="$COMPARE_SECONDS" -v said="$(tail -n 1 "$part.err" | tr '\t' ' ')" '
 		# how much a verdict grants: what differs from the file is still a declaration the kernel took
 		BEGIN { rank["refused"] = rank["unreadable"] = rank["missing"] = 0; rank["differs"] = 1; rank["accepted"] = 2 }
@@ -152,7 +162,7 @@ mkdir -p "$VERDICTS"
 parts_made
 # the oracle is built once, before its runs start side by side
 bash "$HERE/oracle.sh" judge || { echo "compare: the oracle does not build" >&2; exit 2; }
-[ "$MODE" = lean ] || compiled_once "$WEAN_KERNEL/main.wap"
+[ "$MODE" = lean ] || kernel_compiled
 each_file "$@"
 if [ "$MODE" = lean ]; then cat "$parts/all"; exit; fi
 [ -z "$results" ] || cp "$parts/all" "$results"
