@@ -12,9 +12,10 @@ Never edit `kernel/`, `parser/` or anything else but your results file; never al
 | `twins` | the same files with mutants beside every declaration: does wean ever accept what Lean refuses? | 24 |  
 | `parser` | Lean's files: the syntax trees wean reads against Lean's, command by command | 12 |  
 | `read` | Lean's own tests, elaborated by Lean's frontend as WebAssembly on wean's kernel, against the output they expect | 8 |  
+| `lake` | Lean's test packages, built and run by Lean's Lake as WebAssembly, without C | 3 |  
 | `library` | modules of Lean's library compiled by Lean's frontend as WebAssembly on wean's kernel, against the files Lean ships, byte for byte | 6 |  
 
-- `kernel`, `twins` and `library` take the areas Init, Std, Lean (2356 modules). `parser` takes Init, Std, Lean, tests/elab (5486 files), `read` takes tests/elab, tests/elab_fail, tests/compile and tests/compile_bench (about 3530). Without areas a part holds its share of all.  
+- `kernel`, `twins` and `library` take the areas Init, Std, Lean (2356 modules). `parser` takes Init, Std, Lean, tests/elab (5486 files), `read` takes tests/elab, tests/elab_fail, tests/elab_bench, tests/server_interactive, tests/compile and tests/compile_bench (about 3700), `lake` takes tests/pkg, tests/lake/tests and tests/lake/examples (108 folders). Without areas a part holds its share of all.  
 - `test/part.sh` deals the files out in turn, so any number of parts gives boxes of about the same work. Another count is only another number in the prompt; all parts of one run name the same.  
 - A module alone holds the theorems of other modules as axioms (`test/kernel/alone.sh`): each theorem is checked once, in the module that proves it, so all modules together are all of Lean and one costs seconds and megabytes. A whole module with every proof it stands on (`test/kernel/oracle.sh export <Module>`) says no more, and Lean's own verdict on it takes from minutes to hours; only the check below runs one.  
 - The order to start them in: `kernel` for Init, then for Std and Lean, `parser`, `twins` last.  
@@ -90,7 +91,7 @@ bash test/parser/compare.sh --warm Init
 bash test/parser/compare.sh lean/src/Init/SizeOf.lean
 ```
 
-Before `read` and `library`. First wasmtime's C library, on which wean's host is built (`host/host.c`):  
+Before `read`, `library` and `lake`. First wasmtime's C library, on which wean's host is built (`host/host.c`):  
 
 ```bash
 mkdir -p data/host/wasmtime
@@ -108,6 +109,7 @@ bash scripts/wasm.sh wean
 echo '#eval 1+1' | data/lean/wean/bin/lean --stdin   # 2
 bash test/backend/compare.sh lean/tests/elab/1018.lean
 bash test/backend/compare.sh lean/src/Init/Core.lean   # before `library`: 1 alike
+bash scripts/wasm.sh lake && bash test/backend/compare.sh lean/tests/pkg/homo   # before `lake`: 1 alike
 ```
 
 Another answer means the box, the seed or wean differs here from the Mac: do not start the part. Push what you saw as your results file (step 4), as that is a finding of its own.  
@@ -131,6 +133,7 @@ Below the file's block add, by hand, the smallest reproducers: for each case of 
 - kernel: cut the file in `differing/` to the declaration and what it needs: `test/kernel/oracle.sh export <Module> -- <constant>` writes one constant with all it stands on. Give the constant, its module and both verdicts.  
 - read: a `.lean` file of a few lines for which `data/lean/wean/bin/lean` and the toolchain's `lean` answer differently, with both answers; group the rows by cause first.  
 - library: for each cause the module, which of its files differ, and the first object that does; where it is an error, a file of a few lines as for `read`.  
+- lake: for each cause the folder, the command of its script that failed and the last lines of both outputs.  
 - parser: a `.lean` file of a few lines that `bash test/parser/compare.sh <file>` still tells apart.  
 
 Then one line on the box: `nproc`, memory, minutes, and any step of this note that did not work as written.  
