@@ -7,7 +7,7 @@ namespace Backend.Layout
 
 @[inline] def wordBytes : Nat := 4
 
-/-! The header: the count, the bytes of small objects, one byte for the kind's own use, and the tag. -/
+/-! The header: the count, the bytes it asked for if they can be said there, one byte for the kind's own use, and the tag. -/
 @[inline] def countAt : Nat := 0
 @[inline] def sizeAt : Nat := 4
 @[inline] def otherAt : Nat := 6
@@ -53,8 +53,9 @@ inductive Tag where
 @[inline] def limbsAt : Nat := 12
 @[inline] def limbBits : Nat := 32
 
-/-- Small natural numbers are below. -/
-@[inline] def smallLimit : Nat := 0x80000000
+/-- Small natural numbers are below: those of 31 bits that are no negative integer's, so that a small number means the
+same as either. -/
+@[inline] def smallLimit : Nat := 0x40000000
 
 /-! The low memory: the runtime's own words, the arguments of a closure's call with room before them for those the
 closure holds, and the static data. -/

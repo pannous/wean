@@ -131,7 +131,8 @@ def literal (type : @& IRType) (value : @& LitVal) : BaseIO UInt64 := do
     | .float32 => return (Float32.ofNat number).toBits.toUInt64
     | _ =>
       if type.isScalar then lowLong (placeOf number) else
-      keepValue (placeOf number)
+      -- the compiler counts no owners of a number that is small with 64 bits, so one that is an object here is to last
+      if type matches .tagged then markLasting (placeOf number) else keepValue (placeOf number)
       return (placeOf number).toUInt64
 
 /-! ## Declarations -/

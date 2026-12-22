@@ -9,5 +9,6 @@ import Runtime.Float
 import Runtime.File
 import Runtime.Process
 import Runtime.Region
+import Runtime.Compact
 import Runtime.Math
 import Runtime.Toolchain

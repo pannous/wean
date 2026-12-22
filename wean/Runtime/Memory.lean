@@ -70,13 +70,16 @@ def extend (bytes : Address) : BaseIO Address := do
 @[inline] def smallList (bytes : Address) : Address := (bytes >>> 1).past smallListsAt
 @[inline] def largeList (power : Address) : Address := (word power).past largeListsAt
 
+/-- What an object's header says of its bytes: zero for more than it can say. -/
+@[inline] def headerBytes (bytes : Address) : Address := if bytes < 0x10000 then bytes else 0
+
 /-- The room of an object of `bytes`, whose header says how it is freed; `other` and `tag` are its kind's. -/
 @[export wean_allocate]
 def allocate (bytes other tag : Address) : BaseIO Address := do
   store64 heartbeatsAt.toUSize ((← load64 heartbeatsAt.toUSize) + 1)
   if bytes <= mostSmall.toUSize then
-    let bytes := aligned bytes
-    let x ← takeFrom (smallList bytes) bytes
+    let room := aligned bytes
+    let x ← takeFrom (smallList room) room
     store x 1
     store (x.past sizeAt) (bytes ||| other <<< 16 ||| tag <<< 24)
     return x
@@ -86,7 +89,7 @@ def allocate (bytes other tag : Address) : BaseIO Address := do
     store block power
     let x := block.past largeHeader
     store x 1
-    store (x.past sizeAt) (other <<< 16 ||| tag <<< 24)
+    store (x.past sizeAt) (headerBytes bytes ||| other <<< 16 ||| tag <<< 24)
     return x
 
 /-- For the search after a value that is used after it was freed: a freed object is never used again, and the first who
@@ -96,17 +99,21 @@ counts it ends the program. -/
 @[inline] def guardCount (count : Address) : BaseIO Unit := do
   if isGuarded && count == freed.toUSize then discard trap
 
+@[inline] def saidBytes (x : Address) : BaseIO Address := load16 (x.past sizeAt)
+/-- Whether an object with these bytes in its header came from a list of small ones. -/
+@[inline] def isFromSmallList (said : Address) : Bool := said - 1 < mostSmall.toUSize
+
 /-- How many bytes an object can grow to where it is. -/
 def roomOf (x : Address) : BaseIO Address := do
-  let bytes ← load16 (x.past sizeAt)
-  if bytes != 0 then return bytes
+  let bytes ← saidBytes x
+  if isFromSmallList bytes then return aligned bytes
   return 1 <<< (← load (x - largeHeader.toUSize)) - largeHeader.toUSize
 
 /-- Gives an object's own memory back, whatever its fields hold. -/
 def release (x : Address) : BaseIO Unit := do
   if isGuarded then store x freed.toUSize else
-  let bytes ← load16 (x.past sizeAt)
-  if bytes != 0 then putInto (smallList bytes) x else
+  let bytes ← saidBytes x
+  if isFromSmallList bytes then putInto (smallList (aligned bytes)) x else
   let block := x - largeHeader.toUSize
   putInto (largeList (← load block)) block
 
@@ -257,13 +264,13 @@ def markLasting (x : Address) : BaseIO Unit := do
 
 /-! ## Constructors -/
 
-/-- What the object has more room for than it asked is zero, so that equal objects are equal byte for byte. -/
+/-- What is no pointer takes a multiple of 8 bytes as in Lean's module files, and is zero where nothing is written: so
+equal objects are equal byte for byte, wherever they were made. -/
 @[export lean_alloc_ctor]
 def newConstructor (tag fields scalarBytes : Address) : BaseIO Address := do
-  let bytes := fieldsAt.toUSize + word fields + scalarBytes
+  let bytes := fieldsAt.toUSize + word fields + aligned scalarBytes
   let x ← allocate bytes fields tag
-  if bytes <= mostSmall.toUSize then store (x + aligned bytes - wordBytes.toUSize) 0 else
-    fill (x + bytes) 0 ((← roomOf x) - bytes)
+  if scalarBytes != 0 then store64 (x + bytes - 8) 0
   return x
 
 @[inline] def fieldPlace (x index : Address) : Address := (x + word index).past fieldsAt

@@ -34,6 +34,8 @@ instruction fill : Address Address Address → BaseIO Unit := "memory.fill"
 instruction memoryPages : → BaseIO Address := "memory.size"
 /-- The pages there were, or `-1`. -/
 instruction growMemory : Address → BaseIO Address := "memory.grow"
+/-- How many functions the program's table has. -/
+instruction tableSize : → BaseIO Address := "table.size"
 instruction heapStart : → BaseIO Address := "heap"
 instruction trap : → BaseIO Address := "unreachable"
 instruction leadingZeros : Address → Address := "i32.clz"

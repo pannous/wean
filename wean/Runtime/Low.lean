@@ -40,8 +40,9 @@ would hold the address, and each call of it take the one owner. -/
 /-- What the stacks wait for that comes from outside. -/
 @[inline] def eventsAt : Address := runningAt + 4
 @[inline] def panicEndsAt : Address := eventsAt + 4
-@[inline] def partsAt : Address := panicEndsAt + 4
-@[inline] def framesAt : Address := partsAt + 4
+/-- Where the next object of the region that is made now goes. -/
+@[inline] def regionEndAt : Address := panicEndsAt + 4
+@[inline] def framesAt : Address := regionEndAt + 4
 @[inline] def framesEndAt : Address := framesAt + 4
 @[inline] def queueAt : Address := framesEndAt + 4
 @[inline] def tasksMadeAt : Address := queueAt + 4

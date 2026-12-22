@@ -20,7 +20,7 @@ def bodyOf (x tag : Address) : BaseIO (Address × Address) := do
   if isTag tag .scalarArray then return (arrayValues x, (← arraySize x) * (← otherOf x))
   if isTag tag .string then return (textBytes x, ← textSize x)
   if isTag tag .bigNumber then return (x.past limbsAt, word (← load (x.past limbCountAt)))
-  return (x.past fieldsAt, (← roomOf x) - fieldsAt.toUSize)
+  return (x.past fieldsAt, (← saidBytes x) - fieldsAt.toUSize)
 
 @[export lean_sharecommon_eq]
 def sameObject (a b : Address) : BaseIO Bool := do
@@ -62,18 +62,17 @@ def emptied (x tag : Address) : BaseIO Address := do
 
 /-! ## Tables
 
-Objects by their place or by what they say. A table is a holder of its count, its last row and its rows; a row has
-its key, its value and the key's hash, and is empty while the key is zero. -/
+Objects by their place or by what they say. A table is a constructor that holds its rows, their count and the last one;
+a row has its key, its value and the key's hash, and is empty while the key is zero. -/
 
 inductive Keys where
   | places | bodies
-  deriving BEq
 
 @[inline] def rowShift : Address := 4
 @[inline] def firstRows : Address := 64
-@[inline] def tableCountAt : Nat := 8
-@[inline] def lastRowAt : Nat := 12
-@[inline] def rowsAt : Nat := 16
+@[inline] def rowsAt : Nat := fieldsAt
+@[inline] def tableCountAt : Nat := 12
+@[inline] def lastRowAt : Nat := 16
 
 /-- Memory without fields. -/
 @[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toUSize
@@ -86,31 +85,32 @@ def setRows (table count : Address) : BaseIO Unit := do
   store (table.past lastRowAt) (count - 1)
 
 def newTable : BaseIO Address := do
-  let table ← newRoom (rowsAt.toUSize.past wordBytes)
-  store (table.past tableCountAt) 0
+  let table ← newConstructor 0 1 8
   setRows table firstRows
   return table
-
-def releaseTable (table : Address) : BaseIO Unit := do
-  release (← load (table.past rowsAt))
-  release table
 
 @[inline] def Keys.hash (keys : Keys) (x : Address) : BaseIO Address :=
   match keys with
   | .places => return (x >>> 3) * (0x9e3779b1 : Address) >>> 7
   | .bodies => return (← objectHash x).toUSize
 
-/-- The key's row, or the empty one where it is to stand. -/
-@[specialize] partial def findRow (keys : Keys) (rows last index key hash : Address) : BaseIO Address := do
+/-- The key's row, or the empty one where it is to stand. `isSame` says of a row with another key and the same hash
+whether it is the one. -/
+@[specialize] partial def findRow (isSame : Address → BaseIO Bool) (rows last index key hash : Address) : BaseIO Address := do
   let row := (rows + (index &&& last) <<< rowShift).past fieldsAt
   let known ← load row
   if known == 0 || known == key then return row
-  if keys == .bodies && (← load (row.past 8)) == hash then
-    if ← sameObject known key then return row
-  findRow keys rows last (index + 1) key hash
+  if (← load (row.past 8)) == hash then
+    if ← isSame row then return row
+  findRow isSame rows last (index + 1) key hash
 
-@[inline] def rowIn (keys : Keys) (table key hash : Address) : BaseIO Address := do
-  findRow keys (← load (table.past rowsAt)) (← load (table.past lastRowAt)) hash key hash
+@[inline] def rowWhere (isSame : Address → BaseIO Bool) (table key hash : Address) : BaseIO Address := do
+  findRow isSame (← load (table.past rowsAt)) (← load (table.past lastRowAt)) hash key hash
+
+@[inline] def rowIn (keys : Keys) (table key hash : Address) : BaseIO Address :=
+  match keys with
+  | .places => rowWhere (fun _ => return false) table key hash
+  | .bodies => rowWhere (fun row => do sameObject (← load row) key) table key hash
 
 def writeRow (row key value hash : Address) : BaseIO Unit := do
   store row key
@@ -189,8 +189,8 @@ end
 def shareQuick (x : Address) : BaseIO Address := do
   let (known, ones) := (← newTable, ← newTable)
   let made ← shareWalk x known ones
-  releaseTable known
-  releaseTable ones
+  drop known
+  drop ones
   return made
 
 /-! ## With tables of the program
@@ -259,7 +259,8 @@ def settle (factory state x made : Address) : BaseIO Unit := do
 partial def gatherParts (factory state field stop to waiting : Address) : BaseIO Address := do
   if field == stop then return waiting
   let x ← load field
-  let one ← if isSmall x then pure x else if !isShareable (← tagOf x) then pure x else madeOf factory state x
+  let staysItself ← if isSmall x then pure true else do pure <| !isShareable (← tagOf x)
+  let one ← if staysItself then pure x else madeOf factory state x
   let waiting ← if one == 0 then newPair 0 x waiting else pure waiting
   store to one
   gatherParts factory state (field.past wordBytes) stop (to.past wordBytes) waiting

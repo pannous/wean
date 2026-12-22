@@ -27,6 +27,10 @@ macro "compiled " value:ident : term => do
 @[export lean_version_get_patch] def patch (_ : Unit) : Nat := compiled patch
 @[export lean_version_get_is_release] def isRelease (_ : Unit) : Bool := compiled isRelease
 @[export lean_version_get_special_desc] def special (_ : Unit) : String := compiled special
+/-- As the module files name it. -/
+def shortVersion : String :=
+  s!"{major ()}.{minor ()}.{patch ()}" ++
+    (if special () != "" then "-" ++ special () else if isRelease () then "" else "-pre")
 @[export lean_get_githash] def hash (_ : Unit) : String := compiled hash
 @[export lean_internal_is_stage0] def isStage0 (_ : Unit) : Bool := false
 @[export lean_internal_has_llvm_backend] def hasLlvm (_ : Unit) : Bool := false
@@ -176,7 +180,7 @@ def trace (message : String) (closure : Address) : BaseIO Address := do
 
 @[export lean_dbg_trace_if_shared]
 def traceIfShared (message x : Address) : BaseIO Address := do
-  unless isSmall x || (← isExclusive x) do
+  unless ← pure (isSmall x) <||> isExclusive x do
     keep message
     report ("shared RC " ++ valueAt message)
   return x

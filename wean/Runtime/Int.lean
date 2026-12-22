@@ -14,15 +14,27 @@ instruction quotientSigned : Address Address → Address := "i32.div_s"
 instruction remainderSigned : Address Address → Address := "i32.rem_s"
 
 /-- Small integers are from `-smallHalf` on and below `smallHalf`. -/
-@[inline] def smallHalf : Address := 0x40000000
+@[inline] def smallHalf : Address := smallLimit.toUSize
+
+/-- What a big number's `other` says. In Lean's module files a negative integer of 32 bits lies as the natural number with
+the same bits, and nothing there tells which of them it is: made from there, the number is both, and has the integer's
+magnitude behind its own limb. -/
+inductive Sign where
+  | natural | negative | positive | either
+
+@[inline] def Sign.code (sign : Sign) : Address := sign.ctorIdx.toUSize
+@[inline] def isSign (other : Address) (sign : Sign) : Bool := other == sign.code
 
 @[inline] def isNegativeWord (value : Address) : Bool := value >= 0x80000000
 @[inline] def negated (value : Address) : Address := 0 - value
 
 def isNegative (x : Address) : BaseIO Bool :=
-  if isSmall x then return isNegativeWord x else return (← otherOf x) != 0
+  if isSmall x then return isNegativeWord x else do
+    let other ← otherOf x
+    return isSign other .negative || isSign other .either
 
-def setSign (big : Address) (negative : Bool) : BaseIO Unit := store8 (big.past otherAt) (if negative then 1 else 0)
+def setSign (big : Address) (negative : Bool) : BaseIO Unit :=
+  store8 (big.past otherAt) (if negative then Sign.negative.code else Sign.positive.code)
 
 /-- The integer of an object's limbs, which may have zeros on top. -/
 def intOf (big : Address) (negative : Bool) : BaseIO Address := do
@@ -39,7 +51,7 @@ def intOf (big : Address) (negative : Bool) : BaseIO Address := do
 
 /-- The integer whose bits with sign these are. -/
 def intOfWord (value : Address) : BaseIO Address := do
-  if value + smallHalf < smallLimit.toUSize then return small value
+  if value + smallHalf < smallHalf + smallHalf then return small value
   let big ← newBig 1
   let negative := isNegativeWord value
   store (limbsOf big) (if negative then negated value else value)
@@ -54,21 +66,22 @@ def intOfLong (value : UInt64) : BaseIO Address := do
 
 /-- The limbs without the sign. -/
 @[inline] def magnitude (x place : Address) : BaseIO Address := do
-  if !isSmall x then return limbsOf x
+  if !isSmall x then
+    let isEither := isSign (← otherOf x) .either
+    return if isEither then limbsOf x + word 1 else limbsOf x
   let value := halfSigned x
   store place (if isNegativeWord value then negated value else value)
   return place
 
 @[export lean_nat_to_int]
 def intOfNat (n : Address) : BaseIO Address := do
-  if !isSmall n then return n
-  intOfWordUnsigned (smallValue n)
-where
-  intOfWordUnsigned (value : Address) : BaseIO Address := do
-    if value < smallHalf then return small value
-    let big ← newBig 1
-    store (limbsOf big) value
-    return big
+  if ← pure (isSmall n) <||> return isSign (← otherOf n) .positive then return n
+  let count ← limbCount n
+  let big ← newBig count
+  copy (limbsOf big) (limbsOf n) (word count)
+  setSign big false
+  drop n
+  return big
 
 /-- The magnitude as an integer with a given sign. -/
 def withSign (x : Address) (negative : Bool) : BaseIO Address := do
@@ -89,7 +102,7 @@ def intMagnitude (x : Address) : BaseIO Address := do
     return small (if isNegativeWord value then negated value else value)
   let count ← limbCount x
   let big ← newBig count
-  copy (limbsOf big) (limbsOf x) (word count)
+  copy (limbsOf big) (← magnitude x firstPlace) (word count)
   natOf big
 
 @[export lean_int_neg_succ_of_nat]
@@ -194,11 +207,12 @@ def intAtMost (a b : Address) : BaseIO Bool := do
 
 def intWord (a : Address) : BaseIO Address := do
   if isSmall a then return halfSigned a
-  let value ← load (limbsOf a)
+  let value ← load (← magnitude a firstPlace)
   return if ← isNegative a then negated value else value
 
 def intLong (a : Address) : BaseIO UInt64 := do
-  let value ← if isSmall a then pure (← load (← magnitude a firstPlace)).toUInt64 else lowLong a
+  let row ← magnitude a firstPlace
+  let value ← if (← rowLength a) <= 1 then pure (← load row).toUInt64 else load64 row
   return if ← isNegative a then 0 - value else value
 
 /-- The number with the sign that the bit `half` says. -/

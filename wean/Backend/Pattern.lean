@@ -70,7 +70,8 @@ private def codes : Std.HashMap String (Array UInt8) :=
     plainNames.zipIdx.map (fun (name, at_) => (name, #[(firstPlain + at_).toUInt8])) ++
     saturating.zipIdx.map (fun (name, at_) => (name, #[prefixed, at_.toUInt8])) ++
     [("unreachable", #[0x00]), ("drop", #[0x1a]), ("select", #[0x1b]), ("memory.size", #[0x3f, 0]),
-     ("memory.grow", #[0x40, 0]), ("memory.copy", #[prefixed, 10, 0, 0]), ("memory.fill", #[prefixed, 11, 0])]
+     ("memory.grow", #[0x40, 0]), ("memory.copy", #[prefixed, 10, 0, 0]), ("memory.fill", #[prefixed, 11, 0]),
+     ("table.size", #[prefixed, 16, 0])]
 
 private def memoryCodes : Std.HashMap String UInt8 :=
   .ofList <| memoryNames.zipIdx.map fun (name, at_) => (name, (firstMemory + at_).toUInt8)
