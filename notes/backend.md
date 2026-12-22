@@ -11,7 +11,7 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 - **Input**: `Lean.IR.Decl`, Lean's own last form: reference counts, boxes and joins are explicit in it. Each construct has one translation, the one that `LCNF/EmitC.lean` and `lean.h` give.  
 - **The whole program at once**: a declaration is emitted only if `main` or an initializer reaches it.  
 - **A constant is computed when it is first read** and lasts from then on (its count is 0). The program's start reads those with `[builtin_init]` and `[init]` and runs the initializers that only act: imports first, in the attributes' own order. The files keep no other order of declarations.  
-- **Numbers are judged for the target**: a small `Nat` has 31 bits here, whatever the `tagged` of a 64-bit run says; a larger literal is a lasting big number, which stays right where the IR counts nothing.  
+- **Numbers are judged for the target**: a small number is below 2^30 here (`smallLimit`), so that it means the same as a natural number and as an integer; whatever the `tagged` of a 64-bit run says, a larger literal is a lasting big number, which stays right where the IR counts nothing.  
 - **No argument for what does not exist**: `void` and `erased` parameters are not passed; reading one gives `box(0)`.  
 - **A closure's function takes the address of its arguments**, reads them all and calls on. As nothing runs between writing and reading, one fixed buffer serves every call.  
 - **Control flow is structured**: a join point is a block whose end is its body; `case` is `if` or `br_table`; a call in tail position is `return_call`, so no chain of tail calls grows the stack.  
@@ -33,7 +33,11 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 ## What Lean's elaborator needs beside its own code  
 
 - **The interpreter** finds compiled functions by name: a table of names and functions, and the IR of what the program did not reach.  
-- **`.olean` files** are images of 64-bit memory. `wean/Runtime/Region.lean` makes their objects into ours in one pass while it reads them, for each object stands after those it points to. A negative `Int` lies there as a natural number just below 2^63 and is read as that number.  
+- **Module files** are images of 64-bit memory (`Runtime/LongForm.lean`). `Region.lean` makes their objects into ours in one pass, for each object stands after those it points to; `Compact.lean` writes them in Lean's own order. A map leads from each place on one side to the other, also for the regions a file points into. The extended form holds functions too, by their numbers in the program's table, and is read only by the program that wrote it.  
+- **The sign of a number from a file**: a small negative integer lies there as its 32 bits, which may as well be a natural number. Such a number is marked `Sign.either` and has its other meaning behind its limb; who computes with it as an integer takes that one (`Runtime/Int.lean`).  
+- **Heartbeats** are allocations, as in Lean. What the interpreter and the walks over terms make for themselves, tables above all, is not counted (`uncounted`, `Seen` in `Runtime/Terms/Shared.lean`), so that a limit ends the same programs.  
+- **To see who allocates**: with `isTraced` in `Runtime/Memory.lean` a program that sets its heartbeats to `lastBeat - n` ends at the n-th object from there, and the way to it is shown.  
+- **libuv's part**: timers, TCP, UDP, names, signals and the machine's data are Lean over the calls of the system (`Runtime/Uv/`), with one list of events (`Runtime/Event.lean`).  
 
 ## Measure  
 
