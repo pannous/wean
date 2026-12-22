@@ -30,3 +30,5 @@ build Runtime.Shell
 build Runtime.Library
 # libuv's part of it
 for part in Timer Tcp Udp Dns Interfaces Signal System; do build Runtime.Uv.$part; done
+# the backend, to be a program that it makes itself
+build Backend.Main

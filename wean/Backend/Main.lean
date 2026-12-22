@@ -23,6 +23,30 @@ not: Lean's own programs start them all (`lean_initialize`, lean/src/initialize/
 def holdsBuiltins : Name := `Lean.Environment
 def allBuiltins : Name := `Lean
 
+/-- The name in memory of its own. -/
+def ownName : Name → Name
+  | .anonymous => .anonymous
+  | .str front part => .str (ownName front) (.fromUTF8! part.toUTF8)
+  | .num front part => .num (ownName front) part
+
+/-- What a module's file says it imports, and the file's memory. Not inlined, and the list is a new one even when it is
+empty: when this returns, nothing refers to that memory any more, so that it can be given back. -/
+@[noinline] def importsAndRegion (module : Name) : IO (Array Name × CompactedRegion) := do
+  let (data, region) ← readModuleData (← findOLean module)
+  return (← data.imports.foldlM (init := #[]) fun list entry => return list.push (ownName entry.module), region)
+
+unsafe def importsFreed (module : Name) : IO (Array Name) := do
+  let (imports, region) ← importsAndRegion module
+  region.free
+  return imports
+@[implemented_by importsFreed]
+def importsOf (module : Name) : IO (Array Name) := return (← importsAndRegion module).1
+
+/-- The module and all that it brings with it, added to those known. -/
+partial def withImports (known : NameSet) (module : Name) : IO NameSet := do
+  if known.contains module then return known
+  (← importsOf module).foldlM withImports (known.insert module)
+
 def usage : String := "usage: backend <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
@@ -32,12 +56,14 @@ def main (arguments : List String) : IO UInt32 := do
     | [name] => pure name.toName
     | _ => IO.eprintln usage; return 2
   initSearchPath (← findSysroot)
-  let load (modules : List Name) := importModules (modules.map ({ module := · })).toArray {}
-  let asked := (← load [target.toName]).header.moduleNames
-  let targets := target.toName :: if asked.contains holdsBuiltins then [allBuiltins] else []
-  let imported := (← load targets).header.moduleNames
-  let env ← load (targets ++ (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1))
-  let (module, missing) ← moduleOf env (.ofArray (imported.filter (· != target.toName))) main
+  let target := target.toName
+  let asked ← withImports {} target
+  let holdsAll := asked.contains holdsBuiltins
+  let imported ← if holdsAll then withImports asked allBuiltins else pure asked
+  let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1)
+  let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
+  let env ← importModules (modules.map ({ module := · })).toArray {}
+  let (module, missing) ← moduleOf env (imported.erase target) main
   IO.FS.writeBinFile output module.bytes
   for name in missing do IO.eprintln s!"nobody provides {name}"
   return 0

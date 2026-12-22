@@ -124,12 +124,23 @@ partial def signed (value : Int) : Writer Unit := do
 def littleEndian (size : Nat) (value : Nat) : Writer Unit :=
   size.forM fun at_ _ => byte (value >>> (8 * at_)).toUInt8
 
+/-- A 32-bit number may take this many bytes, and always as many when its place is kept free. -/
+def lengthBytes : Nat := 5
+
+/-- The content after its length, which is filled in when the content stands: nothing is written twice. -/
 def sized (content : Writer Unit) : Writer Unit := do
-  let ((), bytes) := content.run .empty
+  let place := (← get).size
+  lengthBytes.forM fun _ _ => byte 0
+  content
+  let length := (← get).size - place - lengthBytes
+  lengthBytes.forM fun at_ _ =>
+    let low := ((length >>> (7 * at_)) &&& low7).toUInt8
+    modify (·.set! (place + at_) (if at_ + 1 < lengthBytes then low ||| more else low))
+
+def text (value : String) : Writer Unit := do
+  let bytes := value.toUTF8
   unsigned bytes.size
   raw bytes
-
-def text (value : String) : Writer Unit := sized (raw value.toUTF8)
 
 def vector (items : Array α) (write : α → Writer Unit) : Writer Unit := do
   unsigned items.size

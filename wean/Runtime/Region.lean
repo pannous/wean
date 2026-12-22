@@ -263,8 +263,11 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
 @[export lean_compacted_region_free]
 def freeRegion (region : Address) : IO Unit := do
   let start ← regionStart region
+  let size ← fieldOf region regionSizeField
+  -- the root lies in the memory that goes: who still holds the region must not come upon it
+  store (fieldPlace region 1) nothing
   lastMaps.set (← (← lastMaps.swap #[]).filterM fun map => placed map fun map => return (← load (map.past mapStartAt)) != start)
-  giveBack start (start + (← fieldOf region regionSizeField))
+  giveBack start (start + size)
   drop region
 
 end Runtime
