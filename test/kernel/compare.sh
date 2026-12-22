@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# test/kernel/compare.sh: wean's kernel against Lean's own (oracle.sh), declaration by declaration.
+#   compare.sh [--results <file.tsv>] <file.ndjson>…   both on each file; a summary, the worst first
+#   compare.sh --lean <file.ndjson>…                   only Lean's verdicts, a line each: file, tab, verdict
+# Only the verdict's word counts. Lean's are kept in data/oracle/verdicts by the hash of file and oracle.
+# Exit: 1 wean accepts what Lean does not, 2 Lean could not be asked, 3 any other difference, 0 all alike.
+# WEAN_KERNEL: the folder of the kernel to run (default kernel/), COMPARE_SECONDS: wean's time for one file.
+set -uo pipefail
+RUNNERS=3
+NAMES_SHOWN=${NAMES_SHOWN:-10}
+LEAN_SECONDS=1200
+COMPARE_SECONDS=${COMPARE_SECONDS:-60}
+HERE=$(cd -P "$(dirname "$0")" && pwd -P); TREE=$(cd "$HERE/../.." && pwd -P)
+VERDICTS=$TREE/data/oracle/verdicts
+SEED=$TREE/data/seed/wap
+export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS
+
+# lean_verdicts <file>: the path of the kept verdicts, made first where there are none
+lean_verdicts() {
+	local hash kept fresh
+	hash=$(cat "$HERE/oracle.sh" "$HERE/Oracle.lean" "$1" | shasum -a 256 | cut -d' ' -f1)
+	kept=$VERDICTS/$hash.txt
+	if [ ! -f "$kept" ]; then
+		fresh=$kept.$$
+		timeout --foreground "$LEAN_SECONDS" nice -n 19 bash "$HERE/oracle.sh" judge "$1" >"$fresh" 2>"$fresh.err" ||
+			{ echo "the oracle ended with $?: $(tail -n 1 "$fresh.err")" >&2; rm -f "$fresh" "$fresh.err"; return 1; }
+		rm -f "$fresh.err"; mv "$fresh" "$kept"
+	fi
+	echo "$kept"
+}
+
+# one <file> <part>: the file's rows, tab separated: class, file, name, Lean's line, wean's line. The class alike has
+# a count for its name
+one() {
+	local file=$1 part=$2 lean status=0
+	lean=$(lean_verdicts "$file" 2>"$part.err") || { printf 'no-oracle\t%s\t\t%s\t\n' "$file" "$(cat "$part.err")" >"$part.rows"; return; }
+	if [ "$MODE" = lean ]; then awk -v file="$file" '{ print file "\t" $0 }' "$lean" >"$part.rows"; return; fi
+	timeout --foreground "$COMPARE_SECONDS" nice -n 19 "$SEED" "$WEAN_KERNEL/main.wap" "$file" >"$part.wean" 2>"$part.err" || status=$?
+	LC_ALL=C awk -v file="$file" -v status="$status" -v seconds="$COMPARE_SECONDS" -v said="$(tail -n 1 "$part.err" | tr '\t' ' ')" '
+		# how much a verdict grants: what differs from the file is still a declaration the kernel took
+		BEGIN { rank["refused"] = rank["unreadable"] = rank["missing"] = 0; rank["differs"] = 1; rank["accepted"] = 2 }
+		# the name up to the first ": " outside «…», which quotes the parts of a name that need it
+		function named(line, has_reason,   at, rest, quoted) {
+			if (!has_reason) return line
+			for (at = 1; at <= length(line); at++) {
+				rest = substr(line, at, 2)
+				if (rest == "\302\253") quoted = 1
+				else if (rest == "\302\273") quoted = 0
+				else if (rest == ": " && !quoted) return substr(line, 1, at - 1)
+			}
+			return line
+		}
+		# sets word and key; a name declared again is told apart by its count
+		function read_verdict(times) {
+			if (sub(/^gave up /, "")) word = "gave up"
+			else if (/^unreadable:/) { word = "unreadable"; key = "(the rest of the file)"; return 1 }
+			else if (match($0, /^(accepted|refused|differs) /)) { word = substr($0, 1, RLENGTH - 1); $0 = substr($0, RLENGTH + 1) }
+			else return 0
+			key = named($0, word != "accepted")
+			if (++times[key] > 1) key = key " (" times[key] ")"
+			return 1
+		}
+		function row(class, name) { print class "\t" file "\t" name "\t" lean_line[name] "\t" wean_line[name] }
+		/^$/ { next }
+		{ gsub(/\t/, " "); line = $0 }
+		FILENAME == ARGV[1] {
+			if (read_verdict(lean_times)) { order[++count] = key; lean[key] = word; lean_line[key] = line } else noise[line] = 1
+			next
+		}
+		!read_verdict(wean_times) { if (!(line in noise)) { strange++; strange_line = line }; next }
+		{ if (!(key in lean)) { order[++count] = key; lean[key] = "missing" }; wean[key] = word; wean_line[key] = line }
+		END {
+			if (status + 0) {
+				wean_line["(run)"] = (status == 124 ? "over " seconds " s" : "status " status) ": " said
+				row("failed", "(run)")
+			}
+			if (strange) { wean_line["(output)"] = strange " lines are no verdict: " strange_line; row("failed", "(output)") }
+			for (at = 1; at <= count; at++) {
+				name = order[at]; theirs = lean[name]; ours = name in wean ? wean[name] : "missing"
+				if (ours == theirs) alike++
+				else if (ours == "gave up") row("gave-up", name)
+				else if (rank[ours] > rank[theirs]) row("worst", name)
+				else if (ours == "missing" || theirs == "missing" || rank[ours] == rank[theirs]) row("missing", name)
+				else row("stricter", name)
+			}
+			print "alike\t" file "\t" alike + 0 "\t\t"
+		}' "$lean" "$part.wean" >"$part.rows"
+	rm -f "$part.wean" "$part.err"
+}
+
+# summary: the counts of the rows on stdin and the first names of each class, the worst first
+summary() {
+	awk -F '\t' -v shown="$NAMES_SHOWN" -v tree="$TREE/" '
+		BEGIN {
+			title["worst"] = "WORST: wean accepts, Lean does not"; title["stricter"] = "wean refuses, Lean accepts"
+			title["gave-up"] = "wean gave up"; title["missing"] = "missing on one side"
+			title["failed"] = "failed runs of wean"; title["no-oracle"] = "Lean could not be asked"
+			classes = split("worst stricter gave-up missing failed no-oracle", class_at, " ")
+		}
+		$1 == "alike" { alike += $3; files++; next }
+		{
+			if ($1 == "no-oracle") files++
+			if (++total[$1] > shown) next
+			sub("^" tree, "", $2)
+			said[$1] = said[$1] "    " $3 "  [" $2 "]\n      Lean: " ($4 == "" ? "-" : substr($4, 1, 160)) "\n      wean: " ($5 == "" ? "-" : substr($5, 1, 160)) "\n"
+		}
+		END {
+			for (at = 1; at <= classes; at++) {
+				class = class_at[at]
+				if (class == "worst" || total[class]) printf "%s: %d\n%s", title[class], total[class], said[class]
+				if (total[class] > shown) printf "    … %d more\n", total[class] - shown
+			}
+			printf "alike: %d declarations, %d files\n", alike, files
+			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["stricter"] + total["gave-up"] + total["missing"] + total["failed"] ? 3 : 0
+		}'
+}
+
+MODE=${MODE:-compare} results=
+while [ $# -gt 0 ]; do
+	case $1 in
+		--one) one "$2" "$3/$(printf %s "$2" | shasum | cut -c1-16)"; exit ;;
+		--summary) summary; exit ;;
+		--lean) MODE=lean; shift ;;
+		--results) results=$2; shift 2 ;;
+		-*) sed -n '2,7p' "$0" | cut -c3-; exit 2 ;;
+		*) break ;;
+	esac
+done
+[ $# -gt 0 ] || { sed -n '2,7p' "$0" | cut -c3-; exit 2; }
+[ -x "$SEED" ] || { echo "compare: no seed at $SEED" >&2; exit 2; }
+[ "$MODE" = lean ] || [ -f "$WEAN_KERNEL/main.wap" ] || { echo "compare: no kernel at $WEAN_KERNEL/main.wap" >&2; exit 2; }
+for file in "$@"; do [ -r "$file" ] || { echo "compare: cannot read $file" >&2; exit 2; }; done
+
+export MODE
+mkdir -p "$VERDICTS" "$TREE/data/compare"
+parts=$(mktemp -d "$TREE/data/compare/XXXXXX")
+trap 'rm -rf "$parts"' EXIT
+trap 'exit 143' TERM INT HUP
+# the oracle is built once, before its runs start side by side
+bash "$HERE/oracle.sh" judge || { echo "compare: the oracle does not build" >&2; exit 2; }
+printf '%s\0' "$@" | xargs -0 -P "$RUNNERS" -I {} bash "$0" --one {} "$parts" &
+wait $! || { echo "compare: a comparison did not finish" >&2; exit 2; }
+if [ "$MODE" = lean ]; then find "$parts" -name '*.rows' -exec cat {} +; exit; fi
+find "$parts" -name '*.rows' -exec cat {} + | LC_ALL=C sort -t "$(printf '\t')" -k 2,2 -s >"$parts/all"
+[ -z "$results" ] || cp "$parts/all" "$results"
+summary <"$parts/all"
