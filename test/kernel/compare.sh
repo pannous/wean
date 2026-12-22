@@ -18,7 +18,7 @@ export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS
 # lean_verdicts <file>: the path of the kept verdicts, made first where there are none
 lean_verdicts() {
 	local hash kept fresh
-	hash=$(cat "$HERE/oracle.sh" "$HERE/Oracle.lean" "$1" | shasum -a 256 | cut -d' ' -f1)
+	hash=$(cat "$HERE/oracle.sh" "$HERE/Oracle.lean" "$1" | sha256sum | cut -d' ' -f1)
 	kept=$VERDICTS/$hash.txt
 	if [ ! -f "$kept" ]; then
 		fresh=$kept.$$
@@ -118,7 +118,7 @@ summary() {
 MODE=${MODE:-compare} results=
 while [ $# -gt 0 ]; do
 	case $1 in
-		--one) one "$2" "$3/$(printf %s "$2" | shasum | cut -c1-16)"; exit ;;
+		--one) one "$2" "$3/$(printf %s "$2" | md5 | cut -c1-16)"; exit ;;
 		--summary) summary; exit ;;
 		--lean) MODE=lean; shift ;;
 		--results) results=$2; shift 2 ;;
