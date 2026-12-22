@@ -101,7 +101,7 @@ safety_of(of: Json) as int := {
 }
 hint_of(of: Json) as int := {
 	hints = field(of, "hints")
-	if hints.form == OBJECT { return number_at(hints, "regular") }
+	if hints.form == JsonForm.Object { return number_at(hints, "regular") }
 	if text_at(of, "hints") == "abbrev" { return ABBREVIATION }
 	if text_at(of, "hints") != "opaque" { raise "no hint ${text_at(of, "hints")}" }
 	NEVER_FIRST

@@ -1,9 +1,6 @@
 /* JSON, strictly and fast enough for export files of millions of lines: what is no JSON is refused with its place. */
-OBJECT := 1
-LIST := 2
-TEXT := 3
-NUMBER := 4
-WORD := 5   # true, false, null
+# a word is true, false or null
+enum JsonForm { Object, List, Text, Number, Word }
 
 QUOTE := 34
 BACKSLASH := 92
@@ -35,7 +32,7 @@ REPLACEMENT_BYTES := [0xEF, 0xBF, 0xBD]
 LEAST_OF_SIZE := [0, 0, 0x80, 0x800, 0x10000]
 
 # an object's keys stand beside its items
-class Json { form: int; number: int = 0; word: text = ""; keys: list<text> = []; items: list<Json> = [] }
+class Json { form: JsonForm; number: int = 0; word: text = ""; keys: list<text> = []; items: list<Json> = [] }
 
 class JsonReader { source: text; place: int = 0 }
 json_reader = JsonReader("")
@@ -76,12 +73,12 @@ json_value() as Json := {
 	first = here()
 	if first == OPEN_OBJECT { return json_object_here() }
 	if first == OPEN_LIST { return json_list_here() }
-	if first == QUOTE { return Json(TEXT, 0, quoted_here()) }
-	if first >= DIGIT_ZERO and first <= DIGIT_NINE { return Json(NUMBER, number_here()) }
+	if first == QUOTE { return Json(JsonForm.Text, 0, quoted_here()) }
+	if first >= DIGIT_ZERO and first <= DIGIT_NINE { return Json(JsonForm.Number, number_here()) }
 	for word in ["true", "false", "null"] {
 		if word_here(word) {
 			json_reader.place += #word
-			return Json(WORD, 0, word)
+			return Json(JsonForm.Word, 0, word)
 		}
 	}
 	raise "no JSON at byte ${json_reader.place}: a value expected, and numbers without sign or fraction"
@@ -100,7 +97,7 @@ number_here() as int := {
 }
 json_object_here() as Json := {
 	json_reader.place += 1
-	made = Json(OBJECT)
+	made = Json(JsonForm.Object)
 	if is_closed(CLOSE_OBJECT) { return made }
 	more = yes
 	while more {
@@ -117,7 +114,7 @@ json_object_here() as Json := {
 }
 json_list_here() as Json := {
 	json_reader.place += 1
-	made = Json(LIST)
+	made = Json(JsonForm.List)
 	if is_closed(CLOSE_LIST) { return made }
 	more = yes
 	while more {
@@ -220,15 +217,15 @@ field(of: Json, key: text) as Json := {
 	if found == ø { raise "no field ${key}" }
 	found
 }
-formed(of: Json, form: int, key: text) as Json := {
+formed(of: Json, form: JsonForm, key: text) as Json := {
 	if of.form != form { raise "${key} is of another form" }
 	of
 }
-number_at(of: Json, key: text) as int := formed(field(of, key), NUMBER, key).number
-text_at(of: Json, key: text) as text := formed(field(of, key), TEXT, key).word
+number_at(of: Json, key: text) as int := formed(field(of, key), JsonForm.Number, key).number
+text_at(of: Json, key: text) as text := formed(field(of, key), JsonForm.Text, key).word
 yes_at(of: Json, key: text) as bool := {
-	word = formed(field(of, key), WORD, key).word
+	word = formed(field(of, key), JsonForm.Word, key).word
 	word == "true"
 }
-items_at(of: Json, key: text) as list<Json> := formed(field(of, key), LIST, key).items
-numbers_at(of: Json, key: text) as list<int> := items_at(of, key).map(item => formed(item, NUMBER, key).number)
+items_at(of: Json, key: text) as list<Json> := formed(field(of, key), JsonForm.List, key).items
+numbers_at(of: Json, key: text) as list<int> := items_at(of, key).map(item => formed(item, JsonForm.Number, key).number)
