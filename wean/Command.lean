@@ -1,9 +1,9 @@
 import Lean
-import Note
+import Runtime.Note
 
 /-!
 The command `wean`, which takes what `lean` takes (`lean/src/util/shell.cpp`) and runs Lean's own shell on wean's kernel
-and runtime. Where the shell would write C stands wean's note (`Note.lean`).
+and runtime. Where the shell would write C stands wean's note (`Runtime/Note.lean`).
 -/
 
 namespace Command
@@ -23,6 +23,7 @@ opaque ShellOptions.process (options : ShellOptions) (letter : Char) (value : Op
 @[extern "lean_shell_main"] opaque shell (arguments : List String) (options : ShellOptions) : IO UInt32
 @[extern "lean_init_search_path"] opaque initSearchPath : IO Unit
 @[extern "lean_enable_initializer_execution"] opaque enableInitializers : IO Unit
+@[extern "lean_set_initializing"] opaque setInitializing (initializing : Bool) : BaseIO Unit
 
 inductive Takes where
   | nothing | value
@@ -129,18 +130,22 @@ partial def read (asked : Asked) : List String → EIO UInt32 Asked
 def Asked.writeNote (asked : Asked) : IO Unit := do
   let some note := asked.code | return
   let some olean := asked.olean | throw (IO.userError "wean writes no C: -c makes a note of the module that -o writes")
-  let module ← match asked.setup, asked.files.toList with
-    | some setup, _ => return (← Note.write note (← Lean.ModuleSetup.load setup).name olean)
-    | none, file :: _ => Lean.moduleNameOfFileName file (asked.root.map System.FilePath.mk)
+  let (module, package?) ← match asked.setup, asked.files.toList with
+    | some setup, _ => let setup ← Lean.ModuleSetup.load setup; pure (setup.name, setup.package?)
+    | none, file :: _ => pure (← Lean.moduleNameOfFileName file (asked.root.map System.FilePath.mk), none)
     | none, [] => throw (IO.userError "-c needs a file")
-  Note.write note module olean
+  Note.write note module package? olean
 
 end Command
 
 def main (arguments : List String) : IO UInt32 := do
   Command.initSearchPath
   Command.enableInitializers
-  match ← (Command.read {} arguments).toBaseIO with
+  -- the plugins among the switches add to what an environment holds
+  Command.setInitializing true
+  let read ← (Command.read {} arguments).toBaseIO
+  Command.setInitializing false
+  match read with
   | .ok asked => do
     let code ← Command.shell asked.files.toList asked.options
     if code == 0 then asked.writeNote

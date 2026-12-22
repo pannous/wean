@@ -1,6 +1,8 @@
 import Runtime.Terms.Shared
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.InitAttr
+import Lean.Compiler.ExportAttr
+import Lean.Compiler.ExternAttr
 
 /-!
 Code that was not there when the program was built: the macros, tactics and commands of the files that a program of Lean
@@ -182,11 +184,25 @@ initialize
   current.set before
   return result
 
+/-- The declaration that others know by a name of C. -/
+def exporter? (env : Environment) (symbol : String) : Option Name :=
+  let named := fun (given : Name × Name) => given.2.toString == symbol
+  let imported := (List.range env.header.moduleNames.size).findSome? fun index =>
+    (exportAttr.ext.getModuleEntries env index).find? named
+  (imported <|> (exportAttr.ext.getState env).2.toList.find? named).map (·.1)
+
+/-- The code of a function that is declared here and defined elsewhere in Lean, under the name both give it. -/
+def definition? (env : Environment) (name : Name) : Option Decl := do
+  findDeclaration env (← exporter? env (← getExternNameFor env `c name))
+
 @[noinline] private def Session.look (session : @& Session) (name : @& Name) : BaseIO (Option Symbol) := do
   if let some known := (← session.symbols.get)[name]? then return some known
   let some declaration := findDeclaration session.env name | return none
   let isWanted := session.prefersCompiled || declaration matches .extern .. || hasInitAttr session.env name
-  let symbol := { declaration, compiled := ← if isWanted then compiledPlace name else pure none }
+  let compiled ← if isWanted then compiledPlace name else pure none
+  let isElsewhere := compiled.isNone && declaration matches .extern ..
+  let symbol := { declaration := if isElsewhere then (definition? session.env name).getD declaration else declaration
+                  compiled }
   session.symbols.modify (·.insert name symbol)
   return some symbol
 
@@ -323,7 +339,7 @@ partial def Session.call (session : @& Session) (name : @& Name) (frame : Addres
       return 0
   let next ← nextFrame
   setParameters frame next params values 0
-  let value ← session.run name next params (placeOf body) (placeOf body)
+  let value ← session.run symbol.declaration.name next params (placeOf body) (placeOf body)
   store framesAt next
   return value
 
@@ -450,7 +466,7 @@ def Session.valueOf (session : @& Session) (name : @& Name) : BaseIO (Option Add
     unless type.isScalar do keepValue x
     return some x
   if let some place := compiled then return some (← newClosure place declaration.params.size.toUSize 0)
-  return some (← newInterpreted session ((findBoxed session.env name).getD declaration) 0)
+  return some (← newInterpreted session ((findBoxed session.env declaration.name).getD declaration) 0)
 
 @[export lean_eval_const]
 unsafe def evalConst (env options name : Address) : BaseIO (Except String NonScalar) := do

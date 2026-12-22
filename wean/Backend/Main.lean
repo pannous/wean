@@ -12,6 +12,7 @@ open Lean Backend
 def runtimeParts : List (Name × Name) :=
   [(`Runtime, `Init.Prelude), (`Runtime.Terms, `Lean.Expr), (`Runtime.Kernel, `Lean.Environment),
    (`Runtime.Interpreter, `Lean.Compiler.IR.CompilerM), (`Runtime.Shell, `Lean.Shell),
+   (`Runtime.Library, `Lean.Compiler.InitAttr),
    (`Runtime.Uv.Loop, `Std.Internal.UV.Loop), (`Runtime.Uv.Timer, `Std.Internal.UV.Timer),
    (`Runtime.Uv.Net, `Std.Net.Addr), (`Runtime.Uv.Tcp, `Std.Internal.UV.TCP), (`Runtime.Uv.Udp, `Std.Internal.UV.UDP),
    (`Runtime.Uv.Dns, `Std.Internal.UV.DNS), (`Runtime.Uv.Interfaces, `Std.Net.Addr),

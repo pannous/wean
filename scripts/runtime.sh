@@ -27,5 +27,6 @@ build Runtime.Terms
 build Runtime.Kernel
 build Runtime.Interpreter
 build Runtime.Shell
+build Runtime.Library
 # libuv's part of it
 for part in Timer Tcp Udp Dns Interfaces Signal System; do build Runtime.Uv.$part; done

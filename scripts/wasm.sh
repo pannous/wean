@@ -16,7 +16,7 @@ host=$tree/data/host/host
 export LEAN_PATH=$tree/data/lean/runtime:$made
 # what Lean brings and has not made itself: the solver, whose answers are proofs that wean checks, and packers
 FOREIGN_TOOLS=(cadical leantar llvm-ar)
-# the first line of what stands for a module (wean/Note.lean)
+# the first line of what stands for a module (wean/Runtime/Note.lean)
 NOTE='wean: a module of Lean'
 # whatever other lean is in PATH
 export LEAN_SYSROOT; LEAN_SYSROOT=$(dirname "$bin")
@@ -73,11 +73,13 @@ start() { # <file.lean> <argument>…
 home=$tree/data/lean/wean
 wean() {
 	mkdir -p "$home/bin"
-	elaborate "$tree/wean/Note.lean" Note
 	ownCommand Command wean
 	ln -sfn "$(dirname "$bin")/lib" "$home/lib"
 	ln -sf wean "$home/bin/lean"
 	ln -sfn "$(dirname "$bin")/include" "$home/include"
+	# where the language server finds the library's sources
+	mkdir -p "$home/src"
+	ln -sfn "$tree/lean/src" "$home/src/lean"
 	local tool
 	for tool in "${FOREIGN_TOOLS[@]}"; do [ ! -e "$bin/$tool" ] || ln -sf "$bin/$tool" "$home/bin/$tool"; done
 }
@@ -90,10 +92,23 @@ place() { # <program> <name>
 	mv "$made/$1.cwasm" "$home/bin/$2.cwasm"
 	launcher "$home/bin/$2.cwasm" "$home/bin/$2"
 }
-# what lake calls for a compiler and linker of C. A note (wean/Note.lean) stands for the C of a module, and compiled it is
-# still that note; a program is made by the backend from the modules that the notes name, the first of them its root.
+# what lake calls for a compiler and linker of C. A note (wean/Runtime/Note.lean) stands for the C of a module, and compiled it is
+# still that note, a library is all its notes in one; a program is made by the backend from the modules that the notes name, the first of them its root.
+# a library by its name: Lean's own are part of every program that needs them, others are found in the folders
+findLibrary() { # <name> <folder>…; adds to $inputs
+	local folder file
+	for folder in "$home/lib/lean" "${@:2}"; do
+		for file in "$folder/lib$1".{so,dylib}; do
+			[ -f "$file" ] || continue
+			[ "$folder" = "$home/lib/lean" ] || inputs+=("$file")
+			return
+		done
+	done
+	echo "wean: there is no library for -l$1" >&2
+	return 1
+}
 link() {
-	local arguments=() inputs=() output= shared= only= argument folders
+	local arguments=() inputs=() output= shared= only= argument folders=() libraries=()
 	for argument in "$@"; do
 		# a file of arguments, one a line, in quotes
 		if [[ $argument == @* ]]; then
@@ -106,20 +121,23 @@ link() {
 		-o) output=$2; shift ;;
 		-c) only=yes ;;
 		-shared) shared=yes ;;
-		-I | -isystem | --sysroot | -L) shift ;;
+		-L) folders+=("$2"); shift ;;
+		-L*) folders+=("${1#-L}") ;;
+		-l*) libraries+=("${1#-l}") ;;
+		-I | -isystem | --sysroot) shift ;;
 		-*) ;;
 		*) inputs+=("$1") ;;
 		esac
 		shift
 	done
 	[ ${#inputs[@]} -gt 0 ] || { echo "wean: nothing to compile or link" >&2; return 1; }
+	for argument in "${libraries[@]}"; do findLibrary "$argument" "${folders[@]}" || return 1; done
 	for argument in "${inputs[@]}"; do
 		[ "$(head -n 1 "$argument" | tr -d '\0')" = "$NOTE" ] || { echo "wean: $argument is no module of Lean, and wean has no part in C" >&2; return 1; }
 	done
 	[ -z "$only" ] || { cp "${inputs[0]}" "$output"; return; }
-	[ -z "$shared" ] || { echo "wean: $output would be a library that a running program loads, which wean cannot make" >&2; return 1; }
-	folders=$(awk 'FNR == 3' "${inputs[@]}" | sort -u | tr '\n' ':')
-	LEAN_PATH=$LEAN_PATH:${folders%:}
+	[ -z "$shared" ] || { { echo "$NOTE"; tail -q -n +2 "${inputs[@]}"; } >"$output"; return; }
+	LEAN_PATH=$LEAN_PATH:$(awk 'FNR % 4 == 0' "${inputs[@]}" | sort -u | paste -sd : -)
 	translate "$(sed -n 2p "${inputs[0]}")" "$output"
 	rm -f "$output.wasm" "$output.missing"
 }
