@@ -3,13 +3,14 @@
 #   loop.sh          runs until it is stopped (Ctrl-C or kill): waits for commits, compares each
 #   loop.sh --once   the newest such commit only
 # It runs a copy of the commit's kernel/ in data/loop/<sha>/, never the working tree. A new commit ends the old one's
-# run once the fast groups are through. Read data/loop/latest.txt; every group's counts stay in data/loop/history.tsv.
+# run once the fast groups are through; Lean's verdicts on the modules, made once beside it, go on. Read data/loop/latest.txt; every group's counts stay in data/loop/history.tsv.
 set -uo pipefail
 POLL_SECONDS=5
 SNAPSHOTS_KEPT=5
 NAMES_SHOWN=10
 FAST_SECONDS=30         # wean's time for one small file
 MODULE_SECONDS=1800     # and for one module
+LEAN_MODULE_SECONDS=7200 # Lean's time for one module, spent once
 STOP_SECONDS=5          # what a stopped run gets to end by itself
 # whole modules, the smaller first; each holds all it imports, so one that does not finish ends the list
 MODULES=(Init.SizeOf Init.Core Init.WF Init.Data.List.Basic Init.Data.Array.Basic Init.Omega Init.Data.BitVec.Lemmas Init)
@@ -19,6 +20,7 @@ FAST_GROUPS=(arena mutants Init.Prelude)
 HERE=$(cd -P "$(dirname "$0")" && pwd -P); TREE=$(cd "$HERE/../.." && pwd -P)
 LOOP=$TREE/data/loop; ORACLE=$TREE/data/oracle; MUTANTS=$TREE/data/mutants; LOCK=$LOOP/pid
 HISTORY=$LOOP/history.tsv
+ANSWERED=$LOOP/answered  # a file a module, once Lean judged it: yes or no
 CLASSES=(alike worst stricter gave-up missing failed no-oracle)
 cd "$TREE" || exit 2
 
@@ -81,6 +83,8 @@ run_commit() {
 		for group in "${FAST_GROUPS[@]}"; do run_group "$sha" "$group"; done
 		touch "$run/fast"
 		for group in "${MODULES[@]}"; do
+			report "$sha" "waiting for Lean's own verdicts: $group"
+			lean_answered "$group" || { echo "$group: Lean gave no verdicts" >>"$run/groups"; continue; }
 			run_group "$sha" "$group" bash "$TREE/scripts/job-slot.sh" || { echo "$group did not finish: the larger modules, which hold it, were not tried" >>"$run/groups"; break; }
 		done
 	fi
@@ -88,24 +92,35 @@ run_commit() {
 	report "$sha" "done"
 }
 
-# starts the run in a process group of its own, so that all of it can be stopped
-start() {
-	running=$1
-	rm -f "$LOOP/$1/fast"
-	set -m; run_commit "$1" & group_pid=$!; set +m
+# Lean's verdicts on each module, kept by compare.sh: a new commit does not end this
+ask_lean() {
+	local module file answer
+	for module in "${MODULES[@]}"; do
+		answer=no
+		file=$(module_file "$module") && LEAN_SECONDS=$LEAN_MODULE_SECONDS bash "$TREE/scripts/job-slot.sh" bash "$HERE/compare.sh" --lean "$file" |
+			awk -F '\t' '$1 == "no-oracle" { failed = 1 } END { exit failed || !NR }' && answer=yes
+		echo $answer >"$ANSWERED/$module"
+	done
 }
+lean_answered() {
+	until [ -s "$ANSWERED/$1" ]; do sleep "$POLL_SECONDS"; done
+	[ "$(cat "$ANSWERED/$1")" = yes ]
+}
+
+# start <function> [argument…]: it runs as started_pid, in a process group of its own, so that all of it can be stopped
+start() { set -m; "$@" & started_pid=$!; set +m; }
+# stop <pid>: the group ended, nothing of it left
 stop() {
-	[ -n "$group_pid" ] || return 0
-	kill -TERM -- "-$group_pid" 2>/dev/null && {
-		for _ in $(seq $((STOP_SECONDS * 10))); do kill -0 -- "-$group_pid" 2>/dev/null || break; sleep 0.1; done
-		kill -KILL -- "-$group_pid" 2>/dev/null
+	[ -n "$1" ] || return 0
+	kill -TERM -- "-$1" 2>/dev/null && {
+		for _ in $(seq $((STOP_SECONDS * 10))); do kill -0 -- "-$1" 2>/dev/null || break; sleep 0.1; done
+		kill -KILL -- "-$1" 2>/dev/null
 	}
-	wait "$group_pid" 2>/dev/null
-	group_pid=
+	wait "$1" 2>/dev/null
 }
 # the copies of old commits, all but the newest ones
 prune() {
-	find "$LOOP" -mindepth 1 -maxdepth 1 -type d -exec stat -f '%m %N' {} + | sort -rn | tail -n "+$((SNAPSHOTS_KEPT + 1))" | cut -d' ' -f2- |
+	find "$LOOP" -mindepth 1 -maxdepth 1 -type d -name '????????????????????????????????????????' -exec stat -f '%m %N' {} + | sort -rn | tail -n "+$((SNAPSHOTS_KEPT + 1))" | cut -d' ' -f2- |
 		while IFS= read -r old; do rm -rf "$old"; done
 }
 
@@ -113,18 +128,22 @@ case ${1-} in '' | --once) ;; *) sed -n '2,6p' "$0" | cut -c3-; exit 2 ;; esac
 mkdir -p "$LOOP"
 [ ! -s "$LOCK" ] || ! kill -0 "$(cat "$LOCK")" 2>/dev/null || { echo "loop: already running as $(cat "$LOCK")" >&2; exit 2; }
 echo $$ >"$LOCK"
-group_pid='' sleeper=''
-trap 'stop; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null; rm -f "$LOCK"' EXIT
+group_pid='' lean_pid='' sleeper=''
+trap 'stop "$group_pid"; stop "$lean_pid"; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null; rm -f "$LOCK"' EXIT
 trap 'exit 143' TERM INT HUP
 [ -s "$MUTANTS/manifest.tsv" ] || python3 -I "$HERE/mutate.py" --source "$(module_file "$MUTANT_SOURCE")" || exit 2
+rm -rf "$ANSWERED"; mkdir -p "$ANSWERED"
+start ask_lean; lean_pid=$started_pid
 
 running=
 while :; do
 	sha=$(newest)
 	if [ -n "$sha" ] && [ "$sha" != "$running" ]; then
 		if [ -z "$group_pid" ] || [ -f "$LOOP/$running/fast" ] || ! kill -0 "$group_pid" 2>/dev/null; then
-			[ -z "$group_pid" ] || ! kill -0 "$group_pid" 2>/dev/null || { stop; report "$running" "cut short by ${sha:0:9}"; }
-			start "$sha"
+			[ -z "$group_pid" ] || ! kill -0 "$group_pid" 2>/dev/null || { stop "$group_pid"; report "$running" "cut short by ${sha:0:9}"; }
+			running=$sha
+			rm -f "$LOOP/$sha/fast"
+			start run_commit "$sha"; group_pid=$started_pid
 			prune
 		fi
 	fi

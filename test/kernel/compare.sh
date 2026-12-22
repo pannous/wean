@@ -8,12 +8,13 @@
 set -uo pipefail
 RUNNERS=3
 NAMES_SHOWN=${NAMES_SHOWN:-10}
-LEAN_SECONDS=1200
+VERDICT_WIDTH=100
+LEAN_SECONDS=${LEAN_SECONDS:-1200}
 COMPARE_SECONDS=${COMPARE_SECONDS:-60}
 HERE=$(cd -P "$(dirname "$0")" && pwd -P); TREE=$(cd "$HERE/../.." && pwd -P)
 VERDICTS=$TREE/data/oracle/verdicts
 SEED=$TREE/data/seed/wap
-export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS
+export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS LEAN_SECONDS
 
 # lean_verdicts <file>: the path of the kept verdicts, made first where there are none
 lean_verdicts() {
@@ -90,7 +91,7 @@ one() {
 
 # summary: the counts of the rows on stdin, the first names of the worst class and as many of the others together
 summary() {
-	awk -F '\t' -v shown="$NAMES_SHOWN" -v tree="$TREE/" '
+	awk -F '\t' -v shown="$NAMES_SHOWN" -v width="$VERDICT_WIDTH" -v tree="$TREE/" '
 		BEGIN {
 			title["worst"] = "WORST: wean accepts, Lean does not"; title["stricter"] = "wean refuses, Lean accepts"
 			title["gave-up"] = "wean gave up"; title["missing"] = "missing on one side"
@@ -102,7 +103,7 @@ summary() {
 			if ($1 == "no-oracle") files++
 			if (++total[$1] > shown) next
 			sub("^" tree, "", $2)
-			said[$1, total[$1]] = "    " $3 "  [" $2 "]\n      Lean: " ($4 == "" ? "-" : substr($4, 1, 160)) "\n      wean: " ($5 == "" ? "-" : substr($5, 1, 160)) "\n"
+			said[$1, total[$1]] = "    " $3 "  [" $2 "]  Lean: " ($4 == "" ? "-" : substr($4, 1, width)) " | wean: " ($5 == "" ? "-" : substr($5, 1, width)) "\n"
 		}
 		END {
 			for (at = 1; at <= classes; at++) {
