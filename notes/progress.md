@@ -7,7 +7,7 @@
 | parse (`Init`, `Std`, `Lean`, `tests/elab`) | 5486 | 5483 |  
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | Lean's tests elaborated or run | 3749 | 3727 |  
-| library modules compiled (`Init`, `Std`, `Lean`, `Lake`), byte for byte | 2512 | 2485 |  
+| library modules compiled (`Init`, `Std`, `Lean`, `Lake`), byte for byte | 2512 | 2507 |  
 
 - The copy has its own seed (`data/seed`), builds (`data/builds`) and job class: it takes a slot only while wap uses none.  
 - The oracle judges any export file by Lean's own kernel (`test/kernel/oracle.sh`): `Init.Prelude`, 1824 declarations, all accepted.  
@@ -17,6 +17,7 @@
   - 150 crafted inductive declarations: all alike  
   - `Init.Prelude` (1824) and `Init.SizeOf` (2517): all alike  
   - Lean's whole library, in the cloud (`notes/cloud/results/kernel-*.md`): 4808929 declarations of all 2356 modules of `Init`, `Std` and `Lean`, every verdict as Lean's  
+  - the kernel written in Lean, run as WebAssembly (`WEAN_KERNEL=wean`): 298490 declarations in 2057 files (Lean's modules, crafted and mutated ones), every verdict as Lean's  
 - Limits: numerals over 65536 bits and `Lean.reduceBool` give up; both are said aloud.  
 - **wean's parser** (`wap parser/main.wap <file.lean>`), its syntax trees beside Lean's, command by command (`test/parser/compare.sh`):  
   - `Init`: 648 of 648 files whole, 39309 commands  
@@ -27,5 +28,6 @@
 - **Lean's own frontend as WebAssembly** (`bash scripts/wasm.sh wean`): Lean's parser, elaborator, tactics and interpreter, unchanged, compiled by wean's backend, on wean's runtime in Lean; only the start, the stacks and the calls of C's functions are C (`host/host.c`). `data/lean/wean/bin/lean <args>` is called as `lean` is. Its output beside Lean's (`test/backend/compare.sh`):  
   - all of `tests/elab`, `elab_fail`, `elab_bench`, `server_interactive`, `compile` and `compile_bench` in the cloud (`notes/cloud/results/read-*.md`): of 3749 files 3727 alike, 10 differ, 10 are left out as Lean leaves them out, 2 are too slow  
   - of the ten, four fail in the cloud's box with Lean too (no IPv6, no name server, root), three are alike since `USize` has 64 bits (`float_conversions`, `bv_uint`, `sint_div_overflow`), one the version of OpenSSL, two the kernel's own way of counting (`kernel_maxheartbeats`, `structuralNamedF`)  
-- **Module files**: `lean -o`, `--incr-save` and `--incr-load` work; wean writes and reads Lean's files (`Runtime/Compact.lean`, `Region.lean`), byte for byte as Lean, given the options of its release (`COMPILING` in test/backend/compare.sh), but in one case: equal big numbers of a proof may lie in the file once where Lean has them twice, which `compare.sh` calls `same-content` (test/backend/same_content.py).  
+- **Module files**: `lean -o`, `--incr-save` and `--incr-load` work; wean writes and reads Lean's files (`Runtime/Compact.lean`, `Region.lean`), byte for byte as Lean, given the options of its release (`COMPILING` in test/backend/compare.sh), but in one case: equal big numbers of a proof may lie in the file once where Lean has them twice, which `compare.sh` calls `same-content` (test/backend/same_content.py). Of the library's 2512 modules 2507 are byte for byte Lean's, 4 of the same content, and one (`Lean.Elab.App`) differs from the release's file as the file that the installed `lean` makes does.  
+- **Interpreted code** takes 1.7 times Lean's time (`probes/interpret/calls.lean`), type checking 2.5 to 3.8 times.  
 - Next: the kernel's speed; dynamic libraries; compiled code for a file's own functions.  
