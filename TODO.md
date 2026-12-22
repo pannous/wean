@@ -4,3 +4,4 @@
 - Compiled code instead of interpreted code: a library's functions as a WebAssembly module of its own beside Lean's, made ahead of time and entered in the table the interpreter asks (`Backend/Emit.lean`, known functions); then a file's own macros and tactics compiled while Lean runs, which needs a host that can add a module to a running program.  
 - `type_by_kind` in `kernel/check.wap` does not refuse numerals over 128 MB, as Lean does.  
 - `test/kernel/loop.sh` takes only `kernel/` into its snapshots, not wean's kernel in Lean (`wean/Kernel/`).  
+- The host on warp's own engine: `libwarp_wasmtime` has shared memories and all that `host/host.c` calls but `wasmtime_config_async_stack_size_set`, which only an engine built with async needs (`WASMTIME_FEATURE_ASYNC`). Once a release of warp's toolchain carries it with its C headers, `engineFolder` in `scripts/wasm.sh` takes it on the Mac and in the cloud, and `notes/cloud/compare.md` needs no other download.  
