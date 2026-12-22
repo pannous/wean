@@ -13,4 +13,5 @@
   - `Init.Prelude` (1824) and `Init.SizeOf` (2517): all alike  
 - Accepted whole, as Lean's own modules have to be; not yet compared one by one: `Init.Core` 3468, `Init.WF` 4376, `Init.Data.List.Basic` 4854, `Init.Data.Array.Basic` 6857, `Init.Omega` 9900, `Init.Data.BitVec.Lemmas` 24996 (139 MB, 130 s CPU, 460 MB).  
 - Limits: numerals over 65536 bits and `Lean.reduceBool` give up; both are said aloud.  
-- Next: all of `Init` through the kernel, and the parser (`notes/plan.md`, step 3, now before step 2).  
+- **wean's parser** reads all of `Init` and `Std` to the end, notation, syntax and macros of their files included; how many files `scripts/progress.sh` counts is not measured yet.  
+- Next: the parser through all of `Lean` and its tests, tree by tree beside Lean's (`test/parser/compare.sh`); the kernel through `Init` in the cloud (`notes/cloud/compare.md`).  
