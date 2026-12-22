@@ -5,13 +5,19 @@
 #                                        what nobody provides goes to its .missing
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
-#   wasm.sh lean <argument>…             that command, called as lean is
+#   wasm.sh lake                         Lean's lake, beside it, with the tools that it calls
+#   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; there is no C
+#   wasm.sh lean <argument>…             the command wean, called as lean is
 set -euo pipefail
 tree=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
 made=$tree/data/lean/programs
 host=$tree/data/host/host
 export LEAN_PATH=$tree/data/lean/runtime:$made
+# what Lean brings and has not made itself: the solver, whose answers are proofs that wean checks, and packers
+FOREIGN_TOOLS=(cadical leantar llvm-ar)
+# the first line of what stands for a module (wean/Note.lean)
+NOTE='wean: a module of Lean'
 # whatever other lean is in PATH
 export LEAN_SYSROOT; LEAN_SYSROOT=$(dirname "$bin")
 
@@ -45,12 +51,18 @@ launcher() { # <program.cwasm> <program>
 	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$1" "$2" >"$2"
 	chmod +x "$2"
 }
-make() {
+translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
+	"$tree/data/lean/bin/backend" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
+	"$host" compile "$2.wasm" "$2.cwasm"
+	launcher "$2.cwasm" "$2"
+}
+elaborate() { # <file.lean> <module>: into the folder of the programs
+	"$bin/lean" -R "$(dirname "$1")" -o "$made/$2.olean" -Dlinter.all=false "$1" >"$made/$2.messages" || { cat "$made/$2.messages" >&2; return 1; }
+}
+make() { # <file.lean> [<function>]
 	local name; name=$(nameOf "$1")
-	"$bin/lean" -R "$(dirname "$1")" -o "$made/$name.olean" -Dlinter.all=false "$1" >"$made/$name.messages" || { cat "$made/$name.messages" >&2; return 1; }
-	"$tree/data/lean/bin/backend" "«$name»" "$made/$name.wasm" 2>"$made/$name.missing" || { cat "$made/$name.missing" >&2; return 1; }
-	"$host" compile "$made/$name.wasm" "$made/$name.cwasm"
-	launcher "$made/$name.cwasm" "$made/$name"
+	elaborate "$1" "$name"
+	translate "«$name»" "$made/$name" "${@:2}"
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
@@ -60,14 +72,56 @@ start() { # <file.lean> <argument>…
 # a folder as Lean's own, where the command finds the library from its own place
 home=$tree/data/lean/wean
 wean() {
-	make "$tree/wean/Command.lean"
 	mkdir -p "$home/bin"
+	elaborate "$tree/wean/Note.lean" Note
+	ownCommand Command wean
 	ln -sfn "$(dirname "$bin")/lib" "$home/lib"
-	mv "$made/program_Command.cwasm" "$home/bin/wean.cwasm"
-	launcher "$home/bin/wean.cwasm" "$home/bin/wean"
 	ln -sf wean "$home/bin/lean"
-	# the solver that Lean brings: its answers are proofs that wean checks
-	ln -sf "$bin/cadical" "$home/bin/cadical"
+	ln -sfn "$(dirname "$bin")/include" "$home/include"
+	local tool
+	for tool in "${FOREIGN_TOOLS[@]}"; do [ ! -e "$bin/$tool" ] || ln -sf "$bin/$tool" "$home/bin/$tool"; done
+}
+# beside wean, for the programs of Lean find each other by their place
+ownCommand() { # <file of wean> <name> [<function>]
+	make "$tree/wean/$1.lean" "${@:3}"
+	place "$(nameOf "$1")" "$2"
+}
+place() { # <program> <name>
+	mv "$made/$1.cwasm" "$home/bin/$2.cwasm"
+	launcher "$home/bin/$2.cwasm" "$home/bin/$2"
+}
+# what lake calls for a compiler and linker of C. A note (wean/Note.lean) stands for the C of a module, and compiled it is
+# still that note; a program is made by the backend from the modules that the notes name, the first of them its root.
+link() {
+	local arguments=() inputs=() output= shared= only= argument folders
+	for argument in "$@"; do
+		# a file of arguments, one a line, in quotes
+		if [[ $argument == @* ]]; then
+			while IFS= read -r argument; do arguments+=("$argument"); done < <(sed 's/^"\(.*\)"$/\1/;s/\\\(.\)/\1/g' "${argument#@}")
+		else arguments+=("$argument"); fi
+	done
+	set -- "${arguments[@]}"
+	while [ $# -gt 0 ]; do
+		case $1 in
+		-o) output=$2; shift ;;
+		-c) only=yes ;;
+		-shared) shared=yes ;;
+		-I | -isystem | --sysroot | -L) shift ;;
+		-*) ;;
+		*) inputs+=("$1") ;;
+		esac
+		shift
+	done
+	[ ${#inputs[@]} -gt 0 ] || { echo "wean: nothing to compile or link" >&2; return 1; }
+	for argument in "${inputs[@]}"; do
+		[ "$(head -n 1 "$argument" | tr -d '\0')" = "$NOTE" ] || { echo "wean: $argument is no module of Lean, and wean has no part in C" >&2; return 1; }
+	done
+	[ -z "$only" ] || { cp "${inputs[0]}" "$output"; return; }
+	[ -z "$shared" ] || { echo "wean: $output would be a library that a running program loads, which wean cannot make" >&2; return 1; }
+	folders=$(awk 'FNR == 3' "${inputs[@]}" | sort -u | tr '\n' ':')
+	LEAN_PATH=$LEAN_PATH:${folders%:}
+	translate "$(sed -n 2p "${inputs[0]}")" "$output"
+	rm -f "$output.wasm" "$output.missing"
 }
 command=$1; shift
 case $command in
@@ -75,7 +129,19 @@ build) build ;;
 make) make "$1" ;;
 start) start "$@" ;;
 wean) build; wean ;;
+lake)
+	build
+	translate LakeMain "$made/lake"
+	place lake lake
+	ownCommand CompileModule leanir CompileModule.main
+	for tool in clang leanc; do
+		rm -f "$home/bin/$tool"
+		printf '#!/bin/sh\nexec bash %q link "$@"\n' "$tree/scripts/wasm.sh" >"$home/bin/$tool"
+		chmod +x "$home/bin/$tool"
+	done
+	;;
+link) link "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; make "$1"; start "$@" ;;
-*) sed -n '2,8p' "$0" >&2; exit 2 ;;
+*) sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac

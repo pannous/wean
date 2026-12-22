@@ -1,8 +1,9 @@
 import Lean
+import Note
 
 /-!
 The command `wean`, which takes what `lean` takes (`lean/src/util/shell.cpp`) and runs Lean's own shell on wean's kernel
-and runtime.
+and runtime. Where the shell would write C stands wean's note (`Note.lean`).
 -/
 
 namespace Command
@@ -92,24 +93,57 @@ where
       | some { takes := .nothing, .. } => let (others, rest) := letters more; ((letter, none) :: others, rest)
       | some _ => if more.isEmpty then fromNext letter else ([(letter, some (String.ofList more))], rest)
 
+/-- What the shell gets, and what it was asked for besides the C, which it never hears of. -/
+structure Asked where
+  options : ShellOptions := noOptions ()
+  files : Array String := #[]
+  /-- The values of these letters, the last one counts. -/
+  code : Option String := none
+  olean : Option String := none
+  setup : Option String := none
+  root : Option String := none
+
+def Asked.process (asked : Asked) (given : Given) : EIO UInt32 Asked := do
+  if let ('c', some file) := given then return { asked with code := some file }
+  let asked := match given with
+    | ('o', value) => { asked with olean := value }
+    | ('u', value) => { asked with setup := value }
+    | ('R', value) => { asked with root := value }
+    | _ => asked
+  return { asked with options := ← asked.options.process given.1 given.2 }
+
 /-- Reads the switches, wherever they stand; after `--run <file>` all belongs to the program. -/
-partial def read (options : ShellOptions) (files : Array String) : List String → EIO UInt32 (ShellOptions × List String)
-  | [] => return (options, files.toList)
-  | "--" :: rest => return (options, files.toList ++ rest)
+partial def read (asked : Asked) : List String → EIO UInt32 Asked
+  | [] => return asked
+  | "--" :: rest => return { asked with files := asked.files ++ rest }
   | word :: rest => do
-    if !word.startsWith "-" || word == "-" then return ← read options (files.push word) rest
+    if !word.startsWith "-" || word == "-" then return ← read { asked with files := asked.files.push word } rest
     let (given, rest) := ofWord word rest
-    let mut options := options
-    for (letter, value) in given do
-      options ← options.process letter value
-      if options.isRun then return (options, files.toList ++ rest)
-    read options files rest
+    let mut asked := asked
+    for one in given do
+      asked ← asked.process one
+      if asked.options.isRun then return { asked with files := asked.files ++ rest }
+    read asked rest
+
+/-- The note in the place of the C that was asked for, once the module is written. -/
+def Asked.writeNote (asked : Asked) : IO Unit := do
+  let some note := asked.code | return
+  let some olean := asked.olean | throw (IO.userError "wean writes no C: -c makes a note of the module that -o writes")
+  let module ← match asked.setup, asked.files.toList with
+    | some setup, _ => return (← Note.write note (← Lean.ModuleSetup.load setup).name olean)
+    | none, file :: _ => Lean.moduleNameOfFileName file (asked.root.map System.FilePath.mk)
+    | none, [] => throw (IO.userError "-c needs a file")
+  Note.write note module olean
 
 end Command
 
 def main (arguments : List String) : IO UInt32 := do
   Command.initSearchPath
   Command.enableInitializers
-  match ← (Command.read (Command.noOptions ()) #[] arguments).toBaseIO with
-  | .ok (options, files) => Command.shell files options
+  match ← (Command.read {} arguments).toBaseIO with
+  | .ok asked => do
+    let code ← Command.shell asked.files.toList asked.options
+    if code == 0 then asked.writeNote
+    -- a program that ran has its tasks still to finish, but nobody waits for those of the elaborator
+    if asked.options.isRun then return code else IO.Process.exit code.toUInt8
   | .error code => return code

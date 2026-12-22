@@ -29,7 +29,8 @@ def manualRoot : String := "https://lean-lang.org/doc/reference/4.34.1/"
 @[export lean_internal_get_build_type] def buildType (_ : Unit) : String := "Release"
 @[export lean_internal_is_debug] def isDebug (_ : Unit) : Bool := false
 @[export lean_internal_is_multi_thread] def isMultiThread (_ : Unit) : Bool := false
-@[export lean_internal_has_address_sanitizer] def hasAddressSanitizer (_ : Unit) : Bool := false
+/-- All that Lean's shell asks this for is whether to return, or else to end the program itself. -/
+@[export lean_internal_has_address_sanitizer] def hasAddressSanitizer (_ : Unit) : Bool := true
 @[export lean_internal_get_believer_trust_level] def believerLevel (_ : Unit) : UInt32 := 1024
 
 /-- There is one thread, whose stack is the host's. -/

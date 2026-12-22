@@ -4,6 +4,7 @@
 #   part.sh twins  <number>/<parts> [<Init|Std|Lean>…]             the same with mutants beside each declaration (mutate.py)
 #   part.sh parser <number>/<parts> [<Init|Std|Lean|tests/elab>…]  every file of these folders
 #   part.sh read   <number>/<parts> [<tests/elab|tests/elab_fail|tests/elab_bench|tests/server_interactive|…>…]  Lean's tests, run by wean
+#   part.sh lake   <number>/<parts> [<tests/pkg|tests/lake/tests|tests/lake/examples>…]  packages, built and run by wean's lake
 #   part.sh library <number>/<parts> [<Init|Std|Lean>…]            Lean's library, compiled by wean, against the files Lean ships
 # The files are dealt out in turn, so the parts take alike. The counts, causes and shortest examples so far are written
 # to notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md after each batch; all rows, and the kernel's
@@ -16,15 +17,16 @@ CAUSES_SHOWN=40
 LIBRARY_AREAS=(Init Std Lean)
 PARSER_AREAS=(Init Std Lean tests/elab)
 READ_AREAS=(tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench)
+LAKE_AREAS=(tests/pkg tests/lake/tests tests/lake/examples)
 
-usage() { sed -n '3,7p' "$0" | cut -c3- >&2; exit 2; }
+usage() { sed -n '3,9p' "$0" | cut -c3- >&2; exit 2; }
 tree=$(cd -P "$(dirname "$0")/.." && pwd -P); cd "$tree" || exit 2
 [ $# -ge 2 ] || usage
 job=$1 number=${2%/*} parts=${2#*/}
 shift 2
 # what is compared, and the folder of its source
 subject=kernel
-case $job in kernel | twins) areas=("${LIBRARY_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; *) usage ;; esac
+case $job in kernel | twins) areas=("${LIBRARY_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; lake) subject=backend areas=("${LAKE_AREAS[@]}") ;; *) usage ;; esac
 [[ $number =~ ^[1-9][0-9]*$ && $parts =~ ^[1-9][0-9]*$ && $number -le $parts ]] || usage
 [ $# -eq 0 ] || areas=("$@")
 name=$job-$(IFS=-; echo "${areas[*]//\//-}")-$number-of-$parts
@@ -38,6 +40,7 @@ export COMPARE_SECONDS=$SECONDS_A_FILE SECONDS_EACH=$SECONDS_A_TEST
 everything() {
 	local area
 	if [ "$subject" = kernel ]; then bash test/kernel/alone.sh modules "${areas[@]}"; return; fi
+	if [ "$job" = lake ]; then bash test/backend/compare.sh --list "${areas[@]/#/lean/}"; return; fi
 	for area in "${areas[@]}"; do
 		case $area in tests/*) find "lean/$area" -maxdepth 1 -name '*.lean' ! -name run_test.lean -type f ;; *) find "lean/src/$area" -name '*.lean' -type f ;; esac
 	done | LC_ALL=C sort
@@ -64,6 +67,7 @@ echo "$commit" >"$work/commit"
 warmed=("${areas[@]}")
 [[ " ${areas[*]}" != *" tests/"* ]] || warmed=()
 [ "$subject" != backend ] || bash scripts/wasm.sh wean || exit 2
+[ "$job" != lake ] || bash scripts/wasm.sh lake || exit 2
 [ "$subject" != parser ] || bash test/parser/compare.sh --warm ${warmed[@]+"${warmed[@]}"} || exit 2
 for ((at = 0; at < ${#mine[@]}; at += BATCH)); do
 	rows=$work/$(printf %05d "$at").tsv

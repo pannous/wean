@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # test/backend/compare.sh: Lean's own tests, run as WebAssembly by wean, against the output they expect.
 #   compare.sh [--every <n>] [--results <rows>] [<file.lean>|<folder>…]   without files: lean/tests/compile and compile_bench
+#   compare.sh lean/tests/pkg lean/tests/lake/{tests,examples}   each folder with a script of its own, by wean's lake
+#   compare.sh --list <file.lean>|<folder>…   only names the tests
 #   compare.sh --summary <rows   what the rows of earlier runs say together
 # A file of lean/tests/elab, elab_fail or elab_bench is read by the command wean (scripts/wasm.sh wean); one of
 # server_interactive is opened in wean's language server, which answers what the file asks; one of lean/src is a module of
@@ -16,6 +18,8 @@ STACK_KB=65520
 MAKING_SECONDS=600
 # for a module of the library
 MODULE_SECONDS=1200
+# for a folder, whose script builds packages again and again
+FOLDER_SECONDS=900
 MODULE_PARTS=(olean olean.server olean.private ir.sig ir ilean)
 LIBRARY=$TREE/lean/src
 SHIPPED=$(dirname "$(dirname "$(readlink -f "$TREE/data/lean/wean/bin/cadical" 2>/dev/null)")")/lib/lean
@@ -30,6 +34,11 @@ reader=$TREE/data/lean/wean/bin/lean
 export PATH=${reader%/*}:$PATH
 made=$TREE/data/lean/programs
 
+TESTS=$TREE/lean/tests
+# the script of a folder of tests, by the first of these names
+SCRIPTS=(run_test.sh test.sh)
+# not run by Lean's suite either (lean/tests/CMakeLists.txt): what it calls flaky, needs elan or the net, or takes too long
+UNTRIED='/pkg/(signal|test_extern|user_ext)$|/lake/.*(lake-packages|bootstrap|toolchain|online)'
 isModule() { [[ $1 == "$LIBRARY"/* ]]; }
 isRead() { [[ $(basename "$(dirname "$1")") == elab* ]]; }
 isServed() { [[ $(basename "$(dirname "$1")") == server_interactive ]]; }
@@ -58,8 +67,35 @@ module() { # <file.lean>: the row of a module of Lean's library
 	# the library takes 2 GB
 	rm -f "${MODULE_PARTS[@]/#/$at.}"
 }
+scriptOf() { # <folder>
+	local script
+	for script in "${SCRIPTS[@]}"; do [ ! -f "$1/$script" ] || { echo "$script"; return; }; done
+	return 1
+}
+# with a copy of the tests, for they build where they stand
+runFolder() { # <folder in the copy> <folder of the commands lean and lake>
+	local copy=$made/tests
+	(
+		cd "$1" || exit
+		unset LEAN_PATH LEAN_SYSROOT
+		export PATH=$2:$PATH STAGE=1 SRC_DIR=$TREE/lean/src TEST_DIR=$copy BUILD_DIR=$copy SCRIPT_DIR=$TREE/lean/script LAKE=lake
+		# shellcheck disable=SC2016
+		timeout "$FOLDER_SECONDS" bash -c 'source "$TEST_DIR/util.sh"; source "./$1"' "$1" "$(scriptOf .)"
+	) </dev/null
+}
+folder() { # <folder>: the row of a test that is a folder with a script
+	local file=$1 path=${1#"$TESTS"/} status=0
+	local at=$made/tests/$path out=$made/tests/${path//\//.}.out
+	if [[ $file =~ $UNTRIED ]]; then row left-out "Lean's suite does not run it either"; return; fi
+	runFolder "$at" "${reader%/*}" >"$out" 2>&1 || status=$?
+	if [ $status = 0 ]; then row alike ""
+	elif [ $status = 124 ]; then row too-slow "over $FOLDER_SECONDS s"
+	elif ! runFolder "$at" "$SHIPPED/../../bin" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
+	else row differs "exit $status: $(grep -v '^$' "$out" | tail -n 3)"; fi
+}
 one() { # <file.lean>: its row: result, file, detail
 	local file=$1 name out status=0 expected exit_wanted
+	if [ -d "$file" ]; then folder "$file"; return; fi
 	if isModule "$file"; then module "$file"; return; fi
 	name=$(basename "$file" .lean) out=$made/program_$name.out expected=$file.out.expected
 	if [ -f "$file.no_compile" ] || [ -f "$file.no_compile_test" ] || [ -f "$file.no_test" ]; then row left-out "Lean does not compile it either"; return; fi
@@ -102,11 +138,12 @@ summary() { # <rows>
 	cut -f1 "$1" | sort | uniq -c
 	! grep -qv '^alike\|^left-out' "$1"
 }
-every=1 rows=$made/rows.tsv
+every=1 rows=$made/rows.tsv list=
 while :; do
 	case ${1:-} in
 	--every) every=$2; shift 2 ;;
 	--results) rows=$2; shift 2 ;;
+	--list) list=yes; shift ;;
 	--summary) sort >"$rows"; summary "$rows"; exit ;;
 	*) break ;;
 	esac
@@ -115,13 +152,22 @@ done
 # a test may write programs of its own beside itself: _tmp_<name>.lean
 files=$(for file in "$@"; do realpath "$file"; done | while IFS= read -r file; do
 	if [ -d "$file" ] && isModule "$file/"; then find "$file" -name '*.lean' | sort
+	elif [ -d "$file" ] && [ "$(find "$file" -maxdepth 1 -name '*.lean' | head -n 1)" = "" ]; then
+		find "$file" -name "${SCRIPTS[0]}" -o -name "${SCRIPTS[1]}" | sed 's#/[^/]*$##' | sort
+	elif [ -d "$file" ] && scriptOf "$file" >/dev/null && [[ $file == */pkg/* || $file == */lake/* ]]; then echo "$file"
 	elif [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' ! -name 'run_test.lean' | sort; else echo "$file"; fi
 done | awk -v every="$every" 'NR % every == 0')
+[ -z "$list" ] || { echo "$files"; exit; }
 # else the next lean of PATH would answer, and Lean be compared with itself
 if grep -q "/elab[^/]*/[^/]*\$\|/server_interactive/\|^$LIBRARY/" <<<"$files" && ! { [ -x "$reader" ] && [ -s "${reader%/*}/wean.cwasm" ]; }; then
 	echo "compare.sh: there is no $reader: scripts/wasm.sh wean makes it" >&2
 	exit 2
 fi
 bash "$TREE/scripts/wasm.sh" build || exit 1
+if grep -qv '\.lean$' <<<"$files"; then
+	[ -s "${reader%/*}/lake.cwasm" ] || { echo "compare.sh: there is no lake of wean: scripts/wasm.sh lake makes it" >&2; exit 2; }
+	mkdir -p "$made/tests"
+	rsync -a "$TESTS"/{util.sh,pkg,lake} "$made/tests/"
+fi
 xargs -P "$AT_ONCE" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
 summary "$rows"

@@ -72,6 +72,8 @@ structure Program where
   atStart : Array Name
   /-- The modules whose functions the program can ask for by name; none if it never asks. -/
   asked : NameSet
+  /-- The function that the program runs. -/
+  main : Name
 
 structure State where
   types : Array FunctionType := #[]
@@ -683,15 +685,13 @@ def missingOf (name : Name) : Emitter Function := do
   functionWith (← functionTypeOf (← declarationOf name)) { name, params := #[] } do
     return #[constant text, ← runtime "wean_missing", named "unreachable"]
 
-def mainName : Name := `main
-
-/-- Whether `main` gives the program's exit code. -/
-def givesCode (env : Environment) : Bool :=
-  match env.find? mainName with
+/-- Whether the function that the program runs gives its exit code. -/
+def givesCode (env : Environment) (main : Name) : Bool :=
+  match env.find? main with
   | some info => info.type.getForallBody.appArg!.constName? == some ``UInt32
   | none => false
 
-/-- Runs the initializers, then `main`. -/
+/-- Runs the initializers, then the program's function. -/
 def startOf : Emitter Function := do
   let mut code := #[]
   for name in (← read).atStart do
@@ -700,12 +700,12 @@ def startOf : Emitter Function := do
     else
       code := code ++ (← actionValue name 0).push (named "drop")
   code := code ++ (← action "wean_initialized" #[])
-  let main ← declarationOf mainName
-  let given ← if (passed main.params).isEmpty then pure #[] else pure #[← runtime "wean_arguments"]
-  let result ← callOf (← calleeOf mainName) mainName given
+  let main := (← read).main
+  let given ← if (passed (← declarationOf main).params).isEmpty then pure #[] else pure #[← runtime "wean_arguments"]
+  let result ← callOf (← calleeOf main) main given
   -- the tasks still in the queue run before the result, which lies on the stack, is looked at
   code := code ++ result ++ (← action "wean_finish_tasks" #[])
-  code := code ++ (← action "wean_finish" (#[].push (constant (givesCode (← read).env).toNat)))
+  code := code ++ (← action "wean_finish" (#[].push (constant (givesCode (← read).env main).toNat)))
   functionWith ⟨#[], #[]⟩ { name := `start, params := #[] } do
     discard <| newLocal .i32
     return code
@@ -796,10 +796,10 @@ def initializersOf (env : Environment) : Array (Name × Name) := Id.run do
 /-- What the interpreter of the runtime is exported under. -/
 def interpreterSymbol : String := "wean_interpret"
 
-def programOf (env : Environment) (provided : NameSet) : Program :=
+def programOf (env : Environment) (provided : NameSet) (main : Name) : Program :=
   let initializers := initializersOf env
   let exports := .ofList <| (entriesOf env exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
-  { env, exports
+  { env, exports, main
     asked := if exports.contains interpreterSymbol then provided else {}
     initializers := .ofList initializers.toList
     atStart := initializers.map (·.1) }
@@ -827,7 +827,7 @@ def dataFrom (data : Array Data) : ByteArray :=
 
 /-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
 name. -/
-def moduleOf (env : Environment) (provided : NameSet) : IO (Wasm.Module × Array String) := do
+def moduleOf (env : Environment) (provided : NameSet) (main : Name) : IO (Wasm.Module × Array String) := do
   let write : Emitter Wasm.Module := do
     -- the landmarks, known at the end
     let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
@@ -858,7 +858,7 @@ def moduleOf (env : Environment) (provided : NameSet) : IO (Wasm.Module × Array
       exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.size⟩] ++ worker
       data
       names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.size, "first") }
-  let (module, state) ← (write.run (programOf env provided)).run {}
+  let (module, state) ← (write.run (programOf env provided main)).run {}
   return (module, state.missing)
 
 end Backend
