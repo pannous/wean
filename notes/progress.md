@@ -7,7 +7,7 @@
 | parse (`Init`, `Std`, `Lean`, `tests/elab`) | 5486 | 5483 |  
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | Lean's tests elaborated or run | 3549 | 3486 |  
-| library modules compiled, byte for byte | 2356 | 58 of 60 sampled |  
+| library modules compiled, byte for byte | 2356 | 57 of 58 sampled |  
 
 - The copy has its own seed (`data/seed`), builds (`data/builds`) and job class: it takes a slot only while wap uses none.  
 - The oracle judges any export file by Lean's own kernel (`test/kernel/oracle.sh`): `Init.Prelude`, 1824 declarations, all accepted.  
