@@ -1,15 +1,37 @@
 #!/usr/bin/env bash
 # scripts/wasm.sh: a Lean program as WebAssembly, by wean's backend.
-#   wasm.sh <file.lean> [<argument>…]   makes data/lean/programs/<name>.wasm and runs it
+#   wasm.sh build                        the backend and the runtime, what changed of them
+#   wasm.sh make <file.lean>             data/lean/programs/program_<name>.wasm; what nobody provides goes to its .missing
+#   wasm.sh run <file.lean> [<argument>…]  build, make and run
 set -euo pipefail
-cd "$(dirname "$0")/.."
-bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' wean/lean-toolchain)/bin
-file=$1; shift
-name=$(basename "$file" .lean) made=$PWD/data/lean/programs
-mkdir -p "$made"
-"$bin/lake" --dir=wean build backend >"$made/build.log" 2>&1 || { cat "$made/build.log" >&2; exit 1; }
-bash scripts/runtime.sh
-export LEAN_PATH=$PWD/data/lean/runtime:$made
-"$bin/lean" -R "$(dirname "$file")" -o "$made/$name.olean" "$file"
-data/lean/bin/backend "$name" "$made/$name.wasm" 2>"$made/$name.missing"
-wasmtime run "$made/$name.wasm" "$@"
+STACK_BYTES=$((64 << 20))
+tree=$(cd "$(dirname "$0")/.." && pwd)
+bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
+made=$tree/data/lean/programs
+export LEAN_PATH=$tree/data/lean/runtime:$made
+
+# the module and the files of a program: a name of its own, for a program named init would hide Lean's Init
+nameOf() { echo "program_$(basename "$1" .lean)"; }
+
+build() {
+	mkdir -p "$made"
+	"$bin/lake" --dir="$tree/wean" build backend >"$made/build.log" 2>&1 || { cat "$made/build.log" >&2; exit 1; }
+	bash "$tree/scripts/runtime.sh"
+}
+make() {
+	local name; name=$(nameOf "$1")
+	"$bin/lean" -R "$(dirname "$1")" -o "$made/$name.olean" -Dlinter.all=false "$1" >"$made/$name.messages" || { cat "$made/$name.messages" >&2; return 1; }
+	"$tree/data/lean/bin/backend" "«$name»" "$made/$name.wasm" 2>"$made/$name.missing" || { cat "$made/$name.missing" >&2; return 1; }
+}
+start() { # <file.lean> <argument>…
+	local name; name=$(nameOf "$1"); shift
+	exec wasmtime run -W max-wasm-stack=$STACK_BYTES -W tail-call=y --dir=. "$made/$name.wasm" "$@"
+}
+command=$1; shift
+case $command in
+build) build ;;
+make) make "$1" ;;
+start) start "$@" ;;
+run) build; make "$1"; start "$@" ;;
+*) sed -n '2,5p' "$0" >&2; exit 2 ;;
+esac
