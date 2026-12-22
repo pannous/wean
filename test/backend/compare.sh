@@ -39,7 +39,7 @@ TESTS=$TREE/lean/tests
 SCRIPTS=(run_test.sh test.sh)
 # not run by Lean's suite either (lean/tests/CMakeLists.txt): what it calls flaky, needs elan or the net, or takes too long
 UNTRIED='/pkg/(signal|test_extern|user_ext)$|/lake/.*(lake-packages|bootstrap|toolchain|online)'
-# what wean says of a package with C of its own, which it refuses
+# what wean says of C, which it refuses; a package with C of its own is counted apart
 REFUSES_C='wean has no part in C'
 isModule() { [[ $1 == "$LIBRARY"/* ]]; }
 isRead() { [[ $(basename "$(dirname "$1")") == elab* ]]; }
@@ -51,12 +51,13 @@ normalize() {
 }
 row() { printf '%s\t%s\t%s\n' "$1" "${file#"$TREE"/}" "$(tr '\t\n' '  ' <<<"$2" | cut -c1-200)"; } # of $file
 module() { # <file.lean>: the row of a module of Lean's library
-	local file=$1 path at part status=0 unlike=
-	path=${file#"$LIBRARY"/} path=${path%.lean}
+	local file=$1 path at part status=0 unlike= root=$LIBRARY
+	[[ $file != "$LIBRARY"/lake/* ]] || root=$LIBRARY/lake
+	path=${file#"$root"/} path=${path%.lean}
 	at=$made/library/${path//\//.}
 	mkdir -p "$made/library"
 	ulimit -s $STACK_KB
-	timeout "$MODULE_SECONDS" "$reader" "${COMPILING[@]}" -R "$LIBRARY" -o "$at.olean" -i "$at.ilean" "$file" >"$at.out" 2>&1 || status=$?
+	timeout "$MODULE_SECONDS" "$reader" "${COMPILING[@]}" -R "$root" -o "$at.olean" -i "$at.ilean" "$file" >"$at.out" 2>&1 || status=$?
 	for part in "${MODULE_PARTS[@]}"; do
 		[ ! -f "$SHIPPED/$path.$part" ] && [ ! -f "$at.$part" ] || cmp -s "$SHIPPED/$path.$part" "$at.$part" || unlike+=" $part"
 	done
@@ -92,7 +93,7 @@ folder() { # <folder>: the row of a test that is a folder with a script
 	runFolder "$at" "${reader%/*}" >"$out" 2>&1 || status=$?
 	if [ $status = 0 ]; then row alike ""
 	elif [ $status = 124 ]; then row too-slow "over $FOLDER_SECONDS s"
-	elif grep -q "$REFUSES_C" "$out"; then row with-c "$(grep -m1 "$REFUSES_C" "$out")"
+	elif [ -n "$(find "$file" -name '*.c' -o -name '*.cpp')" ]; then row with-c "$(grep -m1 "$REFUSES_C" "$out")"
 	elif ! runFolder "$at" "$SHIPPED/../../bin" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
 	else row differs "exit $status: $(grep -v '^$' "$out" | tail -n 3)"; fi
 }

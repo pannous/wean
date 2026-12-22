@@ -5,7 +5,7 @@
 #   part.sh parser <number>/<parts> [<Init|Std|Lean|tests/elab>…]  every file of these folders
 #   part.sh read   <number>/<parts> [<tests/elab|tests/elab_fail|tests/elab_bench|tests/server_interactive|…>…]  Lean's tests, run by wean
 #   part.sh lake   <number>/<parts> [<tests/pkg|tests/lake/tests|tests/lake/examples>…]  packages, built and run by wean's lake
-#   part.sh library <number>/<parts> [<Init|Std|Lean>…]            Lean's library, compiled by wean, against the files Lean ships
+#   part.sh library <number>/<parts> [<Init|Std|Lean|lake/Lake>…]  Lean's library, compiled by wean, against the files Lean ships
 # The files are dealt out in turn, so the parts take alike. The counts, causes and shortest examples so far are written
 # to notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md after each batch; all rows, and the kernel's
 # files that are not alike, stay in data/part/<the same name>. Run again it goes on where it stopped.
@@ -14,7 +14,8 @@ BATCH=48
 SECONDS_A_FILE=600
 SECONDS_A_TEST=120
 CAUSES_SHOWN=40
-LIBRARY_AREAS=(Init Std Lean)
+LIBRARY_AREAS=(Init Std Lean lake/Lake)
+KERNEL_AREAS=(Init Std Lean)
 PARSER_AREAS=(Init Std Lean tests/elab)
 READ_AREAS=(tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench)
 LAKE_AREAS=(tests/pkg tests/lake/tests tests/lake/examples)
@@ -26,7 +27,7 @@ job=$1 number=${2%/*} parts=${2#*/}
 shift 2
 # what is compared, and the folder of its source
 subject=kernel
-case $job in kernel | twins) areas=("${LIBRARY_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; lake) subject=backend areas=("${LAKE_AREAS[@]}") ;; *) usage ;; esac
+case $job in kernel | twins) areas=("${KERNEL_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; lake) subject=backend areas=("${LAKE_AREAS[@]}") ;; *) usage ;; esac
 [[ $number =~ ^[1-9][0-9]*$ && $parts =~ ^[1-9][0-9]*$ && $number -le $parts ]] || usage
 [ $# -eq 0 ] || areas=("$@")
 name=$job-$(IFS=-; echo "${areas[*]//\//-}")-$number-of-$parts
