@@ -52,6 +52,10 @@ would hold the address, and each call of it take the one owner. -/
 @[inline] def queueAt : Address := framesEndAt + 4
 @[inline] def tasksMadeAt : Address := queueAt + 4
 @[inline] def currentAt : Address := tasksMadeAt + 4
+/-- How many values were given. -/
+@[inline] def givenAt : Address := currentAt + 4
+@[inline] def stackAt : Address := givenAt + 4
+@[inline] def stacksAt : Address := stackAt + 4
 
 /-- Hands bytes to a call of the host; gives its error, zero for none. -/
 @[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :

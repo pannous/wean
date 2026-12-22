@@ -78,26 +78,27 @@ structure Export where
   kind : ExportKind
   index : Nat
 
-structure Data where
-  address : Nat
-  bytes : ByteArray
-
-/-- The table holds the functions of `elements` from place 0 on; there is one memory, with `pages` at the start. -/
+/-- The table holds the functions of `elements` from place 0 on. The one memory is the host's, which shares it between the
+instances of the module, so the data are passive: `Instruction.copyData` brings them there. -/
 structure Module where
   types : Array FunctionType := #[]
   imports : Array Import := #[]
   functions : Array Function := #[]
   elements : Array Nat := #[]
+  /-- Of the memory at the start. -/
   pages : Nat := 1
   globals : Array Global := #[]
   exports : Array Export := #[]
-  data : Array Data := #[]
+  data : ByteArray := .empty
   /-- The functions' names by index, for what a trap prints. -/
   names : Array (Nat × String) := #[]
 
 /-! ## Bytes -/
 
 abbrev Writer := StateM ByteArray
+
+/-- `memory.init`: takes where in the memory, where in the data, and how many bytes. -/
+def Instruction.copyData : Instruction := .plain #[0xfc, 8, 0, 0]
 
 private def low7 : Nat := 0x7f
 private def more : UInt8 := 0x80
@@ -186,11 +187,17 @@ def code (function : Function) : Writer Unit :=
   sized do locals function.locals; instructions function.body
 
 inductive Section where
-  | custom | type | import | function | table | memory | global | export | start | element | code | data
+  | custom | type | import | function | table | memory | global | export | start | element | code | data | dataCount
 
 def writeSection (kind : Section) (content : Writer Unit) : Writer Unit := do
   byte kind.ctorIdx.toUInt8
   sized content
+
+def memoryImport : String × String := ("env", "memory")
+/-- As many pages as 32 bits can name. -/
+def mostPages : Nat := 0x10000
+/-- A memory that instances share has both bounds. -/
+def sharedMemory (pages : Nat) : Writer Unit := do byte 3; unsigned pages; unsigned mostPages
 
 /-- A limit with a lower bound only. -/
 def atLeast (size : Nat) : Writer Unit := do byte 0; unsigned size
@@ -201,19 +208,20 @@ def Module.write (module : Module) : Writer Unit := do
   raw "\x00asm".toUTF8
   littleEndian 4 1
   writeSection .type <| vector module.types fun type => do byte 0x60; valueTypes type.params; valueTypes type.results
-  writeSection .import <| vector module.imports fun entry => do
-    text entry.module; text entry.name; byte 0; unsigned entry.type
+  writeSection .import do
+    unsigned (module.imports.size + 1)
+    for entry in module.imports do text entry.module; text entry.name; byte ExportKind.function.code; unsigned entry.type
+    text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.pages
   writeSection .function <| vector module.functions (unsigned ·.type)
   writeSection .table do unsigned 1; byte functionReference; atLeast module.elements.size
-  writeSection .memory do unsigned 1; atLeast module.pages
   writeSection .global <| vector module.globals fun global => do
     byte global.type.code; byte global.mutable.toUInt8; instructions #[global.init]
   writeSection .export <| vector module.exports fun entry => do
     text entry.name; byte entry.kind.code; unsigned entry.index
   writeSection .element do unsigned 1; unsigned 0; instructions #[.constI32 0]; vector module.elements unsigned
+  writeSection .dataCount <| unsigned 1
   writeSection .code <| vector module.functions code
-  writeSection .data <| vector module.data fun data => do
-    unsigned 0; instructions #[.constI32 data.address.toUInt32]; unsigned data.bytes.size; raw data.bytes
+  writeSection .data do unsigned 1; byte 1; unsigned module.data.size; raw module.data
   writeSection .custom do
     text "name"
     byte 1

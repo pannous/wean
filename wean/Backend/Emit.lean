@@ -44,11 +44,23 @@ inductive Callee where
   | constant
   deriving Inhabited
 
-/-- The globals that hold a constant and whether it is computed. -/
+/-- A constant's place in the static data: the value, and behind it whether that is computed. It lies in the memory, where
+every instance of the module finds it. -/
 structure Kept where
-  value : Nat
-  ready : Nat
+  address : Nat
+  type : ValueType
   deriving Inhabited
+
+def Kept.valueBytes : Nat := 8
+def Kept.bytes : Nat := valueBytes + wordBytes
+
+/-- The next place for a value of 8 bytes. -/
+def aligned (address : Nat) : Nat := (address + 7) / 8 * 8
+
+/-- Bytes that lie in the memory when the program starts. -/
+structure Data where
+  address : Nat
+  bytes : ByteArray
 
 structure Program where
   env : Environment
@@ -72,7 +84,6 @@ structure State where
   elementIndex : Std.HashMap Part Nat := {}
   /-- What can be asked for by name, and where in the table it stands. -/
   known : Std.HashMap Name Nat := {}
-  globals : Array Global := #[]
   kept : Std.HashMap Name Kept := {}
   data : Array Data := #[]
   dataEnd : Nat := dataAt
@@ -137,11 +148,8 @@ def partIndexOf (part : Part) : Emitter Nat := do
 def keptOf (name : Name) (type : ValueType) : Emitter Kept := do
   if let some kept := (← get).kept[name]? then return kept
   modifyGet fun state =>
-    let value := state.globals.size
-    let kept := { value, ready := value + 1 }
-    (kept, { state with
-      globals := state.globals ++ #[⟨type, true, zeroOf type⟩, ⟨.i32, true, .constI32 0⟩]
-      kept := state.kept.insert name kept })
+    let kept := { address := aligned state.dataEnd, type }
+    (kept, { state with dataEnd := kept.address + Kept.bytes, kept := state.kept.insert name kept })
 
 /-- Of a function in the table: it takes the address of its arguments. -/
 def entryType : FunctionType := ⟨#[.i32], #[.i32]⟩
@@ -248,7 +256,7 @@ def lastingObject (tag : Tag) (other : UInt8) (content : Writer Unit) : Emitter 
       byte tag.code.toUInt8
       content
     let bytes := (write.run .empty).2
-    let address := (state.dataEnd + 7) / 8 * 8
+    let address := aligned state.dataEnd
     (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
 
 def textAt (value : String) : Emitter Nat := do
@@ -279,6 +287,19 @@ def small (value : Nat) : Instruction := constant (2 * value + 1)
 /-- What stands for a value that does not exist. -/
 def nothing : Instruction := small 0
 def giveBack : Instruction := .plain #[0x0f]
+
+/-! ## Constants, computed once -/
+
+/-- A value's instruction, "load" or "store", by its type. -/
+def ofType (type : ValueType) (action : String) : Instruction :=
+  let name := match type with | .i32 => "i32" | .i64 => "i64" | .f32 => "f32" | .f64 => "f64"
+  onMemory s!"{name}.{action}" 0
+
+def Kept.isReady (kept : Kept) : Code := #[constant kept.address, onMemory "i32.load" valueBytes]
+def Kept.setReady (kept : Kept) : Code := #[constant kept.address, constant 1, onMemory "i32.store" valueBytes]
+def Kept.load (kept : Kept) : Code := #[constant kept.address, ofType kept.type "load"]
+def Kept.store (kept : Kept) (value : Code) : Code := #[constant kept.address] ++ value ++ #[ofType kept.type "store"]
+
 
 /-- A join point: how many blocks are around its own, and where its arguments go. -/
 structure Join where
@@ -408,9 +429,7 @@ def inlined (pattern : Pattern) (given : Code) : Emitter Code := do
 /-- Reads a constant, which computes it the first time. -/
 def readConstant (name : Name) : Emitter Code := do
   let kept ← keptOf name (← valueType (← declarationOf name).resultType)
-  return #[.globalGet kept.ready, named "i32.eqz",
-    .branchIf none #[.call (← partIndexOf (.constant name))] #[],
-    .globalGet kept.value]
+  return kept.isReady ++ #[named "i32.eqz", .branchIf none #[.call (← partIndexOf (.constant name))] #[]] ++ kept.load
 
 def callOf (callee : Callee) (name : Name) (given : Code) : Emitter Code :=
   match callee with
@@ -644,16 +663,16 @@ def constantOf (name : Name) : Emitter Function := do
         match declaration with
         | .fdecl .. => pure #[.call (← partIndexOf (.body name))]
         | .extern .. => callOf (← calleeOf name) name #[]
-    return value.push (.globalSet kept.value) ++ (← lasts type kept)
+    return kept.store value ++ (← lasts type kept)
 where
   read' (name : Name) : Emitter (Option Name) := return (← read).initializers[name]?
   keep (type : IRType) (kept : Kept) (place : Nat) : Emitter Code :=
-    return #[.localSet place] ++ (← unboxOf type (.localGet place)) ++ #[.globalSet kept.value] ++ (← lasts type kept)
+    return #[.localSet place] ++ kept.store (← unboxOf type (.localGet place)) ++ (← lasts type kept)
   /-- A constant is never freed. -/
   lasts (type : IRType) (kept : Kept) : Emitter Code :=
     do
-    let mark ← if type.isScalar then pure #[] else action "lean_mark_persistent" #[.globalGet kept.value]
-    return mark ++ #[constant 1, .globalSet kept.ready]
+    let mark ← if type.isScalar then pure #[] else action "lean_mark_persistent" kept.load
+    return mark ++ kept.setReady
 
 /-- Names on the way out what the program lacks. -/
 def missingOf (name : Name) : Emitter Function := do
@@ -734,7 +753,7 @@ def tableOf (rows : Array (UInt64 × Nat)) : Emitter Nat := do
       littleEndian 8 rows.size
       for (key, value) in rows do littleEndian 8 key.toNat; littleEndian 8 value
     let bytes := (write.run .empty).2
-    let address := (state.dataEnd + 7) / 8 * 8
+    let address := aligned state.dataEnd
     (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
 
 /-- The modules whose initializers the start runs, by the names Lean gives these. -/
@@ -795,30 +814,47 @@ partial def writeParts (done : Array Function) : Emitter (Array Function) := do
 
 def pageBytes : Nat := 0x10000
 
+/-- What the runtime exports for the stacks beside the first (host/src/main.rs). -/
+def workerSymbol : String := "wean_worker"
+
+/-- All data in one row from `dataAt` on. -/
+def dataFrom (data : Array Data) : ByteArray :=
+  data.foldl (init := .empty) fun row { address, bytes } =>
+    (address - dataAt - row.size).fold (init := row) (fun _ _ row => row.push 0) ++ bytes
+
 /-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
 name. -/
 def moduleOf (env : Environment) (provided : NameSet) : IO (Wasm.Module × Array String) := do
   let write : Emitter Wasm.Module := do
     -- the landmarks, known at the end
     let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
-    modify fun state => { state with globals := .replicate Landmark.count (landmark 0) }
     -- the runtime's `call_indirect 0` means this one
     discard <| typeIndexOf entryType
     takeImports
     let start ← partIndexOf .start
+    let startType ← typeIndexOf ⟨#[], #[]⟩
+    let worker ← match (← read).exports[workerSymbol]? with
+      | some name => pure #[⟨"worker", .function, ← partIndexOf (.body name)⟩]
+      | none => pure #[]
     makeExternalsKnown ((entriesOf env externAttr).map (·.1))
     let functions ← writeParts #[]
     let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place))
     let modules ← tableOf (← modulesAsked)
     let state ← get
     let heap := (state.dataEnd + 15) / 16 * 16
+    let firstPart := state.imports.size
+    let data := dataFrom state.data
+    -- the first instance brings the data into the memory
+    let first : Function := {
+      type := startType, locals := #[]
+      body := #[constant dataAt, constant 0, constant data.size, .copyData, .call start] }
     return {
-      types := state.types, imports := state.imports, functions, elements := state.elements
+      types := state.types, imports := state.imports, functions := functions.push first, elements := state.elements
       pages := heap / pageBytes + 1
-      globals := #[heap, known, modules].map landmark ++ state.globals.extract Landmark.count state.globals.size
-      exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, start⟩]
-      data := state.data
-      names := state.parts.mapIdx fun at_ part => (state.imports.size + at_, part.label) }
+      globals := #[heap, known, modules].map landmark
+      exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.size⟩] ++ worker
+      data
+      names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.size, "first") }
   let (module, state) ← (write.run (programOf env provided)).run {}
   return (module, state.missing)
 

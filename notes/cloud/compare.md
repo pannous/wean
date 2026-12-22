@@ -89,7 +89,17 @@ bash test/parser/compare.sh --warm Init
 bash test/parser/compare.sh lean/src/Init/SizeOf.lean
 ```
 
-Before `read`. wasmtime has to be 49 or later (`wasmtime --version`; the toolchain brings one); the first line builds the command, the last must say `1 alike`:  
+Before `read`. First wasmtime's C library, on which wean's host is built (`host/host.c`):  
+
+```bash
+mkdir -p data/host/wasmtime
+curl -fsSL --retry 3 https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.2/wasmtime-v51.0.2-x86_64-linux-c-api.tar.xz -o data/engine.archive
+echo "f3ba9833ebf8de262d21e1fa0c3ad584911d4525719d17c4ad912edf3efdfd72  data/engine.archive" | sha256sum -c &&
+	tar -xJf data/engine.archive -C data/host/wasmtime --strip-components=1
+rm data/engine.archive
+```
+
+Then the first line builds the command, and the last must say `1 alike`:  
 
 ```bash
 . /etc/profile.d/wap-toolchain.sh

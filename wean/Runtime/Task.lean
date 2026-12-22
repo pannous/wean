@@ -61,10 +61,9 @@ def thunkGet (x : Address) : BaseIO Address := do
 
 /-! ## Tasks
 
-There is one thread. A task waits in the queue until somebody needs a value that is not there: then the tasks of the queue
-run, on top of the one who waits. The oldest runs first, for a task knows only older ones: one on top of the task whose
-value it needs would wait for ever. What makes the value of a task is a use of another's value: it lies in that other task
-until the value is there, then in the queue. -/
+One runs at a time. A task waits in the queue, the oldest first, until somebody needs a value that is not there. What
+makes the value of a task is a use of another's value: it lies in that other task until the value is there, then in the
+queue. -/
 
 inductive Use where
   /-- The function's result is the value. -/
@@ -180,6 +179,7 @@ mutual
 partial def giveValue (task value : Address) : BaseIO Unit := do
   let uses ← load (later task)
   store (held task) value
+  store givenAt ((← load givenAt) + 1)
   store (later task) 0
   if uses != 0 then wake uses value (← load (isCanceledAt task))
 
@@ -233,45 +233,127 @@ def giveUp (promise : Address) : BaseIO Unit := do
   if !(← hasValue task) then giveValue task nothing
   drop task
 
-/-- Runs one of the tasks that can run, if there is any. -/
-def step : BaseIO Bool := do
-  let promise ← takeAbandoned
-  if promise != 0 then
-    giveUp promise
-    return true
-  let use ← dequeue 0
-  if use == 0 then return false
-  runUse use
-  return true
-where
-  takeAbandoned : BaseIO Address := do
-    let promise ← load abandonedAt.toUSize
-    if promise != 0 then store abandonedAt.toUSize (← load promise)
-    return promise
+/-! ## Stacks
 
-/-- Nobody else runs, so what is waited for would never come. -/
+Who waits keeps its stack and leaves the turn to another (host/host.c). A stack waits until a word of the memory has
+another value than one it knows; those without a task are workers, which wait until the queue has something. -/
+
+/-- Goes on with the stack of this number, which begins with `worker` if it is the next new one. -/
+@[extern wasm "wean.switch"] opaque hostSwitch (number : Address) : BaseIO Unit
+
+/-! What is known of a stack: its number, the one made before it, the word it waits for with the value that this has as
+long as it waits, and then what the runtime keeps for the stack that runs. -/
+@[inline] def stackBefore (stack : Address) : Address := stack + word 1
+@[inline] def awaitedPlace (stack : Address) : Address := stack + word 2
+@[inline] def awaitedValue (stack : Address) : Address := stack + word 3
+@[inline] def ownPlace (stack : Address) : Address := stack + word 4
+def ownWords : List Address := [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt]
+
+/-- Enters a stack, for which nothing is kept so far. -/
+def newStack : BaseIO Address := do
+  let before ← load stacksAt
+  let stack ← extend (word (4 + ownWords.length.toUSize))
+  let made ← if before == 0 then pure 0 else do pure ((← load before) + 1)
+  store stack made
+  store (stackBefore stack) before
+  clear (ownPlace stack) ownWords
+  store stacksAt stack
+  return stack
+where
+  clear (place : Address) : List Address → BaseIO Unit
+    | [] => pure ()
+    | _ :: rest => do store place 0; clear (place + word 1) rest
+
+def stackNow : BaseIO Address := do
+  let known ← load stackAt
+  if known != 0 then return known
+  let first ← newStack
+  store stackAt first
+  return first
+
+/-- Goes on with another stack until somebody goes on with this one. -/
+def goOnWith (next : Address) : BaseIO Unit := do
+  let stack ← stackNow
+  put stack ownWords 0
+  take next ownWords 0
+  store stackAt next
+  hostSwitch (← load next)
+where
+  put (stack : Address) : List Address → Address → BaseIO Unit
+    | [], _ => pure ()
+    | place :: rest, index => do store (ownPlace stack + word index) (← load place); put stack rest (index + 1)
+  take (stack : Address) : List Address → Address → BaseIO Unit
+    | [], _ => pure ()
+    | place :: rest, index => do store place (← load (ownPlace stack + word index)); take stack rest (index + 1)
+
+/-- Another stack that can go on, with a new worker if nobody else takes what is in the queue; zero if there is none. -/
+partial def another : BaseIO Address := do
+  let ready ← readyFrom (← stackNow) (← load stacksAt)
+  if ready != 0 || (← load queueAt) == 0 || isSmall (← load queueAt) then return ready
+  newStack
+where
+  readyFrom (self stack : Address) : BaseIO Address := do
+    if stack == 0 then return 0
+    if stack != self && (← load (← load (awaitedPlace stack))) != (← load (awaitedValue stack)) then return stack
+    readyFrom self (← load (stackBefore stack))
+
+/-- Leaves the turn to another stack, if any can go on, until the word at `place` is no longer `value`. -/
+def leaveTurn (place value : Address) : BaseIO Bool := do
+  let stack ← stackNow
+  store (awaitedPlace stack) place
+  store (awaitedValue stack) value
+  let next ← another
+  if next == 0 then return false
+  goOnWith next
+  return true
+
+/-- Leaves the turn once to each who can go on. -/
+def letOthers : BaseIO Bool := do
+  -- its own number and one more is a word that never has the value
+  let stack ← stackNow
+  leaveTurn stack ((← load stack) + 1)
+
+/-- Nobody else can go on, so what is waited for would never come. -/
 def deadlock : BaseIO Unit := do
   complain "deadlock: the program waits for a value that nobody will give"
   discard trap
 
-def stepOrStop : BaseIO Unit := do
-  unless ← step do deadlock
+/-- Whether there was a promise that nobody can keep. -/
+def giveUpAbandoned : BaseIO Bool := do
+  let promise ← load abandonedAt.toUSize
+  if promise == 0 then return false
+  store abandonedAt.toUSize (← load promise)
+  giveUp promise
+  return true
+
+/-- Waits until the word at `place` is no longer `value`. -/
+partial def waitWhile (place value : Address) : BaseIO Unit := do
+  if (← load place) != value then return
+  unless ← giveUpAbandoned <||> leaveTurn place value do deadlock
+  waitWhile place value
+
+/-- What a stack beside the first does. -/
+@[export wean_worker]
+partial def worker : BaseIO Unit := do
+  let use ← dequeue 0
+  if use == 0 then waitWhile queueAt (← load queueAt) else runUse use
+  worker
 
 partial def sourceOf (task : Address) : BaseIO Address := do
   let other ← load (source task)
   if other == 0 then return task else sourceOf other
 
-/-- Runs tasks until this one has its value; the one that it depends on comes first. -/
+/-- What the task depends on runs right here if it is in the queue, for it can never need the one who waits. -/
 partial def waitUntil (task : Address) : BaseIO Unit := do
   if ← hasValue task then return
   let use ← dequeue (← sourceOf task)
-  if use == 0 then stepOrStop else runUse use
+  if use == 0 then waitWhile (held task) 0 else runUse use
   waitUntil task
 
-/-- At the end of the program: what is still in the queue runs. -/
+/-- At the end of the program: all that can still run does. -/
 @[export wean_finish_tasks]
 partial def finishTasks : BaseIO Unit := do
-  if ← step then finishTasks
+  if ← giveUpAbandoned <||> letOthers then finishTasks
 
 /-- A task for what a use makes of another's value; takes all. Before the program runs there is no queue. -/
 def newTaskOf (use : Use) (function task priority : Address) (atOnce : Bool) : BaseIO Address := do
@@ -312,7 +394,7 @@ def taskGet (task : Address) : BaseIO Address := do
 partial def waitAny (tasks : Address) : BaseIO Address := do
   let value ← firstValue tasks
   if value != 0 then return value
-  stepOrStop
+  waitWhile givenAt (← load givenAt)
   waitAny tasks
 where
   firstValue (tasks : Address) : BaseIO Address := do
@@ -335,7 +417,7 @@ def taskState (task : Address) : BaseIO UInt8 := return if ← hasValue task the
 /-- Who sleeps leaves the time to another. -/
 @[export lean_dbg_sleep]
 def sleepFirst (_ : UInt32) (closure : Address) : BaseIO Address := do
-  discard step
+  discard letOthers
   applyOne closure nothing
 
 /-! ## Promises: objects that hold a task whose value is an option -/
@@ -360,7 +442,7 @@ def optionGetOrBlock (option : Address) : BaseIO Address := do
   drop option
   return value
 
-/-! ## Locks: who waits for one lets other tasks run
+/-! ## Locks
 
 A lock counts how often it is held, below the readers' part of a shared one. -/
 
@@ -378,7 +460,7 @@ def newLock : BaseIO Address := boxSize 0
 
 partial def waitStep (lock most step : Address) : BaseIO Unit := do
   unless ← tryStep lock most step do
-    stepOrStop
+    waitWhile (lockCount lock) (← load (lockCount lock))
     waitStep lock most step
 
 @[inline] def stepBack (lock step : Address) : BaseIO Unit := do
@@ -407,15 +489,10 @@ partial def waitStep (lock most step : Address) : BaseIO Unit := do
 @[export lean_io_condvar_new] def newCondition : BaseIO Address := newLock
 
 @[export lean_io_condvar_wait]
-partial def conditionWait (condition mutex : Address) : BaseIO Unit := do
+def conditionWait (condition mutex : Address) : BaseIO Unit := do
   mutexUnlock mutex
-  untilNotified (← load (lockCount condition))
+  waitWhile (lockCount condition) (← load (lockCount condition))
   mutexLock mutex
-where
-  untilNotified (before : Address) : BaseIO Unit := do
-    if (← load (lockCount condition)) == before then
-      stepOrStop
-      untilNotified before
 
 def notify (condition : Address) : BaseIO Unit := do
   store (lockCount condition) ((← load (lockCount condition)) + 1)

@@ -7,12 +7,10 @@
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
 #   wasm.sh lean <argument>…             that command, called as lean is
 set -euo pipefail
-STACK_BYTES=$((64 << 20))
-# without unwind information, which the host takes half a minute to clear away for a program of 100000 functions
-FEATURES=(-W tail-call=y -C native-unwind-info=n)
 tree=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
 made=$tree/data/lean/programs
+host=$tree/data/host/host
 export LEAN_PATH=$tree/data/lean/runtime:$made
 # whatever other lean is in PATH
 export LEAN_SYSROOT; LEAN_SYSROOT=$(dirname "$bin")
@@ -20,8 +18,25 @@ export LEAN_SYSROOT; LEAN_SYSROOT=$(dirname "$bin")
 # the module and the files of a program: a name of its own, for a program named init would hide Lean's Init
 nameOf() { echo "program_$(basename "$1" .lean)"; }
 
+# wasmtime's C library: unpacked in data/host/wasmtime, else the first one that came with a command wasmtime of PATH
+engineFolder() {
+	local command folder
+	for folder in "$tree/data/host/wasmtime" $(type -ap wasmtime | while read -r command; do dirname "$(dirname "$(readlink -f "$command")")"; done); do
+		[ -f "$folder/include/wasmtime.h" ] && { echo "$folder"; return; }
+	done
+	echo "wasm.sh: no C library of wasmtime (notes/cloud/compare.md)" >&2
+	return 1
+}
+makeHost() {
+	local library
+	[ "$tree/host/host.c" -nt "$host" ] || return 0
+	mkdir -p "$(dirname "$host")"
+	library=$(engineFolder) || exit 1
+	cc -O2 -Wall -Wextra -Wno-sign-compare -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -o "$host"
+}
 build() {
 	mkdir -p "$made"
+	makeHost
 	"$bin/lake" --dir="$tree/wean" build backend >"$made/build.log" 2>&1 || { cat "$made/build.log" >&2; exit 1; }
 	bash "$tree/scripts/runtime.sh"
 }
@@ -29,27 +44,23 @@ make() {
 	local name; name=$(nameOf "$1")
 	"$bin/lean" -R "$(dirname "$1")" -o "$made/$name.olean" -Dlinter.all=false "$1" >"$made/$name.messages" || { cat "$made/$name.messages" >&2; return 1; }
 	"$tree/data/lean/bin/backend" "«$name»" "$made/$name.wasm" 2>"$made/$name.missing" || { cat "$made/$name.missing" >&2; return 1; }
-	wasmtime compile "${FEATURES[@]}" -o "$made/$name.cwasm" "$made/$name.wasm"
+	"$host" compile "$made/$name.wasm" "$made/$name.cwasm"
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
-	wasm "$made/$name.cwasm" "$name.cwasm" "$@"
+	unset LEAN_PATH LEAN_SYSROOT
+	exec "$host" run "$made/$name.cwasm" "$name.cwasm" "$@"
 }
 # a folder as Lean's own, where the command finds the library from its own place
 home=$tree/data/lean/wean
 wean() {
 	make "$tree/wean/Command.lean"
 	mkdir -p "$home/bin"
-	# relative, for the host follows no absolute link
-	ln -sfn "$(perl -MFile::Spec -e 'print File::Spec->abs2rel(@ARGV)' "$(dirname "$bin")/lib" "$home")" "$home/lib"
+	ln -sfn "$(dirname "$bin")/lib" "$home/lib"
 	mv "$made/program_Command.cwasm" "$home/bin/wean.cwasm"
-	printf '#!/usr/bin/env bash\nexec bash %q lean "$@"\n' "$tree/scripts/wasm.sh" >"$home/bin/wean"
+	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$home/bin/wean.cwasm" "$home/bin/wean" >"$home/bin/wean"
 	chmod +x "$home/bin/wean"
 	ln -sf wean "$home/bin/lean"
-}
-wasm() { # <program.cwasm> <name> <argument>…
-	local program=$1 name=$2; shift 2
-	exec wasmtime run --allow-precompiled --argv0 "$name" -W max-wasm-stack=$STACK_BYTES "${FEATURES[@]}" --dir=. --dir=/ --env PWD="$PWD" --env TMPDIR="${TMPDIR:-/tmp}" "$program" "$@"
 }
 command=$1; shift
 case $command in
@@ -57,7 +68,7 @@ build) build ;;
 make) make "$1" ;;
 start) start "$@" ;;
 wean) build; wean ;;
-lean) wasm "$home/bin/wean.cwasm" "$home/bin/wean" "$@" ;;
+lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; make "$1"; start "$@" ;;
 *) sed -n '2,8p' "$0" >&2; exit 2 ;;
 esac

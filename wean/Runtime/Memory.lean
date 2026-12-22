@@ -29,7 +29,7 @@ two as its size, and its class stands before the object. The runtime's own words
 /-- Free for the other parts of the runtime. -/
 @[inline] def sharedAt : Nat := topAt + wordBytes
 /-- Promises that nobody can keep. -/
-@[inline] def abandonedAt : Nat := sharedAt + 80
+@[inline] def abandonedAt : Nat := sharedAt + 96
 @[inline] def sharedEnd : Nat := abandonedAt + 2 * wordBytes
 @[inline] def largeHeader : Nat := 8
 /-- What growing the memory gives when the host has no more. -/
