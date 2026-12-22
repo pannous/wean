@@ -27,8 +27,9 @@ class Recursor { family: int; parameters: int; indices: int; motives: int; minor
 class Constant { name: int; kind: int; parameters: list<int>; type: int; value: int = 0; hint: int = NEVER_FIRST; safety: int = SAFE; family: Family? = ø; constructor: Constructor? = ø; recursor: Recursor? = ø }
 
 constants: map<int, Constant> = {}
+# held_terms: the last term a constant consists of, so that and all before it stay in the store.
 # gave_up is set before a raise when the kernel stops short of a verdict: the declaration is neither accepted nor refused
-class EnvironmentState { has_quotients: bool = no; gave_up: bool = no }
+class EnvironmentState { has_quotients: bool = no; gave_up: bool = no; held_terms: int = 0 }
 environment_state = EnvironmentState()
 # the constants declared without a verdict: what uses one gets none either
 unsettled: map<int, bool> = {}
@@ -37,7 +38,14 @@ give_up(why: text) := {
 	raise why
 }
 
-add_constant(made: Constant) := { constants[made.name] = made }
+add_constant(made: Constant) := {
+	constants[made.name] = made
+	hold_term(made.type)
+	hold_term(made.value)
+	recursor = made.recursor
+	if recursor != ø { for rule in recursor.rules { hold_term(rule.value) } }
+}
+hold_term(term: int) := { environment_state.held_terms = max(environment_state.held_terms, term) }
 constant_named(name: int) as Constant := {
 	found = constants.get(name)
 	if found == ø and unsettled.get(name) != ø { give_up("uses ${name_text(name)}, which has no verdict") }

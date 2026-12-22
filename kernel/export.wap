@@ -110,25 +110,24 @@ stated_constant(of: Json, kind: int) as Constant := Constant(name_at(of, "name")
 	hint: if kind == DEFINITION then hint_of(of) else NEVER_FIRST,
 	safety: if kind == THEOREM or kind == QUOTIENT then SAFE else safety_of(of))
 
-# the declaration's verdict, printed; terms made on the way are forgotten, unless a constant now consists of them
-judge(name: int, makes_terms: bool, declared: () -> text) := {
+# the declaration's verdict, printed; terms made on the way are forgotten, but for those a constant now consists of
+judge(name: int, declared: () -> text) := {
 	made = #terms.kinds
-	keeps_terms = makes_terms
+	environment_state.held_terms = made
 	environment_state.gave_up = no
 	shown = shown_name(name)
 	try {
 		difference = declared()
-		if difference != "" { keeps_terms = yes }
 		print if difference == "" then "accepted ${shown}" else "differs ${shown}: ${difference}"
 	} catch why {
-		keeps_terms = no
+		environment_state.held_terms = made
 		if environment_state.gave_up { unsettled[name] = yes }
 		print "${if environment_state.gave_up then "gave up" else "refused"} ${shown}: ${"${why}".split("\n")#1}"
 	}
-	if not keeps_terms { forget_terms(made) }
+	forget_terms(environment_state.held_terms)
 }
-judge_constant(of: Constant) := judge(of.name, no, () => { declare(of); "" })
-judge_quotient(of: Constant) := judge(of.name, yes, () => {
+judge_constant(of: Constant) := judge(of.name, () => { declare(of); "" })
+judge_quotient(of: Constant) := judge(of.name, () => {
 	if not environment_state.has_quotients { declare_quotients() }
 	made = constants.get(of.name)
 	if made == ø { return "is not made" }
@@ -161,7 +160,7 @@ judge_inductive(of: Json) := {
 	level_parameters = names_at(first, "levelParams")
 	parameters = number_at(first, "numParams")
 	safety = if flag_at(first, "isUnsafe") then UNSAFE else SAFE
-	judge(stated[0].name, no, () => {
+	judge(stated[0].name, () => {
 		declare_inductive(level_parameters, parameters, stated, safety)
 		inductive_difference(types, constructors, recursors)
 	})
