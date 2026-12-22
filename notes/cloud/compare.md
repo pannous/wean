@@ -17,6 +17,10 @@ Never edit `kernel/`, `parser/` or anything else but your results file; never al
 - A module alone holds the theorems of other modules as axioms (`test/kernel/alone.sh`): each theorem is checked once, in the module that proves it, so all modules together are all of Lean and one costs seconds and megabytes. A whole module with every proof it stands on (`test/kernel/oracle.sh export <Module>`) says no more, and Lean's own verdict on it takes from minutes to hours; only the check below runs one.  
 - The order to start them in: `kernel` for Init, then for Std and Lean, `parser`, `twins` last.  
 
+## What was only tried on a Mac  
+
+The seed's modules with a native wap built beside them, `kernel` and `twins` parts, and both self-tests ran on macOS. Untried there, so look closely and report what differs: warp as the host that compiles the native wap, its linking on Linux, the oracles built by Lean's own `leanc`, unpacking Lean, cloning lean4 and lean4export through the box's network, a `parser` part to its end, and the push of a branch.  
+
 ## 1. The box  
 
 Every command is run in the checkout. Each tool call is a new shell: start each with `. /etc/profile.d/wap-toolchain.sh &&` once that file is there.  
