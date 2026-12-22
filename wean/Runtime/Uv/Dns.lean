@@ -1,3 +1,4 @@
+import Runtime.Uv.Loop
 import Runtime.Uv.Net
 
 /-!
@@ -55,18 +56,13 @@ def infoAddressAt : BaseIO Address := return match ← system with
   | .linuxArm | .linuxX86 => 24
 def infoNextAt : Address := 40
 
-/-- Bytes of C's memory. -/
-def bytesOfC (place : Wide) (size : Address) : IO ByteArray := filled size fun to => do
-  discard <| C.memcpy to place size.toUInt64
-  return size
-
 def ipOf : SocketAddress → IPAddr
   | .v4 { addr, .. } => .v4 addr
   | .v6 { addr, .. } => .v6 addr
 
 partial def addressesFrom (info : Wide) (known : Array IPAddr) : IO (Array IPAddr) := do
   if info == 0 then return known
-  let size := (← bytesOfC (info + infoSizeAt.toUInt64) 4).data.foldr (fun byte size => size * 256 + byte.toNat) 0
+  let size ← numberAt (info + infoSizeAt.toUInt64) 4
   let address ← bytesOfC (← pointerAt (info + (← infoAddressAt).toUInt64)) size.toUSize
   let known := match addressFrom? (← netNumbers) address with
     | some address => known.push (ipOf address)
@@ -75,12 +71,6 @@ partial def addressesFrom (info : Wide) (known : Array IPAddr) : IO (Array IPAdd
 
 def isPlain (text : String) : Bool :=
   text.all fun (char : Char) => char.isAlphanum || "-_.:/+~@=,%".contains char
-
-/-- What an action gives, as the promise of it. -/
-def promised [Nonempty α] (act : IO α) : IO (IO.Promise (Except IO.Error α)) := do
-  let promise ← IO.Promise.new
-  promise.resolve (← act.toBaseIO)
-  return promise
 
 /-- The addresses of a name: of any family, or of one alone for 1 and 2. -/
 @[export lean_uv_dns_get_info]

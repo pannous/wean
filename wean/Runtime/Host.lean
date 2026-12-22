@@ -139,18 +139,22 @@ def textGetOrPanic (x position : Address) : BaseIO UInt32 := do
   discard <| panic nothing "Error: invalid `String.Pos` at `String.get!`"
   return defaultChar
 
-/-- A pointer of C's memory. -/
-def pointerAt (place : Wide) : BaseIO Wide := do
-  discard <| C.memcpy rowAt place pointerBytes
+/-- A number of C's memory that has so many bytes, at most 8. -/
+def numberAt (place size : Wide) : BaseIO Wide := do
+  store64 rowAt 0
+  discard <| C.memcpy rowAt place size
   load64 rowAt
-where pointerBytes : Wide := 8
+
+def pointerBytes : Wide := 8
+/-- A pointer of C's memory. -/
+def pointerAt (place : Wide) : BaseIO Wide := numberAt place pointerBytes
 
 /-- The list of the texts whose places stand from `place` on, up to a null pointer. -/
 partial def textsFrom (place : Wide) : BaseIO (List String) := do
   let text ← pointerAt place
   if text == 0 then return [] else
   let first : String := valueAt (← textOfC text)
-  return first :: (← textsFrom (place + pointerAt.pointerBytes))
+  return first :: (← textsFrom (place + pointerBytes))
 
 /-- What the program was called with, without its own name. -/
 @[export wean_arguments]

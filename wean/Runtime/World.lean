@@ -58,6 +58,28 @@ def noMemory : UInt32 := 12
   setArraySize x size
   return valueAt x
 
+/-- The place of bytes for a function of C, as long as that runs. -/
+@[inline] def onBytes (bytes : ByteArray) (call : Address → Wide → BaseIO β) : BaseIO β :=
+  placed bytes fun bytes => do call (arrayValues bytes) (← arraySize bytes).toUInt64
+
+/-- Bytes of C's memory. -/
+def bytesOfC (place : Wide) (size : Address) : IO ByteArray := filled size fun to => do
+  discard <| C.memcpy to place size.toUInt64
+  return size
+
+/-- The number that begins at a place of the bytes, its lowest byte first. -/
+def numberIn (bytes : ByteArray) (start size : Nat) : UInt64 :=
+  (bytes.extract start (start + size)).data.foldr (fun byte number => number <<< 8 ||| byte.toUInt64) 0
+/-- The bytes of a number, the lowest first. -/
+def bytesOfNumber (number : UInt64) (size : Nat) : ByteArray :=
+  ⟨.ofFn fun (i : Fin size) => (number >>> (8 * i.val).toUInt64).toUInt8⟩
+
+/-- The text of C that begins at a place of the bytes, at the latest until they end. -/
+def textIn (bytes : ByteArray) (start : Nat) : BaseIO String := do
+  let rest := bytes.extract start bytes.size
+  let size := (rest.data.findIdx? (· == 0)).getD rest.size
+  placed rest fun rest => return valueAt (← textOf (arrayValues rest) size.toUSize)
+
 partial def fillByChance (place left : Address) : IO Unit := do
   if left == 0 then return
   let piece := min left mostEntropy

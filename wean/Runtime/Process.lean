@@ -1,4 +1,5 @@
 import Runtime.File
+import Runtime.Signals
 
 /-!
 Other programs that this one starts (lean/src/runtime/process.cpp).
@@ -59,6 +60,7 @@ def exitAsLost : Wide := 255
 
 /-- What the child does until the other program takes its place; only what fails lets it end here. -/
 def becomeProgram (args : SpawnArgs) (words : Address) (sides : List Side) : BaseIO Unit := do
+  unlistenAll
   unless args.inheritEnv do
     for name in ← variableNames do discard <| placed name fun name => C.unsetenv (textBytes name)
   for (name, value) in args.env do

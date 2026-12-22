@@ -165,10 +165,6 @@ def familyOfIP : IPAddr → AddressFamily
   | .v4 _ => .ipv4
   | .v6 _ => .ipv6
 
-/-- The place of bytes for a function of C, as long as that runs. -/
-@[inline] def onBytes (bytes : ByteArray) (call : Address → Wide → BaseIO β) : BaseIO β :=
-  placed bytes fun bytes => do call (arrayValues bytes) (← arraySize bytes).toUInt64
-
 /-- An address that a function of C writes with its size; the size stands at `rowAt`. -/
 def addressGiven (call : Address → Address → BaseIO Address) : IO SocketAddress := do
   let bytes ← filled addressRoom fun place => do

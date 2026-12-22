@@ -173,6 +173,9 @@ def importOf (name : String) (declaration : Decl) : Emitter Unit := do
   let [module, function] := name.splitOn "." | refuse s!"a host's function is named module.function, not {name}"
   let type ← functionTypeOf declaration
   let type ← typeIndexOf (if hostGives declaration then type else { type with results := #[] })
+  if let some known := (← get).importIndex[name]? then
+    if ((← get).imports[known]?.map (·.type)) == some type then return
+    refuse s!"{declaration.name}: the host's {name} is declared with another type too"
   modify fun state => { state with
     importIndex := state.importIndex.insert name state.imports.size
     imports := state.imports.push { module, name := function, type } }
