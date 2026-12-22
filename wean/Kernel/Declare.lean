@@ -45,6 +45,27 @@ def declare (constant : Constant) : KernelM Unit := do
       throw stop
   unless namesItself do addConstant constant
 
+/-- Definitions that may name each other, for which none of them may be safe. -/
+def declareTogether (constants : List Constant) : KernelM Unit := do
+  let wrong (why : String) := refuse s!"invalid mutual definition, {why}"
+  let first :: _ := constants | refuse "invalid empty mutual definition"
+  if first.safety == .safe then wrong "declaration is not tagged as unsafe/partial"
+  newChecker first.safety
+  let mut names := []
+  for constant in constants do
+    if constant.safety != first.safety then wrong "declarations must have the same safety annotation"
+    if constant.parameters != first.parameters then
+      wrong "declarations must have the same universe level parameters"
+    if names.contains constant.name then wrong s!"duplicate declaration name '{constant.name}'"
+    names := constant.name :: names
+    checkHeader constant
+  constants.forM addConstant
+  newChecker first.safety
+  try constants.forM fun constant => constant.form.value?.forM (checkValue constant)
+  catch stop =>
+    withdrawConstants names.contains
+    throw stop
+
 /-! ### Quotients -/
 
 def proposition : KernelM Term := make (.sort .zero)
