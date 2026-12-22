@@ -69,23 +69,23 @@ def isConstructorApplied (term : Term) : KernelM Bool := do
   let .constant name _ := term.head.form | return false
   return (← constant? name).any (·.form matches .constructor _)
 
-/-- The unfoldable constant a term is or applies, with as many levels as it declares, and its value and hint. -/
-def unfoldable? (term : Term) : KernelM (Option (Constant × Term × Hint)) := do
+/-- The unfoldable constant a term is or applies, with as many levels as it declares, and its hint. -/
+def unfoldable? (term : Term) : KernelM (Option (Constant × Hint)) := do
   let .constant name levels := term.head.form | return none
   let some constant := ← constant? name | return none
   if constant.parameters.length != levels.length then return none
-  return constant.unfoldable?.map (constant, ·)
+  return constant.hint?.map (constant, ·)
 
 /-- The head's definition unfolded. -/
 def unfolded? (term : Term) : KernelM (Option Term) := do
-  let some (constant, value, _) ← unfoldable? term | return none
+  let some (constant, _) ← unfoldable? term | return none
   let head := term.head
   let .constant _ levels := head.form | return none
   recordUnfolding head
   let value ← match (← get).findings.unfolded.value? head with
     | some known => pure known
     | none =>
-      let made ← constant.withLevels value levels
+      let made ← constant.withLevels (← valueOf constant) levels
       modifyFindings fun findings => { findings with unfolded := findings.unfolded.add (head, made) }
       pure made
   applied value term.arguments
@@ -522,7 +522,7 @@ partial def unfoldingStep (left right : Term) : KernelM Step := do
       match ← projectionReduced? left with
       | some reduced => pure (reduced, right)
       | none => pure (left, ← unfolded right)
-    | some (one, _, hint), some (other, _, otherHint) =>
+    | some (one, hint), some (other, otherHint) =>
       match compare hint otherHint with
       | .gt => pure (← unfolded left, right)
       | .lt => pure (left, ← unfolded right)

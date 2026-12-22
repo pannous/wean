@@ -24,7 +24,7 @@ namespace Table
 
 def firstSlots := 16
 /-- A table's slots stay at least this many times its records. -/
-def slotsPerRecord := 2
+def slotsPerRecord := 4
 
 variable [Keyed α κ] [BEq κ] [Hashable κ]
 

@@ -42,8 +42,11 @@ def mannerOf : BinderInfo → Manner
 
 mutual
 
-unsafe def termOf (expression : Expr) : ReadingM Term := do
-  if let some known := (← get).terms.find? expression then return known
+unsafe def termOf (expression : @& Expr) : ReadingM Term := do
+  -- what no other expression holds is not met again, and a variable is quicker made again than remembered
+  let isRemembered := !(expression.isBVar || isExclusiveUnsafe expression)
+  if isRemembered then
+    if let some known := (← get).terms.find? expression then return known
   let made ← match expression with
     | .bvar index => make (.bound index)
     | .fvar id => localFor expression do
@@ -64,7 +67,7 @@ unsafe def termOf (expression : Expr) : ReadingM Term := do
     | .lit (.strVal value) => make (.text value)
     | .mdata said inner => make (.marked { said } (← termOf inner))
     | .proj family field value => make (.projection family field (← termOf value))
-  modify fun reading => { reading with terms := reading.terms.insert expression made }
+  if isRemembered then modify fun reading => { reading with terms := reading.terms.insert expression made }
   return made
 where
   binder (kind : Binder) (name : Name) (domain body : Expr) (manner : BinderInfo) : ReadingM Term := do
@@ -84,8 +87,13 @@ end
 /-- A term without free variables. -/
 unsafe def closedTermOf (expression : Expr) : KernelM Term := do ((termOf expression).run {}).run' {}
 
-unsafe def constantOf (information : ConstantInfo) : KernelM Constant := do
+/-- What a definition, a theorem or an opaque constant stands for. -/
+def valueGiven? (information : ConstantInfo) : Option Expr := information.value? (allowOpaque := true)
+
+/-- `hasValue`: whether it is given with its value. -/
+unsafe def constantOf (information : ConstantInfo) (hasValue := true) : KernelM Constant := do
   let type ← closedTermOf information.type
+  let value ← if hasValue then (valueGiven? information).mapM closedTermOf else pure none
   let (form, safety) ← match information with
     | .axiomInfo facts => pure (.assumption, .of facts.isUnsafe)
     | .defnInfo facts =>
@@ -97,9 +105,9 @@ unsafe def constantOf (information : ConstantInfo) : KernelM Constant := do
         | .safe => .safe
         | .partial => .partial_
         | .unsafe => .unsafe_
-      pure (.definition (← closedTermOf facts.value) hint, safety)
-    | .thmInfo facts => pure (.proof (← closedTermOf facts.value), .safe)
-    | .opaqueInfo facts => pure (.sealed (← closedTermOf facts.value), .of facts.isUnsafe)
+      pure (.definition value hint, safety)
+    | .thmInfo _ => pure (.proof value, .safe)
+    | .opaqueInfo facts => pure (.sealed value, .of facts.isUnsafe)
     | .quotInfo _ => pure (.quotient, .safe)
     | .inductInfo facts =>
       pure (.family { parameters := facts.numParams, indices := facts.numIndices, constructors := facts.ctors,
@@ -251,7 +259,8 @@ unsafe def codeValue (α : Type) (env : Environment) (name : Name) : Except Stri
 
 unsafe def outsideOf (env : Environment) (limits : Limits) : Outside :=
   let outside : Outside := {
-    constant? := fun name => (env.find? name).mapM fun information => (constantOf information).run {}
+    constant? := fun name => (env.find? name).mapM fun information => (constantOf information (hasValue := false)).run {}
+    value? := fun name => ((env.find? name).bind valueGiven?).mapM fun value => (closedTermOf value).run {}
     compiled := { truth := codeValue Bool env, number := codeValue Nat env }
     diagnoses := env.isDiagnosticsEnabled }
   let outside := match limits.cancelled with
@@ -341,12 +350,7 @@ def refuseHoles (env : Environment) (parts : List (Name × Expr)) : Except Excep
     if term.hasFVar then throw (.declHasFVars env name term)
 
 def partsOf (information : ConstantInfo) : List (Name × Expr) :=
-  let value? := match information with
-    | .defnInfo facts => some facts.value
-    | .thmInfo facts => some facts.value
-    | .opaqueInfo facts => some facts.value
-    | _ => none
-  (information.name, information.type) :: (value?.map (information.name, ·)).toList
+  (information.name, information.type) :: ((valueGiven? information).map (information.name, ·)).toList
 
 /-- An inductive declaration's own types by their names. -/
 def statedTypes (types : List Lean.InductiveType) : List (Name × Expr) :=

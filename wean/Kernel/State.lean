@@ -60,14 +60,16 @@ structure Recursor where
 def Recursor.majorPlace (recursor : Recursor) : Nat :=
   recursor.parameters + recursor.motives + recursor.minors + recursor.indices
 
+/-- `value`: none for a constant found outside, where it is read when the constant is first unfolded (`valueOf`), as most
+never are. -/
 inductive ConstantForm where
   /-- An `axiom`. -/
   | assumption
-  | definition (value : Term) (hint : Hint)
+  | definition (value : Option Term) (hint : Hint)
   /-- A `theorem`. -/
-  | proof (value : Term)
+  | proof (value : Option Term)
   /-- An `opaque` constant. -/
-  | sealed (value : Term)
+  | sealed (value : Option Term)
   | quotient
   | family (facts : Family)
   | constructor (facts : Constructor)
@@ -83,17 +85,17 @@ structure Constant where
 instance : Keyed Constant Name := ⟨Constant.name⟩
 
 def ConstantForm.value? : ConstantForm → Option Term
-  | .definition value _ | .proof value | .sealed value => some value
+  | .definition value _ | .proof value | .sealed value => value
   | _ => none
 
-/-- The value and hint of what may be unfolded. -/
-def Constant.unfoldable? (constant : Constant) : Option (Term × Hint) :=
+/-- The hint of what may be unfolded. -/
+def Constant.hint? (constant : Constant) : Option Hint :=
   match constant.form with
-  | .definition value hint => some (value, hint)
-  | .proof value => some (value, .last)
+  | .definition _ hint => some hint
+  | .proof _ => some .last
   | _ => none
 
-/-- The terms a constant consists of. -/
+/-- The terms a constant consists of, as far as they are read. -/
 def Constant.terms (constant : Constant) : List Term :=
   constant.type :: match constant.form with
     | .recursor facts => facts.rules.map Rule.value
@@ -197,6 +199,8 @@ structure State where
   constants : Table Constant := {}
   /-- The constants found outside. -/
   found : Table Constant := {}
+  /-- The values of those found outside that were unfolded. -/
+  values : Map Name Term := {}
   /-- What the inductive declaration under way has added, so that a refusal can take it back. -/
   additions : Table Constant := {}
   unsettled : Set Name := {}
@@ -215,6 +219,8 @@ structure Compiled where
 deep the checker may call itself; `mostSteps`: how many steps a declaration may take, before it gives up. -/
 structure Outside where
   constant? : Name → EStateM Stop State (Option Constant) := fun _ => pure none
+  /-- The value of a constant that `constant?` gave without one. -/
+  value? : Name → EStateM Stop State (Option Term) := fun _ => pure none
   compiled : Compiled := {}
   deepest : Nat := 40000
   mostSteps : Nat := 50000000
@@ -271,6 +277,14 @@ def constant? (name : Name) : KernelM (Option Constant) := do
   modify fun state => { state with found := state.found.add known }
   known.terms.forM hold
   return known
+
+/-- The value of a constant that may be unfolded. -/
+def valueOf (constant : Constant) : KernelM Term := do
+  if let some value := constant.form.value? <|> (← get).values.value? constant.name then return value
+  let some value ← (← read).value? constant.name | refuse s!"the value of {constant.name} is not known"
+  modify fun state => { state with values := state.values.add (constant.name, value) }
+  hold value
+  return value
 
 /-- The constant, if there is one; no verdict where it was declared without one. -/
 def known? (name : Name) : KernelM (Option Constant) := do

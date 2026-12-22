@@ -17,7 +17,8 @@ def addReplacement (term : Term) (depth : Nat) (made : Term) : KernelM Unit := m
   { state with replacements := state.replacements.add ((term.dress, depth), made) }
 
 /-- The term with each part for which `change` gives a term replaced by it; `change` gets the count of binders above the
-part. A shared part is met once. -/
+part. A shared part is met once, but for the function of an application: it is seldom shared where its arguments are not,
+and those are met once. -/
 @[specialize] partial def replaced [Monad m] [MonadLiftT KernelM m] (term : Term)
     (change : Term → Nat → m (Option Term)) : m Term := do
   -- a change may itself be a walk, so the walk around it gets its own replacements back
@@ -26,13 +27,18 @@ part. A shared part is met once. -/
   discard <| exchangeReplacements outer
   return made
 where
-  @[specialize] walk (term : Term) (depth : Nat) : m Term := do
+  @[specialize] walk (term : Term) (depth : Nat) (isFunction := false) : m Term := do
     if let some changed ← change term depth then return changed
     if term.form.isLeaf then return term
+    if isFunction then return ← rebuilt term depth
     if let some made ← replacement? term depth then return made
-    let made ← make (← term.form.changed fun part under => walk part (depth + under))
+    let made ← rebuilt term depth
     addReplacement term depth made
     return made
+  @[specialize] rebuilt (term : Term) (depth : Nat) : m Term := do
+    match term.form with
+    | .apply function argument => make (.apply (← walk function depth (isFunction := true)) (← walk argument depth))
+    | form => make (← form.changed fun part under => walk part (depth + under))
 
 /-- The term moved under `count` more binders. -/
 def lifted (term : Term) (count : Nat) : KernelM Term := do
