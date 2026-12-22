@@ -1,29 +1,39 @@
 # lake: tests/pkg tests/lake/tests tests/lake/examples, part 3 of 3
 
-Commit c6b27f2, Linux x86_64, 36 of 36 files, 2026-12-22 17:15:42.
+Commit af1525d, Linux x86_64, 36 of 36 files, 2026-12-22 17:57:55.
 
 ```
-differs	lean/tests/lake/tests/externLib	exit 1: - test:exe error: build failed Lake exited with code 1 
-differs	lean/tests/lake/tests/precompileModules-importLake	exit 1: - Foo.ImportLake:dynlib error: build failed Lake exited with code 1 
-     30 alike
-      2 differs
+with-c	lean/tests/lake/tests/externLib	wean: /home/user/wean/data/lean/programs/tests/lake/tests/externLib/ffi/.lake/build/lib/libleanffi.a is no module of Lean, and wean has no part in C 
+     31 alike
       4 left-out
+      1 with-c
 ```
 
 `alike` for a folder says only that its script ended with 0 under wean's lake. The four left out are those Lean's suite does not run: `tests/lake/examples/bootstrap`, `tests/lake/tests/toolchain`, `tests/pkg/test_extern`, `tests/pkg/user_ext`.
 
-## The causes
+`WORST`: none seen. The one cause is a refusal said aloud, not a wrong answer.
 
-Both are refusals that `scripts/wasm.sh link` says aloud; no wrong answer was seen. Lean's own lake passes both folders on this box.
+## The cause: a package with C of its own (1)
 
-### 1. A library of C is linked into a program (1)
+`lean/tests/lake/tests/externLib`. The script stops at its first command, so all five were run alone, each in a fresh copy of the folder, by both lakes. Lean's ends each with 0, wean's each with 1:
 
-`lean/tests/lake/tests/externLib`, its first command `lake -d ffi -v exe test`. Last lines:
+| command | Lean | wean |
+|---|---|---|
+| `lake -d ffi -v exe test` | `Built test:exe`, `3` | `Building test:exe` fails |
+| `lake -v build Test` | `info: Test.lean:3:0: 7`, `Build completed successfully (12 jobs).` | `libleanffi.static:shared` fails |
+| `lake -v exe test` | `Built test:exe`, `3` | `Building test:exe` fails |
+| `lake -v build test` | `Build completed successfully (10 jobs).` | `Building test:exe` fails |
+| `lake -v -d ffi build test` | `Build completed successfully (9 jobs).` | `Building test:exe` fails |
 
-- Lean, `lake exe test` in the outer folder: `✔ [10/10] Built test:exe`, then `3`
-- wean: `wean: …/ffi/.lake/build/lib/libleanffi.a is no module of Lean, and wean has no part in C`, `- test:exe`, `error: build failed`, exit 1
+The last two are those of the script's `test_not_pat`; neither lake prints `load-dynlib` or `plugin` there. Where a program is linked, wean says:
 
-The script stops there, so its later commands were tried alone, each in a fresh copy of the folder. `lake build Test` fails too, at `libleanffi.static:shared` with the same words (Lean: `info: Test.lean:3:0: 7`), and so does `lake exe test`. The two `test_not_pat` commands at its end build the same program and were not tried afresh.
+```
+wean: …/ffi/.lake/build/lib/libleanffi.a is no module of Lean, and wean has no part in C
+error: external command '…/data/lean/wean/bin/clang' exited with code 1
+Some required targets logged failures:
+- test:exe
+error: build failed
+```
 
 Smallest, three files, `lake exe m`:
 
@@ -50,29 +60,10 @@ uint32_t my_add(uint32_t a, uint32_t b) { return a + b; }
 - Lean: `✔ [6/6] Built m:exe`, `3`, exit 0
 - wean: `✖ [6/6] Building m:exe`, `wean: …/libl.a is no module of Lean, and wean has no part in C`, exit 1
 
-### 2. A module precompiled as a shared library (1)
+## A module precompiled as a shared library
 
-`lean/tests/lake/tests/precompileModules-importLake`, its only command `lake -v build Foo`. Last lines:
-
-- Lean: `✔ [6/6] Ran «precompileModules-importLake»/Foo:default`, `Build completed successfully (6 jobs).`
-- wean: `wean: …/precompileModules_x2dimportLake_Foo_ImportLake.so would be a library that a running program loads, which wean cannot make`, `- Foo.ImportLake:dynlib`, `error: build failed`, exit 1
-
-The import of Lake plays no part. Smallest, `lake build A`:
-
-```
-lakefile.toml   name = "p"
-                precompileModules = true
-                [[lean_lib]]
-                name = "A"
-A.lean          import A.B
-A/B.lean        def b := 1
-```
-
-- Lean: `✔ [4/6] Built A.B:dynlib`, `Build completed successfully (6 jobs).`, exit 0
-- wean: `✖ [4/6] Building A.B:dynlib`, `wean: …/p_A_B.so would be a library that a running program loads, which wean cannot make`, exit 1
-
-With `A.lean` alone, importing nothing of the package, both build it: a library is made only of a module that another imports.
+`lean/tests/lake/tests/precompileModules-importLake` is alike. Its smallest form, a package with `precompileModules = true` whose module `A` imports its module `A.B`, builds by `lake build A` under both lakes: `Built A.B:dynlib`, `Build completed successfully (6 jobs).`, exit 0.
 
 ## The box
 
-4 processors, 16087 MB, the setup and its checks 7 minutes, the part 8. All checks before the part were alike. Every step of the note worked as written; `RUNNERS` has no effect on `lake`, as `test/backend/compare.sh` reads `AT_ONCE`, which is `nproc` by default.
+4 processors, 16087 MB, the setup and its checks 9 minutes, the part 9. All checks before the part were alike. Every step of the note worked as written; `RUNNERS` has no effect on `lake`, as `test/backend/compare.sh` reads `AT_ONCE`, which is `nproc` by default.
