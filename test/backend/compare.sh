@@ -12,7 +12,9 @@ case $(uname) in Darwin) AT_ONCE=${AT_ONCE:-1} ;; *) AT_ONCE=${AT_ONCE:-$(nproc)
 STACK_KB=65520
 # what lean/tests/elab/run_test.sh gives lean
 READING=(--root=.. -DprintMessageEndPos=true -Dlinter.all=false -DElab.inServer=true)
-export PATH=$TREE/data/lean/wean/bin:$PATH
+reader=$TREE/data/lean/wean/bin/lean
+# for the scripts of the tests, which call lean by its name
+export PATH=${reader%/*}:$PATH
 made=$TREE/data/lean/programs
 
 isRead() { [[ $(basename "$(dirname "$1")") == elab* ]]; }
@@ -34,7 +36,7 @@ one() { # <file.lean>: its row: result, file, detail
 	local start=(bash "$TREE/scripts/wasm.sh" start "$file" "${TEST_ARGS[@]}")
 	if isRead "$file"; then
 		[ ! -f "$file.before.sh" ] || bash -- "$file.before.sh" >/dev/null 2>&1
-		start=(lean "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
+		start=("$reader" "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
 		[[ $file == */elab_fail/* ]] || start=("${start[@]:0:1}" -Dcompiler.postponeCompile=false "${start[@]:1}")
 	elif ! timeout 120 bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1; then row not-made "$(head -n 3 "$out")"; return; fi
 	ulimit -s $STACK_KB
@@ -73,6 +75,11 @@ done
 files=$(for file in "$@"; do realpath "$file"; done | while IFS= read -r file; do
 	if [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' | sort; else echo "$file"; fi
 done | awk -v every="$every" 'NR % every == 0')
+# else the next lean of PATH would answer, and Lean be compared with itself
+if grep -q '/elab[^/]*/[^/]*$' <<<"$files" && ! { [ -x "$reader" ] && [ -s "${reader%/*}/wean.cwasm" ]; }; then
+	echo "compare.sh: there is no $reader: scripts/wasm.sh wean makes it" >&2
+	exit 2
+fi
 bash "$TREE/scripts/wasm.sh" build || exit 1
 xargs -P "$AT_ONCE" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
 summary "$rows"
