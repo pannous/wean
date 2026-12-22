@@ -88,27 +88,30 @@ one() {
 	rm -f "$part.wean" "$part.err"
 }
 
-# summary: the counts of the rows on stdin and the first names of each class, the worst first
+# summary: the counts of the rows on stdin, the first names of the worst class and as many of the others together
 summary() {
 	awk -F '\t' -v shown="$NAMES_SHOWN" -v tree="$TREE/" '
 		BEGIN {
 			title["worst"] = "WORST: wean accepts, Lean does not"; title["stricter"] = "wean refuses, Lean accepts"
 			title["gave-up"] = "wean gave up"; title["missing"] = "missing on one side"
 			title["failed"] = "failed runs of wean"; title["no-oracle"] = "Lean could not be asked"
-			classes = split("worst stricter gave-up missing failed no-oracle", class_at, " ")
+			classes = split("worst stricter gave-up failed missing no-oracle", class_at, " ")
 		}
 		$1 == "alike" { alike += $3; files++; next }
 		{
 			if ($1 == "no-oracle") files++
 			if (++total[$1] > shown) next
 			sub("^" tree, "", $2)
-			said[$1] = said[$1] "    " $3 "  [" $2 "]\n      Lean: " ($4 == "" ? "-" : substr($4, 1, 160)) "\n      wean: " ($5 == "" ? "-" : substr($5, 1, 160)) "\n"
+			said[$1, total[$1]] = "    " $3 "  [" $2 "]\n      Lean: " ($4 == "" ? "-" : substr($4, 1, 160)) "\n      wean: " ($5 == "" ? "-" : substr($5, 1, 160)) "\n"
 		}
 		END {
 			for (at = 1; at <= classes; at++) {
 				class = class_at[at]
-				if (class == "worst" || total[class]) printf "%s: %d\n%s", title[class], total[class], said[class]
-				if (total[class] > shown) printf "    … %d more\n", total[class] - shown
+				if (at <= 2) left = shown
+				if (class != "worst" && !total[class]) continue
+				printf "%s: %d\n", title[class], total[class]
+				for (number = 1; number <= total[class] && left > 0; number++) { printf "%s", said[class, number]; left-- }
+				if (number <= total[class]) printf "    … %d more\n", total[class] - number + 1
 			}
 			printf "alike: %d declarations, %d files\n", alike, files
 			exit total["worst"] ? 1 : total["no-oracle"] ? 2 : total["stricter"] + total["gave-up"] + total["missing"] + total["failed"] ? 3 : 0
@@ -138,6 +141,8 @@ trap 'rm -rf "$parts"' EXIT
 trap 'exit 143' TERM INT HUP
 # the oracle is built once, before its runs start side by side
 bash "$HERE/oracle.sh" judge || { echo "compare: the oracle does not build" >&2; exit 2; }
+# and wean's kernel compiled once, by a run on an empty file, whose verdict says nothing
+if [ "$MODE" = compare ]; then : >"$parts/empty"; timeout --foreground "$COMPARE_SECONDS" nice -n 19 "$SEED" "$WEAN_KERNEL/main.wap" "$parts/empty" >/dev/null 2>&1; fi
 printf '%s\0' "$@" | xargs -0 -P "$RUNNERS" -I {} bash "$0" --one {} "$parts" &
 wait $! || { echo "compare: a comparison did not finish" >&2; exit 2; }
 if [ "$MODE" = lean ]; then find "$parts" -name '*.rows' -exec cat {} +; exit; fi
