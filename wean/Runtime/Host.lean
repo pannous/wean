@@ -11,10 +11,11 @@ open Backend.Layout
 
 /-- A handle holds the system's number of a file, which is closed with the last owner of the handle. -/
 def fileOf (handle : Address) : BaseIO Address := load (handle.past fieldsAt)
-unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := do
+def newHandle (file : Address) : BaseIO Address := do
   let x ← allocate (fieldsAt.toUSize + word 1) 0 Tag.handle.code.toUSize
   store (x.past fieldsAt) file
-  return @valueAt _ ⟨unsafeCast ()⟩ x
+  return x
+unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := return @valueAt _ ⟨unsafeCast ()⟩ (← newHandle file)
 
 /-- Reads what there is, up to `size` bytes; none are at the end. -/
 partial def readSome (file place size : Address) : IO Address := do

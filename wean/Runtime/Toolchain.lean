@@ -17,8 +17,9 @@ def manualRoot : String := "https://lean-lang.org/doc/reference/4.34.1/"
 @[export lean_get_max_ctor_tag] def mostTag (_ : Unit) : Nat := 243
 @[export lean_closure_max_args] def mostClosureArguments (_ : Unit) : Nat := 16
 @[export lean_max_small_nat] def mostSmallNumber (_ : Unit) : Nat := 2 ^ 31 - 1
-/-- There is neither: zero says so. -/
-@[export lean_libuv_version] def uvVersion (_ : Unit) : Nat := 0
+/-- The libuv whose ways the runtime follows: 1.52.1, a byte for each part. -/
+@[export lean_libuv_version] def uvVersion (_ : Unit) : Nat := 0x013401
+/-- There is none: zero says so. -/
 @[export lean_openssl_version] def opensslVersion (_ : Unit) : Nat := 0
 
 @[export lean_internal_get_default_verbose] def verboseByDefault (_ : Unit) : Bool := true

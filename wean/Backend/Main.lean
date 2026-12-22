@@ -11,7 +11,9 @@ open Lean Backend
 def runtimeParts : List (Name × Name) :=
   [(`Runtime, `Init.Prelude), (`Runtime.Terms, `Lean.Expr), (`Runtime.Kernel, `Lean.Environment),
    (`Runtime.Interpreter, `Lean.Compiler.IR.CompilerM), (`Runtime.Shell, `Lean.Shell),
-   (`Runtime.Uv.Loop, `Std.Internal.UV.Loop), (`Runtime.Uv.Timer, `Std.Internal.UV.Timer)]
+   (`Runtime.Uv.Loop, `Std.Internal.UV.Loop), (`Runtime.Uv.Timer, `Std.Internal.UV.Timer),
+   (`Runtime.Uv.Net, `Std.Net.Addr), (`Runtime.Uv.Tcp, `Std.Internal.UV.TCP), (`Runtime.Uv.Udp, `Std.Internal.UV.UDP),
+   (`Runtime.Uv.Dns, `Std.Internal.UV.DNS)]
 
 /-- What an environment holds of built-in parsers, elaborators and attributes comes from all of Lean's modules, named or
 not: Lean's own programs start them all (`lean_initialize`, lean/src/initialize/init.cpp). -/

@@ -44,25 +44,35 @@ macro "compiled " value:ident : term => do
 @[export lean_io_mono_nanos_now] def steadyNanoseconds : BaseIO Nat := return (← nanoseconds .steady).toNat
 @[export lean_io_mono_ms_now] def steadyMilliseconds : BaseIO Nat := return (← nanoseconds .steady).toNat / 1000000
 
-@[export lean_io_get_random_bytes]
-partial def randomBytes (count : USize) : IO ByteArray := do
-  let x ← newBytes count count
-  fillFrom (arrayValues x) count
+/-- The error of a memory that cannot hold what is asked for (`ENOMEM`). -/
+def noMemory : UInt32 := 12
+
+/-- The bytes that a function writes into the room it is given; it says how many those are. -/
+@[inline] def filled (room : Address) (fill : Address → IO Address) : IO ByteArray := do
+  if arrayValuesAt.toUSize + room < room then throw (← errorOf noMemory)
+  let x ← newBytes 0 room
+  let size ← try fill (arrayValues x)
+    catch error =>
+      drop x
+      throw error
+  setArraySize x size
   return valueAt x
-where
-  fillFrom (place left : Address) : IO Unit := do
-    if left == 0 then return
-    let piece := min left mostEntropy
-    finished (← C.getentropy place piece.toUInt64)
-    fillFrom (place + piece) (left - piece)
+
+partial def fillByChance (place left : Address) : IO Unit := do
+  if left == 0 then return
+  let piece := min left mostEntropy
+  finished (← C.getentropy place piece.toUInt64)
+  fillByChance (place + piece) (left - piece)
+
+@[export lean_io_get_random_bytes]
+def randomBytes (count : USize) : IO ByteArray := filled count fun place => do
+  fillByChance place count
+  return count
 
 /-! ## Bytes of files -/
 
 @[export lean_io_prim_handle_is_tty]
 def isTerminal (handle : Address) : BaseIO Bool := return (← C.isatty (← fileOf handle).toUInt64) == 1
-
-/-- The error of a memory that cannot hold what is asked for (`ENOMEM`). -/
-def noMemory : UInt32 := 12
 
 /-- Reads until all bytes are there or the file ends; an error counts only where nothing was read before it. -/
 partial def readAll (file place size done : Address) : IO Address := do
@@ -73,14 +83,8 @@ partial def readAll (file place size done : Address) : IO Address := do
 
 @[export lean_io_prim_handle_read]
 def readBytes (handle : Address) (count : USize) : IO ByteArray := do
-  if arrayValuesAt.toUSize + count < count then throw (← errorOf noMemory)
-  let x ← newBytes 0 count
-  let read ← try readAll (← fileOf handle) (arrayValues x) count 0
-    catch error =>
-      drop x
-      throw error
-  setArraySize x read
-  return valueAt x
+  let file ← fileOf handle
+  filled count fun place => readAll file place count 0
 
 @[export lean_io_prim_handle_write]
 def writeBytes (handle bytes : Address) : IO Unit := do

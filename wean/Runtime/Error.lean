@@ -23,7 +23,7 @@ def systemErrors : Array SystemError := #[
   ⟨.resourceBusy, 98, 48, "address already in use"⟩, ⟨.unsupportedOperation, 99, 49, "address not available"⟩,
   ⟨.unsupportedOperation, 97, 47, "address family not supported"⟩,
   ⟨.resourceExhausted, 11, 35, "resource temporarily unavailable"⟩,
-  ⟨.noSuchThing, 114, 37, "connection already in progress"⟩, ⟨.invalidArgument, 9, 9, "bad file descriptor"⟩,
+  ⟨.otherError, 114, 37, "connection already in progress"⟩, ⟨.invalidArgument, 9, 9, "bad file descriptor"⟩,
   ⟨.protocolError, 74, 94, "protocol error"⟩, ⟨.resourceBusy, 16, 16, "resource busy or locked"⟩,
   ⟨.otherError, 125, 89, "operation canceled"⟩, ⟨.noSuchThing, 10, 10, "no such process"⟩,
   ⟨.permissionDenied, 103, 53, "software caused connection abort"⟩, ⟨.noSuchThing, 111, 61, "connection refused"⟩,
