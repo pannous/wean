@@ -41,6 +41,8 @@ own_system() { echo "$(uname -s)-$(uname -m)"; }
 seed_archive() { echo "$(seed_name)-$(own_system).tar.gz"; }
 # the system whose archive every release holds
 PUBLISHED_SYSTEM=Darwin-arm64
+# archive_fetched <file> <url>: whether it came (macOS's curl with --retry ends with 0 on a 404 too)
+archive_fetched() { curl -fsSL --retry 3 -o "$1" "$2" && [ -s "$1" ]; }
 archive_url() { echo "https://github.com/$RELEASE_REPOSITORY/releases/download/$(seed_name)/$(seed_name)-$1.tar.gz"; }
 # native_built <seed folder>: the native wap in it made this system's: the tree's driver compiled by the folder's own
 # compiler, which the wap on PATH runs, and linked with the runtime library in the lib/ beside that wap
@@ -87,11 +89,11 @@ case ${1-} in
 		trap 'rm -rf "$fetching"' EXIT
 		system=$(own_system)
 		url=$(archive_url "$system")
-		curl -fsSL --retry 3 -o "$fetching/archive" "$url" || {
+		archive_fetched "$fetching/archive" "$url" || {
 			echo "refresh-seed: no archive for $system: the modules come from $PUBLISHED_SYSTEM's, the native wap is built here" >&2
 			system=$PUBLISHED_SYSTEM
 			url=$(archive_url "$system")
-			curl -fsSL --retry 3 -o "$fetching/archive" "$url" || stop "nothing fetched from $url"
+			archive_fetched "$fetching/archive" "$url" || stop "nothing fetched from $url"
 		}
 		mkdir "$fetching/seed" && tar -C "$fetching/seed" -xzf "$fetching/archive" || stop "$url does not unpack"
 		is_locked_seed "$fetching/seed" || stop "$url holds another compiler than $LOCK names"
