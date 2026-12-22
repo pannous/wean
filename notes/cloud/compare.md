@@ -1,0 +1,120 @@
+# Long comparisons with Lean in the cloud  
+
+You compare wean (repo pannous/wean, branch main) with Lean 4.34.1 on Linux, unattended: one part of one job, named in your prompt as `<job> <number>/<parts> [<areas>]`. Never wait for input. Your session stays alive until the part has ended: the box dies with it.  
+
+Never edit `kernel/`, `parser/` or anything else but your results file; never alter a test to make a problem go away; no agent attribution in a commit.  
+
+## The jobs  
+
+| job | what one part does | parts |  
+|---|---|---|  
+| `kernel` | modules of Lean's library, each as a file of its own declarations with what they need, through wean's kernel and Lean's | 12 |  
+| `twins` | the same files with mutants beside every declaration: does wean ever accept what Lean refuses? | 24 |  
+| `parser` | Lean's files: the syntax trees wean reads against Lean's, command by command | 12 |  
+
+- `kernel` and `twins` take the areas Init, Std, Lean (2356 modules). `parser` takes Init, Std, Lean, tests/elab (5486 files). Without areas a part holds its share of all.  
+- `test/part.sh` deals the files out in turn, so any number of parts gives boxes of about the same work. Another count is only another number in the prompt; all parts of one run name the same.  
+- A module alone holds the theorems of other modules as axioms (`test/kernel/alone.sh`): each theorem is checked once, in the module that proves it, so all modules together are all of Lean and one costs seconds and megabytes. A whole module with every proof it stands on (`test/kernel/oracle.sh export <Module>`) says no more, and Lean's own verdict on it takes from minutes to hours; only the check below runs one.  
+- The order to start them in: `kernel` for Init, then for Std and Lean, `parser`, `twins` last.  
+
+## 1. The box  
+
+Every command is run in the checkout. Each tool call is a new shell: start each with `. /etc/profile.d/wap-toolchain.sh &&` once that file is there.  
+
+```bash
+[ "$(uname -s)" = Linux ] || { echo "not Linux: stop"; exit 1; }
+nproc; free -m; df -h .
+git fetch -q origin main && git checkout -q --detach origin/main && git log -1 --format=%h
+```
+
+If `uname -s` is not Linux, stop at once and do nothing else. The box needs 15 GB of free disk and 8 GB of memory.  
+
+wap's toolchain (warp, a `wap` that runs modules, wasm2c, clang as `cc`), without a seed, as wap's lock is not wean's:  
+
+```bash
+curl -fsSL --retry 3 https://github.com/pannous/wap/releases/download/cloud-toolchain/cloud-toolchain.sh -o ../cloud-toolchain.sh
+sudo bash ../cloud-toolchain.sh || bash ../cloud-toolchain.sh
+```
+
+wean's seed: the modules of the release `wap-seed.lock` names, the same on every system, and a native wap built here from `wap/extensions/native` (about a minute). It ends with `refresh-seed: … fetched`:  
+
+```bash
+. /etc/profile.d/wap-toolchain.sh && bash scripts/refresh-seed.sh --fetch
+```
+
+All of Lean (the toolchain's archive holds only its Init library), where elan would put it, and its source:  
+
+```bash
+lean_home=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1
+release=https://github.com/leanprover/lean4/releases/download/v4.34.1
+mkdir -p "$lean_home" data
+if command -v zstd >/dev/null; then
+	curl -fsSL --retry 3 "$release/lean-4.34.1-linux.tar.zst" -o data/lean.archive
+	echo "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4  data/lean.archive" | sha256sum -c &&
+		tar --zstd -xf data/lean.archive -C "$lean_home" --strip-components=1
+else
+	curl -fsSL --retry 3 "$release/lean-4.34.1-linux.zip" -o data/lean.archive
+	echo "3013aba02bb8bf31b1cf8c9d956d60fb95bb1c10920dfe91abcaa59cb461ddac  data/lean.archive" | sha256sum -c &&
+		unzip -q data/lean.archive -d data/lean.unpacked && cp -a data/lean.unpacked/*/. "$lean_home/" && rm -r data/lean.unpacked
+fi
+rm data/lean.archive
+"$lean_home/bin/lean" --version   # 4.34.1
+[ -d lean ] || git clone -q --depth 1 --branch v4.34.1 https://github.com/leanprover/lean4 lean
+```
+
+A step that fails is not worked round: end with its command and its last 30 lines.  
+
+## 2. Are the answers sane?  
+
+Before `kernel` or `twins`. The last line must be `alike: 4854 declarations, 1 files`, with 0 at `WORST` and no other difference:  
+
+```bash
+. /etc/profile.d/wap-toolchain.sh
+bash test/kernel/test_compare.sh   # every line ✓
+bash test/kernel/oracle.sh export Init.Data.List.Basic >data/List.Basic.ndjson
+COMPARE_SECONDS=1200 bash test/kernel/compare.sh data/List.Basic.ndjson
+```
+
+Before `parser`. The last line must be `alike: 1 of 1 files whole, …`:  
+
+```bash
+. /etc/profile.d/wap-toolchain.sh
+bash test/parser/test_compare.sh   # every line ✓
+bash test/parser/compare.sh --warm Init
+bash test/parser/compare.sh lean/src/Init/SizeOf.lean
+```
+
+Another answer means the box, the seed or wean differs here from the Mac: do not start the part. Push what you saw as your results file (step 4), as that is a finding of its own.  
+
+## 3. The part  
+
+```bash
+. /etc/profile.d/wap-toolchain.sh
+export RUNNERS=<the smaller of nproc and memory in GB / 4>
+nohup bash test/part.sh <job> <number>/<parts> [<areas>] >data/part.log 2>&1 &
+```
+
+Run it in the background and wait for its end by a completion notice or a monitor, never by ending the session. After each batch of 48 files it writes `notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md`: counts, causes with the most frequent first, the shortest example of each. Started again after a break it goes on where it stopped. All rows stay in `data/part/<the same name>/*.tsv`; the kernel's files that are not alike in `differing/` there.  
+
+`parser` first reads every module of Lean once and keeps what each adds to the grammar; that takes longest and is said in `data/part.log`.  
+
+## 4. The results  
+
+Below the file's block add, by hand, the smallest reproducers: for each case of `WORST`, and for the ten most frequent other causes, what is left when everything not needed is cut away, with both answers.  
+
+- kernel: cut the file in `differing/` to the declaration and what it needs: `test/kernel/oracle.sh export <Module> -- <constant>` writes one constant with all it stands on. Give the constant, its module and both verdicts.  
+- parser: a `.lean` file of a few lines that `bash test/parser/compare.sh <file>` still tells apart.  
+
+Then one line on the box: `nproc`, memory, minutes, and any step of this note that did not work as written.  
+
+Push it on a branch of its own, after every hour of a long part and at the end:  
+
+```bash
+export GIT_AUTHOR_NAME=pannous GIT_AUTHOR_EMAIL=pannous@users.noreply.github.com GIT_COMMITTER_NAME=pannous GIT_COMMITTER_EMAIL=pannous@users.noreply.github.com
+git add notes/cloud/results/<file>.md && git commit -q -m "test: <job> <number> of <parts> against Lean, <the counts>"
+git log -1 --format='%an <%ae> | %cn <%ce>%n%b'   # pannous twice, and nothing below
+git push -f origin HEAD:refs/heads/results/<job>-<areas>-<number>-of-<parts>
+```
+
+Your final report: the counts, each case of `WORST`, the three most frequent causes, what did not work.  
+
