@@ -1,5 +1,6 @@
 import Runtime.Terms.Shared
 import Runtime.Profile
+import Runtime.Array
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ExportAttr
@@ -40,12 +41,15 @@ def findIn (table : Address) (key : UInt64) : BaseIO Address := do
   let rows := table.past rowsAt
   findRow key rows (rows + (← load table) * rowBytes.toUInt32)
 
-/-- Where the compiled form of a declaration stands in the table of functions: it takes and gives boxed values and owns
-its arguments. -/
-def compiledPlace (name : Name) : BaseIO (Option Address) := do
+/-- No place: 0 is no object and no function that is called by its place. -/
+@[inline] def noPlace : Address := 0
+
+/-- Where the compiled form of a declaration stands in the table of functions, if it has one: it takes and gives boxed
+values and owns its arguments. -/
+def compiledPlace (name : Name) : BaseIO Address := do
   let place ← findIn (← compiledFunctions) (hash (if Compiler.LCNF.isBoxedName name then name.getPrefix else name))
-  if place == 0 then return none
-  return some (← load place)
+  if place == 0 then return noPlace
+  load place
 
 /-! ## Frames -/
 
@@ -140,9 +144,19 @@ def literal (type : @& IRType) (value : @& LitVal) : BaseIO UInt64 := do
 
 structure Symbol where
   declaration : Decl
-  /-- Its compiled form, if that is to be called. -/
-  compiled : Option Address
+  /-- Where its compiled form is, if that is to be called. -/
+  compiled : Address
   deriving Inhabited
+
+/-- The symbols called of late, each at the row that the place of its name tells. A name held here stays where it is, so
+the same place means the same name. -/
+structure Recent where
+  names : Array Name
+  symbols : Array Symbol
+  deriving Nonempty
+
+/-- A power of 2. -/
+def recentRows : Nat := 512
 
 /-- What is known of one environment: its declarations are looked up once, and its constants computed once. The values
 are in boxes. -/
@@ -151,6 +165,7 @@ structure Session where
   options : Options
   prefersCompiled : Bool
   symbols : IO.Ref (Std.HashMap Name Symbol)
+  recent : IO.Ref Recent
   constants : IO.Ref (Std.HashMap Name NonScalar)
   deriving Nonempty
 
@@ -170,6 +185,7 @@ initialize
 
 @[noinline] def Session.new (env : Environment) (options : Options) : BaseIO Session :=
   return { env, options, symbols := ← IO.mkRef {}, constants := ← IO.mkRef {}
+           recent := ← IO.mkRef { names := .replicate recentRows .anonymous, symbols := .replicate recentRows default }
            prefersCompiled := options.getBool prefersCompiledOption true }
 
 /-- Runs `name` with what is known of an environment, which is forgotten at the end unless it was known before. -/
@@ -199,8 +215,8 @@ def definition? (env : Environment) (name : Name) : Option Decl := do
   if let some known := (← session.symbols.get)[name]? then return some known
   let some declaration := findDeclaration session.env name | return none
   let isWanted := session.prefersCompiled || declaration matches .extern .. || hasInitAttr session.env name
-  let compiled ← if isWanted then compiledPlace name else pure none
-  let isElsewhere := compiled.isNone && declaration matches .extern ..
+  let compiled ← if isWanted then compiledPlace name else pure noPlace
+  let isElsewhere := compiled == noPlace && declaration matches .extern ..
   let symbol := { declaration := if isElsewhere then (definition? session.env name).getD declaration else declaration
                   compiled }
   session.symbols.modify (·.insert name symbol)
@@ -211,10 +227,21 @@ def definition? (env : Environment) (name : Name) : Option Decl := do
 
 def unknown (name : Name) : String := s!"(interpreter) unknown declaration '{name}'"
 
-def Session.symbolOf (session : @& Session) (name : @& Name) : BaseIO Symbol := do
-  if let some symbol ← session.find? name then return symbol
-  stopWith (unknown name)
-  return default
+@[noinline] private def Session.enter (session : @& Session) (name : @& Name) (row : Address) : BaseIO Address := do
+  let some symbol ← session.look name
+    | stopWith (unknown name)
+      return noPlace
+  session.recent.modify fun { names, symbols } =>
+    { names := names.set! row.toNat name, symbols := symbols.set! row.toNat symbol }
+  return placeOf symbol
+
+/-- Where the symbol of this name lies, which the session holds to its end. -/
+@[inline] def Session.placeOfSymbol (session : @& Session) (name : @& Name) : BaseIO Address := do
+  -- objects begin at multiples of 8
+  let row := placeOf name >>> 3 &&& (recentRows.toUInt32 - 1)
+  let recent ← fieldOf (placeOf session.recent) 0
+  if (← load (arrayPlace (← fieldOf recent 0) row)) == placeOf name then return ← load (arrayPlace (← fieldOf recent 1) row)
+  uncountedCall (session.enter name row)
 
 @[noinline] private def Session.lookConstant (session : @& Session) (name : @& Name) : BaseIO (Option NonScalar) := do
   if let some known := (← session.constants.get)[name]? then return some known
@@ -309,39 +336,47 @@ partial def chosen (alternatives : @& Array Alt) (tag : Address) (index : Nat) :
     stopWith "(interpreter) incomplete case"
     return 0
 
+/-! What the environment or the session holds is lent by its place to the functions below, so that no step counts its
+owners. -/
+
+@[extern "wean_call_symbol"] opaque callSymbolAt (session : @& Session) (symbol frame : Address) (values : @& Array Arg) :
+  BaseIO UInt64
+@[extern "wean_walk_body"] opaque walkAt (session : @& Session) (name : @& Name) (frame : Address)
+  (params : @& Array Param) (start body : Address) : BaseIO Address
+
 mutual
 
 partial def Session.constant (session : @& Session) (name : @& Name) (type : @& IRType) : BaseIO UInt64 := do
   if let some known ← session.knownConstant name then return ← unboxed type (placeOf known)
-  let symbol ← session.symbolOf name
-  if let some place := symbol.compiled then
-    return ← takenOut type (← callAt argumentsAt.toUInt32 place)
+  let symbol : Symbol ← lent (← session.placeOfSymbol name)
+  if symbol.compiled != noPlace then return ← takenOut type (← callAt argumentsAt.toUInt32 symbol.compiled)
   let .fdecl (body := body) .. := symbol.declaration
     | lacking name
       return 0
   if (getRegularInitFnNameFor? session.env name).isSome then
     stopWith s!"cannot evaluate `[init]` declaration '{name}' in the same module"
   let frame ← nextFrame
-  let value ← session.run name frame #[] (placeOf body) (placeOf body)
+  let value ← session.runWhole name frame #[] body
   store framesAt frame
   let kept ← boxed type value
   session.keepConstant name (← valueNow kept)
   return value
 
-partial def Session.call (session : @& Session) (name : @& Name) (frame : Address) (values : @& Array Arg) :
+partial def Session.callSymbol (session : @& Session) (symbol : @& Symbol) (frame : Address) (values : @& Array Arg) :
     BaseIO UInt64 := do
-  let symbol ← session.symbolOf name
-  if let some place := symbol.compiled then
+  if symbol.compiled != noPlace then
     giveBoxed frame symbol.declaration.params values 0 argumentsAt.toUInt32
-    return ← takenOut symbol.declaration.resultType (← callAt argumentsAt.toUInt32 place)
-  let .fdecl (xs := params) (body := body) .. := symbol.declaration
-    | lacking name
-      return 0
-  let next ← nextFrame
-  setParameters frame next params values 0
-  let value ← session.run symbol.declaration.name next params (placeOf body) (placeOf body)
-  store framesAt next
-  return value
+    return ← takenOut symbol.declaration.resultType (← callAt argumentsAt.toUInt32 symbol.compiled)
+  match symbol.declaration with
+  | .fdecl name params _ body _ =>
+    let next ← nextFrame
+    setParameters frame next params values 0
+    let value ← session.runWhole name next params body
+    store framesAt next
+    return value
+  | .extern name .. =>
+    lacking name
+    return 0
 
 partial def Session.evaluate (session : @& Session) (frame : Address) (type : @& IRType) (value : @& IR.Expr) :
     BaseIO UInt64 := do
@@ -367,13 +402,13 @@ partial def Session.evaluate (session : @& Session) (frame : Address) (type : @&
   | .proj index x => return (← fieldOf (← object x) (numberOf index)).toUInt64
   | .uproj index x => do load64 (← scalarPlace (← object x) (numberOf index))
   | .sproj words offset x => do readAt type ((← scalarPlace (← object x) (numberOf words)) + numberOf offset)
-  | .fap name values => if values.isEmpty then session.constant name type else session.call name frame values
+  | .fap name values => if values.isEmpty then session.constant name type else callSymbolAt session (← session.placeOfSymbol name) frame values
   | .pap name values =>
-    let symbol ← session.symbolOf name
+    let symbol : Symbol ← lent (← session.placeOfSymbol name)
     let fixed := values.size.toUInt32
-    let (x, held) ← match symbol.compiled with
-      | some place => pure (← newClosure place symbol.declaration.params.size.toUInt32 fixed, 0)
-      | none => pure (← newInterpreted session symbol.declaration fixed, heldByClosure)
+    let (x, held) ← if symbol.compiled != noPlace
+      then pure (← newClosure symbol.compiled symbol.declaration.params.size.toUInt32 fixed, 0)
+      else pure (← newInterpreted session symbol.declaration fixed, heldByClosure)
     giveArguments frame values 0 ((x + word held.toUInt32).past closureValuesAt)
     return x.toUInt64
   | .ap f values =>
@@ -384,21 +419,22 @@ partial def Session.evaluate (session : @& Session) (frame : Address) (type : @&
   | .lit value => literal type value
   | .isShared x => return if ← isExclusive (← object x) then 0 else 1
 
-/-- Runs a body, which lies at `place`; `start` is the function's own. -/
-partial def Session.run (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
-    (start place : Address) : BaseIO UInt64 := do
-  let next (rest : @& FnBody) : BaseIO UInt64 := session.run name frame params start (placeOf rest)
-  match (← lent place : FnBody) with
+/-- Walks a body to where it leaves its own line, and gives the place where it goes on; or `noPlace` when the function ends,
+its result at `resultAt`. `start` is the function's own body. -/
+partial def Session.walk (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
+    (start : Address) (body : @& FnBody) : BaseIO Address := do
+  let next (rest : @& FnBody) : BaseIO Address := session.walk name frame params start rest
+  match body with
   | .vdecl x type value rest =>
     if let (.fap callee values, .ret (.var y)) := (value, rest) then
       if x == y && !values.isEmpty && callee == name then
         resetParameters frame params values 0
-        return ← session.run name frame params start start
+        return start
     let value ← session.evaluate frame type value
     setSlot frame x.idx value
     next rest
   | .jdecl join _ _ rest =>
-    setSlot frame join.idx place.toUInt64
+    setSlot frame join.idx (placeOf body).toUInt64
     next rest
   | .set x index value rest =>
     store (fieldPlace (← objectIn frame x) (numberOf index)) (← argumentIn frame value).toUInt32
@@ -422,24 +458,35 @@ partial def Session.run (session : @& Session) (name : @& Name) (frame : Address
     releaseValue (← objectIn frame x)
     next rest
   | .case _ x type alternatives =>
-    session.run name frame params start (← chosen alternatives (← caseTag type (← valueIn frame x)) 0)
-  | .ret value => argumentIn frame value
+    chosen alternatives (← caseTag type (← valueIn frame x)) 0
+  | .ret value =>
+    store64 resultAt (← argumentIn frame value)
+    return noPlace
   | .jmp join values =>
     let .jdecl _ joinParams body _ := (← lent (← load64 (slotOf frame join.idx)).toUInt32 : FnBody)
       | stopWith "(interpreter) a jump to no join point"
-        return 0
+        return noPlace
     resetParameters frame joinParams values 0
-    next body
+    return placeOf body
   | .unreachable =>
     stopWith "(interpreter) unreachable code"
-    return 0
+    return noPlace
+
+partial def Session.run (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
+    (start place : Address) : BaseIO UInt64 := do
+  let place ← walkAt session name frame params start place
+  if place == noPlace then load64 resultAt else session.run name frame params start place
+
+/-- Runs a function's whole body. -/
+partial def Session.runWhole (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
+    (body : @& FnBody) : BaseIO UInt64 :=
+  session.run name frame params (placeOf body) (placeOf body)
 
 end
 
-/-- Runs a whole body, which its owner keeps until the end. -/
-@[noinline] def Session.runWhole (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
-    (body : @& FnBody) : BaseIO UInt64 :=
-  session.run name frame params (placeOf body) (placeOf body)
+-- named after they are compiled, for an exported function is to borrow nothing, as far as Lean's own backend goes
+attribute [export wean_call_symbol] Session.callSymbol
+attribute [export wean_walk_body] Session.walk
 
 /-! ## From outside -/
 
@@ -471,7 +518,7 @@ def Session.valueOf (session : @& Session) (name : @& Name) : BaseIO (Option Add
     let x ← boxed type (← session.constant name type)
     unless type.isScalar do keepValue x
     return some x
-  if let some place := compiled then return some (← newClosure place declaration.params.size.toUInt32 0)
+  if compiled != noPlace then return some (← newClosure compiled declaration.params.size.toUInt32 0)
   return some (← newInterpreted session ((findBoxed session.env declaration.name).getD declaration) 0)
 
 @[export lean_eval_const]
@@ -503,7 +550,7 @@ unsafe def runInit (env options constant action : Address) : BaseIO Address := d
   let value ← fieldOf result 0
   markLasting value
   let name : Name ← lent constant
-  if (← compiledPlace name).isSome then stopWith s!"'{name}' is compiled, but not initialized"
+  if (← compiledPlace name) != noPlace then stopWith s!"'{name}' is compiled, but not initialized"
   initialized.modify (·.insert name (← valueNow value))
   drop result
   newWith 0 nothing

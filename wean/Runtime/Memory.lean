@@ -29,7 +29,7 @@ two as its size, and its class stands before the object. The runtime's own words
 /-- Free for the other parts of the runtime. -/
 @[inline] def sharedAt : Nat := topAt + wordBytes
 /-- Promises that nobody can keep. -/
-@[inline] def abandonedAt : Nat := sharedAt + 112
+@[inline] def abandonedAt : Nat := sharedAt + 120
 /-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
 @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
 @[inline] def sharedEnd : Nat := heartbeatsAt + 8
