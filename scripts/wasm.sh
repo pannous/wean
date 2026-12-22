@@ -14,6 +14,8 @@ tree=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
 made=$tree/data/lean/programs
 export LEAN_PATH=$tree/data/lean/runtime:$made
+# whatever other lean is in PATH
+export LEAN_SYSROOT; LEAN_SYSROOT=$(dirname "$bin")
 
 # the module and the files of a program: a name of its own, for a program named init would hide Lean's Init
 nameOf() { echo "program_$(basename "$1" .lean)"; }
