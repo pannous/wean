@@ -214,6 +214,7 @@ read_commands(take: (Syntax) -> bool) as text := {
 		if command.form != Form.Missing {
 			good = take(command)
 			elaborate(command)
+			if grammar.refusal != "" { return "${place_text(first_token(command)!.start)}: ${grammar.refusal}" }
 		}
 		if is_terminal(command) { return "" }
 	}

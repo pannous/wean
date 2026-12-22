@@ -29,6 +29,8 @@ class Grammar {
 	spaces: map<text, bool> = {}
 	# the lines a module hands on to those that import it
 	exports: list<text> = []
+	# why the file cannot be read on: a program of its own decides what follows
+	refusal: text = ""
 }
 grammar = Grammar([Scope("", "", [], [], 0, [])])
 here_scope() as Scope := grammar.scopes#(#grammar.scopes)
@@ -104,16 +106,17 @@ namespaces_of(name: text) as list<text> := {
 	while around != "" and joined_name(around, name) not in grammar.spaces { around = space_around(around) }
 	nearest = if around == "" then placed_name("", name) else joined_name(around, name)
 	if nearest in grammar.spaces { found.add(nearest) }
-	for space in now.opens { if joined_name(space, name) in grammar.spaces { found.add(joined_name(space, name)) } }
+	for space in now.opens { if opened_name(space, name) in grammar.spaces { found.add(opened_name(space, name)) } }
 	if #found == 0 { eprint("note: unknown namespace ${name}") }
 	found
 }
-open_names(names: list<Syntax>, simple: bool) := {
+open_names(names: list<Syntax>, simple: bool, hidden: list<Syntax>) := {
 	for name in names {
 		if name.form == Form.Identifier {
 			for space in namespaces_of(bare(name.word)) {
 				activate(space)
-				if simple and space not in here_scope().opens { here_scope().opens = [space] + here_scope().opens }
+				opened = ([space] + hidden.map(one => bare(one.word))).join(HIDING)
+				if simple and opened not in here_scope().opens { here_scope().opens = [opened] + here_scope().opens }
 			}
 		}
 	}
@@ -129,11 +132,11 @@ open_one(space: Syntax, name: Syntax, called_now: Syntax) := {
 }
 /* `reading`: by the parser itself, for `open … in`, where only whole namespaces count */
 open_declaration(of: Syntax, reading: bool) := {
-	if of.word == COMMAND + "openSimple" { open_names(child(of, 0).children, yes) }
-	if of.word == COMMAND + "openScoped" { open_names(child(of, 1).children, no) }
+	if of.word == COMMAND + "openSimple" { open_names(child(of, 0).children, yes, []) }
+	if of.word == COMMAND + "openScoped" { open_names(child(of, 1).children, no, []) }
 	if not reading and of.word == COMMAND + "openOnly" { for name in child(of, 2).children { open_one(child(of, 0), name, name) } }
 	if not reading and of.word == COMMAND + "openRenaming" { for item in child(of, 2).children { if item.form == Form.Node { open_one(child(of, 0), item.children[0], item.children[2]) } } }
-	if not reading and of.word == COMMAND + "openHiding" { open_names([child(of, 0)], yes) }
+	if not reading and of.word == COMMAND + "openHiding" { open_names([child(of, 0)], yes, child(of, 2).children) }
 }
 run_opened(of: Parser) as bool := {
 	above = top()
@@ -360,7 +363,8 @@ declare_syntax(reach: Reach, precedence: Syntax, name: Syntax, priority: int, it
 	# a name of our making is one part, whatever signs it has
 	shown = if is_none(name) then escaped(given) else name_text(identifier_in(name))
 	prefix = if reach == Reach.Local then LOCAL_PREFIX else ""
-	kind = prefix + placed_name(space, shown)
+	# as Lean joins them, with a `_root_` that the name begins with
+	kind = prefix + joined_name(space, shown)
 	full = prefix + placed_name(space, given)
 	body = if place.left < 0 then "Lean.Parser.leadingNode ${quoted(kind)} ${binds} ${made.text}" else "Lean.Parser.trailingNode ${quoted(kind)} ${binds} ${place.left} ${made.text}"
 	define(full, "", body, reach != Reach.Local)
@@ -556,9 +560,21 @@ elaborate(command: Syntax) := {
 		eprint("note: ${command.word} at ${first_token(command)!.start} adds nothing: ${why}")
 	}
 }
+# the first reading that has a macro or is Lean's own counts; an `elab` in the file is a program, which is not run
+elaborate_choice(command: Syntax) := {
+	for reading_of in command.children {
+		made = expanded(reading_of)
+		if made.form != Form.Missing { return elaborate_known(made) }
+		if reading_of.word.starts_with(COMMAND) { return elaborate_known(reading_of) }
+		if command.children.any(other => command_word(other) in ADDING) {
+			grammar.refusal = "what the program for ${reading_of.word} does to scopes and grammar is not known"
+			return
+		}
+	}
+}
 elaborate_known(command: Syntax) := {
 	if command.form != Form.Node { return }
-	if command.word == CHOICE_KIND { return elaborate(command.children[0]) }
+	if command.word == CHOICE_KIND { return elaborate_choice(command) }
 	if command.word == NULL_KIND {
 		for part in command.children { elaborate_known(part) }
 		return
@@ -672,5 +688,6 @@ back_to(base: Base) := {
 	grammar.spaces = {}
 	naming.imported = {}
 	grammar.exports = []
+	grammar.refusal = ""
 	name_scope()
 }

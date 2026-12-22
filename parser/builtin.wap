@@ -226,6 +226,14 @@ aliases["notFollowedBy"] = Alias("notFollowedBy", "Lean.Parser.notFollowedBy", "
 LOCAL_PREFIX := "_private._stdin.0."
 # between a name and the definition it was opened for alone
 RENAMED := "="
+# between an open namespace and each name it was opened without
+HIDING := "\\"
+# the full name that `name` has if it comes from this open namespace, "" if it does not
+opened_name(opened: text, name: text) as text := {
+	if opened.starts_with(name + RENAMED) { return opened.split(RENAMED)[1] }
+	parts = opened.split(HIDING)
+	if opened.contains(RENAMED) or name in parts.slice(1 .. #parts) then "" else if opened == "" then name else parts[0] + "." + name
+}
 # the definition of this full name among the earlier ones, a private one first
 defined(full: text, before: int) as Definition? := {
 	for name in [LOCAL_PREFIX + full, full] {
@@ -242,9 +250,9 @@ definition_of(name: text, spaces: list<text>, before: int) as Definition? := {
 	prefixes: list<text> = []
 	for count in 0 .. #parts { prefixes.add(parts.slice(0 .. #parts - count).join(".") + ".") }
 	prefixes.add("")
-	for space in [""] + spaces.slice(1 .. #spaces).map(space => space + ".") {
+	for opened in [name] + spaces.slice(1 .. #spaces).map(space => opened_name(space, name)).filter(full => full != "") {
 		for prefix in prefixes {
-			found = defined(prefix + space + name, before)
+			found = defined(prefix + opened, before)
 			if found != ø { return found }
 		}
 	}
@@ -466,8 +474,8 @@ is_parser(of: Definition) as bool := {
 	value = called(of, [])
 	value.parser != ø or value.lacking == ø
 }
-/* The parsers a name means (resolveParserNameCore): the one of the nearest namespace around, else those at the root and
-   in every open namespace. */
+/* The parsers a name means (resolveParserNameCore): the one of the nearest namespace around, else one that has this name
+   of several parts in full, else those at the root and in every open namespace. */
 parsers_declared(name: text) as list<Definition> := {
 	around = naming.spaces[0]
 	while around != "" {
@@ -475,10 +483,11 @@ parsers_declared(name: text) as list<Definition> := {
 		if nearest != ø { if is_visible(nearest) { return [nearest].filter(is_parser) } }
 		around = space_around(around)
 	}
+	exact = defined(name, EVERYWHERE)
+	if exact != ø and name.contains(".") { if is_visible(exact) { return [exact].filter(is_parser) } }
 	found: list<Definition> = []
 	for space in [""] + naming.spaces.slice(1 .. #naming.spaces) {
-		full = if space.starts_with(name + RENAMED) then space.split(RENAMED)[1] else if space == "" then name else space + "." + name
-		one = defined(full, EVERYWHERE)
+		one = defined(opened_name(space, name), EVERYWHERE)
 		if one != ø { if not found.any(other => other.name == one!.name) and is_parser(one) { found.add(one) } }
 	}
 	found
