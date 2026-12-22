@@ -10,7 +10,7 @@ open Lean Backend
 /-- The parts of the runtime, each with the module of Lean whose functions it provides. -/
 def runtimeParts : List (Name × Name) :=
   [(`Runtime, `Init.Prelude), (`Runtime.Terms, `Lean.Expr), (`Runtime.Kernel, `Lean.Environment),
-   (`Runtime.Interpreter, `Lean.Compiler.IR.CompilerM)]
+   (`Runtime.Interpreter, `Lean.Compiler.IR.CompilerM), (`Runtime.Shell, `Lean.Shell)]
 
 def usage : String := "usage: backend <Module> <program.wasm>"
 

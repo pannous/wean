@@ -1,28 +1,45 @@
 #!/usr/bin/env bash
-# test/backend/compare.sh: Lean programs, compiled to WebAssembly by wean, against the output Lean's own tests expect.
-#   compare.sh [<file.lean>…]   without files: all of lean/tests/compile and compile_bench
+# test/backend/compare.sh: Lean's own tests, run as WebAssembly by wean, against the output they expect.
+#   compare.sh [--every <n>] [<file.lean>|<folder>…]   without files: all of lean/tests/compile and compile_bench
+# A file of lean/tests/elab or elab_fail is read by the command wean (scripts/wasm.sh wean), any other is made a program.
 # A line for each program that is not alike, by its cause, then the counts. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
 TREE=$(cd "$(dirname "$0")/../.." && pwd)
 SECONDS_EACH=${SECONDS_EACH:-20}
-AT_ONCE=${AT_ONCE:-4}
+# the Mac is shared: one at a time there, a machine of the cloud is all ours
+case $(uname) in Darwin) AT_ONCE=${AT_ONCE:-1} ;; *) AT_ONCE=${AT_ONCE:-$(nproc)} ;; esac
 STACK_KB=65520
+# what lean/tests/elab/run_test.sh gives lean
+READING=(--root=.. -DprintMessageEndPos=true -Dlinter.all=false -DElab.inServer=true)
+export PATH=$TREE/data/lean/wean/bin:$PATH
 made=$TREE/data/lean/programs
 
+isRead() { [[ $(basename "$(dirname "$1")") == elab* ]]; }
+# what differs from one build to the next, as lean/tests/util.sh takes it out
+normalize() {
+	perl -pi -e 's/^measurement: (\S+) \S+( \S+)?$/measurement: $1 .../' "$1"
+	! isRead "$2" || perl -pi -e 's/(\?(\w|_\w+))\.[0-9]+/$1/g; s#https://lean-lang\.org/doc/reference/(v?[0-9.]+(-rc[0-9]+)?|latest)#REFERENCE#g' "$1"
+}
 one() { # <file.lean>: its row: result, file, detail
 	local file=$1 name out status expected exit_wanted
 	name=$(basename "$file" .lean) out=$made/program_$name.out expected=$file.out.expected
 	row() { printf '%s\t%s\t%s\n' "$1" "${file#"$TREE"/}" "$(tr '\t\n' '  ' <<<"$2" | cut -c1-200)"; }
 	if [ -f "$file.no_compile" ] || [ -f "$file.no_compile_test" ] || [ -f "$file.no_test" ]; then row left-out "Lean does not compile it either"; return; fi
-	TEST_ARGS=() TEST_EXIT=0
+	TEST_ARGS=() TEST_LEAN_ARGS=() TEST_EXIT=0
+	[[ $file != */elab_fail/* ]] || TEST_EXIT=nonzero
 	cd "$(dirname "$file")" || return
 	# shellcheck disable=SC1090
 	[ -f "$file.init.sh" ] && source "$file.init.sh" 2>/dev/null
-	if ! timeout 120 bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1; then row not-made "$(head -n 3 "$out")"; return; fi
+	local start=(bash "$TREE/scripts/wasm.sh" start "$file" "${TEST_ARGS[@]}")
+	if isRead "$file"; then
+		[ ! -f "$file.before.sh" ] || bash -- "$file.before.sh" >/dev/null 2>&1
+		start=(lean "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
+		[[ $file == */elab_fail/* ]] || start=("${start[@]:0:1}" -Dcompiler.postponeCompile=false "${start[@]:1}")
+	elif ! timeout 120 bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1; then row not-made "$(head -n 3 "$out")"; return; fi
 	ulimit -s $STACK_KB
 	status=0
-	timeout "$SECONDS_EACH" bash "$TREE/scripts/wasm.sh" start "$file" "${TEST_ARGS[@]}" >"$out" 2>&1 || status=$?
-	sed -i '' -E 's/^measurement: ([^ ]+) .*$/measurement: \1 .../' "$out"
+	timeout "$SECONDS_EACH" "${start[@]}" >"$out" 2>&1 || status=$?
+	normalize "$out" "$file"
 	[ -f "$expected" ] || expected=/dev/null
 	exit_wanted=$status
 	case $TEST_EXIT in nonzero) [ "$status" = 0 ] && exit_wanted=nonzero ;; *) exit_wanted=$TEST_EXIT ;; esac
@@ -36,11 +53,16 @@ one() { # <file.lean>: its row: result, file, detail
 }
 
 if [ "${1:-}" = --one ]; then one "$2"; exit; fi
-bash "$TREE/scripts/wasm.sh" build || exit 1
-[ $# -gt 0 ] || set -- "$TREE"/lean/tests/compile/*.lean "$TREE"/lean/tests/compile_bench/*.lean
-rows=$made/rows.tsv
+every=1
+[ "${1:-}" != --every ] || { every=$2; shift 2; }
+[ $# -gt 0 ] || set -- "$TREE"/lean/tests/compile "$TREE"/lean/tests/compile_bench
 # a test may write programs of its own beside itself: _tmp_<name>.lean
-for file in "$@"; do realpath "$file"; done | grep -v '/_tmp_' | xargs -P "$AT_ONCE" -I{} bash "$0" --one {} | sort >"$rows"
+files=$(for file in "$@"; do realpath "$file"; done | while IFS= read -r file; do
+	if [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' | sort; else echo "$file"; fi
+done | awk -v every="$every" 'NR % every == 0')
+bash "$TREE/scripts/wasm.sh" build || exit 1
+rows=$made/rows.tsv
+xargs -P "$AT_ONCE" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
 grep -v '^alike\|^left-out' "$rows"
 cut -f1 "$rows" | sort | uniq -c
 ! grep -qv '^alike\|^left-out' "$rows"

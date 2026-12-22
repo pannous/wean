@@ -25,3 +25,4 @@ build Runtime
 build Runtime.Terms
 build Runtime.Kernel
 build Runtime.Interpreter
+build Runtime.Shell

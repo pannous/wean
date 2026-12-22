@@ -4,6 +4,8 @@
 #   wasm.sh make <file.lean>             data/lean/programs/program_<name>.wasm, and .cwasm, the host's translation of it;
 #                                        what nobody provides goes to its .missing
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
+#   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
+#   wasm.sh lean <argument>…             that command, called as lean is
 set -euo pipefail
 STACK_BYTES=$((64 << 20))
 # without unwind information, which the host takes half a minute to clear away for a program of 100000 functions
@@ -29,13 +31,31 @@ make() {
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
-	exec wasmtime run --allow-precompiled -W max-wasm-stack=$STACK_BYTES "${FEATURES[@]}" --dir=. --dir=/ --env PWD="$PWD" --env TMPDIR="${TMPDIR:-/tmp}" "$made/$name.cwasm" "$@"
+	wasm "$made/$name.cwasm" "$name.cwasm" "$@"
+}
+# a folder as Lean's own, where the command finds the library from its own place
+home=$tree/data/lean/wean
+wean() {
+	make "$tree/wean/Command.lean"
+	mkdir -p "$home/bin"
+	# relative, for the host follows no absolute link
+	ln -sfn "$(perl -MFile::Spec -e 'print File::Spec->abs2rel(@ARGV)' "$(dirname "$bin")/lib" "$home")" "$home/lib"
+	mv "$made/program_Command.cwasm" "$home/bin/wean.cwasm"
+	printf '#!/usr/bin/env bash\nexec bash %q lean "$@"\n' "$tree/scripts/wasm.sh" >"$home/bin/wean"
+	chmod +x "$home/bin/wean"
+	ln -sf wean "$home/bin/lean"
+}
+wasm() { # <program.cwasm> <name> <argument>…
+	local program=$1 name=$2; shift 2
+	exec wasmtime run --allow-precompiled --argv0 "$name" -W max-wasm-stack=$STACK_BYTES "${FEATURES[@]}" --dir=. --dir=/ --env PWD="$PWD" --env TMPDIR="${TMPDIR:-/tmp}" "$program" "$@"
 }
 command=$1; shift
 case $command in
 build) build ;;
 make) make "$1" ;;
 start) start "$@" ;;
+wean) build; wean ;;
+lean) wasm "$home/bin/wean.cwasm" "$home/bin/wean" "$@" ;;
 run) build; make "$1"; start "$@" ;;
-*) sed -n '2,6p' "$0" >&2; exit 2 ;;
+*) sed -n '2,8p' "$0" >&2; exit 2 ;;
 esac

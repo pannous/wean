@@ -160,9 +160,16 @@ initialize initialized : IO.Ref (Std.HashMap Name NonScalar) ← IO.mkRef {}
 @[extern "lean_ir_find_env_decl"] opaque findDeclaration (env : Environment) (name : Name) : Option Decl
 @[extern "lean_ir_find_env_decl_boxed"] opaque findBoxed (env : Environment) (name : Name) : Option Decl
 
+def prefersCompiledOption : Name := `interpreter.prefer_native
+
+initialize
+  registerOption prefersCompiledOption
+    { name := prefersCompiledOption, defValue := true
+      descr := "(interpreter) whether to use precompiled code where available" }
+
 def Session.new (env : Environment) (options : Options) : BaseIO Session :=
   return { env, options, symbols := ← IO.mkRef {}, constants := ← IO.mkRef {}
-           prefersCompiled := options.getBool `interpreter.prefer_native true }
+           prefersCompiled := options.getBool prefersCompiledOption true }
 
 /-- Runs with what is known of an environment, which is forgotten at the end unless it was known before. -/
 @[inline] def within {α : Type} (env : Environment) (options : Options) (use : Session → BaseIO α) : BaseIO α := do
