@@ -10,22 +10,27 @@ use declare
 use inductive
 use shown
 
-# the store's number of each name, level and term the file has numbered; every file's first name and level are the store's
-file_names: list<int> = [ANONYMOUS]
-file_levels: list<int> = [LEVEL_ZERO]
-file_terms: list<int> = []
+# the store's number of each name, level or term the file has numbered: those in order in a list, any other by its number
+class Numbering { what: text; in_order: list<int>; others: map<int, int> = {} }
+# every file's first name and level are the store's
+file_names = Numbering("name", [ANONYMOUS])
+file_levels = Numbering("level", [LEVEL_ZERO])
+file_terms = Numbering("term", [])
 
-numbered(of: list<int>, number: int, what: text) as int := {
-	if number >= #of { raise "no ${what} ${number}" }
-	of[number]
+numbered(of: Numbering, number: int) as int := {
+	if number < #of.in_order { return of.in_order[number] }
+	found = of.others.get(number)
+	if found == ø { raise "no ${of.what} ${number}" }
+	found
 }
-name_at(of: Json, key: text) as int := numbered(file_names, number_at(of, key), "name")
-level_numbered(number: int) as int := numbered(file_levels, number, "level")
-term_at(of: Json, key: text) as int := numbered(file_terms, number_at(of, key), "term")
-names_at(of: Json, key: text) as list<int> := numbers_at(of, key).map(number => numbered(file_names, number, "name"))
-add_numbered(to_list: list<int>, number: int, made: int) := {
-	if number != #to_list { raise "number ${number} where ${#to_list} is next" }
-	to_list.add(made)
+name_at(of: Json, key: text) as int := numbered(file_names, number_at(of, key))
+level_numbered(number: int) as int := numbered(file_levels, number)
+term_at(of: Json, key: text) as int := numbered(file_terms, number_at(of, key))
+names_at(of: Json, key: text) as list<int> := numbers_at(of, key).map(number => numbered(file_names, number))
+# a number stated again holds from there on
+add_numbered(of: Numbering, number: int, made: int) := {
+	if number == #of.in_order { of.in_order.add(made); return }
+	if number < #of.in_order { of.in_order[number] = made } else { of.others[number] = made }
 }
 
 stated_name(line: Json) as int := {

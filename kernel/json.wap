@@ -23,6 +23,16 @@ ESCAPE_MARKS := [110, 114, 116, 98, 102, 34, 92, 47]
 ESCAPE_BYTES := [10, 13, 9, 8, 12, 34, 92, 47]
 LETTER_U := 117
 HEX_DIGITS := "0123456789abcdef"
+LAST_ASCII := 127
+LAST_CHARACTER := 0x10FFFF
+# UTF-16 halves of characters: first ones, then second ones
+FIRST_HALF := 0xD800
+SECOND_HALF := 0xDC00
+LAST_HALF := 0xDFFF
+REPLACEMENT := 0xFFFD
+REPLACEMENT_BYTES := [0xEF, 0xBF, 0xBD]
+# the first character that needs so many bytes
+LEAST_OF_SIZE := [0, 0, 0x80, 0x800, 0x10000]
 
 # an object's keys stand beside its items
 class Json { form: int; number: int = 0; word: text = ""; keys: list<text> = []; items: list<Json> = [] }
@@ -126,7 +136,37 @@ quoted_here() as text := {
 		if byte == BACKSLASH { add_escaped(bytes) } else { bytes.add(byte) }
 	}
 	json_reader.place += 1
-	bytes_text(bytes)
+	bytes_text(if bytes.any(byte => byte > LAST_ASCII) then mended(bytes) else bytes)
+}
+# --- bytes that spell no character read as REPLACEMENT, one for each start and what continues it, as Lean reads its files
+continues(byte: int) as bool := (byte & 0xC0) == 0x80
+# how many bytes the character at a place takes, 0 where none is spelt
+character_size(bytes: list<int>, start: int) as int := {
+	first = bytes[start]
+	if first <= LAST_ASCII { return 1 }
+	size = if (first & 0xE0) == 0xC0 then 2 else if (first & 0xF0) == 0xE0 then 3 else if (first & 0xF8) == 0xF0 then 4 else 0
+	if size == 0 or start + size > #bytes { return 0 }
+	point = first & (0x7F >> size)
+	for at in start + 1 .. start + size {
+		if not continues(bytes[at]) { return 0 }
+		point = (point << 6) | (bytes[at] & 0x3F)
+	}
+	if point < LEAST_OF_SIZE[size] or point > LAST_CHARACTER or is_half(point) then 0 else size
+}
+mended(bytes: list<int>) as list<int> := {
+	made: list<int> = []
+	place = 0
+	while place < #bytes {
+		size = character_size(bytes, place)
+		if size == 0 {
+			for byte in REPLACEMENT_BYTES { made.add(byte) }
+			place += 1
+			while place < #bytes and continues(bytes[place]) { place += 1 }
+		}
+		for turn in 0 .. size { made.add(bytes[place + turn]) }
+		place += size
+	}
+	made
 }
 add_escaped(bytes: list<int>) := {
 	mark = here()
@@ -141,13 +181,21 @@ add_escaped(bytes: list<int>) := {
 		broken("an escape")
 	}
 	point = hex_here()
-	# a pair of halves spells a character beyond the first 65536
-	if point >= 0xD800 and point < 0xDC00 {
-		if not word_here("\\u") { broken("the second half of a character") }
-		json_reader.place += 2
-		point = 0x10000 + ((point - 0xD800) << 10) + (hex_here() - 0xDC00)
-	}
+	if is_half(point) { point = joined_half(point) }
 	for byte in "${codepoint(point)}".bytes { bytes.add(byte) }
+}
+is_half(point: int) as bool := point >= FIRST_HALF and point <= LAST_HALF
+# a pair of halves spells a character beyond the first 65536; a half alone reads as REPLACEMENT
+joined_half(point: int) as int := {
+	if point >= SECOND_HALF or not word_here("\\u") { return REPLACEMENT }
+	start = json_reader.place
+	json_reader.place += 2
+	try {
+		second = hex_here()
+		if second >= SECOND_HALF and second <= LAST_HALF { return 0x10000 + ((point - FIRST_HALF) << 10) + second - SECOND_HALF }
+	} catch why { }
+	json_reader.place = start
+	REPLACEMENT
 }
 hex_here() as int := {
 	value = 0

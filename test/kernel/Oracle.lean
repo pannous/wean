@@ -129,7 +129,7 @@ partial def judgeLines (env : Environment) : M Unit := do
     return
   let some stated := stated | judgeLines env
   -- the four parts of the quotient are four lines of the file and one declaration of the kernel
-  let known := stated.declaration matches .quotDecl && env.constants.contains ``Quot
+  let known := stated.declaration matches .quotDecl && (env.constants.find? ``Quot) matches some (.quotInfo _)
   let after : Except String Environment := if known then .ok env else
     (env.addDeclCore 0 0 stated.declaration none).mapError reasonOf
   match after with
