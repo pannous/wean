@@ -12,41 +12,45 @@ open Lean
 /-! ## Replacing -/
 
 /-- The term with each part for which `change` gives another replaced by that. `change` learns how many binders the
-part lies below, counted by `step`; it is asked once for a shared part at each depth. -/
-@[specialize] partial def replaceFrom (step : UInt32) (change : Expr → UInt32 → BaseIO (Option Expr))
-    (seen : @& Seen Expr) (term : @& Expr) (depth : UInt32) : BaseIO Expr :=
+part lies below, counted by `step`; it is asked once for a shared part at each depth. A part that `stays` for certain
+is neither walked through nor remembered. -/
+@[specialize] partial def replaceFrom (step : UInt32) (stays : Expr → UInt32 → Bool)
+    (change : Expr → UInt32 → BaseIO (Option Expr)) (seen : @& Seen Expr) (term : @& Expr) (depth : UInt32) :
+    BaseIO Expr := do
+  if stays term depth then return term
   seen.once (isShared term) (keyOf term depth) do
     if let some made ← change term depth then return made
     match term with
-    | .mdata _ body => return term.updateMData! (← replaceFrom step change seen body depth)
-    | .proj _ _ body => return term.updateProj! (← replaceFrom step change seen body depth)
+    | .mdata _ body => return term.updateMData! (← replaceFrom step stays change seen body depth)
+    | .proj _ _ body => return term.updateProj! (← replaceFrom step stays change seen body depth)
     | .app function argument =>
-      let function ← replaceFrom step change seen function depth
-      let argument ← replaceFrom step change seen argument depth
+      let function ← replaceFrom step stays change seen function depth
+      let argument ← replaceFrom step stays change seen argument depth
       return term.updateApp! function argument
     | .lam _ type body _ =>
-      let type ← replaceFrom step change seen type depth
-      let body ← replaceFrom step change seen body (depth + step)
+      let type ← replaceFrom step stays change seen type depth
+      let body ← replaceFrom step stays change seen body (depth + step)
       return term.updateLambdaE! type body
     | .forallE _ type body _ =>
-      let type ← replaceFrom step change seen type depth
-      let body ← replaceFrom step change seen body (depth + step)
+      let type ← replaceFrom step stays change seen type depth
+      let body ← replaceFrom step stays change seen body (depth + step)
       return term.updateForallE! type body
     | .letE _ type value body _ =>
-      let type ← replaceFrom step change seen type depth
-      let value ← replaceFrom step change seen value depth
-      let body ← replaceFrom step change seen body (depth + step)
+      let type ← replaceFrom step stays change seen type depth
+      let value ← replaceFrom step stays change seen value depth
+      let body ← replaceFrom step stays change seen body (depth + step)
       return term.updateLetE! type value body
     | _ => return term
 
-@[inline] def replaceBelow (term : @& Expr) (change : Expr → UInt32 → BaseIO (Option Expr)) : BaseIO Expr := do
-  replaceFrom 1 change (← Seen.new Expr) term 0
+@[inline] def replaceBelow (term : @& Expr) (stays : Expr → UInt32 → Bool)
+    (change : Expr → UInt32 → BaseIO (Option Expr)) : BaseIO Expr := do
+  replaceFrom 1 stays change (← Seen.new Expr) term 0
 
 @[export lean_replace_expr]
 def replaceByFunction (change term : Address) : BaseIO Expr := do
   let change ← lent (α := Expr → Option Expr) change
   let term ← lent (α := Expr) term
-  replaceFrom 0 (fun part _ => pure (change part)) (← Seen.new Expr) term 0
+  replaceFrom 0 (fun _ _ => false) (fun part _ => pure (change part)) (← Seen.new Expr) term 0
 
 /-! ## Bound variables -/
 
@@ -54,12 +58,9 @@ def replaceByFunction (change term : Address) : BaseIO Expr := do
 @[inline] def mapVariables (term : @& Expr) (first : Nat) (change : Nat → UInt32 → BaseIO Expr) :
     BaseIO Expr := do
   if first ≥ term.looseBVarRange then return term
-  replaceBelow term fun part depth => do
-    let from' := first + depth.toNat
-    if from' ≥ part.looseBVarRange then return some part
-    match part with
-    | .bvar index => if index ≥ from' then return some (← change (index - from') depth) else return none
-    | _ => return none
+  replaceBelow term (fun part depth => first + depth.toNat ≥ part.looseBVarRange) fun part depth => do
+    let .bvar index := part | return none
+    return some (← change (index - (first + depth.toNat)) depth)
 
 def liftFrom (term : @& Expr) (first amount : Nat) : BaseIO Expr := do
   if amount == 0 then return term
@@ -127,9 +128,7 @@ def placeIn (values : @& Array Expr) (part : @& Expr) (all : Nat) : Nat → Nat
     if same then count else placeIn values part all count
 
 def abstractFirst (term : @& Expr) (count : Nat) (values : Array Expr) : BaseIO Expr := do
-  if !term.hasFVar && !term.hasMVar then return term
-  replaceBelow term fun part depth => do
-    if !part.hasFVar && !part.hasMVar then return some part
+  replaceBelow term (fun part _ => !part.hasFVar && !part.hasMVar) fun part depth => do
     if !(part.isFVar || part.isMVar) then return none
     let place := placeIn values part count count
     if place == count then return none
@@ -150,14 +149,20 @@ def abstractAll (term values : Address) : BaseIO Expr := do
 @[inline] def orThen {α : Type} (first second : BaseIO (Option α)) : BaseIO (Option α) := do
   if let some found ← first then return found else second
 
+/-- Whether a term has terms as its parts. -/
+@[inline] def hasParts : (term : @& Expr) → Bool
+  | .bvar _ | .fvar _ | .mvar _ | .sort _ | .const .. | .lit _ => false
+  | _ => true
+
 /-- The first part that `test` finds, from the outside in and from left to right. The functions of an application with
-several arguments are parts of their own only if `partials` says so; `head` marks one that is not. -/
+several arguments are parts of their own only if `partials` says so; `head` marks one that is not. A part without parts
+is tested again where it is met again: that takes less than to remember it. -/
 @[specialize] partial def findFrom (partials : Bool) (step : UInt32) (test : Expr → UInt32 → Expr.FindStep)
     (seen : @& Seen Unit) (term : @& Expr) (depth : UInt32) (head : Bool := false) : BaseIO (Option Expr) := do
   if let (true, .app function argument) := (head, term) then
     orThen (findFrom partials step test seen function depth true) (findFrom partials step test seen argument depth)
   else
-  if isShared term then
+  if isShared term && hasParts term then
     if ← seen.wasHere (keyOf term depth) then return none
   match test term depth with
   | .found => return some term
