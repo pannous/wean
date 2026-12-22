@@ -58,6 +58,10 @@ private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := un
 @[inline] def stacksAt : Address := stackAt + 4
 /-- Seconds and nanoseconds, 8 bytes each. -/
 @[inline] def timeAt : Address := stacksAt + 4
+/-- Where the nanoseconds of what is measured now are added up; zero if nothing is. -/
+@[inline] def measuredAt : Address := timeAt + 16
+/-- Up to when they are. 8 bytes. -/
+@[inline] def chargedAt : Address := measuredAt + 4
 
 /-- Writes what the runtime has to say; an error of that is nobody's. -/
 partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do
@@ -103,5 +107,34 @@ def nanoseconds (clock : Clock) : BaseIO UInt64 := do
     | .steady => do pure (← numbers).steadyClock
   discard <| C.clockGettime code timeAt
   return (← load64 timeAt) * nanosecondsOfSecond + (← load64 (timeAt + 8))
+
+/-- A number of units of `10 ^ -point`, with three digits, as `std::setprecision(3)` writes them. -/
+def threeDigits (value point : Nat) : String :=
+  let unit := 10 ^ ((toString value).length - 3)
+  let value := (value + unit / 2) / unit * unit
+  let one := 10 ^ point
+  let rest := ((toString (one + value % one)).drop 1).dropEndWhile '0' |>.toString
+  if rest.isEmpty then toString (value / one) else s!"{value / one}.{rest}"
+
+def timeText (nanoseconds : Nat) : String :=
+  if nanoseconds < nanosecondsOfSecond.toNat then threeDigits nanoseconds 6 ++ "ms" else threeDigits nanoseconds 9 ++ "s"
+
+/-! ## Measures
+
+One runs at a time, so all time is that of one measure: when another begins or goes on, the time since the last change
+is added to the one that ran. -/
+
+def chargeMeasure : BaseIO Unit := do
+  let measured ← load measuredAt
+  if measured != 0 then store64 measured ((← load64 measured) + ((← nanoseconds .steady) - (← load64 chargedAt)))
+
+def goOnMeasuring : BaseIO Unit := do
+  if (← load measuredAt) != 0 then store64 chargedAt (← nanoseconds .steady)
+
+/-- What is measured from now on, or zero. -/
+def measure (place : Address) : BaseIO Unit := do
+  chargeMeasure
+  store measuredAt place
+  goOnMeasuring
 
 end Runtime

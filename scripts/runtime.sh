@@ -26,6 +26,7 @@ build Runtime
 # what programs need that import Lean's terms, its environment, or its compiled code
 build Runtime.Terms
 build Runtime.Kernel
+build Runtime.Profile
 build Runtime.Interpreter
 build Runtime.Shell
 build Runtime.Library

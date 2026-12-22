@@ -1,4 +1,5 @@
 import Runtime.Terms.Shared
+import Runtime.Profile
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ExportAttr
@@ -173,14 +174,15 @@ initialize
   return { env, options, symbols := ← IO.mkRef {}, constants := ← IO.mkRef {}
            prefersCompiled := options.getBool prefersCompiledOption true }
 
-/-- Runs with what is known of an environment, which is forgotten at the end unless it was known before. -/
-@[inline] def within {α : Type} (env : Environment) (options : Options) (use : Session → BaseIO α) : BaseIO α := do
+/-- Runs `name` with what is known of an environment, which is forgotten at the end unless it was known before. -/
+@[inline] def within {α : Type} (env : Environment) (options : Options) (name : Name) (use : Session → BaseIO α) :
+    BaseIO α := do
   let before ← current.get
   if let some session := before then
     if samePlace session.env env && samePlace session.options options then return ← use session
   let session ← uncountedCall (Session.new env options)
   current.set (some session)
-  let result ← use session
+  let result ← Profile.measured "interpretation" options name (use session)
   current.set before
   return result
 
@@ -435,6 +437,11 @@ partial def Session.run (session : @& Session) (name : @& Name) (frame : Address
 
 end
 
+/-- Runs a whole body, which its owner keeps until the end. -/
+@[noinline] def Session.runWhole (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
+    (body : @& FnBody) : BaseIO UInt64 :=
+  session.run name frame params (placeOf body) (placeOf body)
+
 /-! ## From outside -/
 
 partial def takeParameters (frame place : Address) (params : @& Array Param) (index : Nat) : BaseIO Unit := do
@@ -453,7 +460,7 @@ unsafe def interpret (arguments : Address) : BaseIO Address := do
       return 0
   let frame ← nextFrame
   takeParameters frame (arguments + word heldByClosure.toUSize) params 0
-  let value ← within env options fun session => session.run name frame params (placeOf body) (placeOf body)
+  let value ← within env options name fun session => session.runWhole name frame params body
   store framesAt frame
   return value.toUSize
 
@@ -473,7 +480,7 @@ unsafe def evalConst (env options name : Address) : BaseIO (Except String NonSca
   let (env, options, name) := (← lent env, ← lent options, (← lent name : Name))
   if let some lacks := getSorryDep env name then
     return .error s!"cannot evaluate code because '{lacks}' uses 'sorry' and/or contains errors"
-  within env options fun session => do
+  within env options name fun session => do
     let some x ← session.valueOf name | return .error (unknown name)
     return .ok (← valueNow x)
 
@@ -489,7 +496,7 @@ def givesError (result : Address) : BaseIO Bool := return (← tagOf result) != 
 /-- Runs the action that gives a constant its value. The result is the action's own error, or nothing. -/
 @[export lean_run_init]
 unsafe def runInit (env options constant action : Address) : BaseIO Address := do
-  let result ← within (← lent env) (← lent options) fun session => do
+  let result ← within (← lent env) (← lent options) (← lent action) fun session => do
     session.runNamed (← lent action) do
       store argumentsAt.toUSize nothing
       return 1
@@ -510,7 +517,7 @@ def isStarted (symbol : Address) : IO Bool := do
 @[export lean_eval_main]
 unsafe def runMain (env options arguments : Address) : BaseIO UInt32 := do
   let env : Environment ← lent env
-  let result ← within env (← lent options) fun session => do
+  let result ← within env (← lent options) `main fun session => do
     let takesArguments := (findDeclaration env `main).any (·.params.size == 2)
     session.runNamed `main do
       if takesArguments then keepValue arguments

@@ -29,7 +29,7 @@ two as its size, and its class stands before the object. The runtime's own words
 /-- Free for the other parts of the runtime. -/
 @[inline] def sharedAt : Nat := topAt + wordBytes
 /-- Promises that nobody can keep. -/
-@[inline] def abandonedAt : Nat := sharedAt + 96
+@[inline] def abandonedAt : Nat := sharedAt + 112
 /-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
 @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
 @[inline] def sharedEnd : Nat := heartbeatsAt + 8
@@ -40,8 +40,9 @@ two as its size, and its class stands before the object. The runtime's own words
 
 @[inline] def aligned (bytes : Address) : Address := (bytes + 7) &&& 0xfffffff8
 
-/-- New memory after all that is in use. -/
+/-- New memory after all that is in use. It ends at a multiple of 8, as each object has to begin. -/
 def extend (bytes : Address) : BaseIO Address := do
+  let bytes := aligned bytes
   let known ← load topAt.toUSize
   let start ← if known == 0 then heapStart else pure known
   let stop := start + bytes

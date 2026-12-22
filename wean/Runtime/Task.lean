@@ -166,8 +166,11 @@ def withOwnState (task : Address) (act : BaseIO Address) : BaseIO Address := do
   let before ← load currentAt
   let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
   let heartbeats ← load64 heartbeatsAt.toUSize
+  let measured ← load measuredAt
+  measure 0
   setState task 0 0 0
   let result ← act
+  measure measured
   store64 heartbeatsAt.toUSize heartbeats
   for stream in [← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2)] do
     if stream != 0 then drop stream
@@ -256,7 +259,7 @@ long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def ownPlace (stack : Address) : Address := stack + word 4
 def ownWords : List Address :=
   [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUSize,
-   heartbeatsAt.toUSize + word 1]
+   heartbeatsAt.toUSize + word 1, measuredAt]
 
 /-- Enters a stack, for which nothing is kept so far. -/
 def newStack : BaseIO Address := do
@@ -283,8 +286,10 @@ def stackNow : BaseIO Address := do
 /-- Goes on with another stack until somebody goes on with this one. -/
 def goOnWith (next : Address) : BaseIO Unit := do
   let stack ← stackNow
+  chargeMeasure
   put stack ownWords 0
   take next ownWords 0
+  goOnMeasuring
   store stackAt next
   hostSwitch (← load next).toUInt64
 where

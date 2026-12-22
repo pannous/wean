@@ -139,18 +139,6 @@ def markForever (x : Address) : BaseIO Address := do
 @[export lean_runtime_forget] def forgetValue (_ : Address) : BaseIO Unit := pure ()
 @[export lean_runtime_hold] def holdValue (_ : Address) : BaseIO Unit := pure ()
 
-/-- Three digits, as `std::setprecision(3)` writes them. -/
-def threeDigits (thousandths : Nat) : String :=
-  let digits := 3 - min 3 (toString (thousandths / 1000)).length
-  let unit := 10 ^ (3 - digits)
-  let rounded := (thousandths + unit / 2) / unit
-  let whole := rounded / 10 ^ digits
-  let rest := toString (rounded % 10 ^ digits + 10 ^ digits)
-  let rest := ((rest.drop 1).dropEndWhile '0').toString
-  if thousandths < 1000 || rest.isEmpty then
-    if rest.isEmpty then toString whole else s!"{whole}.{rest}"
-  else s!"{whole}.{rest}"
-
 @[export lean_io_timeit]
 unsafe def timeAction (message action : Address) : BaseIO Address := do
   keep message
@@ -158,19 +146,11 @@ unsafe def timeAction (message action : Address) : BaseIO Address := do
   let start ← nanoseconds .steady
   let result ← runAction action
   let taken := ((← nanoseconds .steady) - start).toNat
-  let (amount, unit) := if taken < 1000000000 then (taken / 1000, "ms") else (taken / 1000000, "s")
-  report s!"{message} {threeDigits amount}{unit}"
+  report s!"{message} {timeText taken}"
   return result
 
 @[export lean_io_allocprof]
 def countAllocations (_ : Address) (action : Address) : BaseIO Address := runAction action
-
-/-- What the options say of a profile is not measured: no task has a time, and there are none to display. -/
-@[export lean_profileit]
-def profile (_category _options action declaration : Address) : BaseIO Address := do
-  dropValue declaration
-  applyOne action nothing
-@[export lean_display_cumulative_profiling_times] def displayTimes : BaseIO Unit := pure ()
 
 /-! ## Looking inside -/
 
