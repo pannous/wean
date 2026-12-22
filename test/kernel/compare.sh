@@ -4,8 +4,8 @@
 #   compare.sh --lean <file.ndjson>…                   only Lean's verdicts, a line each: file, tab, verdict
 # Only the verdict's word counts. Lean's are kept in data/oracle/verdicts by the hash of file and oracle.
 # Exit: 1 wean accepts what Lean does not, 2 Lean could not be asked, 3 any other difference, 0 all alike.
-# WEAN_KERNEL: the folder of the kernel to run (default kernel/): one with a main.wap, or a Lean project (wean/), which
-# the installed Lean compiles. COMPARE_SECONDS: wean's time for one file.
+# WEAN_KERNEL: the folder of the kernel to run (default kernel/): one with a main.wap, or wean/, whose
+# Kernel/Main.lean scripts/wasm.sh makes a program of. COMPARE_SECONDS: wean's time for one file.
 set -uo pipefail
 NAMES_SHOWN=${NAMES_SHOWN:-10}
 VERDICT_WIDTH=100
@@ -15,12 +15,13 @@ source "$(dirname "$0")/../beside_lean.sh"
 VERDICTS=$TREE/data/oracle/verdicts
 export WEAN_KERNEL=${WEAN_KERNEL:-$TREE/kernel} COMPARE_SECONDS LEAN_SECONDS
 WEAN_KERNEL=${WEAN_KERNEL%/}
-if [ -f "$WEAN_KERNEL/lakefile.toml" ]; then kernel=("$TREE/data/lean/bin/kernel"); else kernel=("$SEED" "$WEAN_KERNEL/main.wap"); fi
+in_lean() { [ -f "$WEAN_KERNEL/Kernel/Main.lean" ]; }
+if in_lean; then kernel=("$TREE/data/lean/programs/kernel"); else kernel=("$SEED" "$WEAN_KERNEL/main.wap"); fi
 
 # kernel_compiled: once, before its runs start side by side
 kernel_compiled() {
-	if [ -f "$WEAN_KERNEL/lakefile.toml" ]; then
-		(cd "$WEAN_KERNEL" && nice -n 19 lake build --quiet) >&2 || { echo "compare: $WEAN_KERNEL does not build" >&2; exit 2; }
+	if in_lean; then
+		nice -n 19 bash "$TREE/scripts/wasm.sh" kernel >&2 || { echo "compare: $WEAN_KERNEL does not build" >&2; exit 2; }
 	else compiled_once "$WEAN_KERNEL/main.wap"; fi
 }
 

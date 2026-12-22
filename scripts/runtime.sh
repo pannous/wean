@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# scripts/runtime.sh: elaborates the runtime (wean/Runtime) into data/lean/runtime, where the backend finds it.
+# scripts/runtime.sh: elaborates the runtime, the backend and the kernel (wean/) into data/lean/runtime, where the backend finds it.
 #   runtime.sh [<folder>]   into another folder, to check a change while programs are made with what is there
-# Not by lake: that would emit C, which the runtime's WebAssembly instructions have none of.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=$PWD/${1:-data/lean/runtime}
@@ -30,5 +29,6 @@ build Runtime.Shell
 build Runtime.Library
 # libuv's part of it
 for part in Timer Tcp Udp Dns Interfaces Signal System; do build Runtime.Uv.$part; done
-# the backend, to be a program that it makes itself
+# wean's own programs
 build Backend.Main
+build Kernel.Main
