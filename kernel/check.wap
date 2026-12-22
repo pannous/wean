@@ -9,8 +9,8 @@ use environment
 # how deep the checker may call itself, and how many steps a declaration may take, before it gives up
 DEEPEST := 40000
 MOST_STEPS := 50000000
-# a numeral of more bits than this is not computed
-MOST_BITS := 1 << 23
+# a numeral of more bits than this is not computed: wap divides such ones by the bit, some seconds each (notes.md)
+MOST_BITS := 1 << 16
 MOST_COUNT := (1 << 32) - 1
 PAIR_FACTOR := 1 << 32
 MOST_FIELD := (1 << 32) - 1
@@ -493,18 +493,19 @@ refuse_native(term: int) := {
 
 is_numeral(term: int) as bool := term == nat_zero or term_kind(term) == NATURAL
 numeral_value(term: int) as int := if term == nat_zero then 0 else natural_value(term)
-bit_count(value: int) as int := {
-	reach = 64
-	while (value >> reach) != 0 { reach *= 2 }
-	low = 0
-	while low < reach {
-		middle = (low + reach) ÷ 2
-		if (value >> middle) != 0 { low = middle + 1 } else { reach = middle }
-	}
-	low
+too_large = 2 ** MOST_BITS
+# a power of two, at least 64, that the value has no more bits than
+bit_bound(value: int) as int := {
+	bits = 64
+	reach = 2 ** bits
+	while value >= reach { reach = reach * reach; bits = bits * 2 }
+	bits
 }
+# at most as many as it has
+least_bits(value: int) as int := if value < 2 ** 32 then log2_small(value) else bit_bound(value) ÷ 4
+log2_small(value: int) as int := if value < 2 then 0 else 1 + log2_small(value ÷ 2)
 sized(value: int) as int := {
-	if value >> MOST_BITS != 0 { give_up("a numeral of more than ${MOST_BITS} bits") }
+	if value >= too_large { give_up("a numeral of more than ${MOST_BITS} bits") }
 	natural(value)
 }
 common_divisor(left: int, right: int) as int := {
@@ -547,20 +548,20 @@ operated(operation: int, left: int, right: int) as int := {
 	if operation == BIT_AND { return natural(left & right) }
 	if operation == BIT_OR { return natural(left | right) }
 	if operation == BIT_XOR { return natural(left xor right) }
-	if operation == SHIFT_LEFT { return natural(shifted_left(left, right)) }
-	natural(if right > bit_count(left) then 0 else left >> right)
+	if operation == SHIFT_LEFT { return sized(shifted_left(left, right)) }
+	natural(if right >= bit_bound(left) then 0 else left >> right)
 }
 power(base: int, exponent: int) as int := {
 	if exponent > MOST_COUNT { raise "the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer" }
 	if base < 2 { return if exponent == 0 then 1 else base }
-	if bit_count(base) * exponent > MOST_BITS * 2 { give_up("a power of more than ${MOST_BITS} bits") }
+	if least_bits(base) * exponent > MOST_BITS { give_up("a power of more than ${MOST_BITS} bits") }
 	base ** exponent
 }
 shifted_left(value: int, by: int) as int := {
 	if value == 0 { return 0 }
 	if by > MOST_COUNT { raise "the kernel refused to evaluate `Nat.shiftLeft` because its second argument does not fit in a 32-bit unsigned integer" }
-	if bit_count(value) + by > MOST_BITS { give_up("a shift to more than ${MOST_BITS} bits") }
-	value << by
+	if by > MOST_BITS { give_up("a shift to more than ${MOST_BITS} bits") }
+	value * 2 ** by
 }
 
 # --- sameness by definition
