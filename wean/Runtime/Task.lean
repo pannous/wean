@@ -210,7 +210,7 @@ def optionGetOrBlock (option : Address) : BaseIO Address := do
 
 A lock counts how often it is held, below the readers' part of a shared one. -/
 
-def newLock : BaseIO Address := boxWord 0
+def newLock : BaseIO Address := boxSize 0
 
 @[inline] def lockCount (lock : Address) : Address := lock.past fieldsAt
 @[inline] def writing : Address := 0x10000

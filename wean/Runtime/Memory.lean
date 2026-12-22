@@ -266,13 +266,23 @@ def newPair (tag first second : Address) : BaseIO Address := do
 
 /-! ## Boxes of what does not fit into a small number -/
 
+/-- A number of 32 bits is boxed as the natural number it is: so it lies in Lean's module files. -/
 @[export lean_box_uint32]
 def boxWord (value : Address) : BaseIO Address := do
+  if value < smallLimit.toUSize then return small value
+  let x ← allocate (limbsAt.toUSize + word 1) 0 Tag.bigNumber.code.toUSize
+  store (x.past limbCountAt) 1
+  store (x.past limbsAt) value
+  return x
+@[export lean_unbox_uint32]
+def unboxWord (x : Address) : BaseIO Address :=
+  if isSmall x then return smallValue x else load (x.past limbsAt)
+
+@[export lean_box_usize]
+def boxSize (value : Address) : BaseIO Address := do
   let x ← newConstructor 0 0 4
   store (x.past fieldsAt) value
   return x
-@[export lean_box_usize] def boxSize (value : Address) : BaseIO Address := boxWord value
-@[export lean_unbox_uint32] def unboxWord (x : Address) : BaseIO Address := load (x.past fieldsAt)
 @[export lean_unbox_usize] def unboxSize (x : Address) : BaseIO Address := load (x.past fieldsAt)
 
 @[export lean_box_uint64]

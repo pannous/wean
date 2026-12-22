@@ -29,7 +29,7 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 ## What Lean's elaborator needs beside its own code  
 
 - **The interpreter** finds compiled functions by name: a table of names and functions, and the IR of what the program did not reach.  
-- **`.olean` files** are images of 64-bit memory: a converter or a format of our own for 32 bits.  
+- **`.olean` files** are images of 64-bit memory. `wean/Runtime/Region.lean` makes their objects into ours in one pass while it reads them, for each object stands after those it points to. A negative `Int` lies there as a natural number just below 2^63 and is read as that number.  
 
 ## Measure  
 

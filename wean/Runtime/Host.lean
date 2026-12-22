@@ -11,7 +11,7 @@ open Backend.Layout
 /-! ## Streams -/
 
 /-- A handle holds the host's number of a file, which is closed with the last owner of the handle. -/
-def fileOf (handle : Address) : BaseIO Address := unboxWord handle
+def fileOf (handle : Address) : BaseIO Address := load (handle.past fieldsAt)
 unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := do
   let x ← allocate (fieldsAt.toUSize + word 1) 0 Tag.handle.code.toUSize
   store (x.past fieldsAt) file

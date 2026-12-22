@@ -1,1 +1,3 @@
 - `~/.git-hooks/pre-commit` formats Markdown and stages it again; in a commit by path (`git commit -- <file>`) that reaches only git's temporary index, so the file stays listed as `MM` though nothing is pending. Owner: the user (global hook); `~/dev/bin/md-line-breaks <file>` before `git add` avoids it.  
+- 64-bit WebAssembly (`memory64`) as an option of the backend: 4 GB may be too little for all of Mathlib, and negative `Int`s in `.olean` files could be told apart. `wean/Backend/Layout.lean` has the layout; the emitter's and runtime's `i32` addresses would follow its word.  
+- `Kernel` calls from Lean's frontend: heartbeats are always 0, the cancel token is ignored, unfold counts of the diagnostics are not recorded.  
