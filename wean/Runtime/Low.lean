@@ -11,6 +11,8 @@ open Backend.Layout
 opaque hostWrite (file rows count written : Address) : BaseIO Address
 @[extern wasm "wasi_snapshot_preview1.fd_read"]
 opaque hostRead (file rows count read : Address) : BaseIO Address
+@[extern wasm "wasi_snapshot_preview1.fd_seek"]
+opaque hostSeek (file : Address) (offset : UInt64) (from_ to : Address) : BaseIO Address
 @[extern wasm "wasi_snapshot_preview1.proc_exit"]
 opaque hostExit (code : Address) : BaseIO Unit
 @[extern wasm "wasi_snapshot_preview1.args_sizes_get"]

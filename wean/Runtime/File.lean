@@ -30,8 +30,6 @@ opaque hostLink (folder follow path size folder' path' size' : Address) : BaseIO
 opaque hostReadLink (folder path size to room used : Address) : BaseIO Address
 @[extern wasm "wasi_snapshot_preview1.fd_readdir"]
 opaque hostReadFolder (file to room : Address) (start : UInt64) (used : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.fd_seek"]
-opaque hostSeek (file : Address) (offset : UInt64) (from_ to : Address) : BaseIO Address
 @[extern wasm "wasi_snapshot_preview1.fd_filestat_set_size"]
 opaque hostSetSize (file : Address) (size : UInt64) : BaseIO Address
 @[extern wasm "wasi_snapshot_preview1.environ_sizes_get"]

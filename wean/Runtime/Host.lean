@@ -24,26 +24,43 @@ def putText (handle text : Address) : IO Unit := do
 @[export lean_io_prim_handle_flush]
 def flush (_ : Address) : IO Unit := pure ()
 
-/-- One line with its end, read byte by byte: no byte after it is taken from the host. -/
-partial def lineFrom (file text : Address) : IO Address := do
-  let text ← textWithRoom text 1
+def lineEnd : Address := 10
+/-- What is read at once of a file in which one can step back. -/
+def lineBlock : Address := 256
+/-- Seeking from where the file stands. -/
+def fromHere : Address := 1
+
+/-- How many bytes of `count` belong to the line, its end with them. -/
+partial def bytesOfLine (place count taken : Address) : BaseIO Address := do
+  if taken == count then return count
+  if (← load8 (place + taken)) == lineEnd then return taken + 1
+  bytesOfLine place count (taken + 1)
+
+/-- One line with its end. No byte after it is taken from the host: where one cannot step back, as in a pipe, the line is
+read byte by byte. -/
+partial def lineFrom (file text block : Address) : IO Address := do
+  let text ← textWithRoom text block
   let size ← textSize text
   let place := textBytes text + size
-  let error ← withRow hostRead file place 1
+  let error ← withRow hostRead file place block
   if error != 0 then
     drop text
     throw (hostError error)
-  if (← load countAt') == 0 then
-    store8 place 0
-    return text
-  store (text.past textSizeAt) (size + 2)
-  store8 (place + 1) 0
-  if (← load8 place) == 10 then return text
-  lineFrom file text
+  let count ← load countAt'
+  let taken ← bytesOfLine place count 0
+  if taken != count then
+    discard <| hostSeek file (taken.toUInt64 - count.toUInt64) fromHere rowAt
+  store (text.past textSizeAt) (size + taken + 1)
+  store8 (place + taken) 0
+  if count == 0 then return text
+  if (← load8 (place + taken - 1)) == lineEnd then return text
+  lineFrom file text (if block == 1 then 1 else size + taken + block)
 
 @[export lean_io_prim_handle_get_line]
 def getLine (handle : Address) : IO String := do
-  let text ← lineFrom (← fileOf handle) (← emptyText)
+  let file ← fileOf handle
+  let canStepBack := (← hostSeek file 0 fromHere rowAt) == 0
+  let text ← lineFrom file (← emptyText) (if canStepBack then lineBlock else 1)
   store (text.past textLengthAt) (← countChars (textBytes text) (textBytes text + (← textSize text)) 0)
   return valueAt text
 
