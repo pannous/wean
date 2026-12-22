@@ -106,6 +106,12 @@ new_checker(safety: Safety) := {
 	environment_state.renewed = []
 	environment_state.all_renewed = no
 }
+# forgets the terms made since there were `count` of them, and all that a check remembers with them: their numbers are given to
+# other terms
+forget_made_terms(count: int) := {
+	new_checker(Safety.Safe)
+	forget_terms(count)
+}
 deeper() := {
 	checker.depth += 1
 	checker.steps += 1
@@ -202,7 +208,9 @@ type_by_kind(term: int, checking: bool) as int := {
 	if kind == TermKind.Let { return let_type(term, checking) }
 	if kind == TermKind.Projection { return projection_type(term, checking) }
 	if kind == TermKind.Marked { return type_of(term_first(term), checking) }
-	if kind == TermKind.Natural then nat_type else string_type
+	if kind != TermKind.Natural { return string_type }
+	refuse_large_numeral(bit_bound(natural_value(term)) > MOST_BYTES * 8)
+	nat_type
 }
 constant_type(term: int, checking: bool) as int := {
 	of = constant_named(term_first(term))
@@ -323,43 +331,42 @@ beta_if_cheap(term: int) as int := {
 	if loose(body) == 0 { return applied_from(body, items, taken, #items) }
 	if term_kind(body) == TermKind.Bound then applied_from(items[taken - 1 - term_first(body)], items, taken, #items) else term
 }
-/* The head reduced without unfolding definitions. A cheap recursor's argument is not checker.unfolded either, nor is what a
-   cheap projection projects. */
-whnf_core(term: int, cheap_recursor: bool, cheap_projection: bool) as int := {
+# the head reduced without unfolding definitions; cheap: nor are they unfolded in what is projected
+whnf_core(term: int, cheap: bool) as int := {
 	kind = term_kind(term)
-	if kind == TermKind.Marked { return whnf_core(term_first(term), cheap_recursor, cheap_projection) }
+	if kind == TermKind.Marked { return whnf_core(term_first(term), cheap) }
 	if kind != TermKind.Apply and kind != TermKind.Let and kind != TermKind.Projection and (kind != TermKind.Free or local_value(term) == NO_TERM) { return term }
 	known = checker.heads.get(term)
 	if known != ø { return known }
 	deeper()
-	normal = head_step(term, kind, cheap_recursor, cheap_projection)
+	normal = head_step(term, kind, cheap)
 	shallower()
-	if not cheap_recursor and not cheap_projection { checker.heads[term] = normal }
+	if not cheap { checker.heads[term] = normal }
 	normal
 }
-head_step(term: int, kind: TermKind, cheap_recursor: bool, cheap_projection: bool) as int := {
-	if kind == TermKind.Free { return whnf_core(local_value(term), cheap_recursor, cheap_projection) }
-	if kind == TermKind.Let { return whnf_core(filled_with(term_third(term), term_second(term)), cheap_recursor, cheap_projection) }
+head_step(term: int, kind: TermKind, cheap: bool) as int := {
+	if kind == TermKind.Free { return whnf_core(local_value(term), cheap) }
+	if kind == TermKind.Let { return whnf_core(filled_with(term_third(term), term_second(term)), cheap) }
 	if kind == TermKind.Projection {
-		field = projected(term, cheap_recursor, cheap_projection)
-		return if field == NO_TERM then term else whnf_core(field, cheap_recursor, cheap_projection)
+		field = projected(term, cheap)
+		return if field == NO_TERM then term else whnf_core(field, cheap)
 	}
 	first_head = head_of(term)
-	head = whnf_core(first_head, cheap_recursor, cheap_projection)
+	head = whnf_core(first_head, cheap)
 	if term_kind(head) == TermKind.Lambda {
 		items = arguments(term)
 		body = term_second(head)
 		taken = 1
 		while term_kind(body) == TermKind.Lambda and taken < #items { body = term_second(body); taken += 1 }
-		return whnf_core(applied_from(filled_from(body, items, 0, taken), items, taken, #items), cheap_recursor, cheap_projection)
+		return whnf_core(applied_from(filled_from(body, items, 0, taken), items, taken, #items), cheap)
 	}
-	if head != first_head { return whnf_core(applied(head, arguments(term)), cheap_recursor, cheap_projection) }
-	reduced = recursion_step(term, head, cheap_recursor, cheap_projection)
-	if reduced == NO_TERM then term else whnf_core(reduced, cheap_recursor, cheap_projection)
+	if head != first_head { return whnf_core(applied(head, arguments(term)), cheap) }
+	reduced = recursion_step(term, head)
+	if reduced == NO_TERM then term else whnf_core(reduced, cheap)
 }
-projected(term: int, cheap_recursor: bool, cheap_projection: bool) as int := {
+projected(term: int, cheap: bool) as int := {
 	of = term_third(term)
-	field_of(if cheap_projection then whnf_core(of, cheap_recursor, yes) else whnf(of), term_first(term), term_second(term))
+	field_of(if cheap then whnf_core(of, yes) else whnf(of), term_first(term), term_second(term))
 }
 # the field of a structure's constructor applied, NO_TERM if the term is none
 field_of(term: int, structure: int, field: int) as int := {
@@ -373,7 +380,7 @@ field_of(term: int, structure: int, field: int) as int := {
 	if constructor.parameters + field < #items then items[constructor.parameters + field] else NO_TERM
 }
 # a quotient's or an inductive type's recursor one step on, NO_TERM if it is stuck
-recursion_step(term: int, head: int, cheap_recursor: bool, cheap_projection: bool) as int := {
+recursion_step(term: int, head: int) as int := {
 	if term_kind(head) != TermKind.Constant { return NO_TERM }
 	name = term_first(head)
 	if environment_state.has_quotients {
@@ -384,7 +391,7 @@ recursion_step(term: int, head: int, cheap_recursor: bool, cheap_projection: boo
 	if of == ø { return NO_TERM }
 	recursor = of.recursor
 	if recursor == ø { return NO_TERM }
-	recursor_step(term, head, of, recursor, cheap_recursor, cheap_projection)
+	recursor_step(term, head, of, recursor)
 }
 QUOTIENT_FUNCTION := 3
 quotient_step(term: int, major: int) as int := {
@@ -394,17 +401,17 @@ quotient_step(term: int, major: int) as int := {
 	if not is_constant_named(head_of(made), quotient_maker) or argument_count(made) != 3 { return NO_TERM }
 	applied_from(apply(items[QUOTIENT_FUNCTION], term_second(made)), items, major + 1, #items)
 }
-recursor_step(term: int, head: int, of: Constant, recursor: Recursor, cheap_recursor: bool, cheap_projection: bool) as int := {
+recursor_step(term: int, head: int, of: Constant, recursor: Recursor) as int := {
 	major_at = major_place(recursor)
 	items = arguments(term)
 	if major_at >= #items { return NO_TERM }
 	major = items[major_at]
-	if recursor.by_type_alone { major = constructor_by_type(major, recursor, cheap_recursor, cheap_projection) }
-	major = recursor_whnf(major, cheap_recursor, cheap_projection)
+	if recursor.by_type_alone { major = constructor_by_type(major, recursor) }
+	major = whnf(major)
 	kind = term_kind(major)
 	if kind == TermKind.Natural { major = natural_as_constructor(major) } else if kind == TermKind.String {
-		major = recursor_whnf(string_as_constructor(major), cheap_recursor, cheap_projection)
-	} else { major = structure_expanded(major, recursor.family, cheap_recursor, cheap_projection) }
+		major = whnf(string_as_constructor(major))
+	} else { major = structure_expanded(major, recursor.family) }
 	major_head = head_of(major)
 	if term_kind(major_head) != TermKind.Constant { return NO_TERM }
 	rule = recursor.rules.find(rule => rule.constructor == term_first(major_head))
@@ -416,10 +423,9 @@ recursor_step(term: int, head: int, of: Constant, recursor: Recursor, cheap_recu
 	value = applied_from(value, given, #given - rule.fields, #given)
 	applied_from(value, items, major_at + 1, #items)
 }
-recursor_whnf(term: int, cheap_recursor: bool, cheap_projection: bool) as int := if cheap_recursor then whnf_core(term, yes, cheap_projection) else whnf(term)
 # for a type with one possible value, equality above all: the constructor by the type alone, if the types agree
-constructor_by_type(term: int, recursor: Recursor, cheap_recursor: bool, cheap_projection: bool) as int := {
-	type = recursor_whnf(infer(term), cheap_recursor, cheap_projection)
+constructor_by_type(term: int, recursor: Recursor) as int := {
+	type = whnf(infer(term))
 	head = head_of(type)
 	if not is_constant_named(head, recursor.family) { return term }
 	family = constant_named(recursor.family).family
@@ -430,9 +436,9 @@ constructor_by_type(term: int, recursor: Recursor, cheap_recursor: bool, cheap_p
 	if is_same(type, infer(made)) then made else term
 }
 # a structure's value that is no constructor written as its constructor applied to its fields, outside propositions
-structure_expanded(term: int, name: int, cheap_recursor: bool, cheap_projection: bool) as int := {
+structure_expanded(term: int, name: int) as int := {
 	if not is_plain_structure(name) or is_constructor_applied(term) { return term }
-	type = recursor_whnf(infer(term), cheap_recursor, cheap_projection)
+	type = whnf(infer(term))
 	head = head_of(type)
 	if not is_constant_named(head, name) or is_proposition(type) { return term }
 	maker = (constant_named(name).family)!.constructors[0]
@@ -481,7 +487,7 @@ whnf(term: int) as int := {
 	normal = term
 	next = term
 	while next != NO_TERM {
-		normal = whnf_core(next, no, no)
+		normal = whnf_core(next, no)
 		refuse_native(normal)
 		computed = nat_computed(normal)
 		if computed != NO_TERM { normal = computed; next = NO_TERM } else { next = unfolding(normal) }
@@ -581,10 +587,11 @@ power(base: int, exponent: int) as int := {
 	if least_bits(base) * exponent > MOST_BITS { give_up("a power of more than ${MOST_BITS} bits") }
 	base ** exponent
 }
+refuse_large_numeral(is_so: bool) := { if is_so { raise "the kernel refused a `Nat` numeral because its size exceeds the maximum" } }
 shifted_left(value: int, by: int) as int := {
 	if value == 0 { return 0 }
 	if by > MOST_COUNT { raise "the kernel refused to evaluate `Nat.shiftLeft` because its second argument does not fit in a 32-bit unsigned integer" }
-	if size_in_bytes(value) + by ÷ 8 + 1 > MOST_BYTES { raise "the kernel refused a `Nat` numeral because its size exceeds the maximum" }
+	refuse_large_numeral(size_in_bytes(value) + by ÷ 8 + 1 > MOST_BYTES)
 	if by > MOST_BITS { give_up("a shift to more than ${MOST_BITS} bits") }
 	value * 2 ** by
 }
@@ -611,7 +618,7 @@ compared(left: int, right: int) as bool := {
 	found = quickly_same(left, right)
 	if found != Sameness.Unsettled { return found == Sameness.Same }
 	if (checker.eager or not holds_free(left)) and right == true_value and whnf(left) == true_value { return yes }
-	sides = Sides(whnf_core(left, no, yes), whnf_core(right, no, yes))
+	sides = Sides(whnf_core(left, yes), whnf_core(right, yes))
 	if sides.left != left or sides.right != right {
 		found = quickly_same(sides.left, sides.right)
 		if found != Sameness.Unsettled { return found == Sameness.Same }
@@ -630,8 +637,8 @@ compared(left: int, right: int) as bool := {
 			if same_projected(Sides(term_third(one), term_third(other)), term_first(one), term_second(one)) { return yes }
 		}
 	}
-	new_one = whnf_core(one, no, no)
-	new_other = whnf_core(other, no, no)
+	new_one = whnf_core(one, no)
+	new_other = whnf_core(other, no)
 	if new_one != one or new_other != other { return is_same_core(new_one, new_other) }
 	if same_applications(one, other) or same_by_eta(one, other) or same_by_eta(other, one) { return yes }
 	if same_as_structure(one, other) or same_as_structure(other, one) { return yes }
@@ -696,11 +703,11 @@ same_successors(left: int, right: int) as Sameness := {
 	other = predecessor(right)
 	if other == NO_TERM then Sameness.Unsettled else answer(is_same_core(one, other))
 }
-unfolded_on(term: int) as int := whnf_core(unfolding(term), no, yes)
+unfolded_on(term: int) as int := whnf_core(unfolding(term), yes)
 # a projection applied, reduced; NO_TERM if the term is none or stays as it is
 projection_reduced(term: int) as int := {
 	if term_kind(head_of(term)) != TermKind.Projection { return NO_TERM }
-	reduced = whnf_core(term, no, no)
+	reduced = whnf_core(term, no)
 	if reduced == term then NO_TERM else reduced
 }
 # one definition checker.unfolded, that of the greater height; Unsettled if there is none

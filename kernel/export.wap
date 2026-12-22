@@ -125,7 +125,7 @@ judge(name: int, declared: () -> text) := {
 		if environment_state.gave_up { unsettled[name] = yes }
 		print "${if environment_state.gave_up then "gave up" else "refused"} ${shown}: ${"${why}".split("\n")#1}"
 	}
-	forget_terms(environment_state.held_terms)
+	forget_made_terms(environment_state.held_terms)
 }
 judge_constant(of: Constant) := {
 	judge(of.name, () => { declare(of); "" })
@@ -136,7 +136,7 @@ warn_of_odd_function(name: int) := {
 	made = #terms.kinds
 	odd = odd_samples(name)
 	if odd != [] { print "warning ${shown_name(name)}: is computed as Lean's own, but is defined otherwise: on ${odd[0]}" }
-	forget_terms(made)
+	forget_made_terms(made)
 }
 judge_quotient(of: Constant) := judge(of.name, () => {
 	if not environment_state.has_quotients { declare_quotients() }
