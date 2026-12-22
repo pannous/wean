@@ -1,0 +1,1 @@
+- `~/.git-hooks/pre-commit` formats Markdown and stages it again; in a commit by path (`git commit -- <file>`) that reaches only git's temporary index, so the file stays listed as `MM` though nothing is pending. Owner: the user (global hook); `~/dev/bin/md-line-breaks <file>` before `git add` avoids it.  
