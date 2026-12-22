@@ -165,11 +165,11 @@ def make (form : Form Term) : KernelM Term := modifyGet fun state =>
 
 def hold (term : Term) : KernelM Unit := modify fun state => { state with held := Nat.max state.held (term.number + 1) }
 
-/-! These two are not inlined: what is read of the state is read by them alone, as code that reads a field late keeps the
-whole state till then, and a table that is still held elsewhere is copied when it grows. -/
-
 /-- Holds every term made so far, and gives their count. -/
-@[noinline] def holdTerms : KernelM Nat := modifyGet fun state => (state.made, { state with held := state.made })
+def holdTerms : KernelM Nat := modifyGet fun state => (state.made, { state with held := state.made })
+
+/-- A function of its own, not to be inlined: a test that reads `held` from the state would keep the whole state, and the
+table be copied. -/
 @[noinline] def termsUpTo (held : Nat) (terms : Table Term) : Table Term := terms.withdrawn (·.number ≥ held)
 
 /-- Forgets the terms made after the last one held. -/
