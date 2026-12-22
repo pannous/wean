@@ -3,6 +3,16 @@
 if [ "$(uname)" = Darwin ]; then slot_store=${WARP_COMPILER_STORE:-/Volumes/Build/compilers}
 elif [ -d /workspace/warp-store ]; then slot_store=${WARP_COMPILER_STORE:-/workspace/warp-store}  # the box's, shared by its agents
 else slot_store=${WARP_COMPILER_STORE:-$HOME/.cache/warp/compilers}; fi
+# the root of this tree: everything wean builds, installs or logs stays below it, never in wap's tree, its store or ~/dev/bin
+WEAN_TREE=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# the days the user gave wean a slot of its own beside wap's: then its runs wait for each other only, one at a time.
+# On any other day they queue in the shared store behind wap's (scripts/job-slot.sh)
+OWN_SLOT_DAYS=(2026-12-22)
+own_slot=
+if [ -z "${WARP_COMPILER_STORE:-}" ] && [[ " ${OWN_SLOT_DAYS[*]} " == *" $(date +%F) "* ]]; then
+	own_slot=1 slot_store=$WEAN_TREE/data
+	mkdir -p "$slot_store/job-slots" && echo 1 >"$slot_store/job-slots/count"
+fi
 # the integrator's landing trees, warp's and wap's: their runs may take one more job slot, which no other run takes, so
 # a landing never starves (a tree whose name only starts the same, integrate2, is no landing tree), and run all their
 # tests at once
@@ -18,19 +28,19 @@ landing_run() {
 test_runners() {
 	if [ "$(uname)" = Darwin ] && ! landing_run "$@"; then echo 1; else echo $(( $(getconf _NPROCESSORS_ONLN) - FREE_CORES )); fi
 }
-# the compilers built from wap's tree, shared by every tree on this Mac, each in a folder named by the hash of its
-# inputs (test/wap/compile.sh); its volume is the worktrees', so a tree copies from it by clones
-WAP_STORE_VOLUME=/Volumes/Worktrees
-WAP_STORE=$WAP_STORE_VOLUME/Build/wap-store
-# wap_store_found: the store's real path; elsewhere than a Mac there is none, and a Mac without its volume says so
-wap_store_found() {
-	[ "$(uname)" = Darwin ] || return 1
-	/sbin/mount | grep -q " on $WAP_STORE_VOLUME " || { echo "wap: $WAP_STORE_VOLUME is not mounted: the compiler builds into this tree's data/, shared with no other tree" >&2; return 1; }
-	mkdir -p "$WAP_STORE" && (cd -P "$WAP_STORE" && pwd -P)
-}
+# wean's seed: a native wap with its wap-seed/ and lib/ beside it, first copied from wap's (scripts/refresh-seed.sh
+# --adopt), then built by wean itself. It is put before every other wap on PATH once: what a test puts before it stays
+WEAN_SEED=$WEAN_TREE/data/seed
+[ "${WEAN_SEED_LEADS:-}" = "$WEAN_SEED" ] || export WEAN_SEED_LEADS=$WEAN_SEED PATH=$WEAN_SEED:$PATH
+# seed_required: ends the script where wean has no seed: another wap on PATH is never used in its place
+seed_required() { [ -x "$WEAN_SEED/wap" ] && [ -f "$WEAN_SEED/wap-seed/wap.wasm" ] || { echo "no seed at $WEAN_SEED: scripts/refresh-seed.sh --adopt <folder of a native wap> takes one" >&2; exit 2; }; }
+# the compilers built from this tree, each in a folder named by the hash of its inputs (test/wap/compile.sh)
+WAP_STORE=$WEAN_TREE/data/builds
+# wap_store_found: the store's real path
+wap_store_found() { mkdir -p "$WAP_STORE" && (cd -P "$WAP_STORE" && pwd -P); }
 # the compilers the store keeps: the newest WAP_STORE_KEPT_COUNT, and every one younger than WAP_STORE_KEPT_HOURS
-WAP_STORE_KEPT_COUNT=100
-WAP_STORE_KEPT_HOURS=24
+WAP_STORE_KEPT_COUNT=4
+WAP_STORE_KEPT_HOURS=2
 # wap_store_pruned [--dry-run] [<store>]: the store's compiler folders (wap1-*) beyond the kept ones removed, each one
 # printed; a folder a process has open (its files, its working folder), or the installed wap or its seed lives in, stays.
 # --dry-run only prints them. test/wap/compile.sh runs it after each build, so the store never outgrows its volume

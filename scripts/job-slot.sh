@@ -10,10 +10,18 @@ RETRY_SECONDS=1
 ALONE_WAIT_SECONDS=1800
 # a run waiting this long for a slot names, once, what holds each slot, so a hang's report says what it waits on
 HOLDERS_SAID_AFTER_SECONDS=600
+# how long a run of wean lets wap's queue go first; then it takes one slot that frees, so a fleet that never rests does
+# not hold it for ever
+WAP_FIRST_SECONDS=900
+# wap's runs that wean never starts beside, whatever it waited: its census, its seed build, its whole suite (run.sh of no area)
+WAP_HEAVY_RUNS='(ratchet_census\.sh|wap-census\.warp|refresh-seed\.sh|test/wap/run\.sh( --[a-z-]+)*$)'
 source "$(dirname "$0")/lib/platform.sh"
 source "$(dirname "$0")/lib/slots.sh"
 [ $# -gt 0 ] || { echo "usage: job-slot.sh [--measure] [--alone] <command…>" >&2; exit 2; }
+# in the machine's shared store wean's runs come after all of wap's (AGENTS.md: wap first); in a store of its own (a
+# test's, or wean's on a day it has one) a run is a ticket like any other
 slot_class=ticket
+[ -n "${WARP_COMPILER_STORE:-}${own_slot:-}" ] || slot_class=wean
 [ "$1" != --measure ] || shift
 # a runaway command, past the memory or time cap, is killed and named (scripts/guarded.sh)
 guarded="$(dirname "$0")/guarded.sh"
@@ -53,13 +61,22 @@ slot_holders() {
 			}
 		}' | sort
 }
+# whether this run may take a slot now: the oldest of the queue; one of wean's also when it let wap go first long
+# enough, but only one at a time and never beside wap's heavy runs
+slot_turn() {
+	[ "$slot_class" = wean ] || { slot_ticket_oldest "$jobs_folder"; return; }
+	{ slot_ticket_oldest "$jobs_folder" || [ $((SECONDS - queued)) -ge $WAP_FIRST_SECONDS ]; } &&
+		! ps -A -o command= | grep -v "$WEAN_TREE" | grep -qE "$WAP_HEAVY_RUNS" &&
+		! ps -A -o command= | grep -qE "^${SLOT_LOCK[*]} $jobs_folder/[0-9]+ .*$WEAN_TREE/"
+}
 # the command run in the slot that frees for the oldest waiter, its status; a landing run not yet the oldest tries its
 # extra slot only
 slot_waited() {
 	slot_ticket_take "$jobs_folder"
+	queued=$SECONDS
 	while :; do
 		slots_read
-		if slot_ticket_oldest "$jobs_folder"; then slot_from=1; elif [ -n "$landing" ]; then slot_from=$slots; else slot_from=; fi
+		if slot_turn; then slot_from=1; elif [ -n "$landing" ]; then slot_from=$slots; else slot_from=; fi
 		if [ -n "$slot_from" ]; then
 			slot_tried "$jobs_folder" "$slots" "$@"
 			status=$?

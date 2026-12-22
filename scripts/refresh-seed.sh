@@ -5,27 +5,39 @@
 # known; B is A compiling it beside the tree's types module, C is B compiling it again. The last stage built is the new
 # seed once it compiles and runs hello: no identical bytes asked, a fixpoint is only reported. A
 # compiler source word new in the tree's types module reaches the source a seed later: such a change lands after a
-# refresh. The native wap is rebuilt from the tree's driver by the new seed. The new seed is
-# published as the pre-release wap-seed-<date>-<sha8> on pannous/wap, built from the tree's HEAD, and wap-seed.lock
-# names it, committed in the tree.
-# usage: scripts/refresh-seed.sh [--check] [<tree>, default this checkout]   (--check: run the stages, replace nothing)
+# refresh. The native wap is rebuilt from the tree's driver by the new seed. The seed is this tree's own, in data/seed
+# (scripts/lib/platform.sh WEAN_SEED): nothing is published, and nothing outside the tree is written. The one it replaces
+# is kept in data/seeds/<its name>, and wap-seed.lock names the new one, committed in the tree.
+# usage: scripts/refresh-seed.sh [--check]          (--check: run the stages, replace nothing)
+#        scripts/refresh-seed.sh --adopt <folder>   the seed copied from a native wap's folder (~/dev/bin), where
+#                                                   wap-seed.lock names that very compiler
 # The modules run on the native wap on PATH (scripts/lib/wap-host.sh). A stage takes about half a minute.
 set -u -o pipefail
 STAGES="A B C"
-REPOSITORY=pannous/wap
 LOCK=wap-seed.lock
+# what the new seeds are named by, before their date and hash
+SEED_NAME=wean-seed
 # how much more the new compiler may cost than the seed compiling wap's source, in percent, before the new seed is
 # refused as slower; each is timed this many times in turns and counted by its best, so a busy machine, which slows a
 # run by up to twice as much an hour later, slows both alike
 SLOWER_PERCENT=200
 TIMING_ROUNDS=2
+source "$(dirname "$0")/lib/wap-beside.sh"
+tree=$WEAN_TREE
+hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+if [ "${1-}" = --adopt ]; then
+	from=$(cd "${2:?usage: refresh-seed.sh --adopt <folder of a native wap>}" && pwd) || exit 2
+	[ ! -e "$WEAN_SEED" ] || { echo "refresh-seed: $WEAN_SEED is there already" >&2; exit 2; }
+	[ "$(hash_of "$from/wap-seed/wap.wasm")" = "$(cut -d' ' -f2 "$tree/$LOCK")" ] || { echo "refresh-seed: $from holds another compiler than $LOCK names" >&2; exit 1; }
+	adopting=$WEAN_SEED.$$
+	mkdir -p "$adopting/lib" && cp -c "$from/wap" "$adopting/" && cp -cR "$from/wap-seed" "$adopting/" && cp -c "$from/lib/libwarp_wasmtime.dylib" "$adopting/lib/" &&
+		mv "$adopting" "$WEAN_SEED" && echo "refresh-seed: $WEAN_SEED copied from $from"
+	exit
+fi
 check=
 [ "${1-}" = --check ] && { check=1; shift; }
-tree=$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd) || exit 2
-installed=$(command -v wap) || { echo "refresh-seed: no native wap on PATH: install the wap and wap-seed/ of the release wap-seed.lock names" >&2; exit 2; }
-source "$(dirname "$0")/lib/wap-beside.sh"
+seed_required
 seed=$(wap_seed_found)
-[ -f "$seed" ] || { echo "refresh-seed: no seed at $seed" >&2; exit 2; }
 # the scratch folder by its real path: a module's WASI follows no link, and data/ is often one (test/wap/compile.sh)
 mkdir -p "$tree/data" && scratch=$(cd -P "$(mktemp -d "$tree/data/refresh-seed.XXXXXX")" && pwd -P) || exit 2
 trap 'rm -rf "$scratch"' EXIT
@@ -131,18 +143,10 @@ if [ -n "$check" ]; then
 	cmp -s "$chosen" "$seed" && echo "refresh-seed: the seed is that stage" || echo "refresh-seed: the seed differs from that stage (--check: kept)"
 	exit 0
 fi
-# installed by one move each, the old seed's folder taken into the scratch folder, which goes with it
-mv "$folder" "$scratch/replaced-seed" && mv "$staged/wap-seed" "$folder" && mv -f "$staged/wap" "$native/wap" && echo "refresh-seed: installed $seed and $native/wap" || { echo "refresh-seed: the install broke off; the old seed's folder is $scratch/replaced-seed" >&2; trap - EXIT; exit 1; }
-# the types module's certificates, made by the new seed and signed into its folder, go with it; where none can be made, the
-# seed goes without them and every wap verify searches its proofs
-"$tree/scripts/certify.sh" --install || echo "refresh-seed: the types module was not certified; the seed is published without certificates" >&2
-beside=$scratch/wap-seed-beside.tar.gz
-COPYFILE_DISABLE=1 tar -czf "$beside" -C "$folder" $(cd "$folder" && ls | grep -v -e '\.cwasm$' -e '^wap\.wasm$') || { echo "refresh-seed: what the seed reads beside itself was not packed" >&2; exit 1; }
-release=wap-seed-$(date +%Y-%m-%d)-$(shasum -a 256 "$seed" | cut -c1-8)
-gh release create "$release" "$seed" "$beside" --repo "$REPOSITORY" --prerelease --title "$release" --target "$source_commit" \
-	--notes "wap's seed compiler: wap/compiler.wap of ${source_commit:0:10}, compiled by the stages A B C." ||
-	{ echo "refresh-seed: $release was not published (its source ${source_commit:0:10} must be on GitHub first: push it); wap-seed.lock is unchanged" >&2; exit 1; }
-echo "refresh-seed: published $release"
-echo "$release $(shasum -a 256 "$seed" | cut -d' ' -f1)" >"$tree/$LOCK"
-git -C "$tree" add "$LOCK" && git -C "$tree" commit -q -m "chore: $LOCK names $release, built from ${source_commit:0:10}" -- "$LOCK" &&
-	echo "refresh-seed: $LOCK committed in $tree: push it with the tree"
+# the seed replaced is kept, by its name, so every link of the seed chain stays; the new one moves into its place
+kept=$tree/data/seeds/$(cut -d' ' -f1 "$tree/$LOCK")
+mkdir -p "$(dirname "$kept")" && mv "$WEAN_SEED" "$kept" && mv "$staged" "$WEAN_SEED" || { echo "refresh-seed: the install broke off; the old seed is $kept" >&2; exit 1; }
+sha=$(hash_of "$seed")
+name=$SEED_NAME-$(date +%Y-%m-%d)-${sha:0:8}
+echo "$name $sha" >"$tree/$LOCK"
+git -C "$tree" commit -q -m "chore: $LOCK names $name, built from ${source_commit:0:10}" -- "$LOCK" && echo "refresh-seed: $name is the seed, $LOCK committed"

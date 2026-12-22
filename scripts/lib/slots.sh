@@ -14,9 +14,10 @@ elif command -v flock >/dev/null; then SLOT_LOCK=(flock -n -E "$LOCK_HELD_ELSEWH
 # goes to the oldest ticket whose process lives
 TICKET_COUNTER=next
 TICKET_DIGITS=9
-# the classes of waiters, served in this order: a landing tree's run, the scarce one, then every other (a build, a test,
-# a measure); a class gets a slot only while none before waits
-TICKET_CLASSES=(landing ticket)
+# the classes of waiters, served in this order: a landing tree's run, the scarce one, then every other of wap's (a build,
+# a test, a measure), then wean's, which wap's own copy of this list does not know; a class gets a slot only while none
+# before waits
+TICKET_CLASSES=(landing ticket wean)
 alive() { kill -0 "$1" 2>/dev/null; }
 # slot_ticket_take <folder> [number]: slot_ticket is this process's new place in the queue (at its end, or at the given
 # number: 0 is its head), removed when its command starts (slot_tried) or the process ends

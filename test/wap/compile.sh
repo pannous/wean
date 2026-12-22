@@ -1,18 +1,19 @@
 # the helper of wap's shell tests (source it): ran <name> <program> is what the program printed, compiled by wap, the
 # new compiler, and run, or the compiler's error. Its modules run on the native wap on PATH (wap/extensions/native)
 source "$(dirname "${BASH_SOURCE[0]}")/../native/checks.sh"
-wap=$(command -v wap) || { echo "no native wap on PATH: scripts/refresh-seed.sh installs it" >&2; exit 2; }
 tree="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source_compiler="$tree/wap/compiler.wap"
 source "$tree/scripts/lib/wap-beside.sh"
 source "$tree/scripts/lib/platform.sh"
+seed_required
+wap=$(command -v wap)
 # the folder runs go in, and the compilers built, one folder each named by their inputs (wap_compiler_key), in the store
 # every tree shares, else in the tree's data/ (scripts/lib/platform.sh)
 data=$(wap_tree_data "$tree") || exit 1
 store=$(wap_builds_found "$tree")
 # wap's seed, wap built by itself, beside the native wap with its types module and kernel (scripts/refresh-seed.sh)
 seed=$(wap_seed_found)
-[ -f "$seed" ] || { echo "no wap seed at $seed: scripts/refresh-seed.sh --wap installs it" >&2; exit 2; }
+[ -f "$seed" ] || { echo "no wap seed at $seed: scripts/refresh-seed.sh --adopt takes one" >&2; exit 2; }
 # wap's compiler built by itself <n> times into <folder>, a folder holding it already kept; prints the module, or the
 # failed step's error. A module reads its types module beside itself (the host reads no link out of a folder): wap0.wasm
 # is the source compiled by the seed beside the seed's types module, so a rule form the tree's types module is the first

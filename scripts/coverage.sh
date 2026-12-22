@@ -15,7 +15,7 @@ COVERED_MARK=covered
 # samples that bring in one of these C libraries open a window even under --no-window, so coverage leaves them out
 WINDOW_LIBRARIES='raylib'
 tree="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-wap=$(command -v wap) || { echo "coverage.sh: no native wap on PATH: scripts/refresh-seed.sh installs it" >&2; exit 2; }
+source "$(dirname "$0")/lib/platform.sh"; seed_required; wap=$(command -v wap)
 out="$tree/data/wap-tests/coverage.txt"
 work="$tree/data/coverage"
 
