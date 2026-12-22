@@ -1,39 +1,51 @@
 # read: tests/elab tests/elab_fail tests/compile tests/compile_bench, part 2 of 3
 
-Commit 9288fb3, Linux x86_64. The part was not started: the first check of section 2 fails, so no file was compared.
-
-## What fails
-
-`bash scripts/wasm.sh wean` ends with exit 1 after 38 s, in the step that makes `wean/Command.lean` a program:
+Commit 6317861, Linux x86_64, 960 of 1183 files, 2026-12-22 13:58:19.
 
 ```
-uncaught exception: unknown module prefix 'Lean'
-
-No directory 'Lean' or file 'Lean.olean' in the search path entries:
-/home/user/wean/data/lean/runtime
-/home/user/wean/data/lean/programs
-/opt/wap-toolchain/lean/lib/lean
+differs	lean/tests/compile/compact_closure_cross.lean	exit 1: 1,2c1,2 < cross 7 < cross 99 --- 
+differs	lean/tests/elab/KyleAlg.lean	exit 0: 1,7c1,7 < 31 < 38 < 45 
+differs	lean/tests/elab/Process.lean	exit 1: 1,12c1 < 1 < 0 < "ho!\n" 
+differs	lean/tests/elab/async_select_timer.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.Timer.mk' 
+differs	lean/tests/elab/async_systems_info.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.System.uptime' 
+differs	lean/tests/elab/async_tcp_server_client.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.TCP.Socket.new' 
+differs	lean/tests/elab/dbgMacros.lean	exit 0: 1a2,4 > PANIC at g elab.dbgMacros:10:14: unreachable code has been reached > PANIC at h elab.dbgMacros:16:0: assertion violation: x != 0 > f2, x: 10 
+differs	lean/tests/elab/decideNative.lean	exit 1: 0a1,6 > step > output:  > decideNative.lean:39:0-39:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: 
+differs	lean/tests/elab/doNotation2.lean	exit 1: 0a1,32 > >>> xs: [1, 2, 3] > >>> xs: [10] > >> x: 1 
+differs	lean/tests/elab/doNotation5.lean	exit 1: 0a1,14 > nat exception 1010 > string exception balance is zero > (Except.ok (Except.ok 1010), 1000) 
+differs	lean/tests/elab/docstringRewrites.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'IO.Process.spawn' 
+differs	lean/tests/elab/eval.lean	exit 1: 0a1,40 > (_ + 1, _ + 1) > (_ + 1, _ + 1) > (_, 0) 
+differs	lean/tests/elab/handleLocking.lean	exit 1: 0a1,15 > handleLocking.lean:21:0-21:5: error: unsupported operation (error code: 95, wASI has no locks of files) > handleLocking.lean:20:0-20:11: error: ❌️ Docstring on `#guard_msgs` does 
+differs	lean/tests/elab/json.lean	exit 0: 0a1,9 > 0.000000 > 0.000000 > 1.000000 
+differs	lean/tests/elab/nat_size_limit.lean	exit 1: 0a1,19 > 340282366920938463463374607431768211456 > nat_size_limit.lean:28:0-28:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  
+differs	lean/tests/elab/networkInterfaces.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Net.interfaceAddresses' 
+differs	lean/tests/elab/openssl.lean	exit 1: 0a1,5 > 0 > openssl.lean:5:0-5:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  
+differs	lean/tests/elab/ptrAddr.lean	exit 1: 0a1,9 > >> 309045912 > >> (1, 2) == (1, 2) > 0 
+differs	lean/tests/elab/sharecommon_mpz.lean	exit 1: 0a1,9 > 1000000000000000000000000001 > 1000000000000000000000000001 > false 
+lacking	lean/tests/compile/incr_header_mismatch.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/compile_bench/incr_header_save.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/5664.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/6043.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/async_cancellation.lean	nobody provides Std.Internal.UV.Timer.mk 
+lacking	lean/tests/elab/async_http_body.lean	nobody provides Std.Internal.UV.Timer.mk 
+lacking	lean/tests/elab/async_http_fuzz_limits.lean	nobody provides Std.Internal.UV.Timer.mk 
+lacking	lean/tests/elab/async_http_response_framing.lean	nobody provides Std.Internal.UV.Timer.mk 
+lacking	lean/tests/elab/async_http_uri.lean	nobody provides Std.Net.IPv4Addr.ofString 
+lacking	lean/tests/elab/bv_axiom_check.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_cast.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_decide_mdata.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_decide_shift_to_nat.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_extract.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_llvm.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_popcount.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_relation.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_structures.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_sym.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/bv_unused.lean	nobody provides IO.Process.spawn 
+lacking	lean/tests/elab/cancellation_context.lean	nobody provides Std.Internal.UV.Timer.mk 
+lacking	lean/tests/elab/context_async.lean	nobody provides Std.Internal.UV.Timer.mk 
+    917 alike
+     19 differs
+     22 lacking
+      2 left-out
 ```
-
-## Why
-
-`wean/Backend/Main.lean:19` finds the library by `initSearchPath (← findSysroot)`, which asks the first `lean` in `PATH`. After `. /etc/profile.d/wap-toolchain.sh` that is `/opt/wap-toolchain/lean/bin/lean`: the same 4.34.1, but with the Init library only, and `wean/Command.lean` imports `Lean`. `scripts/wasm.sh` takes `lean` and `lake` from the full toolchain in `~/.elan` by path, but calls `data/lean/bin/backend` with `PATH` as it is.
-
-## What was tried to be sure of it
-
-With the full toolchain first, in the shell of the checks only:
-
-```bash
-. /etc/profile.d/wap-toolchain.sh
-export PATH=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin:$PATH
-```
-
-- `bash scripts/wasm.sh wean`: exit 0, 61 s
-- `echo '#eval 1+1' | data/lean/wean/bin/lean --stdin`: `2`
-- `bash test/backend/compare.sh lean/tests/elab/1018.lean`: `1 alike`
-
-So nothing else stood in the way of these checks. Either `scripts/wasm.sh` puts its `$bin` first in `PATH` for the backend, or the note does for the job `read`; the other parts of `read` meet the same on such a box.
-
-## The box
-
-4 cores, 15 GB of memory, about 7 minutes. wasmtime 51.0.1. All steps of section 1 worked as written; the seed's 404 for a Linux archive is the one the note names.
