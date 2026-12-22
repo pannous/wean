@@ -196,7 +196,7 @@ def closeHandle (x : Address) : BaseIO Unit := do
   if file >= firstOwnFile then discard <| C.close file.toUInt64
 
 /-- A promise that nobody can keep any more, while its task has no value: that task is to learn it when next a task runs. -/
-def isBroken (x tag : Address) : BaseIO Bool := do
+@[inline] def isBroken (x tag : Address) : BaseIO Bool := do
   if isTag tag .promise then return (← load ((← load (x.past fieldsAt)).past fieldsAt)) == 0 else return false
 
 partial def freeAll (waiting : Address) : BaseIO Unit := do
@@ -223,7 +223,7 @@ def drop (x : Address) : BaseIO Unit := do
   if count == 1 then free x
   else if count != lasting.toUSize then store x (count - 1)
 
-@[export lean_dec]
+@[inline, export lean_dec]
 def dropValue (x : Address) : BaseIO Unit := do
   unless isSmall x do drop x
 
@@ -233,14 +233,14 @@ def keepMany (x : Address) (more : Address) : BaseIO Unit := do
   guardCount count
   if count != lasting.toUSize then store x (count + more)
 
-@[export lean_inc_n]
+@[inline, export lean_inc_n]
 def keepValueMany (x : Address) (more : Address) : BaseIO Unit := do
   unless isSmall x do keepMany x more
 
-@[export lean_inc_ref]
+@[inline, export lean_inc_ref]
 def keep (x : Address) : BaseIO Unit := keepMany x 1
 
-@[export lean_inc]
+@[inline, export lean_inc]
 def keepValue (x : Address) : BaseIO Unit := keepValueMany x 1
 
 @[inline] def isExclusive (x : Address) : BaseIO Bool := return (← load x) == 1

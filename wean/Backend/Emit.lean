@@ -203,6 +203,12 @@ def literalOf : Decl → Option Instruction
     | _ => none
   | _ => none
 
+/-- The function exported under a name, if it is marked to stand in the place of its calls. -/
+def inlineOf (symbol : String) : Emitter (Option Decl) := do
+  let { env, exports, .. } ← read
+  let some name := exports[symbol]? | return none
+  if Compiler.hasInlineAttribute env name then some <$> declarationOf name else return none
+
 partial def calleeOf (name : Name) : Emitter Callee := do
   let declaration ← declarationOf name
   if (← read).initializers.contains name && declaration.params.isEmpty then return .constant
@@ -224,10 +230,9 @@ partial def calleeOf (name : Name) : Emitter Callee := do
           #[.instruction (.call (← get).importIndex[symbol]!)] (hostGives declaration)
       match (← read).exports[symbol]? with
       | some provider =>
-        let provided ← declarationOf provider
-        sameSignature declaration provided
+        sameSignature declaration (← declarationOf provider)
         match ← calleeOf provider with
-        | .function index _ => return .function index <| if Compiler.hasInlineAttribute (← read).env provider then provided else none
+        | .function index _ => return .function index (← inlineOf symbol)
         | callee => return callee
       | none => lacking name symbol
     | _ => lacking name (toString name)
@@ -324,10 +329,11 @@ structure FunctionState where
   places : Std.HashMap Index (Option Nat × IRType) := {}
   joins : Std.HashMap Index Join := {}
 
-/-- Where the value of a body goes that stands in the place of a call: to a local, and out of the block of that depth. -/
+/-- Where the value of a body goes that stands in the place of a call: to a local if anybody wants it, and out of the
+block of that depth. -/
 structure Goal where
   depth : Nat
-  place : Nat
+  place : Option Nat
 
 /-- The function being written, and its parameters. -/
 structure Self where
@@ -607,7 +613,7 @@ partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
   | .vdecl x type value rest => do
     if let some (called, given) ← openedCall value then
       if ← isLast x rest then return done ++ (← opened depth called given none)
-      if let some place ← declare x type then
+      if let place@(some _) ← declare x type then
         let inside ← opened (depth + 1) called given (some { depth, place })
         return ← codeOf depth (done.push (.block none inside)) rest
     if let some call ← lastCall x value rest depth then return done ++ call
@@ -630,17 +636,19 @@ partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
   | .inc x count checked _ rest => do
     let symbol := if checked then "lean_inc" else "lean_inc_ref"
     let x ← valueIn x
-    let call ← if count == 1 then action symbol #[x] else action (symbol ++ "_n") #[x, constant count]
+    let call ← if count == 1 then counting depth symbol #[x] else counting depth (symbol ++ "_n") #[x, constant count]
     codeOf depth (done ++ call) rest
   | .dec x _ checked _ rest => do
-    codeOf depth (done ++ (← action (if checked then "lean_dec" else "lean_dec_ref") #[← valueIn x])) rest
+    codeOf depth (done ++ (← counting depth (if checked then "lean_dec" else "lean_dec_ref") #[← valueIn x])) rest
   | .del x rest => do codeOf depth (done ++ (← action "lean_del_object" #[← valueIn x])) rest
   | .case _ x type alternatives => do choice depth done (← tagOf x type) alternatives
   | .ret value => do
     let value ← argument value
     match (← read).goal with
     | none => return done ++ #[value, giveBack]
-    | some goal => return done ++ #[value, .localSet goal.place, .jump (depth - 1 - goal.depth)]
+    | some goal =>
+      let set := match goal.place with | some place => #[value, .localSet place] | none => #[]
+      return done ++ set ++ #[.jump (depth - 1 - goal.depth)]
   | .jmp join given => do
     let some target := (← get).joins[join.idx]? | refuse s!"{(← read).name}: {join} is not declared"
     return done ++ (← argumentsFor target.params given) ++ (← assignAll target.params)
@@ -654,6 +662,12 @@ where
     let code ← withReader (fun _ => { name, params, isOpened := true, goal }) <| codeOf depth start body
     modify fun state => { state with places, joins }
     return code
+  /-- An action of the runtime on an object's count. -/
+  counting (depth : Nat) (symbol : String) (given : Code) : Body Code := do
+    if !(← read).isOpened then
+      if let some called ← inlineOf symbol then
+        return #[.block none (← opened (depth + 1) called given (some { depth, place := none }))]
+    action symbol given
   /-- The last alternative is taken for every other tag. -/
   choice (depth : Nat) (done tag : Code) (alternatives : Array Alt) : Body Code := do
     match alternatives with
