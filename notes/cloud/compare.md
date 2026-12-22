@@ -13,6 +13,7 @@ Never edit `kernel/`, `parser/` or anything else but your results file; never al
 | `parser` | Lean's files: the syntax trees wean reads against Lean's, command by command | 12 |  
 | `read` | Lean's own tests, elaborated by Lean's frontend as WebAssembly on wean's kernel, against the output they expect | 8 |  
 | `lake` | Lean's test packages, built and run by Lean's Lake as WebAssembly, without C | 3 |  
+| `script` | the rest of Lean's suite, each file judged by the script of its folder, with wean's `lean` | 1 |  
 | `library` | modules of Lean's library compiled by Lean's frontend as WebAssembly on wean's kernel, against the files Lean ships, byte for byte | 6 |  
 
 - `kernel`, `twins` and `library` take the areas Init, Std, Lean (2356 modules). `parser` takes Init, Std, Lean, tests/elab (5486 files), `read` takes tests/elab, tests/elab_fail, tests/elab_bench, tests/server_interactive, tests/compile and tests/compile_bench (about 3700), `lake` takes tests/pkg, tests/lake/tests and tests/lake/examples (108 folders). Without areas a part holds its share of all.  
@@ -91,7 +92,7 @@ bash test/parser/compare.sh --warm Init
 bash test/parser/compare.sh lean/src/Init/SizeOf.lean
 ```
 
-Before `read`, `library` and `lake`. First wasmtime's C library, on which wean's host is built (`host/host.c`):  
+Before `read`, `library`, `lake` and `script`. First wasmtime's C library, on which wean's host is built (`host/host.c`):  
 
 ```bash
 mkdir -p data/host/wasmtime

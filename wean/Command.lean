@@ -61,6 +61,13 @@ def switches : List Switch := [
 /-- Those whose long form may stand without a value. -/
 def optionalWhenLong : List Char := ['o', 'i', 'T', 'c', 'b']
 
+/-- By its long name, of which so much is enough as no other begins with (C's `getopt_long`). -/
+def ofName? (name : String) : Option Switch :=
+  switches.find? (·.long == some name) <|>
+    match switches.filter (·.long.any (·.startsWith name)) with
+    | [one] => some one
+    | _ => none
+
 /-- What the shell takes for a switch that it does not know, and says so. -/
 def unknown : Char := '?'
 
@@ -74,7 +81,7 @@ def ofWord (word : String) (rest : List String) : List Given × List String :=
       | [name] => (name, none)
       | name :: values => (name, some ("=".intercalate values))
       | [] => ("", none)
-    match switches.find? (·.long == some name), value with
+    match ofName? name, value with
     | none, _ => ([(unknown, none)], rest)
     | some { letter, takes := .nothing, .. }, none => ([(letter, none)], rest)
     | some { takes := .nothing, .. }, some _ => ([(unknown, none)], rest)
@@ -127,14 +134,31 @@ partial def read (asked : Asked) : List String → EIO UInt32 Asked
       if asked.options.isRun then return { asked with files := rest.toArray }
     read asked rest
 
+/-- The module that is compiled, with its package. -/
+def Asked.module (asked : Asked) : IO (Lean.Name × Option Lean.PkgId) := do
+  if let some setup := asked.setup then
+    let setup ← Lean.ModuleSetup.load setup
+    return (setup.name, setup.package?)
+  let some (file : String) := asked.files[0]? | throw (IO.userError "-c needs a file")
+  return (← Lean.moduleNameOfFileName file (asked.root.map System.FilePath.mk), none)
+
+/-- The files that a note tells of go beside it if nobody asks for them elsewhere. -/
+def Asked.withOlean (asked : Asked) : EIO UInt32 Asked := do
+  let (some note, none) := (asked.code, asked.olean) | return asked
+  let made : IO System.FilePath := do
+    let olean := Lean.modToFilePath (note ++ ".module") (← asked.module).1 "olean"
+    if let some folder := olean.parent then IO.FS.createDirAll folder
+    return olean
+  match ← made.toBaseIO with
+  | .ok olean => asked.process ('o', some olean.toString)
+  | .error error =>
+    (IO.eprintln error).catchExceptions fun _ => pure ()
+    throw 1
+
 /-- The note in the place of the C that was asked for, once the module is written. -/
 def Asked.writeNote (asked : Asked) : IO Unit := do
-  let some note := asked.code | return
-  let some olean := asked.olean | throw (IO.userError "wean writes no C: -c makes a note of the module that -o writes")
-  let (module, package?) ← match asked.setup, asked.files.toList with
-    | some setup, _ => let setup ← Lean.ModuleSetup.load setup; pure (setup.name, setup.package?)
-    | none, file :: _ => pure (← Lean.moduleNameOfFileName file (asked.root.map System.FilePath.mk), none)
-    | none, [] => throw (IO.userError "-c needs a file")
+  let (some note, some olean) := (asked.code, asked.olean) | return
+  let (module, package?) ← asked.module
   Note.write note module package? olean
 
 end Command
@@ -144,7 +168,7 @@ def main (arguments : List String) : IO UInt32 := do
   Command.enableInitializers
   -- the plugins among the switches add to what an environment holds
   Command.setInitializing true
-  let read ← (Command.read {} arguments).toBaseIO
+  let read ← (Command.read {} arguments >>= (·.withOlean)).toBaseIO
   Command.setInitializing false
   match read with
   | .ok asked => do

@@ -2,6 +2,7 @@
 # test/backend/compare.sh: Lean's own tests, run as WebAssembly by wean, against the output they expect.
 #   compare.sh [--every <n>] [--results <rows>] [<file.lean>|<folder>…]   without files: lean/tests/compile and compile_bench
 #   compare.sh lean/tests/pkg lean/tests/lake/{tests,examples}   each folder with a script of its own, by wean's lake
+#   compare.sh lean/tests/{docparse,misc,server} lean/doc/examples   each file by the script of its folder
 #   compare.sh --list <file.lean>|<folder>…   only names the tests
 #   compare.sh --summary <rows   what the rows of earlier runs say together
 # A file of lean/tests/elab, elab_fail or elab_bench is read by the command wean (scripts/wasm.sh wean); one of
@@ -34,7 +35,13 @@ reader=$TREE/data/lean/wean/bin/lean
 export PATH=${reader%/*}:$PATH
 made=$TREE/data/lean/programs
 
-TESTS=$TREE/lean/tests
+SUITE=$TREE/lean
+# a copy of the tests that have scripts, for they write where they stand
+copy=$made/suite
+COPIED=(tests/util.sh tests/pkg tests/lake tests/docparse tests/misc tests/misc_dir tests/server doc/examples)
+# the folders whose script is called for each of their files, and these files
+PILES='/(docparse/[^/]*\.txt|misc/[^/]*\.sh|server/[^/]*\.lean|doc/examples/[^/]*\.lean)$'
+isInPile() { [[ $1 =~ $PILES ]]; }
 # the script of a folder of tests, by the first of these names
 SCRIPTS=(run_test.sh test.sh)
 # not run by Lean's suite either (lean/tests/CMakeLists.txt): what it calls flaky, needs elan or the net, or takes too long
@@ -75,31 +82,30 @@ scriptOf() { # <folder>
 	for script in "${SCRIPTS[@]}"; do [ ! -f "$1/$script" ] || { echo "$script"; return; }; done
 	return 1
 }
-# with a copy of the tests, for they build where they stand
-runFolder() { # <folder in the copy> <folder of the commands lean and lake>
-	local copy=$made/tests
+runScript() { # <folder in the copy> <folder of the commands lean and lake> [<file of the folder>]
 	(
 		cd "$1" || exit
 		unset LEAN_PATH LEAN_SYSROOT
-		export PATH=$2:$PATH STAGE=1 SRC_DIR=$TREE/lean/src TEST_DIR=$copy BUILD_DIR=$copy SCRIPT_DIR=$TREE/lean/script LAKE=lake
+		export PATH=$2:$PATH STAGE=1 SRC_DIR=$SUITE/src TEST_DIR=$copy/tests BUILD_DIR=$copy SCRIPT_DIR=$SUITE/script LAKE=lake
 		# shellcheck disable=SC2016
-		timeout "$FOLDER_SECONDS" bash -c 'source "$TEST_DIR/util.sh"; source "./$1"' "$1" "$(scriptOf .)"
+		timeout "$FOLDER_SECONDS" bash -c 'source "$TEST_DIR/util.sh"; script=$1; shift; source "./$script"' "$1" "$(scriptOf .)" "${@:3}"
 	) </dev/null
 }
-folder() { # <folder>: the row of a test that is a folder with a script
-	local file=$1 path=${1#"$TESTS"/} status=0
-	local at=$made/tests/$path out=$made/tests/${path//\//.}.out
+byScript() { # <folder>|<file of a pile>: the row of a test that a script judges
+	local file=$1 path=${1#"$SUITE"/} status=0 named=()
+	local at=$copy/$path out=$copy/${path//\//.}.out
+	[ -d "$file" ] || { named=("$(basename "$file")"); at=${at%/*}; }
 	if [[ $file =~ $UNTRIED ]]; then row left-out "Lean's suite does not run it either"; return; fi
-	runFolder "$at" "${reader%/*}" >"$out" 2>&1 || status=$?
+	runScript "$at" "${reader%/*}" "${named[@]}" >"$out" 2>&1 || status=$?
 	if [ $status = 0 ]; then row alike ""
 	elif [ $status = 124 ]; then row too-slow "over $FOLDER_SECONDS s"
-	elif [ -n "$(find "$file" -name '*.c' -o -name '*.cpp')" ]; then row with-c "$(grep -m1 "$REFUSES_C" "$out")"
-	elif ! runFolder "$at" "$SHIPPED/../../bin" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
+	elif [ -d "$file" ] && [ -n "$(find "$file" -name '*.c' -o -name '*.cpp')" ]; then row with-c "$(grep -m1 "$REFUSES_C" "$out")"
+	elif ! runScript "$at" "$SHIPPED/../../bin" "${named[@]}" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
 	else row differs "exit $status: $(grep -v '^$' "$out" | tail -n 3)"; fi
 }
 one() { # <file.lean>: its row: result, file, detail
 	local file=$1 name out status=0 expected exit_wanted
-	if [ -d "$file" ]; then folder "$file"; return; fi
+	if [ -d "$file" ] || isInPile "$file"; then byScript "$file"; return; fi
 	if isModule "$file"; then module "$file"; return; fi
 	name=$(basename "$file" .lean) out=$made/program_$name.out expected=$file.out.expected
 	if [ -f "$file.no_compile" ] || [ -f "$file.no_compile_test" ] || [ -f "$file.no_test" ]; then row left-out "Lean does not compile it either"; return; fi
@@ -156,9 +162,11 @@ done
 # a test may write programs of its own beside itself: _tmp_<name>.lean
 files=$(for file in "$@"; do realpath "$file"; done | while IFS= read -r file; do
 	if [ -d "$file" ] && isModule "$file/"; then find "$file" -name '*.lean' | sort
+	elif [ -d "$file" ] && find "$file" -maxdepth 1 -type f | grep -qE "$PILES"; then
+		find "$file" -maxdepth 1 -type f | grep -E "$PILES" | grep -v "/run_test\.[a-z]*\$" | sort
 	elif [ -d "$file" ] && [ "$(find "$file" -maxdepth 1 -name '*.lean' | head -n 1)" = "" ]; then
 		find "$file" -name "${SCRIPTS[0]}" -o -name "${SCRIPTS[1]}" | sed 's#/[^/]*$##' | sort
-	elif [ -d "$file" ] && scriptOf "$file" >/dev/null && [[ $file == */pkg/* || $file == */lake/* ]]; then echo "$file"
+	elif [ -d "$file" ] && scriptOf "$file" >/dev/null && [[ $file == */pkg/* || $file == */lake/* || $file == */misc_dir/* || $file == */doc/examples/* ]]; then echo "$file"
 	elif [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' ! -name 'run_test.lean' | sort; else echo "$file"; fi
 done | awk -v every="$every" 'NR % every == 0')
 [ -z "$list" ] || { echo "$files"; exit; }
@@ -168,10 +176,10 @@ if grep -q "/elab[^/]*/[^/]*\$\|/server_interactive/\|^$LIBRARY/" <<<"$files" &&
 	exit 2
 fi
 bash "$TREE/scripts/wasm.sh" build || exit 1
-if grep -qv '\.lean$' <<<"$files"; then
+if grep -qv '\.lean$' <<<"$files" || grep -qE "$PILES" <<<"$files"; then
 	[ -s "${reader%/*}/lake.cwasm" ] || { echo "compare.sh: there is no lake of wean: scripts/wasm.sh lake makes it" >&2; exit 2; }
-	mkdir -p "$made/tests"
-	rsync -a "$TESTS"/{util.sh,pkg,lake} "$made/tests/"
+	mkdir -p "$copy"
+	(cd "$SUITE" && rsync -aR "${COPIED[@]}" "$copy/")
 fi
 xargs -P "$AT_ONCE" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
 summary "$rows"
