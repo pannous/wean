@@ -27,6 +27,8 @@ one() { # <file.lean>: its row: result, file, detail
 	exit_wanted=$status
 	case $TEST_EXIT in nonzero) [ "$status" = 0 ] && exit_wanted=nonzero ;; *) exit_wanted=$TEST_EXIT ;; esac
 	if [ "$status" = "$exit_wanted" ] && { [ -f "$file.out.ignored" ] || cmp -s "$expected" "$out"; }; then row alike ""
+	# the host stops a program whose stack is full, in its own words
+	elif [ "$TEST_EXIT" = nonzero ] && grep -q '^Stack overflow' "$expected" && grep -q 'call stack exhausted' "$out"; then row alike ""
 	elif [ "$status" = 124 ]; then row too-slow "over $SECONDS_EACH s"
 	elif grep -q '^nobody provides' "$out"; then row lacking "$(grep -m1 '^nobody provides' "$out")"
 	elif grep -q 'wasm trap\|Error: failed' "$out"; then row stopped "$(grep -m3 'trap\|error\|!' "$out")"

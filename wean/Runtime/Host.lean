@@ -1,5 +1,5 @@
 import Runtime.Array
-import Runtime.Low
+import Runtime.Error
 
 /-!
 What a program does with the host: streams, results of actions, start and end.
@@ -10,14 +10,12 @@ open Backend.Layout
 
 /-! ## Streams -/
 
-/-- What went wrong, by the host's number. -/
-def hostError (code : Address) : IO.Error := .otherError code.toUInt32 s!"the host's error {code}"
-
-/-- A handle is a boxed number of a file. -/
+/-- A handle holds the host's number of a file, which is closed with the last owner of the handle. -/
 def fileOf (handle : Address) : BaseIO Address := unboxWord handle
-unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := return @valueAt _ ⟨unsafeCast ()⟩ (← boxWord file)
-
-def finished (error : Address) : IO Unit := if error == 0 then pure () else throw (hostError error)
+unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := do
+  let x ← allocate (fieldsAt.toUSize + word 1) 0 Tag.handle.code.toUSize
+  store (x.past fieldsAt) file
+  return @valueAt _ ⟨unsafeCast ()⟩ x
 
 @[export lean_io_prim_handle_put_str]
 def putText (handle text : Address) : IO Unit := do

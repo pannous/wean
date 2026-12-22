@@ -91,12 +91,16 @@ def roomOf (x : Address) : BaseIO Address := do
   return 1 <<< (← load (x - largeHeader.toUSize)) - largeHeader.toUSize
 
 /-- Gives an object's own memory back, whatever its fields hold. -/
-@[export lean_del_object]
 def release (x : Address) : BaseIO Unit := do
   let bytes ← load16 (x.past sizeAt)
   if bytes != 0 then putInto (smallList bytes) x else
   let block := x - largeHeader.toUSize
   putInto (largeList (← load block)) block
+
+/-- What was to be used again may be no object. -/
+@[export lean_del_object]
+def releaseValue (x : Address) : BaseIO Unit := do
+  unless isSmall x do release x
 
 @[inline] def tagOf (x : Address) : BaseIO Address := load8 (x.past tagAt)
 @[inline] def otherOf (x : Address) : BaseIO Address := load8 (x.past otherAt)
@@ -120,7 +124,7 @@ def fieldCount (x tag : Address) : BaseIO Address := do
   if tag < Tag.closure.code.toUSize then otherOf x
   else if isTag tag .closure then load16 (x.past fixedAt)
   else if isTag tag .array then load (x.past arraySizeAt)
-  else if isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber then return 0
+  else if isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber || isTag tag .handle then return 0
   -- a thunk has its value and its function, a task its value and what waits for it, a reference its value
   else if isTag tag .reference then return 1
   else return 2
@@ -142,12 +146,23 @@ partial def dropFields (field stop waiting : Address) : BaseIO Address := do
     if count != lasting.toUSize then store x (count - 1)
     dropFields next stop waiting
 
+@[extern wasm "wasi_snapshot_preview1.fd_close"]
+opaque hostClose (file : Address) : BaseIO Address
+
+/-- The files that the program did not open itself stay open. -/
+@[inline] def firstOwnFile : Address := 3
+
+def closeHandle (x : Address) : BaseIO Unit := do
+  let file ← load (x.past fieldsAt)
+  if file >= firstOwnFile then discard <| hostClose file
+
 partial def freeAll (waiting : Address) : BaseIO Unit := do
   if waiting == 0 then return
   let next ← load waiting
   let tag ← tagOf waiting
   let start := waiting + fieldsStart tag
   let next ← dropFields start (start + word (← fieldCount waiting tag)) next
+  if isTag tag .handle then closeHandle waiting
   release waiting
   freeAll next
 
@@ -293,11 +308,19 @@ def takeFixed (closure fixed to : Address) : BaseIO Unit := do
   keepFrom values (values + word fixed)
   drop closure
 
+partial def dropEach (field stop : Address) : BaseIO Unit := do
+  if field == stop then return
+  dropValue (← load field)
+  dropEach (field.past wordBytes) stop
+
 /-- Calls a closure with the `count` arguments that lie at `argumentsAt`. The values it holds go before them. With more
-arguments than it takes, the rest is kept aside and goes to its result. -/
+arguments than it takes, the rest is kept aside and goes to its result. What stands for a proof or a type is applied too, and stays what it is. -/
 @[export lean_apply]
 partial def apply (closure count : Address) : BaseIO Address := do
   let arguments := argumentsAt.toUSize
+  if isSmall closure then
+    dropEach arguments (arguments + word count)
+    return closure
   let arity ← load16 (closure.past arityAt)
   let fixed ← load16 (closure.past fixedAt)
   let wanted := arity - fixed

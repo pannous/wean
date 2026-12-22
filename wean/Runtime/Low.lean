@@ -23,8 +23,14 @@ opaque hostArguments (places bytes : Address) : BaseIO Address
 The parts above the memory are ordinary Lean; here is the way between the two. -/
 
 @[extern wasm inline "#1"] opaque addressOf {α : Type} (value : α) : Address
-@[extern wasm inline "#1"] opaque lent {α : Type} (value : @& α) : Address
 @[extern wasm inline "#1"] opaque valueAt {α : Type} [Nonempty α] (x : Address) : α
+
+/-- Gives the place of a value to a function, for as long as that runs. -/
+@[inline] def placed {α β : Type} (value : α) (use : Address → BaseIO β) : BaseIO β := do
+  let x := addressOf value
+  let result ← use x
+  dropValue x
+  return result
 
 /-! ## Bytes -/
 
@@ -33,6 +39,7 @@ The parts above the memory are ordinary Lean; here is the way between the two. -
 @[inline] def countAt' : Address := rowAt + 8
 @[inline] def streamsAt : Address := countAt' + 4
 @[inline] def runningAt : Address := streamsAt + word 3
+@[inline] def folderNowAt : Address := runningAt + 4
 
 /-- Hands bytes to a call of the host; gives its error, zero for none. -/
 @[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :
@@ -50,8 +57,7 @@ partial def writeAll (file bytes size : Address) : BaseIO Address := do
 
 /-- Writes a line past any stream the program has set. -/
 def complain (line : String) : BaseIO Unit := do
-  let line := line ++ "\n"
-  discard <| writeAll 2 (textBytes (lent line)) (← textSize (lent line))
+  placed (line ++ "\n") fun line => do discard <| writeAll 2 (textBytes line) (← textSize line)
 
 /-- Ends the program for a fault that it cannot catch. -/
 def stopWith (message : String) : BaseIO Unit := do

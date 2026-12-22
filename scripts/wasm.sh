@@ -25,7 +25,7 @@ make() {
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
-	exec wasmtime run -W max-wasm-stack=$STACK_BYTES -W tail-call=y --dir=. "$made/$name.wasm" "$@"
+	exec wasmtime run -W max-wasm-stack=$STACK_BYTES -W tail-call=y --dir=. --dir=/ --env PWD="$PWD" --env TMPDIR="${TMPDIR:-/tmp}" "$made/$name.wasm" "$@"
 }
 command=$1; shift
 case $command in

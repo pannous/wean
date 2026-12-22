@@ -153,8 +153,10 @@ def trace (message : String) (closure : Address) : BaseIO Address := do
   applyOne closure nothing
 
 @[export lean_dbg_trace_if_shared]
-def traceIfShared (message : String) (x : Address) : BaseIO Address := do
-  unless isSmall x || (← isExclusive x) do complain ("shared RC " ++ message)
+def traceIfShared (message x : Address) : BaseIO Address := do
+  unless isSmall x || (← isExclusive x) do
+    keep message
+    complain ("shared RC " ++ valueAt message)
   return x
 
 @[export lean_dbg_sleep] def sleepFirst (_ : UInt32) (closure : Address) : BaseIO Address := applyOne closure nothing

@@ -1,7 +1,7 @@
 import Lean
 import Runtime
 open Lean
-/-! What the runtime still lacks of the functions Init and Std name, with their compiled signatures. -/
+/-! What the runtime still lacks of the functions Init, Std and Lean name, with their compiled signatures. -/
 run_meta do
   let env ← getEnv
   let provided := (List.range env.header.modules.size).foldl (init := ({} : Std.HashSet Name)) fun set i =>
@@ -9,7 +9,7 @@ run_meta do
   let mut lines := #[]
   for i in [0:env.header.modules.size] do
     let m := env.header.moduleNames[i]!
-    if m.getRoot == `Lean || m.getRoot == `Runtime then continue
+    if m.getRoot == `Runtime then continue
     for (n, d) in externAttr.ext.getModuleEntries env i do
       match d.entries with
       | [.standard _ s] =>
