@@ -47,6 +47,8 @@ module() { # <file.lean>: the row of a module of Lean's library
 	if [ $status = 0 ] && [ -z "$unlike" ]; then row alike ""
 	elif [ $status = 124 ]; then row too-slow "over $MODULE_SECONDS s"
 	elif grep -q 'wasm trap\|Error: failed' "$at.out"; then row stopped "$(grep -m3 'trap\|!' "$at.out")"
+	elif [ $status = 0 ] && [[ $unlike != *ilean* ]] && python3 "$TREE/test/backend/same_content.py" "$at" "$SHIPPED/$path"; then
+		row same-content "bytes differ by what is shared or by the number of a macro's name:$unlike"
 	else row differs "exit $status:$unlike $(head -n 3 "$at.out")"; fi
 	# the library takes 2 GB
 	rm -f "$at.olean" "$at.olean.server" "$at.olean.private" "$at.ilean"
