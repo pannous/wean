@@ -39,7 +39,8 @@ if [ "${1:-}" = --one ]; then one "$2"; exit; fi
 bash "$TREE/scripts/wasm.sh" build || exit 1
 [ $# -gt 0 ] || set -- "$TREE"/lean/tests/compile/*.lean "$TREE"/lean/tests/compile_bench/*.lean
 rows=$made/rows.tsv
-for file in "$@"; do realpath "$file"; done | xargs -P "$AT_ONCE" -I{} bash "$0" --one {} | sort >"$rows"
+# a test may write programs of its own beside itself: _tmp_<name>.lean
+for file in "$@"; do realpath "$file"; done | grep -v '/_tmp_' | xargs -P "$AT_ONCE" -I{} bash "$0" --one {} | sort >"$rows"
 grep -v '^alike\|^left-out' "$rows"
 cut -f1 "$rows" | sort | uniq -c
 ! grep -qv '^alike\|^left-out' "$rows"

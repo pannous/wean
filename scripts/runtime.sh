@@ -21,3 +21,5 @@ build() { # a module after those it imports, if it or one of them is newer than 
 	done[$module]=1
 }
 build Runtime
+# what programs need that import Lean's terms
+build Runtime.Terms

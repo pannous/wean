@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # scripts/wasm.sh: a Lean program as WebAssembly, by wean's backend.
 #   wasm.sh build                        the backend and the runtime, what changed of them
-#   wasm.sh make <file.lean>             data/lean/programs/program_<name>.wasm; what nobody provides goes to its .missing
+#   wasm.sh make <file.lean>             data/lean/programs/program_<name>.wasm, and .cwasm, the host's translation of it;
+#                                        what nobody provides goes to its .missing
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 set -euo pipefail
 STACK_BYTES=$((64 << 20))
+FEATURES=(-W tail-call=y)
 tree=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
 made=$tree/data/lean/programs
@@ -22,10 +24,11 @@ make() {
 	local name; name=$(nameOf "$1")
 	"$bin/lean" -R "$(dirname "$1")" -o "$made/$name.olean" -Dlinter.all=false "$1" >"$made/$name.messages" || { cat "$made/$name.messages" >&2; return 1; }
 	"$tree/data/lean/bin/backend" "«$name»" "$made/$name.wasm" 2>"$made/$name.missing" || { cat "$made/$name.missing" >&2; return 1; }
+	wasmtime compile "${FEATURES[@]}" -o "$made/$name.cwasm" "$made/$name.wasm"
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
-	exec wasmtime run -W max-wasm-stack=$STACK_BYTES -W tail-call=y --dir=. --dir=/ --env PWD="$PWD" --env TMPDIR="${TMPDIR:-/tmp}" "$made/$name.wasm" "$@"
+	exec wasmtime run --allow-precompiled -W max-wasm-stack=$STACK_BYTES "${FEATURES[@]}" --dir=. --dir=/ --env PWD="$PWD" --env TMPDIR="${TMPDIR:-/tmp}" "$made/$name.cwasm" "$@"
 }
 command=$1; shift
 case $command in
@@ -33,5 +36,5 @@ build) build ;;
 make) make "$1" ;;
 start) start "$@" ;;
 run) build; make "$1"; start "$@" ;;
-*) sed -n '2,5p' "$0" >&2; exit 2 ;;
+*) sed -n '2,6p' "$0" >&2; exit 2 ;;
 esac
