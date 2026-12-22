@@ -14,10 +14,11 @@ open Lean (Name Expr FVarId LocalContext ConstantInfo BinderInfo PtrMap mkPtrMap
 /-! ### Lean's terms read -/
 
 /-- `terms`: by the place of the expression, so that a shared part is read once. `locals`: Lean's free variables by the
-place of the kernel's local. -/
+place of the kernel's local; `places`: the other way round, for one variable may come as many expressions. -/
 unsafe structure Reading where
   terms : PtrMap Expr Term := mkPtrMap
   locals : Array FVarId := #[]
+  places : Std.HashMap FVarId Nat := {}
 
 unsafe abbrev ReadingM := ReaderT LocalContext (StateT Reading KernelM)
 
@@ -64,11 +65,13 @@ where
     make (.binder kind { name, manner := mannerOf manner } (← termOf domain) (← termOf body))
 
 unsafe def localFor (id : FVarId) : ReadingM Term := do
+  if let some place := (← get).places[id]? then return ← make (.free place)
   let some found := (← read).find? id | refuse "unknown free variable"
   let type ← termOf found.type
   let value ← found.value?.mapM termOf
   let made ← newLocal type { name := found.userName, manner := mannerOf found.binderInfo } value
-  modify fun reading => { reading with locals := reading.locals.push id }
+  modify fun reading =>
+    { reading with locals := reading.locals.push id, places := reading.places.insert id reading.locals.size }
   return made
 
 end
