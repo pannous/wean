@@ -129,8 +129,12 @@ wean: `Could not find native implementation of external declaration 'Lean.Compac
 ```
 wean: `2147483647`, `4294967295`. Lean: `4000000000`, `5000000000`.
 
-**A program that holds all of Lean takes long to translate.** `import Lean` with an empty `main` becomes about 109 MB of WebAssembly. `scripts/wasm.sh make` took 98 s for `link_lake`, 100 s for `expr`, 90 s for `watchdogRss` and 93 s for `parser` with two at once, and 5 to 6 GB of memory each. With four at once they pass the 120 s that `test/backend/compare.sh` gives, and the row has no message. Their own answers are being measured with two at once.
+**A program that holds all of Lean takes long to translate.** `import Lean` with an empty `main` becomes about 109 MB of WebAssembly. `scripts/wasm.sh make` took 98 s for `link_lake`, 100 s for `expr`, 90 s for `watchdogRss` and 93 s for `parser` with two at once, and 5 to 6 GB of memory each. With four at once they pass the 120 s that `test/backend/compare.sh` gives, and the row has no message. Run again by the same `compare.sh` with `AT_ONCE=2`, **all four are alike**, so none of them differs from Lean in its answer.
 
 ## Against the part before, at 6317861
 
 1160 alike, then 1134. All reproducers of the earlier reports of parts 1 to 3 were run again. Those that still differ: libuv, `openSSLVersion`, the 32-bit word, and two that time out as Lean does but name another place (`whnf` or `transform` for `isDefEq`), as the elaborator's heartbeats are not counted one for one. Processes, `dbg_trace`, `shareCommon`, access rights, the current folder, waiting tasks, one free variable in two objects and the kernel's depth limit now give Lean's answers.
+
+## The box
+
+nproc 4, 16 GB of memory; 5 minutes for the setup and the checks, 21 for the part, 7 for the four programs again. What did not work as written: `RUNNERS` was 3, but the comparison of `read` does not look at it, so 4 ran at once (`AT_ONCE` is `nproc`), too many for the programs that hold all of Lean. For the first minutes the earlier reproducers ran beside the part, which slowed it further. The seed's 404 for a Linux archive was foretold.
