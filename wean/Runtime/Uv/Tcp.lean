@@ -80,7 +80,7 @@ where
       if start.toNat ≥ bytes.size then break
       let some count ← unlessWaits (← onBytes bytes fun place size => do
           C.sendto (← socket.numberWide) (place + start) (size - start.toUInt64) 0 0 0) | return none
-      done.set (start + count.toUSize)
+      done.set (start + count.toUInt32)
     return some ()
 
 def reading [Nonempty α] (tcp : Tcp) (step : IO (Option α)) : IO (IO.Promise (Except IO.Error α)) := do
@@ -127,7 +127,7 @@ def client? (tcp : Tcp) : IO (Option Tcp) := do
   unless ← tcp.listens.get do return none
   let some number ← unlessWaits (wide (← C.accept (← tcp.socket.numberWide) 0 0)) | return none
   let client ← Tcp.new
-  client.socket.adopt number.toUSize (← tcp.socket.family.get)
+  client.socket.adopt number.toUInt32 (← tcp.socket.family.get)
   client.canRead.set true
   client.canWrite.set true
   return some client

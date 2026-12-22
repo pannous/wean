@@ -20,9 +20,9 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 
 ## The runtime  
 
-- **An instruction is a declaration**: `@[extern wasm inline "i32.load"] opaque load (address : Address) : BaseIO UInt32`. An `Address` is a `USize`, so runtime code is scalar code and has no counts of its own. `BaseIO` keeps loads and stores in order and costs nothing.  
+- **An instruction is a declaration**: `@[extern wasm inline "i32.load"] opaque load (address : Address) : BaseIO UInt32`. An `Address` is a `UInt32`, so runtime code is scalar code and has no counts of its own. `BaseIO` keeps loads and stores in order and costs nothing.  
 - **What allocates, frees and counts may not allocate**: those functions are tail recursive over scalars, and the build refuses a box, constructor, closure or constant that they reach. Freeing keeps a list of what is still to be freed, no recursion.  
-- **Objects are laid out as in `lean.h`** with pointers and `USize` of `wordBytes`, 4 on wasm32: count, size, other, tag, then the fields. A pointer's last bit marks a small number in the upper 31.  
+- **Objects are laid out as in `lean.h`** with pointers of `wordBytes`, 4 on wasm32, and `USize` of `usizeBytes`, 8 as in Lean's files: count, size, other, tag, then the fields. A pointer's last bit marks a small number in the upper 31.  
 - **Memory** is linear and counted, as Lean's code expects; free blocks are listed by size.  
 - **The host** is `host/host.c`, a small C program on wasmtime's C library: it starts a program, keeps its stacks (`wean.switch(n)` goes on with stack n) and calls functions of C by their names (`c.read`, `c.open/2`): an `i32` is a place in the program's memory and becomes a pointer, an `i64` is a number or pointer of C as it is. A new function of C needs only its declaration in `wean/Runtime/System.lean`.  
 - **Files, folders, locks, time and processes** are therefore the runtime's own, in Lean (`System`, `Error`, `File`, `Process`), after lean/src/runtime/io.cpp and process.cpp. Constants of C that differ between systems stand in one table for each system.  
@@ -45,7 +45,9 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 - **Lake**: `lean -c` writes a note in place of C (`Runtime/Note.lean`): the module, its initializer, the folder of its files, a hash. Compiled, the note is still that note; a library is its notes in one file; an executable is what the backend makes of the modules that the notes name. `clang` and `leanc` beside wean's `lean` are `scripts/wasm.sh link`. A package with C of its own is refused.  
 - **Plugins and precompiled modules** are such libraries: a running program loads one by importing its modules and running their initializers in the interpreter (`Runtime/Library.lean`).  
 - **Memory given back**: what was read from a module's file may be freed only by a function that holds nothing of it, not even an empty array: Lean's compiler moves a plain `let` past the freeing, and drops references after it. A function that is not inlined reads and copies, its caller frees (`importsAndRegion` in `Backend/Main.lean`).  
-- **32 bits**: Lean's compiled form says of a number from 2^32 on that it is always small, for it was made in 64 bits; wean's `lean` says it may be a big one. This is the difference between the module files of both.  
+- **Two widths**: addresses have 32 bits, `USize` and `ISize` 64, as everywhere Lean's files were made: `System.Platform.numBits` is 64 for programs and proofs alike. An `i64` that becomes an address loses its upper half only where the number was checked or is known to be an index within an array.  
+- **A number typed as always small** (below 2^63) may be an object here, from 2^30 on. Such an object is made once and lasts, for nothing counts it.  
+- **`@[inline]` on a function of the runtime** puts its body in place of the call in the emitted code. In that body all calls stay calls.  
 
 ## Measure  
 

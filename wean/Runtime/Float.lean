@@ -69,7 +69,7 @@ def mostPower : Int := 2200
 
 @[export lean_float_scaleb]
 def floatScale (value : Float) (power : Address) : BaseIO Float := do
-  if isSmall power then return scale value (max (-mostPower) (min mostPower (halfSigned power).toISize.toInt))
+  if isSmall power then return scale value (max (-mostPower) (min mostPower (halfSigned power).toInt32.toInt))
   if value == 0 || (← isNegative power) then return 0
   return value * (1 / 0)
 

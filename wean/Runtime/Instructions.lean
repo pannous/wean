@@ -5,8 +5,8 @@ compute (`Backend/Pattern.lean`), exported as `name`.
 
 namespace Runtime
 
-/-- A place in the memory; object pointers are places too. -/
-abbrev Address := USize
+/-- A place in the memory; object pointers are places too. It has a type of its own bits, for `USize` has 64. -/
+abbrev Address := UInt32
 
 syntax (docComment)? "instruction " ident " : " ident* " → " term " := " str : command
 

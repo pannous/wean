@@ -152,7 +152,7 @@ def linuxArmNumbers : Numbers := {
   accessedAt := 72, modifiedAt := 88, entryNameAt := 19 }
 def linuxX86Numbers : Numbers := { linuxArmNumbers with stateBytes := 144, modeAt := 24, linksAt := 16 }
 
-def system : BaseIO System := return match (← systemKind).toUInt32 with
+def system : BaseIO System := return match (← systemKind) with
   | 1 => .macArm
   | 2 => .linuxArm
   | _ => .linuxX86

@@ -12,7 +12,7 @@ open Backend.Layout
 
 /-- Constructors, arrays, texts and big numbers are made one; what runs or changes stays what it is. -/
 @[inline] def isShareable (tag : Address) : Bool :=
-  tag < Tag.closure.code.toUSize || isTag tag .array || isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber
+  tag < Tag.closure.code.toUInt32 || isTag tag .array || isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber
 
 /-- What an object says beside its tag and its kind's byte: where that begins, and its bytes. -/
 def bodyOf (x tag : Address) : BaseIO (Address × Address) := do
@@ -20,7 +20,7 @@ def bodyOf (x tag : Address) : BaseIO (Address × Address) := do
   if isTag tag .scalarArray then return (arrayValues x, (← arraySize x) * (← otherOf x))
   if isTag tag .string then return (textBytes x, ← textSize x)
   if isTag tag .bigNumber then return (x.past limbsAt, word (← load (x.past limbCountAt)))
-  return (x.past fieldsAt, (← saidBytes x) - fieldsAt.toUSize)
+  return (x.past fieldsAt, (← saidBytes x) - fieldsAt.toUInt32)
 
 @[export lean_sharecommon_eq]
 def sameObject (a b : Address) : BaseIO Bool := do
@@ -40,7 +40,7 @@ def objectHash (x : Address) : BaseIO UInt64 := do
 /-! ## Building anew -/
 
 /-- What is built from other objects; the rest are bytes and stay the object they are, if they are the first. -/
-@[inline] def hasParts (tag : Address) : Bool := tag < Tag.closure.code.toUSize || isTag tag .array
+@[inline] def hasParts (tag : Address) : Bool := tag < Tag.closure.code.toUInt32 || isTag tag .array
 
 /-- A new object like `x`, whose fields are still to be written. -/
 def emptied (x tag : Address) : BaseIO Address := do
@@ -51,7 +51,7 @@ def emptied (x tag : Address) : BaseIO Address := do
     let fields ← otherOf x
     let (start, size) ← bodyOf x tag
     let made ← newConstructor tag fields (size - word fields)
-    let numbers := fieldsAt.toUSize + word fields
+    let numbers := fieldsAt.toUInt32 + word fields
     copy (made + numbers) (x + numbers) (start + size - (x + numbers))
     return made
 
@@ -75,7 +75,7 @@ inductive Keys where
 @[inline] def lastRowAt : Nat := 16
 
 /-- Memory without fields. -/
-@[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toUSize
+@[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toUInt32
 
 def setRows (table count : Address) : BaseIO Unit := do
   let bytes := count <<< rowShift
@@ -92,7 +92,7 @@ def newTable : BaseIO Address := do
 @[inline] def Keys.hash (keys : Keys) (x : Address) : BaseIO Address :=
   match keys with
   | .places => return (x >>> 3) * (0x9e3779b1 : Address) >>> 7
-  | .bodies => return (← objectHash x).toUSize
+  | .bodies => return (← objectHash x).toUInt32
 
 /-- The key's row, or the empty one where it is to stand. `isSame` says of a row with another key and the same hash
 whether it is the one. -/
@@ -236,9 +236,9 @@ def madeOf (factory state x : Address) : BaseIO Address := do
 def addMade (factory state x made : Address) : BaseIO Unit := do
   let step ← TableStep.addMade.function factory
   changeTable state madeTable fun table => do
-    store (argumentsAt.toUSize.past (2 * wordBytes)) made
-    store (argumentsAt.toUSize.past wordBytes) x
-    store argumentsAt.toUSize table
+    store (argumentsAt.toUInt32.past (2 * wordBytes)) made
+    store (argumentsAt.toUInt32.past wordBytes) x
+    store argumentsAt.toUInt32 table
     apply step 3
 
 /-- Remembers the object that stands for `x`, which is `made` if nothing equal was there before. Takes `made`. -/

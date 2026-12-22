@@ -95,7 +95,7 @@ def setTitle (title : Address) : IO Unit := do
 def priority (process : UInt64) : IO Int64 := do
   let result ← C.getpriority ofProcess process
   if failed result && failed (← C.kill process 0) && (← lastError) == noSuchProcess then throwLastError
-  return result.toUInt32.toInt32.toInt64
+  return result.toInt32.toInt64
 
 @[export lean_uv_os_setpriority]
 def setPriority (process : UInt64) (priority : Int64) : IO Unit := do
@@ -218,7 +218,7 @@ def machineNames : IO UnameInfo := do
   let each := match ← system with
     | .macArm => 256
     | .linuxArm | .linuxX86 => 65
-  let room : Address := 6 * each.toUSize
+  let room : Address := 6 * each.toUInt32
   let bytes ← filled room fun to => do
     finished (← C.uname to)
     return room
@@ -252,9 +252,9 @@ def memoryKind : Wide := 2
 
 /-- The bytes of the pages of some kinds. -/
 def bytesOfPages (kinds : List PageCount) : IO UInt64 := do
-  let room := 4 * pageCounts.toUSize
+  let room := 4 * pageCounts.toUInt32
   let counts ← Runtime.filled room fun to => do
-    store rowAt pageCounts.toUSize
+    store rowAt pageCounts.toUInt32
     if (← C.hostStatistics (← C.machHostSelf).toUInt64 memoryKind to rowAt) == 0 then return room else return 0
   let pages := kinds.foldl (fun sum kind => sum + numberIn counts (4 * kind.ctorIdx) 4) 0
   return pages * (← systemNumber "hw.pagesize")
@@ -277,7 +277,7 @@ def processorsOfMac : IO (Array CPUInfo) := do
   let place := numberIn answer 0 8
   let count := (numberIn answer 8 4).toNat
   let size := 4 * numberIn answer 12 4
-  let table ← bytesOfC place size.toUSize
+  let table ← bytesOfC place size.toUInt32
   discard <| C.vmDeallocate (← C.taskSelf).toUInt64 place size
   return .ofFn fun (processor : Fin count) =>
     let time (index : Nat) := numberIn table (4 * (4 * processor + index)) 4 * millisecondsOfTick

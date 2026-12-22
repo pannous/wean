@@ -1,11 +1,13 @@
 /-!
 How objects lie in memory on wasm32, as in `lean.h` with words of 4 bytes. The emitter and the runtime share this file.
-A pointer whose last bit is set is a small number in its other 31 bits.
+A pointer whose last bit is set is a small number in its other 31 bits. The language's own word, `USize`, has 64 bits as in
+Lean's module files, whatever an address takes.
 -/
 
 namespace Backend.Layout
 
 @[inline] def wordBytes : Nat := 4
+@[inline] def usizeBytes : Nat := 8
 
 /-! The header: the count, the bytes it asked for if they can be said there, one byte for the kind's own use, and the tag. -/
 @[inline] def countAt : Nat := 0

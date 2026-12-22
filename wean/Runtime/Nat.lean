@@ -11,7 +11,7 @@ def natOf (big : Address) : BaseIO Address := do
   let count ← trimmed row (← limbCount big)
   if count <= 1 then
     let value ← if count == 0 then pure 0 else load row
-    if value < smallLimit.toUSize then
+    if value < smallLimit.toUInt32 then
       release big
       return small value
   store (big.past limbCountAt) count
@@ -23,16 +23,16 @@ def natOf (big : Address) : BaseIO Address := do
   return big
 
 @[inline] def natOfWord (value : Address) : BaseIO Address := do
-  if value < smallLimit.toUSize then return small value else bigOfWord value
+  if value < smallLimit.toUInt32 then return small value else bigOfWord value
 
 def natOfLong (value : UInt64) : BaseIO Address := do
-  if value <= low then natOfWord value.toUSize else
+  if value <= low then natOfWord value.toUInt32 else
   let big ← newBig 2
   store64 (limbsOf big) value
   return big
 
 /-! A small number is a row of one limb in one of these two places. -/
-@[inline] def firstPlace : Address := sharedAt.toUSize
+@[inline] def firstPlace : Address := sharedAt.toUInt32
 @[inline] def secondPlace : Address := firstPlace + 4
 
 @[inline] def rowOf (x place : Address) : BaseIO Address := do
@@ -224,17 +224,17 @@ def lowLong (a : Address) : BaseIO UInt64 := do
 @[export lean_uint8_of_nat_mk] def uint8OfNat' (a : Address) : BaseIO UInt8 := uint8OfNat a
 @[export lean_uint16_of_nat] def uint16OfNat (a : Address) : BaseIO UInt16 := return (← lowWord a).toUInt16
 @[export lean_uint16_of_nat_mk] def uint16OfNat' (a : Address) : BaseIO UInt16 := uint16OfNat a
-@[export lean_uint32_of_nat] def uint32OfNat (a : Address) : BaseIO UInt32 := return (← lowWord a).toUInt32
+@[export lean_uint32_of_nat] def uint32OfNat (a : Address) : BaseIO UInt32 := lowWord a
 @[export lean_uint32_of_nat_mk] def uint32OfNat' (a : Address) : BaseIO UInt32 := uint32OfNat a
-@[export lean_usize_of_nat] def usizeOfNat (a : Address) : BaseIO USize := lowWord a
-@[export lean_usize_of_nat_mk] def usizeOfNat' (a : Address) : BaseIO USize := lowWord a
+@[export lean_usize_of_nat] def usizeOfNat (a : Address) : BaseIO USize := return (← lowLong a).toUSize
+@[export lean_usize_of_nat_mk] def usizeOfNat' (a : Address) : BaseIO USize := usizeOfNat a
 @[export lean_uint64_of_nat] def uint64OfNat (a : Address) : BaseIO UInt64 := lowLong a
 @[export lean_uint64_of_nat_mk] def uint64OfNat' (a : Address) : BaseIO UInt64 := lowLong a
 
-@[export lean_uint8_to_nat] def uint8ToNat (a : UInt8) : Address := small a.toUSize
-@[export lean_uint16_to_nat] def uint16ToNat (a : UInt16) : Address := small a.toUSize
-@[export lean_uint32_to_nat] def uint32ToNat (a : UInt32) : BaseIO Address := natOfWord a.toUSize
-@[export lean_usize_to_nat] def usizeToNat (a : USize) : BaseIO Address := natOfWord a
+@[export lean_uint8_to_nat] def uint8ToNat (a : UInt8) : Address := small a.toUInt32
+@[export lean_uint16_to_nat] def uint16ToNat (a : UInt16) : Address := small a.toUInt32
+@[export lean_uint32_to_nat] def uint32ToNat (a : UInt32) : BaseIO Address := natOfWord a
+@[export lean_usize_to_nat] def usizeToNat (a : USize) : BaseIO Address := natOfLong a.toUInt64
 @[export lean_uint64_to_nat] def uint64ToNat (a : UInt64) : BaseIO Address := natOfLong a
 
 end Runtime

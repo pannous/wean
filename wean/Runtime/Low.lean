@@ -39,7 +39,7 @@ private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := un
 /-! ## Bytes -/
 
 /-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/
-@[inline] def rowAt : Address := sharedAt.toUSize + 8
+@[inline] def rowAt : Address := sharedAt.toUInt32 + 8
 @[inline] def streamsAt : Address := rowAt + 12
 @[inline] def runningAt : Address := streamsAt + word 3
 /-- What the stacks wait for that comes from outside. -/
@@ -68,7 +68,7 @@ partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do
   if size == 0 then return
   let written ← C.write file bytes size.toUInt64
   if failedWide written then return
-  writeAll file (bytes + written.toUSize) (size - written.toUSize)
+  writeAll file (bytes + written.toUInt32) (size - written.toUInt32)
 
 /-- Writes a line past any stream the program has set. -/
 def complain (line : String) : BaseIO Unit := do
@@ -90,7 +90,7 @@ def panicked (message : String) : BaseIO Unit := do
 
 /-- A text of C's memory as one of ours. -/
 def textOfC (place : Wide) : BaseIO Address := do
-  let size := (← C.strlen place).toUSize
+  let size := (← C.strlen place).toUInt32
   let x ← newText size 0 size
   discard <| C.memcpy (textBytes x) place size.toUInt64
   store (x.past textLengthAt) (← countChars (textBytes x) (textBytes x + size) 0)

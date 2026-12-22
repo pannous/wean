@@ -89,7 +89,7 @@ def connected? (socket : Socket) : IO (Option Unit) := do
   store (rowAt + 4) 0
   let setting ← general (·.pendingError)
   finished (← C.getsockopt (← socket.numberWide) setting.level setting.name (rowAt + 4) rowAt)
-  let error := (← load (rowAt + 4)).toUInt32
+  let error := (← load (rowAt + 4))
   if error == 0 then return some ()
   if error == (← Fault.inProgress.number) then return none else throw (← errorOf error)
 
@@ -146,11 +146,11 @@ def read [Nonempty α] (socket : Socket) (step : IO (Option α)) : IO (IO.Promis
 /-- Up to `size` bytes, by a function that says how many it wrote; none if it would have to wait. -/
 def receive (size : UInt64) (call : Address → IO (Option Wide)) : IO (Option ByteArray) := do
   if size == 0 then Fault.noBuffer.throw
-  if size.toUSize.toUInt64 != size then throw (← errorOf noMemory)
+  if size.toUInt32.toUInt64 != size then throw (← errorOf noMemory)
   let waits ← IO.mkRef false
-  let bytes ← filled size.toUSize fun place => do
+  let bytes ← filled size.toUInt32 fun place => do
     match ← call place with
-    | some count => return count.toUSize
+    | some count => return count.toUInt32
     | none => do waits.set true; return 0
   return if ← waits.get then none else some bytes
 

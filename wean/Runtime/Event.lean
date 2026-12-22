@@ -35,7 +35,7 @@ def timeIn (milliseconds : UInt64) : BaseIO UInt64 := do
 
 /-- Takes the action. -/
 partial def enter (file asked : Address) (time : UInt64) (action : Address := 0) : BaseIO Address := do
-  let event := (← allocate (fieldsAt.toUSize + eventBytes) 0 0).past fieldsAt
+  let event := (← allocate (fieldsAt.toUInt32 + eventBytes) 0 0).past fieldsAt
   store (hasCome event) 0
   store (eventRow event) file
   store (eventRow event + 4) asked
@@ -56,7 +56,7 @@ partial def leave (event : Address) (place : Address := eventsAt) : BaseIO Unit 
   if entered != event then leave event entered else
     store place (← load event)
     let action ← load (eventAction event)
-    release (event - fieldsAt.toUSize)
+    release (event - fieldsAt.toUInt32)
     if action != 0 then dropValue action
 
 /-- What `poll` finds of one file now. -/
@@ -70,7 +70,7 @@ partial def look (waits : Bool) (start : Address → BaseIO Unit) : BaseIO Unit 
   let first ← load eventsAt
   let count ← countFrom first 0
   if count == 0 then return
-  let room ← allocate (fieldsAt.toUSize + count * rowBytes) 0 0
+  let room ← allocate (fieldsAt.toUInt32 + count * rowBytes) 0 0
   let rows := room.past fieldsAt
   let time ← ask first rows forever
   let patience ← if !waits then pure 0 else if time == forever then pure forever else do

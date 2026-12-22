@@ -79,7 +79,7 @@ def listen (number : Wide) : IO Address := do
 
 /-- Takes the signal out of its file; false if none was there. -/
 def takeSignal (file : Address) : IO Bool := do
-  let taken ← filled signalSetBytes.toUSize fun to => do
+  let taken ← filled signalSetBytes.toUInt32 fun to => do
     match ← system with
     | .macArm =>
       let count ← onBytes ⟨.replicate 16 0⟩ fun atOnce _ => C.kevent file.toUInt64 0 0 to 1 atOnce
@@ -87,7 +87,7 @@ def takeSignal (file : Address) : IO Bool := do
       return count
     | .linuxArm | .linuxX86 =>
       let count ← C.read file.toUInt64 to signalSetBytes.toUInt64
-      if failedWide count && (← wouldWait) then return 0 else return (← given count).toUSize
+      if failedWide count && (← wouldWait) then return 0 else return (← given count).toUInt32
   return taken.size != 0
 
 /-- Lets the signal do what it does by itself. -/

@@ -32,11 +32,11 @@ def newOwn (base : UInt64) (extent : Address) : BaseIO Address := do
 def placeOf (own holder regions : Address) (pointer : UInt64) : BaseIO Address := do
   let offset := pointer - (← load64 (own.past ownBaseAt))
   if offset < lowerHalf (← load (own.past ownExtentAt)) then
-    let place ← load (placeRow own offset.toUSize)
+    let place ← load (placeRow own offset.toUInt32)
     if place != 0 then return place
   let place ← acrossRegions .here holder regions pointer
   if place == 0 then damaged
-  return place.toUSize
+  return place.toUInt32
 
 /-- More than the objects of a file can take here: a word of 8 bytes is at most one of 4 and a number of 24. -/
 @[inline] def mostBytes (size : Address) : Address := aligned ((size >>> 1) * 7)
@@ -46,12 +46,12 @@ says how large it is where it can, as for every constructor. -/
 @[inline] def newLasting (bytes other tag : Address) : BaseIO Address := do
   let x ← load regionEndAt
   store regionEndAt (x + aligned bytes)
-  store x lasting.toUSize
+  store x lasting.toUInt32
   store (x.past sizeAt) (headerBytes bytes ||| other <<< 16 ||| tag <<< 24)
   return x
 
 @[inline] def newLastingArray (bytes size other tag : Address) : BaseIO Address := do
-  let x ← newLasting (arrayValuesAt.toUSize + bytes) other tag
+  let x ← newLasting (arrayValuesAt.toUInt32 + bytes) other tag
   store (x.past arraySizeAt) size
   store (x.past arrayCapacityAt) size
   return x
@@ -59,20 +59,20 @@ says how large it is where it can, as for every constructor. -/
 /-- A number that is small only there. -/
 def lastingNumber (value : UInt64) : BaseIO Address := do
   let count : Address := if value > low then 2 else 1
-  let isEither := count == 1 && value.toUSize >= signedHalf
+  let isEither := count == 1 && value.toUInt32 >= signedHalf
   let sign := if isEither then Sign.either else .natural
-  let x ← newLasting ((word (if isEither then 2 else count)).past limbsAt) sign.code Tag.bigNumber.code.toUSize
+  let x ← newLasting ((word (if isEither then 2 else count)).past limbsAt) sign.code Tag.bigNumber.code.toUInt32
   store (x.past limbCountAt) count
   setLimb (limbsOf x) 0 value
   if count == 2 then setLimb (limbsOf x) 1 (value >>> 32)
-  if isEither then setLimb (limbsOf x) 1 (lowerHalf (negated value.toUSize))
+  if isEither then setLimb (limbsOf x) 1 (lowerHalf (negated value.toUInt32))
   return x
 
 /-- A value of a file. -/
 @[inline] def valueOf (own holder regions : Address) (value : UInt64) : BaseIO Address := do
   if value &&& 1 == 1 then
     let number := value >>> 1
-    if number < smallLimit.toUInt64 then return small number.toUSize
+    if number < smallLimit.toUInt64 then return small number.toUInt32
     return ← lastingNumber number
   if value == 0 then return 0
   placeOf own holder regions value
@@ -87,7 +87,7 @@ def takeObject (own holder regions source : Address) : BaseIO Address := do
   let tag ← tagOf source
   let other ← otherOf source
   let ends (bytes : Address) : BaseIO Unit := store rowAt (aligned bytes)
-  if tag < Tag.closure.code.toUSize then
+  if tag < Tag.closure.code.toUInt32 then
     let bytes ← saidBytes source
     let scalars := (source + longWord other).past fieldsAt
     let scalarBytes := source + bytes - scalars
@@ -169,7 +169,7 @@ partial def readFrom (file place size : Address) : IO Unit := do
 def readWhole (path : String) : IO (Address × Address) := do
   let file ← openFile path .read
   try
-    let size := (← seek file 0 .stop).toUSize
+    let size := (← seek file 0 .stop).toUInt32
     discard <| seek file 0 .start
     let block ← allocate (size.past fieldsAt) 0 0
     try readFrom file (block.past fieldsAt) size
@@ -187,14 +187,14 @@ def mostParts : Nat := 3
 /-- Those of the last maps that belong to the last of the regions, in their order. -/
 def mapsStillOf (regions : Address) : BaseIO Address := do
   let count ← arraySize regions
-  let mut maps ← newArray 0 mostParts.toUSize
+  let mut maps ← newArray 0 mostParts.toUInt32
   for map in ← lastMaps.swap #[] do
     let map := addressOf map
     let start ← load (map.past mapStartAt)
     let isOf (back : Address) : BaseIO Bool := do
       if back > count then return false
       return (← regionStart (← regionAt regions (count - back))) == start
-    if ← (List.range mostParts).anyM (isOf ·.succ.toUSize) then maps ← withMap maps map else drop map
+    if ← (List.range mostParts).anyM (isOf ·.succ.toUInt32) then maps ← withMap maps map else drop map
   return maps
 
 /-- Which program may take an extended file: the one that wrote it, for a function is its place in the program's table. -/
@@ -213,7 +213,7 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   let refuse (why : String) : IO Unit := do
     release block
     throw (.userError s!"failed to read file '{name}', {why}")
-  if size < Form.plain.objectsAt.toUSize then refuse "invalid header"
+  if size < Form.plain.objectsAt.toUInt32 then refuse "invalid header"
   let mark ← load64 file
   let version ← load8 (file.past fileVersionAt)
   if (mark ^^^ fileMark) &&& (fileMarkMask &&& 0xffffffffff) != 0 then refuse "invalid header"
@@ -238,7 +238,7 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   let start ← extend room
   store (map.past mapStartAt) start
   store regionEndAt start
-  takeObjects own map holder regions file form.objectsAt.toUSize stop
+  takeObjects own map holder regions file form.objectsAt.toUInt32 stop
   let root ← valueOf own holder regions (← load64 (file.past form.rootAt))
   let end_ ← load regionEndAt
   store (map.past mapStopAt) end_

@@ -18,9 +18,9 @@ namespace Runtime.Terms
 limit is to end the same programs. The call must be of a function that is not inlined, else parts of it may be moved to
 where the answer is used. -/
 @[inline] def uncountedCall {α : Type} (call : BaseIO α) : BaseIO α := do
-  let before ← load64 heartbeatsAt.toUSize
+  let before ← load64 heartbeatsAt.toUInt32
   let made ← call
-  store64 heartbeatsAt.toUSize before
+  store64 heartbeatsAt.toUInt32 before
   return made
 
 @[noinline] def uncounted {α : Type} (answer : Unit → BaseIO α) : BaseIO α := uncountedCall (answer ())

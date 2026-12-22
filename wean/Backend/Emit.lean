@@ -113,7 +113,7 @@ def exists? : IRType → Bool
 def valueType : IRType → Emitter ValueType
   | .float => return .f64
   | .float32 => return .f32
-  | .uint64 => return .i64
+  | .uint64 | .usize => return .i64
   | .struct .. | .union .. => refuse "a value of several parts on the stack is not supported"
   | _ => return .i32
 
@@ -198,8 +198,8 @@ def literalOf : Decl → Option Instruction
   | .fdecl (body := .vdecl x type (.lit (.num value)) (.ret (.var y))) .. =>
     if x != y then none else
     match type with
-    | .uint8 | .uint16 | .uint32 | .usize => some (.constI32 value.toUInt32)
-    | .uint64 => some (.constI64 value.toUInt64)
+    | .uint8 | .uint16 | .uint32 => some (.constI32 value.toUInt32)
+    | .uint64 | .usize => some (.constI64 value.toUInt64)
     | _ => none
   | _ => none
 
@@ -392,7 +392,7 @@ def assignAll (params : Array Param) : Body Code := do
 def loadOf : IRType → Nat → Instruction
   | .uint8 => onMemory "i32.load8_u"
   | .uint16 => onMemory "i32.load16_u"
-  | .uint64 => onMemory "i64.load"
+  | .uint64 | .usize => onMemory "i64.load"
   | .float => onMemory "f64.load"
   | .float32 => onMemory "f32.load"
   | _ => onMemory "i32.load"
@@ -400,7 +400,7 @@ def loadOf : IRType → Nat → Instruction
 def storeOf : IRType → Nat → Instruction
   | .uint8 => onMemory "i32.store8"
   | .uint16 => onMemory "i32.store16"
-  | .uint64 => onMemory "i64.store"
+  | .uint64 | .usize => onMemory "i64.store"
   | .float => onMemory "f64.store"
   | .float32 => onMemory "f32.store"
   | _ => onMemory "i32.store"
@@ -408,6 +408,14 @@ def storeOf : IRType → Nat → Instruction
 def fieldAt (index : Nat) : Nat := fieldsAt + index * wordBytes
 def loadField (index : Nat) : Instruction := onMemory "i32.load" (fieldAt index)
 def storeField (index : Nat) : Instruction := onMemory "i32.store" (fieldAt index)
+
+/-! What is no object stands behind the fields: first the numbers of type `USize`, then the smaller ones. Its place is told as
+if a field and a `USize` took the same room; how many of the two are fields the object says. -/
+
+/-- To this address, `scalarAt` is added. -/
+def scalarBase (x : Instruction) : Code :=
+  #[x, x, onMemory "i32.load8_u" otherAt, constant (usizeBytes - wordBytes).log2, named "i32.shl", named "i32.sub"]
+def scalarAt (words offset : Nat) : Nat := fieldsAt + words * usizeBytes + offset
 
 /-- Whether a value is a small number. -/
 def isSmall (x : Instruction) : Code := #[x, constant 1, named "i32.and"]
@@ -480,7 +488,7 @@ def literal (value : LitVal) (type : IRType) : Emitter Instruction :=
   | .str text, _ => constant <$> textAt text
   | .num value, .float => return .constF64 (Float.ofNat value).toBits
   | .num value, .float32 => return .constF32 (Float32.ofNat value).toBits
-  | .num value, .uint64 => return .constI64 value.toUInt64
+  | .num value, .uint64 | .num value, .usize => return .constI64 value.toUInt64
   | .num value, type =>
     if type.isScalar then return constant value
     else if value < smallLimit then return small value
@@ -493,7 +501,7 @@ def setFields (place : Nat) (fields : Array Arg) : Body Code := do
   return code
 
 def allocation (info : CtorInfo) : Emitter Code :=
-  return #[constant info.cidx, constant info.size, constant (info.usize * wordBytes + info.ssize),
+  return #[constant info.cidx, constant info.size, constant (info.usize * usizeBytes + info.ssize),
     ← runtime "lean_alloc_ctor"]
 
 /-- Writes the arguments of a closure's call and calls it. -/
@@ -508,8 +516,8 @@ def application (f : VarId) (given : Array Arg) : Body Code := do
 /-- The value of an expression that needs no place of its own. -/
 def valueOf (type : IRType) : IR.Expr → Body Code
   | .proj index x => return #[← valueIn x, loadField index]
-  | .uproj index x => return #[← valueIn x, loadField index]
-  | .sproj words offset x => return #[← valueIn x, loadOf type (fieldAt words + offset)]
+  | .uproj index x => return (scalarBase (← valueIn x)).push (loadOf .usize (scalarAt index 0))
+  | .sproj words offset x => return (scalarBase (← valueIn x)).push (loadOf type (scalarAt words offset))
   | .fap name given => do
     let (callee, given) ← fullCall name given
     callOf callee (← providerOf name) given
@@ -630,9 +638,9 @@ partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
   | .setTag x tag rest => do
     codeOf depth (done ++ #[← valueIn x, constant tag, onMemory "i32.store8" tagAt]) rest
   | .uset x index value rest => do
-    codeOf depth (done ++ #[← valueIn x, ← valueIn value, storeField index]) rest
+    codeOf depth (done ++ scalarBase (← valueIn x) ++ #[← valueIn value, storeOf .usize (scalarAt index 0)]) rest
   | .sset x words offset value type rest => do
-    codeOf depth (done ++ #[← valueIn x, ← valueIn value, storeOf type (fieldAt words + offset)]) rest
+    codeOf depth (done ++ scalarBase (← valueIn x) ++ #[← valueIn value, storeOf type (scalarAt words offset)]) rest
   | .inc x count checked _ rest => do
     let symbol := if checked then "lean_inc" else "lean_inc_ref"
     let x ← valueIn x

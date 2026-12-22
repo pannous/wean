@@ -80,7 +80,7 @@ def becomeProgram (args : SpawnArgs) (words : Address) (sides : List Side) : Bas
 
 /-- Copies of the texts in C's memory, their places in a row that ends with a null pointer. -/
 def rowOfTexts (texts : List String) : BaseIO Address := do
-  let row := (← allocate (fieldsAt.toUSize + 8 * (texts.length + 1).toUSize) 0 0).past fieldsAt
+  let row := (← allocate (fieldsAt.toUInt32 + 8 * (texts.length + 1).toUInt32) 0 0).past fieldsAt
   fillRow row texts
   return row
 where
@@ -110,7 +110,7 @@ unsafe def spawnProgram (args : SpawnArgs) : IO NonScalar := do
   if process == 0 then becomeProgram args words sides
   let error ← lastError
   freeTexts words
-  release (words - fieldsAt.toUSize)
+  release (words - fieldsAt.toUInt32)
   for side in sides do closeSide side.theirs
   if failed process then
     for side in sides do closeSide side.ours
@@ -123,7 +123,7 @@ unsafe def spawnProgram (args : SpawnArgs) : IO NonScalar := do
 /-- A program that a signal ended gives 128 and the signal's number, as in a shell. -/
 def exitCode (status : Address) : UInt32 :=
   let signal := status &&& 0x7f
-  if signal == 0 then ((status >>> 8) &&& 0xff).toUInt32 else 128 + signal.toUInt32
+  if signal == 0 then ((status >>> 8) &&& 0xff) else 128 + signal
 
 def endOf (child : Address) : IO (Option UInt32) := do
   let process ← C.waitpid (← load (processPlace child)).toUInt64 rowAt waitAtOnce
@@ -144,7 +144,7 @@ def killChild (_config child : Address) : IO Unit := do
 def childNumber (_config child : Address) : BaseIO UInt32 := do
   let process ← load (processPlace child)
   drop child
-  return process.toUInt32
+  return process
 
 /-- The child without its input, which ends once nobody has it. -/
 @[export lean_io_process_child_take_stdin]

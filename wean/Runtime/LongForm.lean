@@ -62,7 +62,7 @@ number, where they are, and they themselves. -/
 @[inline] def longFixedAt : Nat := 18
 @[inline] def longClosureValuesAt : Nat := 24
 
-@[inline] def longWord (index : Address) : Address := index * longBytes.toUSize
+@[inline] def longWord (index : Address) : Address := index * longBytes.toUInt32
 
 /-- The bytes of a constructor that are no pointers; both forms have as many. -/
 @[inline] def scalarBytesOf (x fields : Address) : BaseIO Address := return (← saidBytes x) - (word fields).past fieldsAt
@@ -93,7 +93,7 @@ def longWordOf (big : Address) : BaseIO UInt64 := do
 /-- The bytes of an object in a file; zero for a number that is no object there. -/
 def longBytesOf (x : Address) : BaseIO Address := do
   let tag ← tagOf x
-  let bytes ← if tag < Tag.closure.code.toUSize then
+  let bytes ← if tag < Tag.closure.code.toUInt32 then
       let fields ← otherOf x
       pure ((longWord fields).past fieldsAt + (← scalarBytesOf x fields))
     else if isTag tag .array then pure ((longWord (← arraySize x)).past longValuesAt)
@@ -127,7 +127,7 @@ its root is from its start. -/
 
 /-- The base and the form of a region's file in a word. -/
 @[inline] def fileWord (base : UInt64) (form : Form) : Address :=
-  (base >>> baseShift).toUSize <<< 1 ||| (if form == .extended then 1 else 0)
+  (base >>> baseShift).toUInt32 <<< 1 ||| (if form == .extended then 1 else 0)
 
 structure Region where
   start : Address
@@ -170,7 +170,7 @@ inductive MapSide where
 @[inline] def mapRow (map offset : Address) : Address := (map + (offset >>> blockShift) <<< 3).past mapRowsAt
 
 /-- In a file an object takes at most twice the bytes. -/
-@[inline] def mostFileBytes (size : Address) : Address := 2 * size + Form.extended.objectsAt.toUSize
+@[inline] def mostFileBytes (size : Address) : Address := 2 * size + Form.extended.objectsAt.toUInt32
 
 /-- A map without rows; `size` is the most that the region has here. -/
 def newMap (side : MapSide) (start size : Address) (base : UInt64) : BaseIO Address := do
@@ -208,7 +208,7 @@ partial def noteObjects (side : MapSide) (map start x stop offset : Address) : B
 
 def mapOf (side : MapSide) (region : Region) : BaseIO Address := do
   let map ← newMap side region.start region.size region.base
-  noteObjects side map region.start region.start (region.start + region.size) region.form.objectsAt.toUSize
+  noteObjects side map region.start region.start (region.start + region.size) region.form.objectsAt.toUInt32
   return map
 
 /-- From the object `x`, which lies at `offset` in the file, on to the one with this key: its other place, or zero. -/
@@ -226,10 +226,10 @@ partial def soughtFrom (side : MapSide) (map key x offset : Address) : BaseIO UI
 def mappedBy (side : MapSide) (map : Address) (place : UInt64) : BaseIO UInt64 := do
   let key := place - (← load64 (map.past mapKeyAt))
   if key >= lowerHalf (← load (map.past mapExtentAt)) then return 0
-  let row := mapRow map key.toUSize
+  let row := mapRow map key.toUInt32
   let x ← load row
   if x == 0 then return 0
-  soughtFrom side map key.toUSize x (← load (row.past wordBytes))
+  soughtFrom side map key.toUInt32 x (← load (row.past wordBytes))
 
 /-- How many of the items from `low` to `high` begin at `place` or before it, where they stand by what `begin?` says. -/
 @[specialize] partial def beginsBefore (begin? : Address → BaseIO UInt64) (items low high : Address) (place : UInt64) :

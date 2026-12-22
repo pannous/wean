@@ -35,7 +35,7 @@ def shortVersion : String :=
 @[export lean_internal_is_stage0] def isStage0 (_ : Unit) : Bool := false
 @[export lean_internal_has_llvm_backend] def hasLlvm (_ : Unit) : Bool := false
 
-@[export lean_system_platform_nbits] def platformBits (_ : Unit) : Address := small (wordBytes * 8).toUSize
+@[export lean_system_platform_nbits] def platformBits (_ : Unit) : Address := small (usizeBytes * 8).toUInt32
 @[export lean_system_platform_windows] def isWindows (_ : Unit) : Bool := false
 /-! Files, paths and commands are those of the system that the host runs on. -/
 @[export lean_system_platform_osx] def isMac (_ : Address) : BaseIO Bool := return (← system) matches .macArm
@@ -54,7 +54,7 @@ def noMemory : UInt32 := 12
 
 /-- The bytes that a function writes into the room it is given; it says how many those are. -/
 @[inline] def filled (room : Address) (fill : Address → IO Address) : IO ByteArray := do
-  if arrayValuesAt.toUSize + room < room then throw (← errorOf noMemory)
+  if arrayValuesAt.toUInt32 + room < room then throw (← errorOf noMemory)
   let x ← newBytes 0 room
   let size ← try fill (arrayValues x)
     catch error =>
@@ -83,7 +83,7 @@ def bytesOfNumber (number : UInt64) (size : Nat) : ByteArray :=
 def textIn (bytes : ByteArray) (start : Nat) : BaseIO String := do
   let rest := bytes.extract start bytes.size
   let size := (rest.data.findIdx? (· == 0)).getD rest.size
-  placed rest fun rest => return valueAt (← textOf (arrayValues rest) size.toUSize)
+  placed rest fun rest => return valueAt (← textOf (arrayValues rest) size.toUInt32)
 
 partial def fillByChance (place left : Address) : IO Unit := do
   if left == 0 then return
@@ -92,9 +92,11 @@ partial def fillByChance (place left : Address) : IO Unit := do
   fillByChance (place + piece) (left - piece)
 
 @[export lean_io_get_random_bytes]
-def randomBytes (count : USize) : IO ByteArray := filled count fun place => do
-  fillByChance place count
-  return count
+def randomBytes (count : USize) : IO ByteArray := do
+  let count ← sizeOfWide count
+  filled count fun place => do
+    fillByChance place count
+    return count
 
 /-! ## Bytes of files -/
 
@@ -111,6 +113,7 @@ partial def readAll (file place size done : Address) : IO Address := do
 @[export lean_io_prim_handle_read]
 def readBytes (handle : Address) (count : USize) : IO ByteArray := do
   let file ← fileOf handle
+  let count ← sizeOfWide count
   filled count fun place => readAll file place count 0
 
 @[export lean_io_prim_handle_write]
@@ -125,8 +128,8 @@ def writeBytes (handle bytes : Address) : IO Unit := do
   discard <| C.signal pipeSignal ignoreSignal
   store runningAt 1
 
-@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 heartbeatsAt.toUSize).toNat
-@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := store64 heartbeatsAt.toUSize count.toUInt64
+@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 heartbeatsAt.toUInt32).toNat
+@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := store64 heartbeatsAt.toUInt32 count.toUInt64
 @[export lean_io_get_tid] def threadId : BaseIO UInt64 := return (← threadNumber).toUInt64
 @[export lean_io_process_get_pid] def processId : BaseIO UInt32 := C.getpid
 @[export lean_io_force_exit] def forceExit (code : UInt8) : BaseIO Address := exit code
@@ -167,7 +170,7 @@ def traceIfShared (message x : Address) : BaseIO Address := do
   return x
 
 @[export lean_dbg_stack_trace] def traceStack (closure : Address) : BaseIO Address := applyOne closure nothing
-@[export lean_ptr_addr] def addressWord (x : Address) : USize := x
+@[export lean_ptr_addr] def addressWord (x : Address) : USize := x.toUSize
 @[export lean_is_exclusive_obj] def isExclusiveValue (x : Address) : BaseIO Bool := do
   if isSmall x then return false else isExclusive x
 @[export lean_is_scalar] def isSmallValue (x : Address) : BaseIO Bool := do

@@ -12,7 +12,7 @@ open Backend.Layout
 /-- A handle holds the system's number of a file, which is closed with the last owner of the handle. -/
 def fileOf (handle : Address) : BaseIO Address := load (handle.past fieldsAt)
 def newHandle (file : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUSize + word 1) 0 Tag.handle.code.toUSize
+  let x ← allocate (fieldsAt.toUInt32 + word 1) 0 Tag.handle.code.toUInt32
   store (x.past fieldsAt) file
   return x
 unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := return @valueAt _ ⟨unsafeCast ()⟩ (← newHandle file)
@@ -21,13 +21,13 @@ unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := return @valueAt _ 
 partial def readSome (file place size : Address) : IO Address := do
   waitUntilReady file .reading
   let count ← C.read file.toUInt64 place size.toUInt64
-  if failedWide count && (← wouldWait) then readSome file place size else return (← given count).toUSize
+  if failedWide count && (← wouldWait) then readSome file place size else return (← given count).toUInt32
 
 partial def writeWhole (file bytes size : Address) : IO Unit := do
   if size == 0 then return
   waitUntilReady file .writing
   let count ← C.write file.toUInt64 bytes size.toUInt64
-  let written ← if failedWide count && (← wouldWait) then pure 0 else do pure (← given count).toUSize
+  let written ← if failedWide count && (← wouldWait) then pure 0 else do pure (← given count).toUInt32
   writeWhole file (bytes + written) (size - written)
 
 /-- Goes to a place of a file and gives where that is. -/
@@ -135,7 +135,7 @@ def setPanicEnds (ends : Bool) : BaseIO Unit := store panicEndsAt (if ends then 
 @[export lean_string_utf8_get_bang]
 def textGetOrPanic (x position : Address) : BaseIO UInt32 := do
   let char ← charAt x position
-  if char != noChar then return char.toUInt32
+  if char != noChar then return char
   discard <| panic nothing "Error: invalid `String.Pos` at `String.get!`"
   return defaultChar
 

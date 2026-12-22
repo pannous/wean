@@ -123,7 +123,7 @@ def link (path target : Address) : IO Unit := do
 
 /-- The bits of a mode that say what a file is. -/
 def fileType (mode : Address) : IO.FS.FileType :=
-  match (mode &&& 0xf000).toUInt32 with
+  match (mode &&& 0xf000) with
   | 0x4000 => .dir
   | 0x8000 => .file
   | 0xa000 => .symlink
@@ -131,10 +131,10 @@ def fileType (mode : Address) : IO.FS.FileType :=
 
 def stateOf (path : String) (call : Address → Address → BaseIO Address) : IO IO.FS.Metadata := do
   let numbers ← numbers
-  let room ← allocate (fieldsAt.toUSize + numbers.stateBytes) 0 0
+  let room ← allocate (fieldsAt.toUInt32 + numbers.stateBytes) 0 0
   let state := room.past fieldsAt
   let timeOf (place : Address) : BaseIO IO.FS.SystemTime := do
-    return { sec := .ofNat (← load64 place).toNat, nsec := (← load (place + 8)).toUInt32 }
+    return { sec := .ofNat (← load64 place).toNat, nsec := (← load (place + 8)) }
   let result ← (do finished (← onPath path (call · state)) path : IO Unit).toBaseIO
   let found : IO.FS.Metadata := {
     accessed := ← timeOf (state + numbers.accessedAt), modified := ← timeOf (state + numbers.modifiedAt)
@@ -198,7 +198,7 @@ def withNewName (call : Address → IO α) : IO (α × String) := do
   let folder ← temporaryFolder
   let path := folder ++ (if folder.endsWith "/" then "" else "/") ++ "tmp.XXXXXXXX"
   -- a copy that nobody else has, for it is written over
-  let size := path.utf8ByteSize.toUSize
+  let size := path.utf8ByteSize.toUInt32
   let own ← placed path fun path => textOf (textBytes path) size
   let result ← call (textBytes own)
   return (result, valueAt own)

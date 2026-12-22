@@ -14,7 +14,7 @@ instruction quotientSigned : Address Address → Address := "i32.div_s"
 instruction remainderSigned : Address Address → Address := "i32.rem_s"
 
 /-- Small integers are from `-smallHalf` on and below `smallHalf`. -/
-@[inline] def smallHalf : Address := smallLimit.toUSize
+@[inline] def smallHalf : Address := smallLimit.toUInt32
 
 /-- What a big number's `other` says. In Lean's module files a negative integer of 32 bits lies as the natural number with
 the same bits, and nothing there tells which of them it is: made from there, the number is both, and has the integer's
@@ -22,7 +22,7 @@ magnitude behind its own limb. -/
 inductive Sign where
   | natural | negative | positive | either
 
-@[inline] def Sign.code (sign : Sign) : Address := sign.ctorIdx.toUSize
+@[inline] def Sign.code (sign : Sign) : Address := sign.ctorIdx.toUInt32
 @[inline] def isSign (other : Address) (sign : Sign) : Bool := other == sign.code
 
 @[inline] def isNegativeWord (value : Address) : Bool := value >= 0x80000000
@@ -220,8 +220,8 @@ def intLong (a : Address) : BaseIO UInt64 := do
 
 @[export lean_int8_of_int] def int8OfInt (a : Address) : BaseIO UInt8 := return (← intWord a).toUInt8
 @[export lean_int16_of_int] def int16OfInt (a : Address) : BaseIO UInt16 := return (← intWord a).toUInt16
-@[export lean_int32_of_int] def int32OfInt (a : Address) : BaseIO UInt32 := return (← intWord a).toUInt32
-@[export lean_isize_of_int] def isizeOfInt (a : Address) : BaseIO USize := intWord a
+@[export lean_int32_of_int] def int32OfInt (a : Address) : BaseIO UInt32 := intWord a
+@[export lean_isize_of_int] def isizeOfInt (a : Address) : BaseIO USize := return (← intLong a).toUSize
 @[export lean_int64_of_int] def int64OfInt (a : Address) : BaseIO UInt64 := intLong a
 
 @[export lean_int8_of_nat] def int8OfNat (a : Address) : BaseIO UInt8 := uint8OfNat a
@@ -230,10 +230,10 @@ def intLong (a : Address) : BaseIO UInt64 := do
 @[export lean_isize_of_nat] def isizeOfNat (a : Address) : BaseIO USize := usizeOfNat a
 @[export lean_int64_of_nat] def int64OfNat (a : Address) : BaseIO UInt64 := uint64OfNat a
 
-@[export lean_int8_to_int] def int8ToInt (a : UInt8) : Address := small (spreadSign a.toUSize 0x80)
-@[export lean_int16_to_int] def int16ToInt (a : UInt16) : Address := small (spreadSign a.toUSize 0x8000)
-@[export lean_int32_to_int] def int32ToInt (a : UInt32) : BaseIO Address := intOfWord a.toUSize
-@[export lean_isize_to_int] def isizeToInt (a : USize) : BaseIO Address := intOfWord a
+@[export lean_int8_to_int] def int8ToInt (a : UInt8) : Address := small (spreadSign a.toUInt32 0x80)
+@[export lean_int16_to_int] def int16ToInt (a : UInt16) : Address := small (spreadSign a.toUInt32 0x8000)
+@[export lean_int32_to_int] def int32ToInt (a : UInt32) : BaseIO Address := intOfWord a
+@[export lean_isize_to_int] def isizeToInt (a : USize) : BaseIO Address := intOfLong a.toUInt64
 @[export lean_int64_to_int_sint] def int64ToInt (a : UInt64) : BaseIO Address := intOfLong a
 
 end Runtime

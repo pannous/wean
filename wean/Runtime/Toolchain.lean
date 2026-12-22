@@ -13,10 +13,11 @@ def manualRoot : String := "https://lean-lang.org/doc/reference/4.34.1/"
 @[export lean_manual_get_root] def manualRootOf (_ : Unit) : String := manualRoot
 @[export lean_get_max_ctor_fields] def mostFields (_ : Unit) : Nat := 256
 @[export lean_get_max_ctor_scalars_size] def mostScalarBytes (_ : Unit) : Nat := 1024
-@[export lean_get_usize_size] def bytesOfWord (_ : Unit) : Nat := wordBytes
+@[export lean_get_usize_size] def bytesOfWord (_ : Unit) : Nat := usizeBytes
 @[export lean_get_max_ctor_tag] def mostTag (_ : Unit) : Nat := 243
 @[export lean_closure_max_args] def mostClosureArguments (_ : Unit) : Nat := 16
-@[export lean_max_small_nat] def mostSmallNumber (_ : Unit) : Nat := 2 ^ 31 - 1
+/-- As in Lean's module files. A larger one of them may be an object here all the same, which then lasts. -/
+@[export lean_max_small_nat] def mostSmallNumber (_ : Unit) : Nat := 2 ^ 63 - 1
 /-- The libuv whose ways the runtime follows: 1.52.1, a byte for each part. -/
 @[export lean_libuv_version] def uvVersion (_ : Unit) : Nat := 0x013401
 /-- There is none: zero says so. -/

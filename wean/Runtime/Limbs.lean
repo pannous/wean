@@ -11,14 +11,14 @@ open Backend.Layout
 
 @[inline] def low : UInt64 := 0xffffffff
 @[inline] def limb (row index : Address) : BaseIO UInt64 := return (← load (row + word index)).toUInt64
-@[inline] def setLimb (row index : Address) (value : UInt64) : BaseIO Unit := store (row + word index) value.toUSize
+@[inline] def setLimb (row index : Address) (value : UInt64) : BaseIO Unit := store (row + word index) value.toUInt32
 
 /-- A limb of a row that ends before others do. -/
 @[inline] def limbOrZero (row count index : Address) : BaseIO UInt64 :=
   if index < count then limb row index else return 0
 
 def newBig (count : Address) : BaseIO Address := do
-  let x ← allocate (limbsAt.toUSize + word count) 0 Tag.bigNumber.code.toUSize
+  let x ← allocate (limbsAt.toUInt32 + word count) 0 Tag.bigNumber.code.toUInt32
   store (x.past limbCountAt) count
   return x
 

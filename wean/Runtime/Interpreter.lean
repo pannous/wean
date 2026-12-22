@@ -31,14 +31,14 @@ open Runtime.Terms (lent placeOf samePlace uncountedCall)
 /-- The address of a value, or 0. The rows are in the order of their keys. -/
 partial def findRow (key : UInt64) (low high : Address) : BaseIO Address := do
   if low == high then return 0
-  let middle := low + (high - low) / rowBytes.toUSize / 2 * rowBytes.toUSize
+  let middle := low + (high - low) / rowBytes.toUInt32 / 2 * rowBytes.toUInt32
   let found ← load64 middle
   if found == key then return middle + 8
   if found < key then findRow key (middle.past rowBytes) high else findRow key low middle
 
 def findIn (table : Address) (key : UInt64) : BaseIO Address := do
   let rows := table.past rowsAt
-  findRow key rows (rows + (← load table) * rowBytes.toUSize)
+  findRow key rows (rows + (← load table) * rowBytes.toUInt32)
 
 /-- Where the compiled form of a declaration stands in the table of functions: it takes and gives boxed values and owns
 its arguments. -/
@@ -75,7 +75,7 @@ def setSlot (frame : Address) (index : @& Nat) (value : UInt64) : BaseIO Unit :=
   store64 slot value
 
 @[inline] def valueIn (frame : Address) (x : @& VarId) : BaseIO UInt64 := load64 (slotOf frame x.idx)
-@[inline] def objectIn (frame : Address) (x : @& VarId) : BaseIO Address := return (← valueIn frame x).toUSize
+@[inline] def objectIn (frame : Address) (x : @& VarId) : BaseIO Address := return (← valueIn frame x).toUInt32
 
 /-- What does not exist when the program runs may be any value. -/
 @[inline] def argumentIn (frame : Address) (value : @& Arg) : BaseIO UInt64 :=
@@ -87,19 +87,17 @@ def setSlot (frame : Address) (index : @& Nat) (value : UInt64) : BaseIO Unit :=
 
 def boxed (type : @& IRType) (value : UInt64) : BaseIO Address :=
   match type with
-  | .uint8 | .uint16 => return small value.toUSize
-  | .uint32 => boxWord value.toUSize
-  | .usize => boxSize value.toUSize
-  | .uint64 | .float => boxLong value
+  | .uint8 | .uint16 => return small value.toUInt32
+  | .uint32 => boxWord value.toUInt32
+  | .uint64 | .usize | .float => boxLong value
   | .float32 => boxFloat32 (Float32.ofBits value.toUInt32)
-  | _ => return value.toUSize
+  | _ => return value.toUInt32
 
 def unboxed (type : @& IRType) (x : Address) : BaseIO UInt64 :=
   match type with
   | .uint8 | .uint16 => return (smallValue x).toUInt64
   | .uint32 => return (← unboxWord x).toUInt64
-  | .usize => return (← unboxSize x).toUInt64
-  | .uint64 | .float => unboxLong x
+  | .uint64 | .usize | .float => unboxLong x
   | .float32 => return (← unboxFloat32 x).toBits.toUInt64
   | _ => return x.toUInt64
 
@@ -113,15 +111,15 @@ def readAt (type : @& IRType) (place : Address) : BaseIO UInt64 :=
   match type with
   | .uint8 => return (← load8 place).toUInt64
   | .uint16 => return (← load16 place).toUInt64
-  | .uint64 | .float => load64 place
+  | .uint64 | .usize | .float => load64 place
   | _ => return (← load place).toUInt64
 
 def writeAt (type : @& IRType) (place : Address) (value : UInt64) : BaseIO Unit :=
   match type with
-  | .uint8 => store8 place value.toUSize
-  | .uint16 => store16 place value.toUSize
-  | .uint64 | .float => store64 place value
-  | _ => store place value.toUSize
+  | .uint8 => store8 place value.toUInt32
+  | .uint16 => store16 place value.toUInt32
+  | .uint64 | .usize | .float => store64 place value
+  | _ => store place value.toUInt32
 
 def literal (type : @& IRType) (value : @& LitVal) : BaseIO UInt64 := do
   match value with
@@ -239,7 +237,7 @@ def lacking (name : Name) : BaseIO Unit :=
 /-- Makes the arguments of a call lie where a closure's go. -/
 partial def giveArguments (frame : Address) (values : @& Array Arg) (index : Nat) (place : Address) : BaseIO Unit := do
   if h : index < values.size then
-    store place (← argumentIn frame values[index]).toUSize
+    store place (← argumentIn frame values[index]).toUInt32
     giveArguments frame values (index + 1) (place.past wordBytes)
 
 /-- The same for a compiled function, which takes boxed values and owns them all. -/
@@ -276,7 +274,7 @@ partial def releaseFields (field stop : Address) : BaseIO Unit := do
   releaseFields (field.past wordBytes) stop
 
 def construct (frame : Address) (info : @& CtorInfo) (values : @& Array Arg) : BaseIO Address := do
-  let scalars := word (numberOf info.usize) + numberOf info.ssize
+  let scalars := numberOf info.usize * usizeBytes.toUInt32 + numberOf info.ssize
   let x ← newConstructor (numberOf info.cidx) (numberOf info.size) scalars
   setFields frame (x.past fieldsAt) values 0
   return x
@@ -287,7 +285,7 @@ def construct (frame : Address) (info : @& CtorInfo) (values : @& Array Arg) : B
 @[inline] def heldByClosure : Nat := 3
 
 def newInterpreted (session : @& Session) (declaration : @& Decl) (fixed : Address) : BaseIO Address := do
-  let arity := declaration.params.size.toUSize
+  let arity := declaration.params.size.toUInt32
   let x ← newClosure (← interpreterPlace) (arity.past heldByClosure) (fixed.past heldByClosure)
   let hold (index value : Address) : BaseIO Unit := do
     keepValue value
@@ -299,7 +297,7 @@ def newInterpreted (session : @& Session) (declaration : @& Decl) (fixed : Addre
 
 /-- The number a `case` looks at. -/
 def caseTag (type : @& IRType) (value : UInt64) : BaseIO Address :=
-  let x := value.toUSize
+  let x := value.toUInt32
   if type.isScalar then return x else if isSmall x then return smallValue x else tagOf x
 
 partial def chosen (alternatives : @& Array Alt) (tag : Address) (index : Nat) : BaseIO Address := do
@@ -317,7 +315,7 @@ partial def Session.constant (session : @& Session) (name : @& Name) (type : @& 
   if let some known ← session.knownConstant name then return ← unboxed type (placeOf known)
   let symbol ← session.symbolOf name
   if let some place := symbol.compiled then
-    return ← takenOut type (← callAt argumentsAt.toUSize place)
+    return ← takenOut type (← callAt argumentsAt.toUInt32 place)
   let .fdecl (body := body) .. := symbol.declaration
     | lacking name
       return 0
@@ -334,8 +332,8 @@ partial def Session.call (session : @& Session) (name : @& Name) (frame : Addres
     BaseIO UInt64 := do
   let symbol ← session.symbolOf name
   if let some place := symbol.compiled then
-    giveBoxed frame symbol.declaration.params values 0 argumentsAt.toUSize
-    return ← takenOut symbol.declaration.resultType (← callAt argumentsAt.toUSize place)
+    giveBoxed frame symbol.declaration.params values 0 argumentsAt.toUInt32
+    return ← takenOut symbol.declaration.resultType (← callAt argumentsAt.toUInt32 place)
   let .fdecl (xs := params) (body := body) .. := symbol.declaration
     | lacking name
       return 0
@@ -366,20 +364,21 @@ partial def Session.evaluate (session : @& Session) (frame : Address) (type : @&
     if retags then store8 (x.past tagAt) (numberOf info.cidx)
     setFields frame (x.past fieldsAt) values 0
     return x.toUInt64
-  | .proj index x | .uproj index x => return (← fieldOf (← object x) (numberOf index)).toUInt64
-  | .sproj words offset x => readAt type (fieldPlace (← object x) (numberOf words) + numberOf offset)
+  | .proj index x => return (← fieldOf (← object x) (numberOf index)).toUInt64
+  | .uproj index x => do load64 (← scalarPlace (← object x) (numberOf index))
+  | .sproj words offset x => do readAt type ((← scalarPlace (← object x) (numberOf words)) + numberOf offset)
   | .fap name values => if values.isEmpty then session.constant name type else session.call name frame values
   | .pap name values =>
     let symbol ← session.symbolOf name
-    let fixed := values.size.toUSize
+    let fixed := values.size.toUInt32
     let (x, held) ← match symbol.compiled with
-      | some place => pure (← newClosure place symbol.declaration.params.size.toUSize fixed, 0)
+      | some place => pure (← newClosure place symbol.declaration.params.size.toUInt32 fixed, 0)
       | none => pure (← newInterpreted session symbol.declaration fixed, heldByClosure)
-    giveArguments frame values 0 ((x + word held.toUSize).past closureValuesAt)
+    giveArguments frame values 0 ((x + word held.toUInt32).past closureValuesAt)
     return x.toUInt64
   | .ap f values =>
-    giveArguments frame values 0 argumentsAt.toUSize
-    return (← apply (← object f) values.size.toUSize).toUInt64
+    giveArguments frame values 0 argumentsAt.toUInt32
+    return (← apply (← object f) values.size.toUInt32).toUInt64
   | .box type x => return (← boxed type (← valueIn frame x)).toUInt64
   | .unbox x => unboxed type (← object x)
   | .lit value => literal type value
@@ -402,16 +401,16 @@ partial def Session.run (session : @& Session) (name : @& Name) (frame : Address
     setSlot frame join.idx place.toUInt64
     next rest
   | .set x index value rest =>
-    store (fieldPlace (← objectIn frame x) (numberOf index)) (← argumentIn frame value).toUSize
+    store (fieldPlace (← objectIn frame x) (numberOf index)) (← argumentIn frame value).toUInt32
     next rest
   | .setTag x tag rest =>
     store8 ((← objectIn frame x).past tagAt) (numberOf tag)
     next rest
   | .uset x index value rest =>
-    store (fieldPlace (← objectIn frame x) (numberOf index)) (← objectIn frame value)
+    store64 (← scalarPlace (← objectIn frame x) (numberOf index)) (← valueIn frame value)
     next rest
   | .sset x words offset value type rest =>
-    writeAt type (fieldPlace (← objectIn frame x) (numberOf words) + numberOf offset) (← valueIn frame value)
+    writeAt type ((← scalarPlace (← objectIn frame x) (numberOf words)) + numberOf offset) (← valueIn frame value)
     next rest
   | .inc x count _ _ rest =>
     keepValueMany (← objectIn frame x) (numberOf count)
@@ -426,7 +425,7 @@ partial def Session.run (session : @& Session) (name : @& Name) (frame : Address
     session.run name frame params start (← chosen alternatives (← caseTag type (← valueIn frame x)) 0)
   | .ret value => argumentIn frame value
   | .jmp join values =>
-    let .jdecl _ joinParams body _ := (← lent (← load64 (slotOf frame join.idx)).toUSize : FnBody)
+    let .jdecl _ joinParams body _ := (← lent (← load64 (slotOf frame join.idx)).toUInt32 : FnBody)
       | stopWith "(interpreter) a jump to no join point"
         return 0
     resetParameters frame joinParams values 0
@@ -459,10 +458,10 @@ unsafe def interpret (arguments : Address) : BaseIO Address := do
     | lacking declaration.name
       return 0
   let frame ← nextFrame
-  takeParameters frame (arguments + word heldByClosure.toUSize) params 0
+  takeParameters frame (arguments + word heldByClosure.toUInt32) params 0
   let value ← within env options name fun session => session.runWhole name frame params body
   store framesAt frame
-  return value.toUSize
+  return value.toUInt32
 
 /-- The value of a constant, or a function as a closure; `none` if there is no such declaration. -/
 def Session.valueOf (session : @& Session) (name : @& Name) : BaseIO (Option Address) := do
@@ -472,7 +471,7 @@ def Session.valueOf (session : @& Session) (name : @& Name) : BaseIO (Option Add
     let x ← boxed type (← session.constant name type)
     unless type.isScalar do keepValue x
     return some x
-  if let some place := compiled then return some (← newClosure place declaration.params.size.toUSize 0)
+  if let some place := compiled then return some (← newClosure place declaration.params.size.toUInt32 0)
   return some (← newInterpreted session ((findBoxed session.env declaration.name).getD declaration) 0)
 
 @[export lean_eval_const]
@@ -498,7 +497,7 @@ def givesError (result : Address) : BaseIO Bool := return (← tagOf result) != 
 unsafe def runInit (env options constant action : Address) : BaseIO Address := do
   let result ← within (← lent env) (← lent options) (← lent action) fun session => do
     session.runNamed (← lent action) do
-      store argumentsAt.toUSize nothing
+      store argumentsAt.toUInt32 nothing
       return 1
   if ← givesError result then return result
   let value ← fieldOf result 0
@@ -521,14 +520,14 @@ unsafe def runMain (env options arguments : Address) : BaseIO UInt32 := do
     let takesArguments := (findDeclaration env `main).any (·.params.size == 2)
     session.runNamed `main do
       if takesArguments then keepValue arguments
-      store argumentsAt.toUSize (if takesArguments then arguments else nothing)
-      store (argumentsAt.toUSize.past wordBytes) nothing
+      store argumentsAt.toUInt32 (if takesArguments then arguments else nothing)
+      store (argumentsAt.toUInt32.past wordBytes) nothing
       return if takesArguments then 2 else 1
   let value ← fieldOf result 0
   if ← givesError result then
     complain s!"uncaught exception: {(← lent value : IO.Error)}"
     return 1
   -- a unit is the small number zero
-  return (← unboxWord value).toUInt32
+  return (← unboxWord value)
 
 end Runtime.Interpreter

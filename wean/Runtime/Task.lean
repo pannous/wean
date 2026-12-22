@@ -11,10 +11,10 @@ open Backend.Layout
 /-- The value of a reference, a thunk or a task; zero while there is none. -/
 @[inline] def held (x : Address) : Address := x.past fieldsAt
 /-- What a thunk computes, and what waits for a task. -/
-@[inline] def later (x : Address) : Address := held x + wordBytes.toUSize
+@[inline] def later (x : Address) : Address := held x + wordBytes.toUInt32
 
 def newHolder (tag : Tag) (value : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUSize + word 2) 0 tag.code.toUSize
+  let x ← allocate (fieldsAt.toUInt32 + word 2) 0 tag.code.toUInt32
   store (held x) value
   store (later x) 0
   return x
@@ -96,7 +96,7 @@ def isPure (use : Address) : Bool := use == Use.map.code || use == Use.bind.code
 @[inline] def isWaitingAt (task : Address) : Address := held task + word 5
 
 def newTask (value : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUSize + word 6) 0 Tag.task.code.toUSize
+  let x ← allocate (fieldsAt.toUInt32 + word 6) 0 Tag.task.code.toUInt32
   store (held x) value
   store (later x) 0
   store (source x) 0
@@ -165,13 +165,13 @@ who waits for it. -/
 def withOwnState (task : Address) (act : BaseIO Address) : BaseIO Address := do
   let before ← load currentAt
   let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
-  let heartbeats ← load64 heartbeatsAt.toUSize
+  let heartbeats ← load64 heartbeatsAt.toUInt32
   let measured ← load measuredAt
   measure 0
   setState task 0 0 0
   let result ← act
   measure measured
-  store64 heartbeatsAt.toUSize heartbeats
+  store64 heartbeatsAt.toUInt32 heartbeats
   for stream in [← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2)] do
     if stream != 0 then drop stream
   setState before input output errors
@@ -258,13 +258,13 @@ long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def awaitedValue (stack : Address) : Address := stack + word 3
 @[inline] def ownPlace (stack : Address) : Address := stack + word 4
 def ownWords : List Address :=
-  [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUSize,
-   heartbeatsAt.toUSize + word 1, measuredAt]
+  [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUInt32,
+   heartbeatsAt.toUInt32 + word 1, measuredAt]
 
 /-- Enters a stack, for which nothing is kept so far. -/
 def newStack : BaseIO Address := do
   let before ← load stacksAt
-  let stack ← extend (word (4 + ownWords.length.toUSize))
+  let stack ← extend (word (4 + ownWords.length.toUInt32))
   let made ← if before == 0 then pure 0 else do pure ((← load before) + 1)
   store stack made
   store (stackBefore stack) before
@@ -345,9 +345,9 @@ def deadlock : BaseIO Unit := do
 
 /-- Whether there was a promise that nobody can keep. -/
 def giveUpAbandoned : BaseIO Bool := do
-  let promise ← load abandonedAt.toUSize
+  let promise ← load abandonedAt.toUInt32
   if promise == 0 then return false
-  store abandonedAt.toUSize (← load promise)
+  store abandonedAt.toUInt32 (← load promise)
   giveUp promise
   return true
 
@@ -482,7 +482,7 @@ def sleepFirst (milliseconds : UInt32) (closure : Address) : BaseIO Address := d
 /-! ## Promises: objects that hold a task whose value is an option -/
 
 @[export lean_io_promise_new] def newPromise : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUSize + word 1) 0 Tag.promise.code.toUSize
+  let x ← allocate (fieldsAt.toUInt32 + word 1) 0 Tag.promise.code.toUInt32
   store (x.past fieldsAt) (← newTask 0)
   return x
 

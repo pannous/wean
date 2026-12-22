@@ -22,9 +22,9 @@ def signed (type : Name) (symbol : String) (bits : Nat) (register : String := "i
   ⟨type, symbol, bits, register, true⟩
 
 def kinds : List Kind :=
-  [unsigned `UInt8 "uint8" 8, unsigned `UInt16 "uint16" 16, unsigned `UInt32 "uint32" 32, unsigned `USize "usize" 32,
+  [unsigned `UInt8 "uint8" 8, unsigned `UInt16 "uint16" 16, unsigned `UInt32 "uint32" 32, unsigned `USize "usize" 64 "i64",
    unsigned `UInt64 "uint64" 64 "i64",
-   signed `Int8 "int8" 8, signed `Int16 "int16" 16, signed `Int32 "int32" 32, signed `ISize "isize" 32,
+   signed `Int8 "int8" 8, signed `Int16 "int16" 16, signed `Int32 "int32" 32, signed `ISize "isize" 64 "i64",
    signed `Int64 "int64" 64 "i64"]
 
 namespace Kind
@@ -161,7 +161,7 @@ instruction ceilf : Float32 → Float32 := "f32.ceil"
 instruction fabsf : Float32 → Float32 := "f32.abs"
 
 /-- The upper half of a product of two words. -/
-instruction productHigh : USize USize → USize :=
+instruction productHigh : UInt32 UInt32 → UInt32 :=
   "#1 i64.extend_i32_u #2 i64.extend_i32_u i64.mul i64.const 32 i64.shr_u i32.wrap_i64"
 
 instruction lean_strict_and : Bool Bool → Bool := "i32.and"

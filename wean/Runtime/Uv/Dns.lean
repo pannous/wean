@@ -36,7 +36,7 @@ def nameFaults : List NameFault := [
 
 /-- The end of a function that gives such an error, or zero. The system's own error stands for the one of 11. -/
 def answered (result : Address) : IO Unit := do
-  let code := result.toUInt32.toInt32.toInt
+  let code := result.toInt32.toInt
   if code == 0 then return
   let isIt ← match ← system with
     | .macArm => pure fun (fault : NameFault) => fault.onMac == code
@@ -63,7 +63,7 @@ def ipOf : SocketAddress → IPAddr
 partial def addressesFrom (info : Wide) (known : Array IPAddr) : IO (Array IPAddr) := do
   if info == 0 then return known
   let size ← numberAt (info + infoSizeAt.toUInt64) 4
-  let address ← bytesOfC (← pointerAt (info + (← infoAddressAt).toUInt64)) size.toUSize
+  let address ← bytesOfC (← pointerAt (info + (← infoAddressAt).toUInt64)) size.toUInt32
   let known := match addressFrom? (← netNumbers) address with
     | some address => known.push (ipOf address)
     | none => known
