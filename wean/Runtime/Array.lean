@@ -43,7 +43,6 @@ def arrayWithRoom (x room : Address) : BaseIO Address := rowWithRoom .array word
 /-! ## Arrays of values -/
 
 def sizeOfNat (n : Address) : BaseIO Address := if isSmall n then return smallValue n else trap
-def sizeOfWide (n : USize) : BaseIO Address := if n.toUInt32.toUInt64 == n.toUInt64 then return n.toUInt32 else trap
 
 @[export lean_mk_empty_array_with_capacity]
 def emptyArray (room : Address) : BaseIO Address := do newArray 0 (← sizeOfNat room)

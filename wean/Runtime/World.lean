@@ -52,6 +52,11 @@ def shortVersion : String :=
 /-- The error of a memory that cannot hold what is asked for (`ENOMEM`). -/
 def noMemory : UInt32 := 12
 
+/-- The room for a count of bytes, an error if no address reaches so far. -/
+def roomFor (count : USize) : IO Address := do
+  if count.toUInt32.toUInt64 != count.toUInt64 then throw (← errorOf noMemory)
+  return count.toUInt32
+
 /-- The bytes that a function writes into the room it is given; it says how many those are. -/
 @[inline] def filled (room : Address) (fill : Address → IO Address) : IO ByteArray := do
   if arrayValuesAt.toUInt32 + room < room then throw (← errorOf noMemory)
@@ -93,7 +98,7 @@ partial def fillByChance (place left : Address) : IO Unit := do
 
 @[export lean_io_get_random_bytes]
 def randomBytes (count : USize) : IO ByteArray := do
-  let count ← sizeOfWide count
+  let count ← roomFor count
   filled count fun place => do
     fillByChance place count
     return count
@@ -113,7 +118,7 @@ partial def readAll (file place size done : Address) : IO Address := do
 @[export lean_io_prim_handle_read]
 def readBytes (handle : Address) (count : USize) : IO ByteArray := do
   let file ← fileOf handle
-  let count ← sizeOfWide count
+  let count ← roomFor count
   filled count fun place => readAll file place count 0
 
 @[export lean_io_prim_handle_write]
