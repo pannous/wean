@@ -2,7 +2,7 @@
 
 | 2026-12-22 | parse | elaborate | run alike |  
 |---|---|---|---|  
-| of Lean's `.lean` files | 1136 | 0 | 0 |  
+| of Lean's `.lean` files | 5073 | 0 | 0 |  
 
 - The copy has its own seed (`data/seed`), builds (`data/builds`) and job class: it takes a slot only while wap uses none.  
 - The oracle judges any export file by Lean's own kernel (`test/kernel/oracle.sh`): `Init.Prelude`, 1824 declarations, all accepted.  
@@ -16,4 +16,6 @@
 - **wean's parser** (`wap parser/main.wap <file.lean>`), its syntax trees beside Lean's, command by command (`test/parser/compare.sh`):  
   - `Init`: 648 of 648 files whole, 39309 commands  
   - `Std`: 488 of 488 files whole, 34078 commands  
+  - `Lean`: 1203 of 1217 files whole, 28343 of 28566 commands (parser of 5002cdc)  
+  - `tests/elab`: 2734 of 3133 files whole, 43576 of 51296 commands (parser of 5002cdc)  
 - Next: the parser through all of `Lean` and its tests, tree by tree beside Lean's (`test/parser/compare.sh`); the kernel through `Init` in the cloud (`notes/cloud/compare.md`).  
