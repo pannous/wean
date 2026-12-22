@@ -1,0 +1,10 @@
+class Box { size: int }
+twice(of: () -> bool) as bool := of() and of()
+show(box: Box) as bool := { print(box.size); yes }
+begin(box: Box) as bool := {
+	good = twice(() => show(Box(box.size + 1)))
+	good
+}
+print(begin(Box(3)))
+r = ø
+try { raise "BROKEN" } catch why { print("${why}") }

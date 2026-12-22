@@ -1,0 +1,491 @@
+/* Macros of the files read: a rule's pattern is matched with a tree and its result, a Lean expression, is evaluated
+   (Lean/Elab/{Quotation,MacroRules}.lean). Only what macros that make syntax are written with is known; anything else is
+   an unknown value, and an error where the grammar needs it. A value is the syntax that stands for it: a text its
+   literal, a name its quotation, an option or array a null node. */
+use syntax
+use tokens
+use engine
+use builtin
+
+COMMAND := "Lean.Parser.Command."
+TERM := "Lean.Parser.Term."
+ANTIQUOTATION := ".antiquot"
+SCOPE_SPLICE := ".antiquot_scope"
+SUFFIX_SPLICE := ".antiquot_suffix_splice"
+TOKEN_ANTIQUOTATION := "token_antiquot"
+PSEUDO := ".pseudo"
+ESCAPE_BEGIN := "«"
+ESCAPE_END := "»"
+UNKNOWN := "unknown"
+QUOTED_NAME := TERM + "quotedName"
+# where an anonymous function's argument is kept
+ARGUMENT_DOT := "·"
+UNSUPPORTED := "the macro leaves this to another rule"
+# methods that change nothing in how a value stands here
+KEEPING := ["raw", "getString", "getNat", "eraseMacroScopes", "mkSynthetic", "toSyntax", "run"]
+FUNCTIONS := ["pure", "return", "some", "quote", "toString", "mkIdent", "mkIdentFrom", "mkIdentFromRef", "mkSimple", "mkStrLit", "mkNullNode"]
+
+# --- names
+
+# the parts of a name as it is written, each without its «»
+name_parts(raw: text) as list<text> := {
+	parts: list<text> = []
+	part = ""
+	inside = no
+	for sign in raw.chars {
+		if sign == ESCAPE_BEGIN { inside = yes } else if sign == ESCAPE_END { inside = no } else if sign == "." and not inside {
+			parts.add(part)
+			part = ""
+		} else { part = "${part}${sign}" }
+	}
+	parts + [part]
+}
+is_plain_part(part: text) as bool := {
+	at = 0
+	while at < byte_count(part) {
+		point = character_in(part, at)
+		if not (if at == 0 then is_first(point) else is_rest(point)) { return no }
+		at += width_of(byte_at(part, at))
+	}
+	at > 0
+}
+escaped(part: text) as text := if is_plain_part(part) then part else ESCAPE_BEGIN + part + ESCAPE_END
+# a name as Lean prints it
+name_text(raw: text) as text := name_parts(raw).map(escaped).join(".")
+joined_name(space: text, name: text) as text := if space == "" then name else if name == "" then space else space + "." + name
+identifier_in(of: Syntax) as text := {
+	if of.form == Form.Identifier { return name_text(of.word) }
+	if of.form == Form.Node { for child in of.children { if identifier_in(child) != "" { return identifier_in(child) } } }
+	""
+}
+text_in(of: Syntax) as text := unquoted(if is_kind(of, TEXT_KIND) then of.children[0].word else of.children[0].children[0].word)
+child(of: Syntax, at: int) as Syntax := if of.form == Form.Node and at < #of.children then of.children[at] else missing
+
+# --- rules
+
+class Rule { pattern: Syntax; result: Syntax }
+rules: map<text, list<Rule>> = {}
+add_rule(of: Rule) := { rules[of.pattern.word] = [of] + (rules.get(of.pattern.word) ?? []) }
+is_variable(of: Syntax) as bool := of.form == Form.Node and of.word.ends_with(ANTIQUOTATION)
+variable(name: text) as Syntax := node(ANTIQUOTATION, [missing, missing, Syntax(Form.Identifier, name), missing])
+# what stands behind the $, with or without parentheses
+expression_of(antiquotation: Syntax) as Syntax := if is_kind(antiquotation.children[2], "antiquotNestedExpr") then antiquotation.children[2].children[1] else antiquotation.children[2]
+is_splice(of: Syntax) as bool := of.form == Form.Node and (of.word.ends_with(SCOPE_SPLICE) or of.word.ends_with(SUFFIX_SPLICE))
+# one antiquotation may have been read as several kinds
+antiquotation_of(of: Syntax) as Syntax := if is_kind(of, CHOICE_KIND) and is_variable(of.children[0]) then of.children[0] else of
+# what a quotation quotes, missing if it is none
+quoted_in(of: Syntax) as Syntax := {
+	if of.form != Form.Node or #of.children < 2 { return missing }
+	if of.word != TERM + "dynamicQuot" and not of.word.ends_with("quot") { return missing }
+	of.children[#of.children - 2]
+}
+# the category a quotation names, "" for a term
+quoted_category(of: Syntax) as text := if of.form == Form.Node and of.word == TERM + "dynamicQuot" then of.children[1].word else if of.form == Form.Node and #of.children == 3 and of.word.ends_with(".quot") and not of.word.starts_with("Lean.") then bytes_between(of.word, 0, byte_count(of.word) - byte_count(".quot")) else ""
+# what stands between the items of a splice, ø for nothing
+separator_of(splice: Syntax) as text? := {
+	suffix = splice.children#(#splice.children).word.trim()
+	if suffix == "?" { return ø }
+	if suffix == "*" and not splice.word.starts_with("sepBy") then ø else suffix.replace("*", "")
+}
+is_optional_splice(splice: Syntax) as bool := splice.children#(#splice.children).word.trim() == "?"
+
+# --- matching
+
+is_of_kind(variable: Syntax, tree: Syntax) as bool := {
+	kind = bytes_between(variable.word, 0, byte_count(variable.word) - byte_count(ANTIQUOTATION))
+	kind == "" or kind.ends_with(PSEUDO) or kind == kind_of(tree)
+}
+matches(written: Syntax, tree: Syntax, found: map<text, Syntax>) as bool := {
+	pattern = antiquotation_of(written)
+	if is_variable(pattern) {
+		if not is_of_kind(pattern, tree) { return no }
+		found[identifier_in(pattern.children[2])] = tree
+		return yes
+	}
+	if is_kind(pattern, TOKEN_ANTIQUOTATION) {
+		found[identifier_in(pattern.children[3])] = tree
+		return matches(pattern.children[0], tree, found)
+	}
+	if pattern.form != tree.form or pattern.word.trim() != tree.word.trim() { return no }
+	matches_row(pattern.children, tree.children, found)
+}
+# at most one of the patterns stands for several trees
+matches_row(patterns: list<Syntax>, trees: list<Syntax>, found: map<text, Syntax>) as bool := {
+	before = 0
+	while before < #patterns and not is_splice(patterns[before]) { before += 1 }
+	after = if before == #patterns then 0 else #patterns - before - 1
+	if before + after > #trees or before == #patterns and #trees != before { return no }
+	for at in 0 .. before { if not matches(patterns[at], trees[at], found) { return no } }
+	for at in 0 .. after { if not matches(patterns[before + 1 + at], trees[#trees - after + at], found) { return no } }
+	before == #patterns or matches_splice(patterns[before], trees.slice(before .. #trees - after), found)
+}
+matches_splice(splice: Syntax, trees: list<Syntax>, found: map<text, Syntax>) as bool := {
+	if splice.word.ends_with(SUFFIX_SPLICE) {
+		if is_optional_splice(splice) and #trees > 1 { return no }
+		found[variables_in(splice)[0]] = node(NULL_KIND, trees)
+		return yes
+	}
+	inner = splice.children[3].children
+	width = if separator_of(splice) == ø then #inner else #inner + 1
+	names = variables_in(splice)
+	lists: map<text, list<Syntax>> = {}
+	for name in names { lists[name] = [] }
+	at = 0
+	while at < #trees {
+		if at + #inner > #trees or is_optional_splice(splice) and at > 0 { return no }
+		one: map<text, Syntax> = {}
+		if not matches_row(inner, trees.slice(at .. at + #inner), one) { return no }
+		for name in names { lists[name] = lists[name] + [one[name]] }
+		at += width
+	}
+	for name in names { found[name] = node(NULL_KIND, lists[name]) }
+	yes
+}
+# the names of the antiquotations within
+variables_in(of: Syntax) as list<text> := {
+	if of.form != Form.Node { return [] }
+	if is_kind(of, TOKEN_ANTIQUOTATION) { return [identifier_in(of.children[3])] }
+	if is_variable(of) {
+		inner = expression_of(of)
+		return if inner.form == Form.Identifier then [identifier_in(inner)] else []
+	}
+	names: list<text> = []
+	for part in of.children { for name in variables_in(part) { if name not in names { names.add(name) } } }
+	names
+}
+
+# --- values
+
+text_value(content: text) as Syntax := node(TEXT_KIND, [Syntax(Form.Atom, quoted_in_lean(content))])
+name_value(name: text) as Syntax := node(QUOTED_NAME, [node(NAME_KIND, [Syntax(Form.Atom, "`" + name)])])
+truth_value(holds: bool) as Syntax := Syntax(Form.Identifier, if holds then "true" else "false")
+unknown_value(why: text) as Syntax := node(UNKNOWN, [Syntax(Form.Atom, why)])
+name_in(value: Syntax) as text := {
+	if not is_kind(value, QUOTED_NAME) { raise "no name: ${syntax_text(value)}" }
+	quotation = value.children[0].children[0].word
+	name_text(bytes_between(quotation, 1, byte_count(quotation)))
+}
+is_true(value: Syntax) as bool := {
+	if value.form != Form.Identifier or value.word != "true" and value.word != "false" { raise "neither true nor false: ${syntax_text(value)}" }
+	value.word == "true"
+}
+shown_text(value: Syntax) as text := {
+	if is_kind(value, TEXT_KIND) { return text_in(value) }
+	if is_kind(value, NUMBER_KIND) { return value.children[0].word }
+	if value.form == Form.Identifier then name_text(value.word) else name_in(value)
+}
+is_separated(value: Syntax) as bool := #value.children > 1 and value.children[1].form == Form.Atom
+# the items of an array or option
+items_in(value: Syntax) as list<Syntax> := {
+	if not is_kind(value, NULL_KIND) { raise "neither an option nor an array: ${syntax_text(value)}" }
+	if not is_separated(value) { return value.children }
+	items: list<Syntax> = []
+	for at in 0 .. #value.children { if at % 2 == 0 { items.add(value.children[at]) } }
+	items
+}
+tuple_items(of: Syntax) as list<Syntax> := {
+	inside = of.children[1].children
+	if #inside == 0 then [] else [inside[0]] + items_in(inside[2])
+}
+refuse_unknown(of: Syntax) := {
+	if is_kind(of, UNKNOWN) { raise of.children[0].word }
+	for part in of.children { refuse_unknown(part) }
+}
+
+# --- quotations filled in
+
+filled(written: Syntax, within: Evaluation) as Syntax := {
+	of = antiquotation_of(written)
+	if of.form != Form.Node { return of }
+	if is_kind(of, TOKEN_ANTIQUOTATION) { return of.children[0] }
+	if not is_variable(of) { return node(of.word, filled_row(of.children, within)) }
+	# a second $ leaves it to an inner quotation
+	if #of.children[1].children > 0 { return node(of.word, [of.children[0], node(NULL_KIND, of.children[1].children.slice(1 .. #of.children[1].children)), of.children[2], of.children[3]]) }
+	value_or_unknown(expression_of(of), within)
+}
+filled_row(parts: list<Syntax>, within: Evaluation) as list<Syntax> := {
+	made: list<Syntax> = []
+	for part in parts {
+		if is_splice(part) { for one in spliced(part, within) { made.add(one) } } else { made.add(filled(part, within)) }
+	}
+	made
+}
+spliced(splice: Syntax, within: Evaluation) as list<Syntax> := {
+	between = separator_of(splice)
+	rows: list<list<Syntax>> = []
+	if splice.word.ends_with(SUFFIX_SPLICE) {
+		value = filled(splice.children[0], within)
+		if is_separated(value) { return value.children }
+		rows = items_in(value).map(item => [item])
+	} else {
+		names = variables_in(splice.children[3])
+		if #names == 0 { raise "a splice without a variable" }
+		values = names.map(name => within.known.get(name) ?? raise "a splice names ${name}, which is not known")
+		for at in 0 .. #items_in(values[0]) {
+			for which in 0 .. #names { within.known[names[which]] = items_in(values[which])[at] }
+			rows.add(filled_row(splice.children[3].children, within))
+		}
+		for which in 0 .. #names { within.known[names[which]] = values[which] }
+	}
+	made: list<Syntax> = []
+	for row in rows {
+		if between != ø and #made > 0 { made.add(Syntax(Form.Atom, between)) }
+		for one in row { made.add(one) }
+	}
+	made
+}
+
+# --- evaluation
+
+class Evaluation { known: map<text, Syntax>; ended: bool = no }
+value_or_unknown(term: Syntax, within: Evaluation) as Syntax := {
+	made = missing
+	try { made = value_of(term, within) } catch why { made = unknown_value("${why}") }
+	made
+}
+unsupported_value(term: Syntax) as Syntax := raise "a macro computes ${syntax_text(term)}, which is not supported"
+value_of(term: Syntax, within: Evaluation) as Syntax := {
+	if term.form == Form.Identifier { return called_value(term, [], within) }
+	if term.form != Form.Node { return unsupported_value(term) }
+	quotation = quoted_in(term)
+	if quotation.form != Form.Missing { return filled(quotation, within) }
+	kind = term.word
+	parts = term.children
+	if kind == TEXT_KIND or kind == NUMBER_KIND or kind == QUOTED_NAME or kind == UNKNOWN { return term }
+	if kind == CHOICE_KIND { return value_of(parts[0], within) }
+	if kind == TERM + "paren" or kind == TERM + "typeAscription" { return value_of(parts[1], within) }
+	if kind == TERM + "nestedAction" { return step(parts[1], within) }
+	if kind == TERM + "anonymousCtor" and #parts[1].children == 1 { return value_of(parts[1].children[0], within) }
+	if kind == TERM + "tuple" { return node(kind, tuple_items(term).map(part => value_of(part, within))) }
+	if kind == TERM + "cdot" { return within.known.get(ARGUMENT_DOT) ?? unsupported_value(term) }
+	if kind == TERM + "app" { return called_value(parts[0], parts[1].children, within) }
+	if kind == TERM + "proj" { return called_value(term, [], within) }
+	if kind == TERM + "pipeProj" { return method_value(value_of(parts[0], within), parts[2].word, parts#(#parts).children, within) }
+	if kind == "«term_<|_»" { return called_value(parts[0], [parts[2]], within) }
+	if kind == "«term_<$>_»" { return applied(parts[0], value_of(parts[2], within), within) }
+	if kind == "«term_++_»" { return appended(value_of(parts[0], within), value_of(parts[2], within)) }
+	if kind == "«term_==_»" { return truth_value(syntax_text(value_of(parts[0], within)) == syntax_text(value_of(parts[2], within))) }
+	if kind == "«term_!=_»" { return truth_value(syntax_text(value_of(parts[0], within)) != syntax_text(value_of(parts[2], within))) }
+	if kind == "«term_&&_»" { return truth_value(is_true(value_of(parts[0], within)) and is_true(value_of(parts[2], within))) }
+	if kind == "«term_||_»" { return truth_value(is_true(value_of(parts[0], within)) or is_true(value_of(parts[2], within))) }
+	if kind == "«term!_»" { return truth_value(not is_true(value_of(parts[1], within))) }
+	if kind == "termS!_" { return interpolated_value(parts[1], within) }
+	if kind.starts_with("«term__[_]") { return child(value_of(parts[0], within), int(shown_text(value_of(parts#(#parts - (if kind.ends_with("!»") then 3 else 1)), within)))) }
+	if kind == "termIfThenElse" { return value_of(if is_true(value_of(parts[1], within)) then parts[3] else parts[5], within) }
+	if kind == TERM + "do" { return done(parts[1], within) }
+	if kind == TERM + "match" { return matched_value(term, within) }
+	if kind == TERM + "let" {
+		bind_declaration(parts#(#parts - 2), within)
+		return value_of(parts#(#parts), within)
+	}
+	unsupported_value(term)
+}
+interpolated_value(of: Syntax, within: Evaluation) as Syntax := {
+	made = ""
+	for part in of.children { made += if is_kind(part, "interpolatedStrLitKind") then unquoted(part.children[0].word) else shown_text(value_of(part, within)) }
+	text_value(made)
+}
+appended(left: Syntax, right: Syntax) as Syntax := {
+	if is_kind(left, NULL_KIND) { return node(NULL_KIND, items_in(left) + items_in(right)) }
+	if is_kind(left, QUOTED_NAME) then name_value(joined_name(name_in(left), name_in(right))) else text_value(shown_text(left) + shown_text(right))
+}
+# a function or method with its arguments, which are not evaluated yet
+called_value(head: Syntax, arguments: list<Syntax>, within: Evaluation) as Syntax := {
+	if is_kind(head, TERM + "proj") { return method_value(value_of(head.children[0], within), head.children[2].word, arguments, within) }
+	if head.form != Form.Identifier { return unsupported_value(head) }
+	parts = name_parts(head.word)
+	for count in 0 .. #parts {
+		holder = within.known.get(name_text(parts.slice(0 .. #parts - count).join(".")))
+		if holder != ø {
+			made: Syntax = holder
+			for at in #parts - count .. #parts { made = method_value(made, parts[at], if at == #parts - 1 then arguments else [], within) }
+			return made
+		}
+	}
+	name = parts.last
+	if name == "throwUnsupported" or name == "throwUnsupportedSyntax" { raise UNSUPPORTED }
+	if #arguments == 0 {
+		if name == "none" { return node(NULL_KIND, []) }
+		if name == "true" or name == "false" { return head }
+	}
+	if #arguments == 0 { return unsupported_value(head) }
+	# a method called as a function
+	if name not in FUNCTIONS { return method_value(value_of(arguments[0], within), name, arguments.slice(1 .. #arguments), within) }
+	if name.starts_with("mkIdentFrom") { return Syntax(Form.Identifier, name_in(value_of(arguments[1], within))) }
+	value = value_of(arguments[0], within)
+	if name == "some" { return node(NULL_KIND, [value]) }
+	if name == "toString" { return text_value(shown_text(value)) }
+	if name == "mkIdent" { return Syntax(Form.Identifier, name_in(value)) }
+	if name == "mkSimple" { return name_value(escaped(text_in(value))) }
+	value
+}
+with_last_part(name: text, change: (text) -> text) as Syntax := {
+	parts = name_parts(name)
+	name_value((parts.slice(0 .. #parts - 1) + [change(parts.last)]).map(escaped).join("."))
+}
+method_value(value: Syntax, method: text, arguments: list<Syntax>, within: Evaluation) as Syntax := {
+	if is_kind(value, UNKNOWN) or method in KEEPING { return value }
+	if method == "getId" and value.form == Form.Identifier { return name_value(name_text(value.word)) }
+	if method == "getKind" { return name_value(kind_of(value)) }
+	if method == "isNone" or method == "isEmpty" { return truth_value(is_none(value)) }
+	if method == "isSome" { return truth_value(not is_none(value)) }
+	if method == "toString" { return text_value(shown_text(value)) }
+	if method == "size" { return node(NUMBER_KIND, [Syntax(Form.Atom, "${#items_in(value)}")]) }
+	if method == "getArgs" { return node(NULL_KIND, value.children) }
+	if method == "getElems" { return node(NULL_KIND, items_in(value)) }
+	if #arguments > 0 {
+		given = arguments[0]
+		if method == "push" { return node(NULL_KIND, value.children + [value_of(given, within)]) }
+		if method == "map" or method == "mapM" { return node(NULL_KIND, items_in(value).map(item => applied(given, item, within))) }
+		if method == "isOfKind" { return truth_value(name_value(kind_of(value)).word == QUOTED_NAME and kind_of(value) == name_in(value_of(given, within))) }
+		if method == "getD" { return if #items_in(value) > 0 then items_in(value)[0] else value_of(given, within) }
+		if method == "appendAfter" { return with_last_part(name_in(value), part => part + text_in(value_of(given, within))) }
+		if method == "appendBefore" { return with_last_part(name_in(value), part => text_in(value_of(given, within)) + part) }
+		if method == "str" { return name_value(joined_name(name_in(value), escaped(text_in(value_of(given, within))))) }
+	}
+	raise "a macro calls ${method} of ${syntax_text(value)}, which is not supported"
+}
+applied(function: Syntax, argument: Syntax, within: Evaluation) as Syntax := {
+	if is_kind(function, TERM + "paren") { return applied(function.children[1], argument, within) }
+	if is_kind(function, TERM + "fun") and is_kind(function.children[1], TERM + "basicFun") {
+		basic = function.children[1].children
+		if not fits(basic[0].children[0], argument, within) { return unsupported_value(function) }
+		return value_of(basic#(#basic), within)
+	}
+	before = within.known.get(ARGUMENT_DOT)
+	within.known[ARGUMENT_DOT] = argument
+	made = if function.form == Form.Identifier then called_value(function, [node(TERM + "cdot", [])], within) else value_of(function, within)
+	if before == ø { within.known.remove(ARGUMENT_DOT) } else { within.known[ARGUMENT_DOT] = before! }
+	made
+}
+
+# --- patterns and `do`
+
+fits(pattern: Syntax, value: Syntax, within: Evaluation) as bool := {
+	if pattern.form == Form.Identifier {
+		if pattern.word == "none" or pattern.word == ".none" { return is_none(value) }
+		within.known[name_text(pattern.word)] = value
+		return yes
+	}
+	quotation = quoted_in(pattern)
+	if quotation.form != Form.Missing { return matches(quotation, value, within.known) }
+	if is_kind(pattern, TERM + "hole") { return yes }
+	if is_kind(pattern, TERM + "paren") { return fits(pattern.children[1], value, within) }
+	if is_kind(pattern, TERM + "tuple") {
+		wanted = tuple_items(pattern)
+		if #wanted != #value.children { raise "a tuple of another length: ${syntax_text(value)}" }
+		for at in 0 .. #wanted { if not fits(wanted[at], value.children[at], within) { return no } }
+		return yes
+	}
+	if is_kind(pattern, TERM + "app") and pattern.children[0].word == "some" { return not is_none(value) and fits(pattern.children[1].children[0], value.children[0], within) }
+	if is_kind(pattern, TEXT_KIND) or is_kind(pattern, NUMBER_KIND) { return syntax_text(pattern) == syntax_text(value) }
+	raise "a macro matches with ${syntax_text(pattern)}, which is not supported"
+}
+# `let` with its name or pattern first and its value last
+bind_declaration(of: Syntax, within: Evaluation) := {
+	inner = of.children[0]
+	name = if is_kind(inner.children[0], TERM + "letId") then inner.children[0].children[0] else inner.children[0]
+	if name.form == Form.Identifier and #inner.children[1].children > 0 { raise "a macro defines the function ${name.word}, which is not supported" }
+	bind(name, value_or_unknown(inner.children#(#inner.children), within), within)
+}
+bind(pattern: Syntax, value: Syntax, within: Evaluation) := {
+	if is_kind(value, UNKNOWN) { for name in names_bound(pattern) { within.known[name] = value } } else if not fits(pattern, value, within) { raise "a value that ${syntax_text(pattern)} does not fit" }
+}
+names_bound(pattern: Syntax) as list<text> := {
+	if pattern.form == Form.Identifier { return [name_text(pattern.word)] }
+	names: list<text> = []
+	for part in pattern.children { for name in names_bound(part) { names.add(name) } }
+	names
+}
+# the statements of a `do`, the last one's value or what `return` gives
+done(sequence: Syntax, within: Evaluation) as Syntax := {
+	made = missing
+	for item in child(sequence, if is_kind(sequence, TERM + "doSeqBracketed") then 1 else 0).children { if not within.ended { made = step(item.children[0], within) } }
+	made
+}
+step(of: Syntax, within: Evaluation) as Syntax := {
+	parts = of.children
+	if of.word == TERM + "doExpr" { return value_of(parts[0], within) }
+	if of.word == TERM + "doLet" { bind_declaration(parts#(#parts), within) } else if of.word == TERM + "doLetArrow" {
+		declaration = parts#(#parts).children
+		arrow = 0
+		while declaration[arrow].form != Form.Atom { arrow += 1 }
+		bind(declaration[0], step(declaration[arrow + 1], within), within)
+	} else if of.word == TERM + "doReturn" {
+		made = value_of(parts[1].children[0], within)
+		within.ended = yes
+		return made
+	} else if of.word == TERM + "doIf" { return chosen(of, within) } else if of.word == TERM + "doMatch" { return matched_value(of, within) } else if of.word == TERM + "doNested" { return done(parts[1], within) } else { return unsupported_value(of) }
+	missing
+}
+holds(condition: Syntax, within: Evaluation) as bool := {
+	parts = condition.children
+	if is_kind(condition, TERM + "doIfProp") { return is_true(value_of(parts[1], within)) }
+	if is_kind(condition, TERM + "doIfLet") then fits(parts[1], value_of(parts[2].children[1], within), within) else is_true(unsupported_value(condition))
+}
+chosen(of: Syntax, within: Evaluation) as Syntax := {
+	parts = of.children
+	if holds(parts[1], within) { return done(parts[3], within) }
+	for other in parts[4].children { if holds(other.children[1], within) { return done(other.children[3], within) } }
+	if is_none(parts[5]) then missing else done(parts[5].children[1], within)
+}
+# `match` as a term or in a `do`
+matched_value(of: Syntax, within: Evaluation) as Syntax := {
+	parts = of.children
+	values = items_in(parts#(#parts - 2)).map(one => value_of(one.children[1], within))
+	for alternative in parts#(#parts).children[0].children {
+		for patterns in items_in(alternative.children[1]) {
+			wanted = items_in(patterns)
+			good = yes
+			for at in 0 .. #wanted { if good and not fits(wanted[at], values[at], within) { good = no } }
+			if good {
+				result = alternative.children[3]
+				return if result.word.starts_with(TERM + "doSeq") then done(result, within) else value_of(result, within)
+			}
+		}
+	}
+	raise UNSUPPORTED
+}
+
+# --- expansion
+
+# commands that only move between scopes: they matter beyond a macro where they do not cancel out
+SCOPE_BEGINNINGS := ["namespace", "section"]
+SCOPE_END := "end"
+# commands that add to the grammar
+ADDITIONS := ["syntax", "syntaxAbbrev", "syntaxCat", "notation", "mixfix", "macro", "elab", "binderPredicate", "macro_rules"]
+command_word(of: Syntax) as text := if of.form == Form.Node and of.word.starts_with(COMMAND) then bytes_between(of.word, byte_count(COMMAND), byte_count(of.word)) else ""
+scopes_left(of: Syntax) as int := {
+	word = command_word(of)
+	count = if word in SCOPE_BEGINNINGS then 1 else if word == SCOPE_END then -1 else 0
+	for part in of.children { count += scopes_left(part) }
+	count
+}
+has_addition(of: Syntax) as bool := command_word(of) in ADDITIONS or of.children.any(has_addition)
+# whether what a macro is written as can change the grammar, so that it must be evaluated
+can_add(result: Syntax) as bool := has_addition(result) or scopes_left(result) != 0
+# what the first rule that fits makes of a tree, missing without one
+expanded(tree: Syntax) as Syntax := {
+	for rule in rules.get(tree.word) ?? [] {
+		found: map<text, Syntax> = {}
+		if matches(rule.pattern, tree, found) {
+			made = missing
+			try { made = value_of(rule.result, Evaluation(found)) } catch why { if "${why}" != UNSUPPORTED and can_add(rule.result) { raise "${why}" } }
+			if made.form != Form.Missing { return made }
+		}
+	}
+	missing
+}
+expanded_once(tree: Syntax) as Syntax := {
+	made = expanded(tree)
+	if made.form == Form.Missing { raise "no rule rewrites ${syntax_text(tree)}" }
+	made
+}
+# ``name means the definition it finds where the macro stands
+with_full_names(of: Syntax) as Syntax := {
+	if of.form != Form.Node { return of }
+	if not is_kind(of, TERM + "doubleQuotedName") { return node(of.word, of.children.map(with_full_names)) }
+	name = of.children#(#of.children).word
+	found = definition_of(bare(name), naming.spaces, EVERYWHERE)
+	name_value(if found == ø then name else found.name)
+}

@@ -5,11 +5,9 @@ use "../../parser/engine.wap"
 use "../../parser/builtin.wap"
 add_builtin_grammar()
 for source in args.slice(1 .. #args) {
-	reader.source = source
-	reader.kept_start = -1
+	read_from(source, 0)
 	reader.stack = []
 	reader.error = ø
-	reader.place = 0
 	engine.cache = {}
 	run(category_parser(args[0], 0))
 	print(syntax_text(reader.stack.pop()))

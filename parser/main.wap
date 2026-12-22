@@ -3,6 +3,7 @@ use syntax
 use tokens
 use engine
 use builtin
+use grammar
 use module
 
 say_fault(fault: Fault?) as bool := {
@@ -10,28 +11,30 @@ say_fault(fault: Fault?) as bool := {
 	print("error ${place_text(fault.place)}: ${fault.message}")
 	yes
 }
+class Count { commands: int = 0 }
+shown_count = Count()
+show(command: Syntax) as bool := {
+	print(syntax_text(command))
+	shown_count.commands += 1
+	yes
+}
 print_file(file: text) as bool := {
-	begin_reading(read(file))
+	source = read(file)
+	begin_reading(source)
 	header = read_header()
 	if say_fault(first_fault()) or say_fault(header_fault(header)) { return no }
 	print(syntax_text(header))
-	count = 0
-	while yes {
-		command = read_command()
-		if say_fault(first_fault()) { return no }
-		if command.form != MISSING {
-			print(syntax_text(command))
-			count += 1
-		}
-		if is_terminal(command) {
-			print("parsed ${count} commands")
-			return yes
-		}
+	try { load_imports(is_module(header), all_imports(header)) } catch why {
+		print("error 1:0: ${why}")
+		return no
 	}
-	no
+	begin_reading_after(source, header)
+	shown_count.commands = 0
+	fault = read_commands(show)
+	print(if fault == "" then "parsed ${shown_count.commands} commands" else "error ${fault}")
+	fault == ""
 }
-add_builtin_grammar()
-command_parser.parts = [category_parser("command", 0)]
+begin_modules()
 all_read = yes
 for file in args { if not print_file(file) { all_read = no } }
 if not all_read { exit(1) }

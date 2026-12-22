@@ -11,10 +11,7 @@ COLON := 58
 ANTIQUOTATION_ENDING := ".antiquot"
 
 # what a parser can begin with: nothing to read, not known, one of `firsts`, or one of them or nothing
-NOTHING := 0
-UNKNOWN := 1
-TOKENS := 2
-MAYBE_TOKENS := 3
+enum Beginning { Nothing, Unknown, Tokens, MaybeTokens }
 
 /* What the fields hold depends on the parser's maker below. `silent`: the tokens of its parts are not the grammar's. */
 class Parser {
@@ -24,7 +21,7 @@ class Parser {
 	words: list<text> = []
 	number: int = 0
 	flag: bool = no
-	begins: int = UNKNOWN
+	begins: Beginning = Beginning.Unknown
 	firsts: list<text> = []
 	tokens: list<text> = []
 	silent: bool = no
@@ -46,12 +43,10 @@ class Engine {
 }
 class Rated { parser: Parser; priority: int }
 # how a name at the start finds parsers: as a name, by its own spelling if a parser begins so, or both
-BY_NAME := 0
-BY_SPELLING := 1
-BY_BOTH := 2
+enum Lookup { ByName = "default", BySpelling = "symbol", ByBoth = "both" }
 class Category {
 	name: text
-	behavior: int = BY_NAME
+	behavior: Lookup = Lookup.ByName
 	antiquoted: Parser
 	leading: map<text, list<Rated>> = {}
 	leading_any: list<Rated> = []
@@ -91,34 +86,67 @@ taken(from_count: int) as list<Syntax> := {
 wrap(kind: text, count: int) := {
 	if failed() and #reader.stack == count { push(missing) } else { push(node(kind, taken(count))) }
 }
-is_antiquotation(of: Syntax) as bool := of.form == NODE and of.word.ends_with(ANTIQUOTATION_ENDING)
+is_antiquotation(of: Syntax) as bool := of.form == Form.Node and of.word.ends_with(ANTIQUOTATION_ENDING)
 is_antiquotations(of: Syntax) as bool := is_antiquotation(of) or is_kind(of, CHOICE_KIND) and #of.children > 0 and of.children.all(is_antiquotation)
 
 # --- first tokens (FirstTokens)
 
-is_optional(begins: int) as bool := begins == MAYBE_TOKENS
-begins_after(first: Parser, then: Parser) as int := {
-	if first.begins == NOTHING { return then.begins }
-	if first.begins == MAYBE_TOKENS { return if then.begins == NOTHING then MAYBE_TOKENS else then.begins }
+is_optional(begins: Beginning) as bool := begins == Beginning.MaybeTokens
+begins_after(first: Parser, then: Parser) as Beginning := {
+	if first.begins == Beginning.Nothing { return then.begins }
+	if first.begins == Beginning.MaybeTokens { return if then.begins == Beginning.Nothing then Beginning.MaybeTokens else then.begins }
 	first.begins
 }
-with_firsts(of: Parser, begins: int, firsts: list<text>) as Parser := {
+with_firsts(of: Parser, begins: Beginning, firsts: list<text>) as Parser := {
 	of.begins = begins
-	of.firsts = if begins == TOKENS or begins == MAYBE_TOKENS then firsts else []
+	of.firsts = if begins == Beginning.Tokens or begins == Beginning.MaybeTokens then firsts else []
 	of
 }
 like(of: Parser, inner: Parser) as Parser := with_firsts(of, inner.begins, inner.firsts)
-maybe(begins: int) as int := if begins == TOKENS then MAYBE_TOKENS else begins
-begins_either(one: int, other: int) as int := {
-	if one == NOTHING { return maybe(other) }
-	if other == NOTHING { return maybe(one) }
-	if one == UNKNOWN or other == UNKNOWN { return UNKNOWN }
-	if one == TOKENS and other == TOKENS then TOKENS else MAYBE_TOKENS
+maybe(begins: Beginning) as Beginning := if begins == Beginning.Tokens then Beginning.MaybeTokens else begins
+begins_either(one: Beginning, other: Beginning) as Beginning := {
+	if one == Beginning.Nothing { return maybe(other) }
+	if other == Beginning.Nothing { return maybe(one) }
+	if one == Beginning.Unknown or other == Beginning.Unknown { return Beginning.Unknown }
+	if one == Beginning.Tokens and other == Beginning.Tokens then Beginning.Tokens else Beginning.MaybeTokens
+}
+/* What was added to the grammar, for a scope's end to take back: a token's end, or a row of a category as it was before.
+   `table` says which: a token's leading or trailing parsers, or those without one. */
+enum Table { LeadingRow, TrailingRow, LeadingAny, TrailingAny }
+class Change { token: Branch? = ø; category: Category? = ø; table: Table = Table.LeadingRow; key: text = ""; before: list<Rated> = [] }
+journal: list<Change> = []
+take_back(change: Change) := {
+	token = change.token
+	if token != ø { token.token = "" }
+	category = change.category
+	if category != ø { set_row(category, change.table, change.key, change.before) }
+}
+row(of: Category, table: Table, key: text) as list<Rated> := {
+	if table == Table.LeadingAny { return of.leading_any }
+	if table == Table.TrailingAny { return of.trailing_any }
+	(if table == Table.LeadingRow then of.leading.get(key) else of.trailing.get(key)) ?? []
+}
+# a word without parsers is not known at all
+set_words(words: map<text, list<Rated>>, key: text, rows: list<Rated>) := { if #rows == 0 { words.remove(key) } else { words[key] = rows } }
+set_row(of: Category, table: Table, key: text, rows: list<Rated>) := {
+	if table == Table.LeadingAny { of.leading_any = rows }
+	if table == Table.TrailingAny { of.trailing_any = rows }
+	if table == Table.LeadingRow { set_words(of.leading, key, rows) }
+	if table == Table.TrailingRow { set_words(of.trailing, key, rows) }
+}
+# the parser added last is tried first
+add_row(of: Category, table: Table, key: text, rated: Rated) := {
+	before = row(of, table, key)
+	journal.add(Change(ø, of, table, key, before))
+	set_row(of, table, key, [rated] + before)
 }
 # every token of the grammar below a parser
 add_tokens_of(of: Parser) := add_tokens_to(reader.tokens, of)
 add_tokens_to(tree: Branch, of: Parser) := {
-	for token in of.tokens { add_token_to(tree, token) }
+	for token in of.tokens {
+		added = add_token_to(tree, token)
+		if added != ø { journal.add(Change(added)) }
+	}
 	if not of.silent { for inner in of.parts { add_tokens_to(tree, inner) } }
 }
 
@@ -132,23 +160,21 @@ sequence(parts: list<Parser>) as Parser := {
 	made = Parser(run_sequence, parts)
 	before = skip
 	for next in parts {
-		firsts = if before.begins == MAYBE_TOKENS then before.firsts + next.firsts else if before.begins == NOTHING then next.firsts else before.firsts
+		firsts = if before.begins == Beginning.MaybeTokens then before.firsts + next.firsts else if before.begins == Beginning.Nothing then next.firsts else before.firsts
 		begins = begins_after(before, next)
 		with_firsts(made, begins, firsts)
 		before = made
 	}
-	if #parts == 0 { made.begins = NOTHING }
+	if #parts == 0 { made.begins = Beginning.Nothing }
 	made
 }
 run_nothing(of: Parser) as bool := yes
-skip = Parser(run_nothing, begins: NOTHING)
+skip = Parser(run_nothing, begins: Beginning.Nothing)
 
 # which of two results that are antiquotations stays: the first, the longer, or both
-ACCEPT_FIRST := 0
-TAKE_LONGEST := 1
-MERGE := 2
+enum Tie { AcceptFirst, TakeLongest, Merge }
 merged(first: ParseError, then: ParseError) as ParseError := ParseError(then.token, if then.unexpected == "" then first.unexpected else then.unexpected, first.expected + then.expected)
-run_first_or(first: Parser, then: Parser, both: int) as bool := {
+run_first_or(first: Parser, then: Parser, both: Tie) as bool := {
 	count = #reader.stack
 	start = reader.place
 	run(first)
@@ -162,14 +188,14 @@ run_first_or(first: Parser, then: Parser, both: int) as bool := {
 		if reader.place == start { reader.error = merged(fault, other) }
 		return no
 	}
-	if both == ACCEPT_FIRST or #reader.stack != count + 1 { return yes }
+	if both == Tie.AcceptFirst or #reader.stack != count + 1 { return yes }
 	found = top()
 	if not is_antiquotations(found) { return yes }
 	stop = reader.place
 	restore(count, start)
 	run(then)
 	if fine() and reader.place > stop { return yes }
-	if fine() and reader.place == stop and both == MERGE and #reader.stack == count + 1 and is_antiquotations(top()) {
+	if fine() and reader.place == stop and both == Tie.Merge and #reader.stack == count + 1 and is_antiquotations(top()) {
 		other_found = reader.stack.pop()
 		push(node(CHOICE_KIND, alternatives(found) + alternatives(other_found)))
 		return yes
@@ -179,7 +205,7 @@ run_first_or(first: Parser, then: Parser, both: int) as bool := {
 	yes
 }
 alternatives(of: Syntax) as list<Syntax> := if is_kind(of, CHOICE_KIND) then of.children else [of]
-run_either(of: Parser) as bool := run_first_or(of.parts[0], of.parts[1], MERGE)
+run_either(of: Parser) as bool := run_first_or(of.parts[0], of.parts[1], Tie.Merge)
 either(first: Parser, then: Parser) as Parser := with_firsts(Parser(run_either, [first, then]), begins_either(first.begins, then.begins), first.firsts + then.firsts)
 any_of(choices: list<Parser>) as Parser := {
 	made = choices#(#choices)
@@ -316,7 +342,7 @@ run_node(of: Parser) as bool := {
 }
 node_of(kind: text, inner: Parser) as Parser := like(Parser(run_node, [inner], kind), inner)
 run_check_precedence(of: Parser) as bool := if engine.context.precedence <= of.number then yes else refuse_unexpected(LOW_PRECEDENCE)
-check_precedence(precedence: int) as Parser := Parser(run_check_precedence, number: precedence, begins: NOTHING)
+check_precedence(precedence: int) as Parser := Parser(run_check_precedence, number: precedence, begins: Beginning.Nothing)
 run_leading(of: Parser) as bool := {
 	if engine.context.precedence > of.number { return refuse_unexpected(LOW_PRECEDENCE) }
 	if not run_node(of) { return no }
@@ -414,7 +440,7 @@ has_blanks_behind(of: Syntax, wanted: bool) as bool := {
 	if last == ø { return no }
 	(last.trail > last.stop) == wanted
 }
-check(run_it: (Parser) -> bool, message: text, begins: int) as Parser := Parser(run_it, word: message, begins: begins)
+check(run_it: (Parser) -> bool, message: text, begins: Beginning) as Parser := Parser(run_it, word: message, begins: begins)
 run_blank_before(of: Parser) as bool := if has_blanks_behind(last_shown(), yes) then yes else refuse(of.word)
 run_no_blank_before(of: Parser) as bool := if has_blanks_behind(last_shown(), no) then yes else refuse(of.word)
 run_break_before(of: Parser) as bool := if ends_line(top()) then yes else refuse(of.word)
@@ -426,13 +452,13 @@ run_same_line(of: Parser) as bool := {
 	saved = engine.context.saved
 	if saved < 0 or not has_line_end(min(saved, reader.place), max(saved, reader.place)) then yes else refuse(of.word)
 }
-check_blank_before(message: text) as Parser := check(run_blank_before, message, NOTHING)
-check_no_blank_before(message: text) as Parser := check(run_no_blank_before, message, NOTHING)
-check_break_before(message: text) as Parser := check(run_break_before, message, NOTHING)
-check_column_equal(message: text) as Parser := check(run_column_equal, message, UNKNOWN)
-check_column_least(message: text) as Parser := check(run_column_least, message, NOTHING)
-check_column_beyond(message: text) as Parser := check(run_column_beyond, message, UNKNOWN)
-check_same_line(message: text) as Parser := check(run_same_line, message, UNKNOWN)
+check_blank_before(message: text) as Parser := check(run_blank_before, message, Beginning.Nothing)
+check_no_blank_before(message: text) as Parser := check(run_no_blank_before, message, Beginning.Nothing)
+check_break_before(message: text) as Parser := check(run_break_before, message, Beginning.Nothing)
+check_column_equal(message: text) as Parser := check(run_column_equal, message, Beginning.Unknown)
+check_column_least(message: text) as Parser := check(run_column_least, message, Beginning.Nothing)
+check_column_beyond(message: text) as Parser := check(run_column_beyond, message, Beginning.Unknown)
+check_same_line(message: text) as Parser := check(run_same_line, message, Beginning.Unknown)
 run_error_at_saved(of: Parser) as bool := {
 	saved = engine.context.saved
 	if saved < 0 { return yes }
@@ -443,13 +469,13 @@ error_at_saved(message: text, next: bool) as Parser := Parser(run_error_at_saved
 
 # --- tokens
 
-reads(run_it: (Parser) -> bool, token: text, expected: text) as Parser := Parser(run_it, word: token, words: [expected], begins: TOKENS, firsts: [token])
+reads(run_it: (Parser) -> bool, token: text, expected: text) as Parser := Parser(run_it, word: token, words: [expected], begins: Beginning.Tokens, firsts: [token])
 run_symbol(of: Parser) as bool := {
 	start = reader.place
 	read_token(of.words)
 	if failed() { return no }
 	found = top()
-	if found.form == ATOM and found.word in of.firsts { return yes }
+	if found.form == Form.Atom and found.word in of.firsts { return yes }
 	fail_token(of.words, start)
 	no
 }
@@ -472,10 +498,10 @@ run_word(of: Parser) as bool := {
 	read_token(of.words)
 	if failed() { return no }
 	found = top()
-	if found.form == ATOM and found.word == of.word { return yes }
-	if found.form == IDENTIFIER and found.word == of.word {
+	if found.form == Form.Atom and found.word == of.word { return yes }
+	if found.form == Form.Identifier and found.word == of.word {
 		reader.stack.pop()
-		push(Syntax(ATOM, of.word, [], found.start, found.stop, found.trail))
+		push(Syntax(Form.Atom, of.word, [], found.start, found.stop, found.trail))
 		return yes
 	}
 	fail_token(of.words, start)
@@ -503,7 +529,7 @@ run_name(of: Parser) as bool := {
 	read_token(of.words)
 	if failed() { return no }
 	found = top()
-	if found.form != IDENTIFIER {
+	if found.form != Form.Identifier {
 		fail_token(of.words, start)
 		return no
 	}
@@ -521,8 +547,8 @@ run_name_equal(of: Parser) as bool := {
 	read_token(["identifier"])
 	if failed() { return no }
 	found = top()
-	if found.form == IDENTIFIER and found.word == of.words[0] { return yes }
-	fail_token([if found.form == IDENTIFIER then "identifier '${of.words[0]}'" else "identifier"], start)
+	if found.form == Form.Identifier and found.word == of.words[0] { return yes }
+	fail_token([if found.form == Form.Identifier then "identifier '${of.words[0]}'" else "identifier"], start)
 	no
 }
 name_equal(name: text) as Parser := reads(run_name_equal, IDENTIFIER_KIND, name)
@@ -545,16 +571,16 @@ run_hygiene(of: Parser) as bool := {
 	start = if last == ø then reader.place else last.stop
 	trail = if last == ø then reader.place else last.trail
 	if last != ø { push(without_trail(reader.stack.pop())) }
-	push(node(of.word, [Syntax(IDENTIFIER, "", [], start, start, trail)]))
+	push(node(of.word, [Syntax(Form.Identifier, "", [], start, start, trail)]))
 	yes
 }
 without_trail(of: Syntax) as Syntax := {
-	if of.form != NODE { return Syntax(of.form, of.word, of.children, of.start, of.stop, of.stop) }
+	if of.form != Form.Node { return Syntax(of.form, of.word, of.children, of.start, of.stop, of.stop) }
 	at = #of.children
 	while last_token(of.children#at) == ø { at -= 1 }
 	children: list<Syntax> = []
 	for number in 1 .. #of.children + 1 { children.add(if number == at then without_trail(of.children#number) else of.children#number) }
-	Syntax(NODE, of.word, children)
+	Syntax(Form.Node, of.word, children)
 }
 run_push_none(of: Parser) as bool := {
 	push(node(NULL_KIND, []))
@@ -598,13 +624,13 @@ antiquotation_made(of: Parser) as Parser := {
 	named = node_of("antiquotName", sequence([check_no_blank_before("no space before ':${name}'"), symbol(":"), word_symbol(name, no)]))
 	leading_node(of.word, MAX_PRECEDENCE, atomic(sequence([dollars, antiquoted_term, if of.number == 1 then either(named, sequence([no_immediate_colon, push_none])) else named])))
 }
-antiquotation(name: text, kind: text, anonymous: bool) as Parser := Parser(run_antiquotation, word: kind + ANTIQUOTATION_ENDING, words: [name], number: if anonymous then 1 else 0, begins: TOKENS, firsts: ["$"])
+antiquotation(name: text, kind: text, anonymous: bool) as Parser := Parser(run_antiquotation, word: kind + ANTIQUOTATION_ENDING, words: [name], number: if anonymous then 1 else 0, begins: Beginning.Tokens, firsts: ["$"])
 splice_made(of: Parser) as Parser := leading_node(of.word, MAX_PRECEDENCE, atomic(sequence([dollars, symbol("["), node_of(NULL_KIND, of.parts[0]), symbol("]"), of.parts[1]])))
-splice(kind: text, inner: Parser, suffix: Parser) as Parser := Parser(run_antiquotation, [inner, suffix], kind + ".antiquot_scope", flag: yes, begins: TOKENS, firsts: ["$"], silent: yes)
+splice(kind: text, inner: Parser, suffix: Parser) as Parser := Parser(run_antiquotation, [inner, suffix], kind + ".antiquot_scope", flag: yes, begins: Beginning.Tokens, firsts: ["$"], silent: yes)
 # the tokens every grammar has through them
 ANTIQUOTATION_TOKENS := ["$", ":", "_", "(", ")", "[", "]", "%"]
 
-run_with_antiquotation(of: Parser) as bool := if here() == DOLLAR then run_first_or(of.parts[0], of.parts[1], TAKE_LONGEST) else run(of.parts[1])
+run_with_antiquotation(of: Parser) as bool := if here() == DOLLAR then run_first_or(of.parts[0], of.parts[1], Tie.TakeLongest) else run(of.parts[1])
 with_antiquotation(antiquoted: Parser, inner: Parser) as Parser := with_firsts(Parser(run_with_antiquotation, [antiquoted, inner]), begins_either(antiquoted.begins, inner.begins), antiquoted.firsts + inner.firsts)
 run_suffixed(of: Parser) as bool := {
 	if not run(of.parts[0]) { return no }
@@ -651,7 +677,7 @@ leading_parser(kind: text, precedence: int, inner: Parser, anonymous: bool, cach
 }
 identifier = with_antiquotation(antiquotation(IDENTIFIER_KIND, IDENTIFIER_KIND, yes), name_token)
 raw_identifier = with_antiquotation(antiquotation(IDENTIFIER_KIND, IDENTIFIER_KIND, yes), Parser(run_raw_name))
-hygiene_info = with_antiquotation(antiquotation("hygieneInfo", "hygieneInfo", no), Parser(run_hygiene, word: "hygieneInfo", begins: NOTHING))
+hygiene_info = with_antiquotation(antiquotation("hygieneInfo", "hygieneInfo", no), Parser(run_hygiene, word: "hygieneInfo", begins: Beginning.Nothing))
 number_literal = literal(NUMBER_KIND, "numeral")
 scientific_literal = literal(SCIENTIFIC_KIND, "scientific number")
 text_literal = literal(TEXT_KIND, "string literal")
@@ -753,7 +779,7 @@ run_longest(left: Syntax?, candidates: list<Rated>) as bool := {
 
 # --- categories
 
-add_category(name: text, behavior: int) := {
+add_category(name: text, behavior: Lookup) := {
 	if name in categories { raise "parser category `${name}` has already been defined" }
 	categories[name] = Category(name, behavior, antiquotation(name, name + ".pseudo", yes))
 }
@@ -762,36 +788,34 @@ category_named(name: text) as Category := {
 	if found == ø { raise "unknown parser category `${name}`" }
 	found
 }
-# the parser added last is tried first
 add_parser(category: Category, of: Parser, priority: int, trails: bool) := {
 	add_tokens_of(of)
-	rated = [Rated(of, priority)]
-	if of.begins == TOKENS or of.begins == MAYBE_TOKENS {
-		table = if trails then category.trailing else category.leading
+	rated = Rated(of, priority)
+	if of.begins == Beginning.Tokens or of.begins == Beginning.MaybeTokens {
 		seen: list<text> = []
 		for token in of.firsts {
 			if token not in seen {
 				seen.add(token)
-				table[token] = rated + (table.get(token) ?? [])
+				add_row(category, if trails then Table.TrailingRow else Table.LeadingRow, token, rated)
 			}
 		}
-	} else if trails { category.trailing_any = rated + category.trailing_any } else { category.leading_any = rated + category.leading_any }
+	} else { add_row(category, if trails then Table.TrailingAny else Table.LeadingAny, "", rated) }
 }
 # a name of one part without its «», "" for one of several parts
 simple_name(raw: text) as text := {
 	if raw.starts_with("«") and raw.find("»") == #raw { return raw.replace("«", "").replace("»", "") }
 	if raw.contains(".") then "" else raw
 }
-candidates_for(table: map<text, list<Rated>>, behavior: int) as list<Rated> := {
+candidates_for(table: map<text, list<Rated>>, behavior: Lookup) as list<Rated> := {
 	token = peeked()
 	if token == ø { return [] }
-	if token.form != IDENTIFIER { return table.get(token.word) ?? [] }
+	if token.form != Form.Identifier { return table.get(token.word) ?? [] }
 	names = table.get(IDENTIFIER_KIND) ?? []
-	if behavior == BY_NAME { return names }
+	if behavior == Lookup.ByName { return names }
 	name = simple_name(token.word)
 	spelt = table.get(name)
 	if spelt == ø { return names }
-	if behavior == BY_SPELLING or name == IDENTIFIER_KIND then spelt else spelt + names
+	if behavior == Lookup.BySpelling or name == IDENTIFIER_KIND then spelt else spelt + names
 }
 run_leading_parsers(of: Category) as bool := {
 	count = #reader.stack
@@ -808,12 +832,12 @@ run_leading_parsers(of: Category) as bool := {
 }
 run_leading_of(of: Parser) as bool := run_leading_parsers(category_named(of.word))
 run_category_parsers(of: Category) as bool := {
-	good = if here() == DOLLAR then run_first_or(of.antiquoted, Parser(run_leading_of, word: of.name), ACCEPT_FIRST) else run_leading_parsers(of)
+	good = if here() == DOLLAR then run_first_or(of.antiquoted, Parser(run_leading_of, word: of.name), Tie.AcceptFirst) else run_leading_parsers(of)
 	if not good { return no }
 	while yes {
 		count = #reader.stack
 		start = reader.place
-		candidates = candidates_for(of.trailing, BY_NAME) + of.trailing_any
+		candidates = candidates_for(of.trailing, Lookup.ByName) + of.trailing_any
 		if #candidates == 0 { return yes }
 		left = reader.stack.pop()
 		if not run_longest(left, candidates) {

@@ -21,12 +21,10 @@ class Scope { spaces: list<text> = []; opened: list<text> = []; attribute: text 
 scope = Scope()
 
 plain(name: text) as text := name.replace("«", "").replace("»", "")
-word_of(token: Syntax) as text := if token.form == NODE then token.children[0].word else token.word
+word_of(token: Syntax) as text := if token.form == Form.Node then token.children[0].word else token.word
 # the file's tokens; what is none is passed over, documentation too
 tokens_of(source: text) as list<Syntax> := {
-	reader.source = source
-	reader.place = 0
-	reader.kept_start = -1
+	read_from(source, 0)
 	reader.stack = []
 	reader.error = ø
 	found: list<Syntax> = []
@@ -49,7 +47,7 @@ tokens_of(source: text) as list<Syntax> := {
 	found
 }
 starts_line(token: Syntax) as bool := start_of(token) == 0 or byte_at(reader.source, start_of(token) - 1) == LINE_END
-start_of(token: Syntax) as int := if token.form == NODE then token.children[0].start else token.start
+start_of(token: Syntax) as int := if token.form == Form.Node then token.children[0].start else token.start
 
 namespace_now() as text := scope.spaces.filter(space => space != "").join(".")
 namespaces() as text := ([namespace_now()] + scope.opened).join(" ")

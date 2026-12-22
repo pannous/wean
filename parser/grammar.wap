@@ -1,0 +1,621 @@
+/* What a file adds to the grammar while it is read (Lean/Elab/{Syntax,Notation,Mixfix,Macro,ElabRules}.lean), and where
+   it holds: scopes, namespaces and `open` (Lean/ScopedEnvExtension.lean). A definition becomes a line in the form of
+   builtin.txt, so that a module's additions can be kept in a file and are built by the same evaluator. */
+use syntax
+use tokens
+use engine
+use builtin
+use expand
+
+SYNTAX := "Lean.Parser.Syntax."
+# what `Lean` gives a name that is local to the file read, which has no module name
+LOCAL_PREFIX := "_private._stdin.0."
+DEFAULT_PRIORITY := 1000
+# whose macros can change the grammar
+MACRO_CATEGORIES := ["stx", "prec", "prio", "command"]
+ROOT := "_root_."
+
+# --- scopes
+
+FOREVER := 1 << 30
+# a parser added to a category; `space` is the namespace it is scoped to, "" for none
+class Addition { category: text; name: text; priority: int; trails: bool; space: text }
+# an addition made at this length of the journal, which goes on when that many scopes have ended
+class Made { at: int; addition: Addition; lives: int }
+class Scope { header: text; space: text; opens: list<text>; active: list<text>; mark: int; options: list<text>; delimits: bool = yes }
+class Grammar {
+	scopes: list<Scope>
+	made: list<Made> = []
+	scoped: map<text, list<Addition>> = {}
+	# the lines a module hands on to those that import it
+	exports: list<text> = []
+}
+grammar = Grammar([Scope("", "", [], [], 0, [])])
+here_scope() as Scope := grammar.scopes#(#grammar.scopes)
+name_scope() := {
+	naming.spaces = [here_scope().space] + here_scope().opens
+	reading.options = here_scope().options
+}
+# an option that is on by its name, one that is off with a - before it
+set_option(name: text, value: Syntax) := {
+	others = here_scope().options.filter(option => option != name and option != OPTION_OFF + name)
+	is_on = value.form == Form.Atom and value.word.trim() == "true"
+	here_scope().options = others + [if is_on then name else OPTION_OFF + name]
+	name_scope()
+}
+push_scope(header: text, space: text) := {
+	now = here_scope()
+	grammar.scopes.add(Scope(header, space, now.opens, now.active, #journal, now.options))
+	name_scope()
+}
+add_now(of: Addition, lives: int) := {
+	grammar.made.add(Made(#journal, of, lives))
+	add_parser(category_named(of.category), named_parser(of.name), of.priority, of.trails)
+}
+pop_scope() := {
+	if #grammar.scopes == 1 { return }
+	ended_scope = grammar.scopes.pop()
+	while #journal > ended_scope.mark { take_back(journal.pop()) }
+	living: list<Made> = []
+	while #grammar.made > 0 and grammar.made#(#grammar.made).at >= ended_scope.mark {
+		last = grammar.made.pop()
+		if last.lives > 0 { living.add(last) }
+	}
+	while #living > 0 {
+		next = living.pop()
+		add_now(next.addition, if next.lives == FOREVER then FOREVER else next.lives - 1)
+	}
+	name_scope()
+}
+activate(space: text) := {
+	now = here_scope()
+	if space == "" or space in now.active { return }
+	now.active = now.active + [space]
+	for addition in grammar.scoped.get(space) ?? [] { add_now(addition, 0) }
+}
+# how many scopes a local addition outlives: those that do not delimit it
+local_lives() as int := {
+	count = 0
+	at = #grammar.scopes
+	while at > 0 and not grammar.scopes#at.delimits {
+		count += 1
+		at -= 1
+	}
+	count
+}
+add_scoped(of: Addition) := {
+	known = grammar.scoped.get(of.space)
+	if known == ø { grammar.scoped[of.space] = [of] } else { known.add(of) }
+	# it outlives the scopes that end within one where its namespace is active
+	active = #grammar.scopes.filter(scope => of.space in scope.active)
+	if active > 0 { add_now(of, active - 1) }
+}
+/* The namespaces a name may mean: in those around, and in the open ones. One that does not exist opens nothing. */
+namespaces_of(name: text) as list<text> := {
+	now = here_scope()
+	parts = now.space.split(".")
+	found = [name]
+	if now.space != "" { for count in 1 .. #parts + 1 { found.add(joined_name(parts.slice(0 .. count).join("."), name)) } }
+	for space in now.opens { found.add(joined_name(space, name)) }
+	found
+}
+open_names(names: list<Syntax>, simple: bool) := {
+	for name in names {
+		if name.form == Form.Identifier {
+			for space in namespaces_of(bare(name.word)) {
+				activate(space)
+				if simple and space not in here_scope().opens { here_scope().opens = [space] + here_scope().opens }
+			}
+		}
+	}
+	name_scope()
+}
+# one definition of a namespace, by a name of its own
+open_one(space: Syntax, name: Syntax, called_now: Syntax) := {
+	for inside in namespaces_of(bare(space.word)) {
+		full = inside + "." + bare(name.word)
+		if full in definitions { here_scope().opens = [bare(called_now.word) + RENAMED + full] + here_scope().opens }
+	}
+	name_scope()
+}
+/* `reading`: by the parser itself, for `open … in`, where only whole namespaces count */
+open_declaration(of: Syntax, reading: bool) := {
+	if of.word == COMMAND + "openSimple" { open_names(child(of, 0).children, yes) }
+	if of.word == COMMAND + "openScoped" { open_names(child(of, 1).children, no) }
+	if not reading and of.word == COMMAND + "openOnly" { for name in child(of, 2).children { open_one(child(of, 0), name, name) } }
+	if not reading and of.word == COMMAND + "openRenaming" { for item in child(of, 2).children { if item.form == Form.Node { open_one(child(of, 0), item.children[0], item.children[2]) } } }
+	if not reading and (of.word == COMMAND + "openHiding" or of.word == COMMAND + "openRenaming") { open_names([child(of, 0)], of.word == COMMAND + "openHiding") }
+}
+run_opened(of: Parser) as bool := {
+	above = top()
+	declaration = if not of.flag then above else if is_kind(above, COMMAND + "open") then child(above, 1) else missing
+	if declaration.form != Form.Node { return run(part(of)) }
+	push_scope("", here_scope().space)
+	open_declaration(declaration, yes)
+	good = run_cache_reset(of)
+	pop_scope()
+	reader.kept_start = -1
+	good
+}
+wrapper("Parser.withOpen", inner => like(Parser(run_opened, [inner], flag: yes), inner))
+wrapper("Parser.withOpenDecl", inner => like(Parser(run_opened, [inner]), inner))
+
+# `flag`: the whole command stands before, not only the option's name and value
+run_with_option(of: Parser) as bool := {
+	above = top()
+	if of.flag and not is_kind(above, COMMAND + "set_option") { return run(part(of)) }
+	name = if of.flag then child(above, 1) else if #reader.stack >= engine.bottom + 3 then reader.stack#(#reader.stack - 2) else missing
+	push_scope("", here_scope().space)
+	if name.form == Form.Identifier { set_option(bare(name.word), if of.flag then child(above, 3) else above) }
+	good = run_cache_reset(of)
+	pop_scope()
+	good
+}
+wrapper("Parser.withSetOption", inner => like(Parser(run_with_option, [inner], flag: yes), inner))
+wrapper("Parser.withSetOptionValue", inner => like(Parser(run_with_option, [inner]), inner))
+run_plain_documentation(of: Parser) as bool := {
+	before = reading.options
+	reading.options = []
+	good = run_cache_reset(of)
+	reading.options = before
+	good
+}
+wrapper("Doc.Parser.withoutVersoSyntax", inner => like(Parser(run_plain_documentation, [inner]), inner))
+
+# --- rules of the file
+
+hand_rule(pattern: Syntax, result: Syntax) := {
+	known_result = with_full_names(result)
+	add_rule(Rule(pattern, known_result))
+	grammar.exports.add("${Line.Rule as text}\t${syntax_text(pattern)}\t${syntax_text(known_result)}")
+}
+# whether a quotation is of a category whose macros matter here
+changes_grammar(pattern: Syntax) as bool := quoted_category(pattern) in MACRO_CATEGORIES or is_kind(pattern, COMMAND + "quot")
+read_rules(command: Syntax) := {
+	for alternative in child(child(command, 5), 0).children {
+		for patterns in child(alternative, 1).children {
+			pattern = child(patterns, 0)
+			if changes_grammar(pattern) { hand_rule(quoted_in(pattern), child(alternative, 3)) }
+		}
+	}
+}
+
+# --- precedences and priorities
+
+ARITHMETIC: map<text, int> = {}
+ARITHMETIC[SYNTAX + "addPrec"] = 1
+ARITHMETIC[SYNTAX + "addPrio"] = 1
+ARITHMETIC[SYNTAX + "subPrec"] = -1
+ARITHMETIC[SYNTAX + "subPrio"] = -1
+number_of(tree: Syntax) as int := {
+	if is_kind(tree, NUMBER_KIND) { return int(tree.children[0].word) }
+	if is_kind(tree, CHOICE_KIND) { return number_of(tree.children[0]) }
+	sign = ARITHMETIC.get(tree.word)
+	if sign != ø then number_of(tree.children[0]) + sign * number_of(tree.children[2]) else number_of(expanded_once(tree))
+}
+# an optional precedence, `(null (precedence ":" p))`
+precedence_or(of: Syntax, default: int) as int := if is_none(of) then default else number_of(of.children[0].children[1])
+priority_of(of: Syntax) as int := if is_none(of) then DEFAULT_PRIORITY else number_of(of.children[0].children[3])
+
+# --- a syntax item as an expression
+
+CATEGORY_ITEM := SYNTAX + "cat"
+TEXT_ITEM := SYNTAX + "atom"
+WORD_ITEM := SYNTAX + "nonReserved"
+UNICODE_ITEM := SYNTAX + "unicodeAtom"
+/* `trees` is how many the expression reads. */
+class Described { text: text; trees: int }
+# where an item stands: `left` is set to the precedence of a category's own item at its beginning, -1 without one
+class Place { category: text; first: bool; left_allowed: bool; left: int = -1 }
+inner_place() as Place := Place("", no, no)
+alias_name(of: Alias) as text := {
+	found = definition_of(of.definition, of.spaces, EVERYWHERE)
+	if found == ø { raise "the alias ${of.name} means ${of.definition}, which is not known" }
+	found.name
+}
+alias_named(name: text) as Alias := aliases.get(name) ?? raise "unknown parser declaration/category/alias `${name}`"
+in_group(of: Described) as text := if of.trees == 1 then of.text else "(${alias_name(alias_named("group"))} ${of.text})"
+in_row(parts: list<Described>) as Described := {
+	trees = 0
+	for part in parts { trees += part.trees }
+	if #parts == 1 then parts[0] else Described("(" + parts.map(part => part.text).join(" >> ") + ")", trees)
+}
+items_described(items: list<Syntax>, place: Place) as Described := {
+	if #items == 0 { raise "a syntax without items" }
+	first = items[0]
+	if place.first and is_kind(first, CATEGORY_ITEM) and bare(first.children[0].word) == place.category {
+		if not place.left_allowed { raise "invalid occurrence of `${place.category}`, parser algorithm does not allow this form of left recursion" }
+		if #items == 1 { raise "invalid atomic left recursive syntax" }
+		place.left = precedence_or(first.children[1], 0)
+		return in_row(items.slice(1 .. #items).map(item => described(item, inner_place())))
+	}
+	parts: list<Described> = []
+	for at in 0 .. #items { parts.add(described(items[at], if at == 0 then place else Place(place.category, no, place.left_allowed))) }
+	in_row(parts)
+}
+# a lone word in `<|>` gets a node of its own
+alone_in_choice(item: Syntax, of: Described) as Described := {
+	if not is_kind(item, NULL_KIND) or #item.children != 1 { return of }
+	only = item.children[0]
+	if not is_kind(only, TEXT_ITEM) and not is_kind(only, WORD_ITEM) { return of }
+	word = text_in(only.children#(#only.children))
+	Described("(Lean.Parser.nodeWithAntiquot ${quoted(word)} ${quoted("token." + escaped(word))} ${of.text})", 1)
+}
+alias_described(name: text, arguments: list<Syntax>) as Described := {
+	alias = alias_named(name)
+	parts = arguments.map(argument => described(argument, inner_place()))
+	if name == "orelse" { for at in 0 .. #parts { parts[at] = alone_in_choice(arguments[at], parts[at]) } }
+	trees = 0
+	for part in parts { trees += part.trees }
+	texts = parts.map(part => if alias.trees != "none" and alias.grouped then in_group(part) else part.text)
+	head = alias_name(alias)
+	more = if head == "Lean.Parser.notFollowedBy" then " \"element\"" else ""
+	Described(if #texts == 0 then head else "(${head} ${texts.join(" ")}${more})", if alias.trees == "none" then trees else int(alias.trees))
+}
+name_described(item: Syntax, place: Place) as Described := {
+	name = bare(item.children[0].word)
+	if name in categories {
+		if place.first and name == place.category { raise "invalid atomic left recursive syntax" }
+		return Described("(Lean.Parser.categoryParser ${quoted(name)} ${precedence_or(item.children[1], 0)})", 1)
+	}
+	found = definition_of(name, naming.spaces, EVERYWHERE)
+	alias = aliases.get(name)
+	if found != ø { if #found.parameters == 0 { if alias == ø or alias_name(alias) != found.name { return Described(found.name, 1) } } }
+	alias_described(name, [])
+}
+separated_described(item: Syntax, head: text) as Described := {
+	given = child(item, 4)
+	separator = item.children[3].children[0].word
+	between = if is_none(given) then "(Lean.Parser.symbol ${separator})" else in_group(described(given.children[1], inner_place()))
+	Described("(${head} ${in_group(described(item.children[1], inner_place()))} ${separator} ${between} ${if is_none(child(item, 5)) then "false" else "true"})", 1)
+}
+described(item: Syntax, place: Place) as Described := {
+	kind = item.word
+	if kind == NULL_KIND { return items_described(item.children, place) }
+	if kind == CHOICE_KIND { return described(item.children[0], place) }
+	if kind == SYNTAX + "paren" { return described(item.children[1], place) }
+	if kind == CATEGORY_ITEM { return name_described(item, place) }
+	if kind == SYNTAX + "unary" { return alias_described(bare(item.children[0].word), [item.children[2]]) }
+	if kind == SYNTAX + "binary" { return alias_described(bare(item.children[0].word), [item.children[2], item.children[4]]) }
+	if kind == SYNTAX + "sepBy" { return separated_described(item, "Lean.Parser.sepBy") }
+	if kind == SYNTAX + "sepBy1" { return separated_described(item, "Lean.Parser.sepBy1") }
+	if kind == TEXT_ITEM {
+		# in a category that looks for words by their spelling, the first one is no token
+		by_word = place.first and place.category != "" and category_named(place.category).behavior != Lookup.ByName
+		return Described("(${if by_word then "Lean.Parser.nonReservedSymbol" else "Lean.Parser.symbol"} ${quoted(text_in(item))})", 1)
+	}
+	if kind == WORD_ITEM { return Described("(Lean.Parser.nonReservedSymbol ${quoted(text_in(node(NULL_KIND, [item.children[1]])))})", 1) }
+	if kind == UNICODE_ITEM { return Described("(Lean.Parser.unicodeSymbol ${item.children[1].children[0].word} ${item.children[3].children[0].word})", 1) }
+	described(expanded_once(item), place)
+}
+
+# --- declarations
+
+enum Reach { Global, Scoped, Local }
+reach_of(kind: Syntax) as Reach := {
+	word = child(child(kind, 0), 0)
+	if is_kind(word, TERM + "scoped") then Reach.Scoped else if is_kind(word, TERM + "local") then Reach.Local else Reach.Global
+}
+is_atom_like(of: Syntax) as bool := {
+	if is_kind(of, NULL_KIND) { return #of.children > 0 and is_atom_like(of.children[0]) and is_atom_like(of.children#(#of.children)) }
+	if is_kind(of, CHOICE_KIND) { return is_atom_like(of.children[0]) }
+	if is_kind(of, SYNTAX + "paren") then is_atom_like(of.children[1]) else is_kind(of, TEXT_ITEM)
+}
+SMALL_FIRST := "abcdefghijklmnopqrstuvwxyz"
+BIG_FIRST := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+capitalized(word: text) as text := {
+	if word == "" { return "" }
+	at = SMALL_FIRST.find(bytes_between(word, 0, 1))
+	if at == 0 then word else bytes_between(BIG_FIRST, at - 1, at) + bytes_between(word, 1, byte_count(word))
+}
+# the name a syntax gets from its words, a `_` for each category
+name_from(of: Syntax) as text := {
+	if of.form != Form.Node { return "" }
+	if of.word == TEXT_KIND { return capitalized(unquoted(of.children[0].word).trim().replace(" ", "_").replace("\t", "_").replace("\n", "_")) }
+	if of.word == CATEGORY_ITEM { return "_" }
+	if of.word == UNICODE_ITEM then name_from(of.children[1]) else of.children.map(name_from).join("")
+}
+is_taken(name: text) as bool := {
+	full = joined_name(here_scope().space, name)
+	full in definitions or (LOCAL_PREFIX + full) in definitions
+}
+unused_name(base: text) as text := {
+	if not is_taken(base) { return base }
+	count = 1
+	while is_taken("${base}_${count}") { count += 1 }
+	"${base}_${count}"
+}
+# a definition as a line of the table, for this file and those that import it
+define(name: text, parameters: text, body: text, exported: bool) := {
+	line = [Line.Definition as text, name, "-", "0", parameters, naming.spaces.map(space => if space == "" then "." else space).join(" "), body].join("\t")
+	read_line(line)
+	if exported { grammar.exports.add(line) }
+}
+hand_addition(of: Addition, reach: Reach) := {
+	if reach == Reach.Local { return add_now(of, local_lives()) }
+	grammar.exports.add([Line.Addition as text, of.category, of.name, "${of.priority}", if of.trails then "yes" else "no", of.space].join("\t"))
+	if reach == Reach.Scoped then add_scoped(of) else add_now(of, FOREVER)
+}
+placed_name(space: text, name: text) as text := if name.starts_with(ROOT) then bytes_between(name, byte_count(ROOT), byte_count(name)) else joined_name(space, name)
+declare_syntax(reach: Reach, precedence: Syntax, name: Syntax, priority: int, items: list<Syntax>, category: text) as text := {
+	all_items = node(NULL_KIND, items)
+	if category not in categories { raise "unknown category `${category}`" }
+	place = Place(category, yes, yes)
+	made = items_described(items, place)
+	binds = precedence_or(precedence, if is_atom_like(all_items) then MAX_PRECEDENCE else PRECEDENCES["leadPrec"])
+	given = if is_none(name) then unused_name(category.split(".").last + name_from(all_items)) else bare(identifier_in(name))
+	space = here_scope().space
+	# a name of our making is one part, whatever signs it has
+	shown = if is_none(name) then escaped(given) else name_text(identifier_in(name))
+	prefix = if reach == Reach.Local then LOCAL_PREFIX else ""
+	kind = prefix + placed_name(space, shown)
+	full = prefix + placed_name(space, given)
+	body = if place.left < 0 then "Lean.Parser.leadingNode ${quoted(kind)} ${binds} ${made.text}" else "Lean.Parser.trailingNode ${quoted(kind)} ${binds} ${place.left} ${made.text}"
+	define(full, "", body, reach != Reach.Local)
+	hand_addition(Addition(category, full, priority, place.left >= 0, if reach == Reach.Scoped then space else ""), reach)
+	kind
+}
+declare_from(command: Syntax) := declare_syntax(reach_of(command.children[2]), command.children[4], command.children[5], priority_of(command.children[6]), command.children[7].children, bare(command.children[9].word))
+category_item(category: text, precedence: Syntax) as Syntax := node(CATEGORY_ITEM, [Syntax(Form.Identifier, category), precedence])
+term_item(precedence: int) as Syntax := category_item("term", node(NULL_KIND, [node("Lean.Parser.precedence", [Syntax(Form.Atom, ":"), node(NUMBER_KIND, [Syntax(Form.Atom, "${precedence}")])])]))
+notation_item(of: Syntax) as Syntax := {
+	if is_kind(of, COMMAND + "identPrec") { return category_item("term", of.children[1]) }
+	if is_kind(of, TEXT_KIND) then node(TEXT_ITEM, [of]) else of
+}
+declare_notation(command: Syntax) := {
+	kind = declare_syntax(reach_of(command.children[2]), command.children[4], command.children[5], priority_of(command.children[6]), command.children[7].children.map(notation_item), "term")
+}
+declare_mixfix(command: Syntax) := {
+	form = command.children[3].word.split(".").last
+	binds = number_of(command.children[4].children[1])
+	sign = notation_item(command.children[7])
+	left = term_item(if form == "infixl" or form == "postfix" then binds else binds + 1)
+	right = term_item(if form == "infixr" or form == "prefix" then binds else binds + 1)
+	items = if form == "prefix" then [sign, right] else if form == "postfix" then [left, sign] else [left, sign, right]
+	kind = declare_syntax(reach_of(command.children[2]), node(NULL_KIND, [command.children[4]]), command.children[5], priority_of(command.children[6]), items, "term")
+}
+# items that a macro may leave without a name and that then need no node
+FREE_ITEMS := ["optional", "many", "many1", "interpolatedStr"]
+macro_item(argument: Syntax) as Syntax := {
+	item = argument.children[1]
+	while is_kind(item, CHOICE_KIND) { item = item.children[0] }
+	while not item.word.starts_with(SYNTAX) { item = expanded_once(item) }
+	if not is_none(argument.children[0]) { return item }
+	free_item(item)
+}
+free_item(item: Syntax) as Syntax := {
+	if item.word == TEXT_ITEM or item.word == WORD_ITEM or item.word == SYNTAX + "sepBy" or item.word == SYNTAX + "sepBy1" { return item }
+	if item.word == SYNTAX + "unary" {
+		head = item.children[0].word
+		if head in FREE_ITEMS and #item.children[2].children == 1 { return item }
+		if head == "withPosition" and #item.children[2].children == 1 { return with_argument(item, free_item(item.children[2].children[0])) }
+	}
+	with_argument(node(SYNTAX + "unary", [Syntax(Form.Identifier, "group"), Syntax(Form.Atom, "("), missing, Syntax(Form.Atom, ")")]), item)
+}
+with_argument(call: Syntax, argument: Syntax) as Syntax := node(call.word, [call.children[0], call.children[1], node(NULL_KIND, [argument]), call.children[3]])
+declare_macro(command: Syntax) := {
+	arguments = command.children[7].children
+	items = arguments.map(macro_item)
+	tail = command.children[8]
+	category = bare(tail.children[1].word)
+	kind = declare_syntax(reach_of(command.children[2]), command.children[4], command.children[5], priority_of(command.children[6]), items, category)
+	if category in MACRO_CATEGORIES and tail.word == COMMAND + "macroTail" { hand_rule(node(kind, arguments.map(pattern_of)), tail.children[3].children[0]) }
+}
+pattern_of(argument: Syntax) as Syntax := {
+	if not is_none(argument.children[0]) { return variable(argument.children[0].children[0].word) }
+	item = argument.children[1]
+	if is_kind(item, TEXT_ITEM) then Syntax(Form.Atom, text_in(item).trim()) else variable("_")
+}
+declare_predicate(command: Syntax) := {
+	kind = declare_syntax(reach_of(child(command.children[2], 0)), missing, command.children[4], priority_of(command.children[5]), command.children[7].children.map(macro_item), "binderPred")
+}
+declare_abbreviation(command: Syntax) := {
+	name = identifier_in(command.children[3])
+	space = here_scope().space
+	made = items_described(command.children[5].children, Place("", no, yes))
+	define(joined_name(space, bare(name)), "", "Lean.Parser.nodeWithAntiquot ${quoted(name)} ${quoted(joined_name(space, name))} ${made.text}", yes)
+}
+declare_category(command: Syntax) := {
+	category = bare(command.children[2].word)
+	words = syntax_text(command.children[3])
+	line = "${Line.Category as text}\t${category}_parser\t${category}\t${(if words.contains("catBehaviorBoth") then Lookup.ByBoth else if words.contains("catBehaviorSymbol") then Lookup.BySpelling else Lookup.ByName) as text}"
+	read_line(line)
+	grammar.exports.add(line)
+	full = joined_name(here_scope().space, category + ".quot")
+	define(full, "", "Lean.Parser.leadingNode \"${TERM}quot\" maxPrec (Lean.Parser.leadingNode ${quoted(name_text(category) + ".quot")} maxPrec ((Lean.Parser.symbol ${quoted("`(${category.split(".").last}| ")}) >> (Lean.Parser.categoryParser ${quoted(category)} 0) >> (Lean.Parser.symbol \")\")))", yes)
+	hand_addition(Addition("term", full, DEFAULT_PRIORITY, no, ""), Reach.Global)
+}
+
+# a parser defined by a Lean expression: `def x : Parser := …`, and one that `@[term_parser]` adds
+PARSER_TYPES := ["Parser", "TrailingParser", "Lean.Parser.Parser", "Lean.Parser.TrailingParser", "ParserDescr", "Lean.ParserDescr", "TrailingParserDescr"]
+words_of(of: Syntax) as text := {
+	if of.form == Form.Atom or of.form == Form.Identifier { return of.word }
+	if of.form == Form.Missing then "" else of.children.map(words_of).filter(word => word != "").join(" ")
+}
+parser_attributes(of: Syntax) as list<Syntax> := child(child(of, 0), 1).children.filter(item => is_kind(item, TERM + "attrInstance") and identifier_in(item.children[1]) in attribute_categories)
+add_attributes(instances: list<Syntax>, name: text, trails: bool) := {
+	for instance in instances {
+		attribute = instance.children[1]
+		if not identifier_in(attribute).starts_with("builtin_") {
+			reach = reach_of(instance.children[0])
+			given = child(child(attribute, 1), 0)
+			priority = if given.form == Form.Missing then DEFAULT_PRIORITY else number_of(given)
+			hand_addition(Addition(attribute_categories[identifier_in(attribute)], name, priority, trails, if reach == Reach.Scoped then here_scope().space else ""), reach)
+		}
+	}
+}
+binder_parameters(binders: Syntax) as text := {
+	listed: list<text> = []
+	for binder in binders.children {
+		default = child(child(child(binder, 3), 0), 1)
+		for name in child(binder, 1).children { listed.add(bare(name.word) + (if default.form == Form.Missing then "" else "=" + words_of(default))) }
+	}
+	listed.join(";")
+}
+# a value without a type that is a parser by its head: `x.binary …`
+is_described(value: Syntax) as bool := is_kind(value, TERM + "app") and value.children[0].form == Form.Identifier and method_of(bare(value.children[0].word), naming.spaces, EVERYWHERE) != ø
+declare_parser(command: Syntax) := {
+	definition = command.children[1]
+	if not is_kind(definition, COMMAND + "definition") and not is_kind(definition, COMMAND + "abbrev") { return }
+	type = words_of(child(child(definition.children[2], 1), 0)).replace(": ", "")
+	type_text = if type.starts_with(":") then bytes_between(type, 1, byte_count(type)).trim() else type
+	value = definition.children[3]
+	if not is_kind(value, COMMAND + "declValSimple") { return }
+	if type_text not in PARSER_TYPES and (type_text != "" or not is_described(value.children[1])) { return }
+	name = joined_name(here_scope().space, bare(identifier_in(definition.children[1])))
+	if name not in definitions { define(name, binder_parameters(definition.children[2].children[0]), words_of(value.children[1]), yes) }
+	add_attributes(parser_attributes(child(command.children[0], 1)), name, type_text.contains("Trailing"))
+}
+add_by_attribute(command: Syntax) := {
+	instances = child(command, 2).children.filter(item => is_kind(item, TERM + "attrInstance") and identifier_in(child(item, 1)) in attribute_categories)
+	for name in child(command, 4).children {
+		found = definition_of(bare(name.word), naming.spaces, EVERYWHERE)
+		if #instances > 0 and found == ø { raise "attribute: no parser ${name.word}" }
+		if found != ø { add_attributes(instances, found.name, found.body.starts_with("trailing")) }
+	}
+}
+
+# --- commands
+
+begin_namespace(name: text) := {
+	for part in name_parts(name) {
+		push_scope(part, joined_name(here_scope().space, part))
+		activate(here_scope().space)
+	}
+}
+# one scope for each part of the name, one without a name
+scope_names(of: Syntax) as list<text> := name_parts(identifier_in(of))
+end_scopes(of: Syntax) := {
+	for part in scope_names(of) { pop_scope() }
+}
+begin_section(of: Syntax) := {
+	for part in scope_names(of) { push_scope(part, here_scope().space) }
+}
+# `open X in …`: a section of its own, that delimits nothing local
+elaborate_in(command: Syntax) := {
+	push_scope("", here_scope().space)
+	elaborate_known(command.children[0])
+	here_scope().delimits = no
+	elaborate_known(command.children[2])
+	pop_scope()
+}
+begin_namespace_of(command: Syntax) := begin_namespace(identifier_in(command.children[1]))
+begin_section_of(command: Syntax) := begin_section(command.children#(#command.children))
+open_of(command: Syntax) := open_declaration(command.children[1], no)
+# commands whose every part must be known; of a declaration only a parser's
+ADDING := SCOPE_BEGINNINGS + ADDITIONS + [SCOPE_END, "open", "set_option", "attribute"]
+elaborate(command: Syntax) := {
+	depth = #grammar.scopes
+	try { elaborate_known(command) } catch why {
+		# Lean goes on after an error too
+		while #grammar.scopes > depth { pop_scope() }
+		eprint("note: ${command.word} at ${first_token(command)!.start} adds nothing: ${why}")
+	}
+}
+elaborate_known(command: Syntax) := {
+	if command.form != Form.Node { return }
+	if command.word == CHOICE_KIND { return elaborate(command.children[0]) }
+	if command.word == NULL_KIND {
+		for part in command.children { elaborate_known(part) }
+		return
+	}
+	made = expanded(command)
+	if made.form != Form.Missing { return elaborate_known(made) }
+	if not command.word.starts_with(COMMAND) { return }
+	kind = command_word(command)
+	if kind in ADDING { refuse_unknown(command) }
+	if kind == "namespace" { begin_namespace_of(command) }
+	if kind == "section" { begin_section_of(command) }
+	if kind == "end" { end_scopes(command) }
+	if kind == "open" { open_of(command) }
+	if kind == "set_option" { set_option(bare(command.children[1].word), command.children[3]) }
+	if kind == "in" { elaborate_in(command) }
+	if kind == "syntax" { declare_from(command) }
+	if kind == "syntaxAbbrev" { declare_abbreviation(command) }
+	if kind == "syntaxCat" { declare_category(command) }
+	if kind == "notation" { declare_notation(command) }
+	if kind == "mixfix" { declare_mixfix(command) }
+	if kind == "macro" { declare_macro(command) }
+	if kind == "elab" { declare_macro(command) }
+	if kind == "binderPredicate" { declare_predicate(command) }
+	if kind == "macro_rules" { read_rules(command) }
+	if kind == "declaration" { declare_parser(command) }
+	if kind == "attribute" { add_by_attribute(command) }
+}
+
+# --- a module's lines
+
+# a tree as syntax_text prints it
+class Printed { source: text; at: int = 0 }
+read_printed(from: Printed) as Syntax := {
+	sign = byte_at(from.source, from.at)
+	if sign == 45 {
+		from.at += 1
+		return missing
+	}
+	if sign == 34 {
+		start = from.at
+		from.at += 1
+		while byte_at(from.source, from.at) != 34 { from.at += if byte_at(from.source, from.at) == 92 then 2 else 1 }
+		from.at += 1
+		return Syntax(Form.Atom, unquoted(bytes_between(from.source, start, from.at)))
+	}
+	from.at += 1
+	word = read_printed_word(from)
+	if sign == 96 { return Syntax(Form.Identifier, word) }
+	children: list<Syntax> = []
+	while byte_at(from.source, from.at) == 32 {
+		from.at += 1
+		children.add(read_printed(from))
+	}
+	from.at += 1
+	node(word, children)
+}
+read_printed_word(from: Printed) as text := {
+	start = from.at
+	inside = no
+	while from.at < byte_count(from.source) and (inside or byte_at(from.source, from.at) != 32 and byte_at(from.source, from.at) != 41) {
+		if bytes_between(from.source, from.at, from.at + 2) == ESCAPE_BEGIN { inside = yes }
+		if bytes_between(from.source, from.at, from.at + 2) == ESCAPE_END { inside = no }
+		from.at += 1
+	}
+	bytes_between(from.source, start, from.at)
+}
+/* What a line of a module adds. It is kept built, as many modules import the same one. */
+class Item { definition: Definition? = ø; addition: Addition? = ø; rule: Rule? = ø; category: text = "" }
+item_of(line: text) as Item := {
+	fields = line.split("\t")
+	if fields[0] == Line.Definition { return Item(definition: definition_in(fields)) }
+	if fields[0] == Line.Addition { return Item(addition: Addition(fields[1], fields[2], int(fields[3]), fields[4] == "yes", fields[5])) }
+	if fields[0] == Line.Rule { return Item(rule: Rule(read_printed(Printed(fields[1])), read_printed(Printed(fields[2])))) }
+	if fields[0] == Line.Category { return Item(category: line) }
+	raise "no line of a module: ${line}"
+}
+take_item(item: Item) := {
+	definition = item.definition
+	if definition != ø { enter(definition) }
+	addition = item.addition
+	if addition != ø { if addition.space == "" then add_now(addition, FOREVER) else add_scoped(addition) }
+	rule = item.rule
+	if rule != ø { add_rule(rule) }
+	if item.category != "" and item.category.split("\t")[2] not in categories { read_line(item.category) }
+}
+# the grammar as it was before any file: Lean's builtin one
+class Base { definitions: int; categories: list<text>; attributes: list<text> }
+builtin_base() as Base := {
+	add_builtin_grammar()
+	journal.clear()
+	Base(#in_file_order, categories.keys, attribute_categories.keys)
+}
+back_to(base: Base) := {
+	while #journal > 0 { take_back(journal.pop()) }
+	while #in_file_order > base.definitions { definitions.remove(in_file_order.pop().name) }
+	for name in categories.keys { if name not in base.categories { categories.remove(name) } }
+	for name in attribute_categories.keys { if name not in base.attributes { attribute_categories.remove(name) } }
+	for kind in rules.keys { rules.remove(kind) }
+	grammar.scopes = [Scope("", "", [], [], 0, [])]
+	grammar.made = []
+	grammar.scoped = {}
+	grammar.exports = []
+	name_scope()
+}

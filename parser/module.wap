@@ -3,6 +3,9 @@ use syntax
 use tokens
 use engine
 use builtin
+use expand
+use grammar
+use file
 
 HEADER := "Lean.Parser.Module.header"
 EXIT := "Lean.Parser.Command.exit"
@@ -23,8 +26,8 @@ expected_text(expected: list<text>) as text := {
 unexpected_text(of: ParseError) as text := {
 	token = of.token
 	if token == ø { return of.unexpected }
-	if token.form == IDENTIFIER { return "unexpected identifier" }
-	if token.form == ATOM then "unexpected token '${token.word}'" else "unexpected token"
+	if token.form == Form.Identifier { return "unexpected identifier" }
+	if token.form == Form.Atom then "unexpected token '${token.word}'" else "unexpected token"
 }
 fault_of(error: ParseError, place: int, before: Syntax?) as Fault := {
 	parts: list<text> = []
@@ -64,9 +67,7 @@ place_text(place: int) as text := {
 }
 
 begin_reading(source: text) := {
-	reader.source = source.replace("\r\n", "\n")
-	reader.place = 0
-	reader.kept_start = -1
+	read_from(source.replace("\r\n", "\n"), 0)
 }
 # one tree by this parser, after blanks
 read_with(parser: Parser) as Syntax := {
@@ -80,14 +81,13 @@ read_with(parser: Parser) as Syntax := {
 	if #reader.stack == 0 then missing else reader.stack#(#reader.stack)
 }
 
-header_tokens = Branch()
+class HeaderWords { tokens: Branch }
+header_words = HeaderWords(Branch())
 # words of the header are tokens only there
 read_header() as Syntax := {
-	header = named_parser(HEADER)
-	if #header_tokens.next == 0 { add_tokens_to(header_tokens, header) }
 	all_tokens = reader.tokens
-	reader.tokens = header_tokens
-	made = read_with(header)
+	reader.tokens = header_words.tokens
+	made = read_with(named_parser(HEADER))
 	reader.tokens = all_tokens
 	made
 }
@@ -110,4 +110,139 @@ header_fault(header: Syntax) as Fault? := {
 command_parser = with_position(skip)
 # the next command; missing at the end
 read_command() as Syntax := if at_end(reader.place) then missing else read_with(command_parser)
-is_terminal(command: Syntax) as bool := command.word == EXIT or command.word == LATE_IMPORT or command.form == MISSING
+is_terminal(command: Syntax) as bool := command.word == EXIT or command.word == LATE_IMPORT or command.form == Form.Missing
+
+# --- imports
+
+SOURCES := ["lean/src/", "lean/src/lake/"]
+# what a module adds, kept beside a sum of the parser's own source, which it depends on
+KEPT := "data/grammar/"
+PARSER_SOURCES := ["syntax.wap", "tokens.wap", "engine.wap", "builtin.wap", "verso.wap", "expand.wap", "grammar.wap", "module.wap", "builtin.txt"]
+KEPT_END := "end"
+SUM_FACTOR := 1000003
+SUM_LIMIT := 1 << 40
+PRELUDE_MODULE := "Init"
+class Module { name: text; is_module: bool; imports: list<Import>; items: list<Item>; fault: text = "" }
+modules: map<text, Module> = {}
+class Store { folder: text = ""; base: Base; begun: list<text> = [] }
+store = Store("", Base(0, [], []))
+begin_modules() := {
+	store.base = builtin_base()
+	add_tokens_to(header_words.tokens, named_parser(HEADER))
+	# no scope's end takes these back
+	journal.clear()
+	command_parser.parts = [category_parser("command", 0)]
+	sum = 0
+	for name in PARSER_SOURCES { for byte in read("parser/" + name).bytes { sum = (sum * SUM_FACTOR + byte) % SUM_LIMIT } }
+	store.folder = "${KEPT}${sum}/"
+	ensured_folder(store.folder)
+}
+source_of(name: text) as text := {
+	for folder in SOURCES {
+		path = folder + name.replace(".", "/") + ".lean"
+		if exists(path) { return path }
+	}
+	raise "unknown module ${name}"
+}
+all_imports(header: Syntax) as list<Import> := {
+	written = imports_of(header)
+	if is_prelude(header) then written else [Import(PRELUDE_MODULE, yes, no, no, missing)] + written
+}
+yes_no(value: bool) as text := if value then "yes" else "no"
+# a word per line in a kept module: `module`, `import`, then the grammar's lines, `end`
+kept_module(name: text) as Module? := {
+	path = store.folder + name
+	if not exists(path) { return ø }
+	lines = read(path).trim().split("\n")
+	if lines#(#lines) != KEPT_END { return ø }
+	made = Module(name, no, [], [])
+	for line in lines.slice(0 .. #lines - 1) {
+		fields = line.split("\t")
+		if fields[0] == "module" {
+			made.is_module = fields[1] == "yes"
+			made.fault = fields[2]
+		} else if fields[0] == "import" { made.imports.add(Import(fields[1], fields[2] == "yes", fields[3] == "yes", fields[4] == "yes", missing)) } else { made.items.add(item_of(line)) }
+	}
+	made
+}
+module_named(name: text) as Module := {
+	known = modules.get(name)
+	if known != ø { return known }
+	if name in store.begun { raise "cyclic import: ${(store.begun + [name]).join(" -> ")}" }
+	store.begun.add(name)
+	made = kept_module(name) ?? read_module(name)
+	store.begun.pop()
+	modules[name] = made
+	made
+}
+# a module read for what it adds to the grammar
+read_module(name: text) as Module := {
+	path = source_of(name)
+	source = read(path)
+	begin_reading(source)
+	header = read_header()
+	made = Module(name, is_module(header), all_imports(header), [])
+	fault = first_fault()
+	if fault == ø {
+		load_imports(made.is_module, made.imports)
+		begin_reading_after(source, header)
+		shown = reading.shown
+		reading.shown = no
+		made.fault = read_commands(command => skip_command(command))
+		reading.shown = shown
+	} else { made.fault = "${place_text(fault.place)}: ${fault.message}" }
+	if made.fault != "" { made.fault = "${path}:${made.fault}" }
+	lines = grammar.exports
+	made.items = lines.map(item_of)
+	head = ["module\t${yes_no(made.is_module)}\t${made.fault}"] + made.imports.map(line => "import\t${line.module}\t${yes_no(line.public)}\t${yes_no(line.meta)}\t${yes_no(line.all)}")
+	write(store.folder + name, (head + lines + [KEPT_END]).join("\n") + "\n")
+	made
+}
+skip_command(command: Syntax) as bool := yes
+# importing reads other files, so the place after the header is found again
+begin_reading_after(source: text, header: Syntax) := {
+	begin_reading(source)
+	last = last_token(header)
+	if last != ø { reader.place = last.trail }
+}
+# every command to the end or the first error, which is the answer; "" without one
+read_commands(take: (Syntax) -> bool) as text := {
+	while yes {
+		command = read_command()
+		fault = first_fault()
+		if fault != ø { return "${place_text(fault.place)}: ${fault.message}" }
+		if command.form != Form.Missing {
+			good = take(command)
+			elaborate(command)
+		}
+		if is_terminal(command) { return "" }
+	}
+	""
+}
+/* What a file sees of the modules it imports (importModulesCore): a file that is no `module` itself sees all of them, a
+   `module` only what is handed on publicly. */
+class Seen { all: bool; data: bool }
+class Walk { seen: map<text, Seen> = {}; order: list<Module> = [] }
+walk_imports(walk: Walk, imports: list<Import>, everything: bool, all: bool) := {
+	for line in imports {
+		if line.public or all or everything {
+			inner_all = everything or all and line.all
+			known = walk.seen.get(line.module)
+			if known == ø or inner_all and not known.all {
+				walk.seen[line.module] = Seen(inner_all, yes)
+				made = module_named(line.module)
+				walk_imports(walk, made.imports, everything, inner_all)
+				if known == ø { walk.order.add(made) }
+			}
+		}
+	}
+}
+load_imports(is_module: bool, imports: list<Import>) := {
+	walk = Walk()
+	walk_imports(walk, imports, not is_module, yes)
+	back_to(store.base)
+	for made in walk.order {
+		if made.fault != "" { raise "the import ${made.name} is not read whole: ${made.fault}" }
+		for item in made.items { take_item(item) }
+	}
+}

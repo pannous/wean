@@ -1,0 +1,757 @@
+/* Documentation in Verso's markup (lean/src/Lean/DocString/Parser.lean, Lean/Parser/Term.lean versoCommentBodyFn). A
+   document with any error in it becomes a node of its plain text, so no error's message is kept: a function here says
+   whether it read its form; where it did not and reader.place has moved, no other form is tried. What Lean gets over
+   with an error noted spoils the whole document too, and ends it here at once (`or_spoilt`). */
+use syntax
+use tokens
+use engine
+
+BODY_KIND := "Lean.Parser.Command.versoCommentBody"
+DOC := "Lean.Doc.Syntax."
+FAILURE_KIND := "Lean.Doc.Syntax.parseFailure"
+SPOILT := "a documentation text with an error"
+OPENING_WIDTH := 3
+STAR := 42
+GREATER := 62
+CARET := 94
+OPEN_SQUARE := 91
+CLOSE_SQUARE := 93
+OPEN_CURLY := 123
+CLOSE_CURLY := 125
+OPEN_ROUND := 40
+CLOSE_ROUND := 41
+BULLETS := [STAR, MINUS, PLUS]
+NUMBER_ENDS := [DOT, CLOSE_ROUND]
+# what plain text holds only after a backslash
+MARKS := [STAR, UNDERSCORE, OPEN_SQUARE, CLOSE_SQUARE, OPEN_CURLY, CLOSE_CURLY, BACKQUOTE]
+# what may stand before a block that is nested in others, beside numbers and blanks
+OPENERS := [SPACE, GREATER, STAR, PLUS, MINUS]
+LEAST_FENCE := 3
+METADATA_FENCE := "%%%"
+NO_LIMIT := 1 << 30
+
+# how many signs opened the emphasis around, -1 for none
+class Inside { lines: bool = yes; bold: int = -1; emphasis: int = -1; link: bool = no }
+# a list around: where its signs stand, and which: a bullet, or what ends a number
+class Listed { column: int; sign: int }
+/* `first_line` is where the line begins that the text begins in, if that counts as a line's start up to `first_column`;
+   `base` is the least column of the whole comment */
+class Around { least: int = 0; colons: int = NO_LIMIT; lists: list<Listed> = []; first_line: int = -1; first_column: int = 0; base: int = 0 }
+nested(of: Around, least: int, lists: list<Listed>, colons: int) as Around := Around(least, colons, lists, of.first_line, of.first_column, of.base)
+within(of: Around, least: int) as Around := nested(of, least, of.lists, of.colons)
+class Metadata { parser: () -> Parser }
+
+# --- characters and their like
+
+here_column() as int := column(reader.place)
+line_start(place: int) as int := {
+	at = place
+	while at > 0 and byte_at(reader.source, at - 1) != LINE_END { at -= 1 }
+	at
+}
+# one character that is this one, and nothing on the stack
+pass(point: int) as bool := {
+	if at_end(reader.place) or here() != point { return no }
+	step()
+	yes
+}
+push_word(word: text, start: int) := { push(Syntax(Form.Atom, word, [], start, reader.place, reader.place)) }
+# an atom that stands for no text
+push_mark(word: text) as bool := {
+	push_word(word, reader.place)
+	yes
+}
+take_word(word: text) as bool := {
+	start = reader.place
+	stop = start + byte_count(word)
+	if at_end(stop - 1) or written(start, stop) != word { return no }
+	reader.place = stop
+	push_word(word, start)
+	yes
+}
+pass_spaces() as bool := {
+	while pass(SPACE) { }
+	yes
+}
+line_ends() as bool := at_end(reader.place) or pass(LINE_END)
+follows(points: list<int>) as bool := not at_end(reader.place) and here() in points
+# how often this character stands here
+run_length(point: int) as int := {
+	at = reader.place
+	while not at_end(at) and character(at) == point { at += 1 }
+	at - reader.place
+}
+# so many of the same one, as an atom
+take_run(count: int) as bool := {
+	start = reader.place
+	reader.place += count
+	push_word(written(start, reader.place), start)
+	yes
+}
+# a character that is not one of these, or any after a backslash
+pass_other(than: list<int>) as bool := {
+	if at_end(reader.place) { return no }
+	point = here()
+	if point == BACKSLASH {
+		step()
+		if at_end(reader.place) { return no }
+	} else if point in than { return no }
+	step()
+	yes
+}
+unescaped(word: text) as text := {
+	if not word.contains("\\") { return word }
+	made = ""
+	begun = 0
+	at = 0
+	while at < byte_count(word) {
+		if byte_at(word, at) == BACKSLASH {
+			made += bytes_between(word, begun, at)
+			at += 1
+			begun = at
+		}
+		at += 1
+	}
+	made + bytes_between(word, begun, byte_count(word))
+}
+
+# --- one form, one of several, many
+
+close(kind: text, count: int) as bool := {
+	push(node(kind, taken(count)))
+	yes
+}
+or_spoilt(good: bool) as bool := {
+	if not good { raise SPOILT }
+	yes
+}
+# nothing is consumed where it fails
+wholly(of: () -> bool) as bool := {
+	count = #reader.stack
+	start = reader.place
+	if of() { return yes }
+	restore(count, start)
+	no
+}
+maybe_one(of: () -> bool) as bool := {
+	count = #reader.stack
+	start = reader.place
+	if not of() {
+		if reader.place != start { return no }
+		restore(count, start)
+	}
+	close(NULL_KIND, count)
+}
+first_of(choices: list<() -> bool>) as bool := {
+	count = #reader.stack
+	start = reader.place
+	for choice in choices {
+		if choice() { return yes }
+		if reader.place != start { return no }
+		restore(count, start)
+	}
+	no
+}
+# again and again, at least so often; each of them consumes something
+many_of(least: int, of: () -> bool) as bool := {
+	begun = #reader.stack
+	times = 0
+	while yes {
+		count = #reader.stack
+		start = reader.place
+		if not of() {
+			if reader.place != start or times < least { return no }
+			restore(count, start)
+			return close(NULL_KIND, begun)
+		}
+		if reader.place == start { return no }
+		if #reader.stack > count + 1 { close(NULL_KIND, count) }
+		times += 1
+	}
+	yes
+}
+# with something passed over between them
+many_parted(least: int, of: () -> bool, between: () -> bool) as bool := {
+	begun = #reader.stack
+	times = 0
+	while yes {
+		count = #reader.stack
+		start = reader.place
+		if not of() {
+			if reader.place > start or times < least { return no }
+			restore(count, start)
+			return close(NULL_KIND, begun)
+		}
+		if #reader.stack > count + 1 { close(NULL_KIND, count) }
+		between()
+		times += 1
+	}
+	yes
+}
+# the text read since a place as a text literal
+push_text(start: int, word: text) as bool := {
+	count = #reader.stack
+	push_word(quoted_in_lean(word), start)
+	close(TEXT_KIND, count)
+}
+text_since(start: int) as bool := push_text(start, written(start, reader.place))
+
+# --- names and arguments
+
+take_name() as bool := {
+	if at_end(reader.place) { return no }
+	read_name(reader.place, "", no)
+	went_well()
+}
+went_well() as bool := {
+	good = not failed()
+	reader.error = ø
+	good
+}
+take_value() as bool := {
+	if at_end(reader.place) { return no }
+	count = #reader.stack
+	start = reader.place
+	point = here()
+	if point == QUOTE {
+		step()
+		read_text(start, no)
+		if not went_well() { return no }
+		# Lean passes over the blanks behind once it has met a backslash
+		if written(start, reader.place).contains("\\") { skip_blanks() }
+		return went_well() and close(DOC + "arg_str", count)
+	}
+	if begins_part(point) { return take_name() and close(DOC + "arg_ident", count) }
+	if not is_digit(point) { return no }
+	read_number(no)
+	went_well() and close(DOC + "arg_num", count)
+}
+take_flag(sign: text, kind: text) as bool := {
+	count = #reader.stack
+	take_word(sign) and or_spoilt(not follows([SPACE])) and or_spoilt(take_name()) and close(DOC + kind, count)
+}
+take_argument() as bool := {
+	count = #reader.stack
+	first_of([
+		() => take_flag("+", "flag_on"),
+		() => take_flag("-", "flag_off"),
+		() => take_word("(") and pass_spaces() and or_spoilt(take_name()) and pass_spaces() and or_spoilt(take_word(":=")) and pass_spaces() and or_spoilt(take_value()) and pass_spaces() and or_spoilt(take_word(")")) and pass_spaces() and close(DOC + "named", count),
+		() => wholly(take_name) and pass_spaces() and take_named(count),
+		() => take_value() and close(DOC + "anon", count)
+	])
+}
+# after a name: its value, or the name is one itself
+take_named(count: int) as bool := {
+	if take_word(":=") { return pass_spaces() and take_value() and pass_spaces() and close(DOC + "named_no_paren", count) }
+	close(DOC + "arg_ident", count) and close(DOC + "anon", count)
+}
+take_name_and_arguments() as bool := pass_spaces() and take_name() and pass_spaces() and many_parted(0, take_argument, pass_spaces)
+
+# --- within a line
+
+# a character of plain text, one that opens nothing
+pass_plain() as bool := {
+	if at_end(reader.place) { return no }
+	start = reader.place
+	point = here()
+	if point == LINE_END or point in MARKS { return no }
+	if point == BACKSLASH { return pass_other([]) }
+	step()
+	if point == BANG and follows([OPEN_SQUARE]) {
+		reader.place = start
+		return no
+	}
+	if point == DOLLAR {
+		pass(DOLLAR)
+		if follows([BACKQUOTE]) {
+			reader.place = start
+			return no
+		}
+	}
+	yes
+}
+take_text() as bool := {
+	count = #reader.stack
+	start = reader.place
+	while pass_plain() { }
+	# a backslash at the end stays open
+	if reader.place == start or ends_open(start) { return no }
+	push_text(start, unescaped(written(start, reader.place)))
+	close(DOC + "text", count)
+}
+# whether the last backslash has nothing to stand before
+ends_open(start: int) as bool := {
+	if not at_end(reader.place) { return no }
+	at = reader.place
+	while at > start and byte_at(reader.source, at - 1) == BACKSLASH { at -= 1 }
+	(reader.place - at) % 2 == 1
+}
+# whether a block other than a paragraph opens here
+opens_block() as bool := {
+	start = reader.place
+	pass_spaces()
+	good = opens_block_after_spaces()
+	reader.place = start
+	good
+}
+opens_block_after_spaces() as bool := {
+	if at_end(reader.place) { return no }
+	point = here()
+	next = reader.place + 1
+	if point in BULLETS { return not at_end(next) and character(next) == SPACE }
+	if is_digit(point) {
+		while not at_end(reader.place) and is_digit(here()) { reader.place += 1 }
+		next = reader.place + 1
+		return follows(NUMBER_ENDS) and not at_end(next) and character(next) == SPACE
+	}
+	if point == COLON and not at_end(next) and character(next) == SPACE { return yes }
+	if point == PERCENT { return run_length(PERCENT) >= LEAST_FENCE }
+	point == GREATER or (point == COLON or point == BACKQUOTE) and run_length(point) >= LEAST_FENCE
+}
+# a line's end within a paragraph
+take_line_break(inside: Inside) as bool := {
+	if not inside.lines { return no }
+	count = #reader.stack
+	start = reader.place
+	push_mark("line!")
+	if not pass(LINE_END) { return no }
+	after_break = reader.place
+	pass_spaces()
+	good = not follows([LINE_END])
+	reader.place = after_break
+	if not good or opens_block() {
+		reader.place = start
+		return no
+	}
+	text_since(start)
+	close(DOC + "linebreak", count)
+}
+# signs of emphasis: any number, or fewer than those around, as none of them would open another
+take_emphasis(kind: text, sign: int, around: int, inner: (int) -> Inside) as bool := {
+	count = #reader.stack
+	length = run_length(sign)
+	if around == 0 or around == 1 or around < 0 and length == 0 or around > 1 and length >= around { return no }
+	start = reader.place
+	take_run(length)
+	if follows([SPACE, LINE_END]) {
+		reader.place = start
+		return no
+	}
+	inside = inner(length)
+	or_spoilt(many_of(0, () => take_inline(inside)) and not is_blank_before() and run_length(sign) >= length)
+	take_run(length)
+	close(DOC + kind, count)
+}
+is_blank_before() as bool := reader.place > 0 and is_blank(byte_at(reader.source, reader.place - 1))
+take_code() as bool := {
+	count = #reader.stack
+	fence = run_length(BACKQUOTE)
+	if fence == 0 { return no }
+	take_run(fence)
+	start = reader.place
+	while not at_end(reader.place) {
+		length = run_length(BACKQUOTE)
+		if length >= fence { break }
+		if length > 0 { reader.place += length } else { step() }
+	}
+	or_spoilt(reader.place > start and run_length(BACKQUOTE) == fence)
+	push_text(start, unpadded(written(start, reader.place)))
+	take_run(fence)
+	close(DOC + "code", count)
+}
+# one space at both ends stands for none
+unpadded(code: text) as text := {
+	size = byte_count(code)
+	if size < 2 or not code.starts_with(" ") or not code.ends_with(" ") { return code }
+	core = bytes_between(code, 1, size - 1)
+	if core.replace(" ", "") == "" then code else core
+}
+take_math() as bool := first_of([() => take_formula("$$", "display_math"), () => take_formula("$", "inline_math")])
+take_formula(sign: text, kind: text) as bool := {
+	count = #reader.stack
+	wholly(() => take_word(sign) and take_code() and close(DOC + kind, count))
+}
+# up to one of these; not empty if `needed`
+take_text_until(ends: list<int>, needed: bool) as bool := {
+	start = reader.place
+	if needed and not pass_other(ends) { return no }
+	while not at_end(reader.place) and here() not in ends { if not pass_other([]) { return no } }
+	text_since(start)
+}
+take_target(open: text, close_point: int, close_word: text, kind: text) as bool := {
+	count = #reader.stack
+	take_word(open) and or_spoilt(take_text_until([close_point, LINE_END], yes) and take_word(close_word)) and close(DOC + kind, count)
+}
+take_link_target() as bool := take_target("[", CLOSE_SQUARE, "]", "ref") or take_target("(", CLOSE_ROUND, ")", "url")
+take_link(inside: Inside) as bool := {
+	count = #reader.stack
+	if inside.link { return no }
+	if not wholly(() => take_word("[") and not follows([CARET])) { return no }
+	linked = Inside(inside.lines, inside.bold, inside.emphasis, yes)
+	or_spoilt(many_of(1, () => take_inline(linked)) and take_word("]") and take_link_target())
+	close(DOC + "link", count)
+}
+take_footnote(inside: Inside) as bool := {
+	count = #reader.stack
+	if inside.link or not take_word("[^") { return no }
+	or_spoilt(take_text_until([CLOSE_SQUARE, LINE_END], yes) and take_word("]"))
+	close(DOC + "footnote", count)
+}
+take_image() as bool := {
+	count = #reader.stack
+	take_word("![") and or_spoilt(take_text_until([CLOSE_SQUARE, LINE_END], no) and take_word("]") and take_link_target()) and close(DOC + "image", count)
+}
+take_role(inside: Inside) as bool := {
+	count = #reader.stack
+	if not take_word("{") { return no }
+	or_spoilt(pass_spaces() and take_name_and_arguments() and pass_spaces() and take_word("}"))
+	if take_word("[") { or_spoilt(many_of(0, () => take_inline(inside)) and take_word("]")) } else {
+		push_mark("[")
+		begun = #reader.stack
+		if not take_delimited(inside) { return no }
+		close(NULL_KIND, begun)
+		push_mark("]")
+	}
+	close(DOC + "role", count)
+}
+take_delimited(inside: Inside) as bool := first_of([
+	() => take_emphasis("emph", UNDERSCORE, inside.emphasis, length => Inside(inside.lines, inside.bold, length, inside.link)),
+	() => take_emphasis("bold", STAR, inside.bold, length => Inside(inside.lines, length, inside.emphasis, inside.link)),
+	take_code,
+	take_math,
+	() => take_role(inside),
+	take_image,
+	() => take_link(inside),
+	() => take_footnote(inside)
+])
+take_inline(inside: Inside) as bool := first_of([take_text, () => take_line_break(inside), () => take_delimited(inside)])
+take_inlines(lines: bool) as bool := {
+	inside = Inside(lines)
+	many_of(1, () => take_inline(inside))
+}
+
+# --- blocks
+
+pass_blank_line() as bool := wholly(() => pass_spaces() and pass(LINE_END))
+pass_blank_lines() as bool := {
+	while pass_blank_line() { }
+	yes
+}
+pass_between_blocks() as bool := {
+	pass_blank_lines()
+	wholly(() => pass_spaces() and at_end(reader.place))
+	yes
+}
+is_line_begin(around: Around) as bool := {
+	at = here_column()
+	at <= around.base or at <= around.first_column and line_start(reader.place) == around.first_line
+}
+is_deep(around: Around) as bool := here_column() >= around.least
+# whether nothing but signs of blocks stands before in this line
+is_after_openers() as bool := {
+	at = line_start(reader.place)
+	while at < reader.place {
+		point = character(at)
+		if is_digit(point) {
+			while at < reader.place and is_digit(character(at)) { at += 1 }
+			if character(at) not in NUMBER_ENDS { return no }
+		} else if point not in OPENERS { return no }
+		at += 1
+	}
+	yes
+}
+take_command(around: Around) as bool := {
+	count = #reader.stack
+	wholly(() => pass_spaces() and is_deep(around) and take_word("{") and take_name_and_arguments() and pass_spaces() and take_word("}") and pass_spaces() and line_ends() and close(DOC + "command", count))
+}
+# goes to where a list's first sign stands
+pass_to_sign(around: Around) as bool := is_after_openers() and pass_spaces() and is_deep(around)
+sign_ends() as bool := {
+	step()
+	follows([SPACE, LINE_END])
+}
+take_items(around: Around, sign: int) as bool := {
+	at = here_column()
+	inner = nested(around, at + 1, [Listed(at, sign)] + around.lists, around.colons)
+	many_of(1, () => take_item(inner)) and push_mark("}")
+}
+take_bullets(around: Around) as bool := {
+	count = #reader.stack
+	start = reader.place
+	good = pass_to_sign(around)
+	at = reader.place
+	sign = here()
+	if not good or not follows(BULLETS) or not sign_ends() {
+		reader.place = start
+		return no
+	}
+	reader.place = at
+	push_mark("ul{")
+	take_items(around, sign) and close(DOC + "ul", count)
+}
+take_numbered(around: Around) as bool := {
+	count = #reader.stack
+	start = reader.place
+	push_mark("ol(")
+	good = pass_to_sign(around)
+	at = reader.place
+	reader.place += digits_here()
+	digits = written(at, reader.place)
+	sign = here()
+	if not good or digits == "" or not follows(NUMBER_ENDS) or not sign_ends() {
+		reader.place = start
+		return no
+	}
+	reader.place = at
+	push(node(NUMBER_KIND, [Syntax(Form.Atom, digits, [], at, at, at)]))
+	push_mark(")")
+	push_mark("{")
+	take_items(around, sign) and close(DOC + "ol", count)
+}
+digits_here() as int := {
+	at = reader.place
+	while not at_end(at) and is_digit(character(at)) { at += 1 }
+	at - reader.place
+}
+take_item_sign(of: Listed) as bool := {
+	pass_spaces()
+	if here_column() != of.column { return no }
+	length = 1
+	if of.sign in NUMBER_ENDS {
+		length = digits_here() + 1
+		if length == 1 { return no }
+	}
+	at = reader.place + length - 1
+	if at_end(at) or character(at) != of.sign { return no }
+	take_run(length)
+	follows([SPACE, LINE_END])
+}
+take_item(around: Around) as bool := {
+	count = #reader.stack
+	if not wholly(() => take_item_sign(around.lists[0])) { return no }
+	inner = within(around, here_column())
+	while follows([SPACE, LINE_END]) { step() }
+	take_blocks(inner, 1) and close(DOC + "li", count)
+}
+take_definitions(around: Around) as bool := {
+	count = #reader.stack
+	if not wholly(() => is_after_openers() and pass_spaces() and opens_definition() and is_deep(around)) { return no }
+	push_mark("dl{")
+	inner = within(around, here_column())
+	many_of(1, () => take_definition(inner)) and push_mark("}") and close(DOC + "dl", count)
+}
+opens_definition() as bool := follows([COLON]) and not at_end(reader.place + 1) and character(reader.place + 1) == SPACE
+take_definition(around: Around) as bool := {
+	count = #reader.stack
+	if not wholly(() => pass_spaces() and here_column() == around.least and opens_definition() and take_word(":")) { return no }
+	at = here_column()
+	if not take_inlines(yes) { return no }
+	pass_blank_lines()
+	push_mark("=>")
+	pass_spaces()
+	or_spoilt(here_column() >= at and take_blocks(within(around, at), 1))
+	pass_blank_lines()
+	close(DOC + "desc", count)
+}
+take_quote(around: Around) as bool := {
+	count = #reader.stack
+	wholly(() => pass_spaces() and is_deep(around) and take_word(">") and take_blocks(within(around, here_column()), 0) and close(DOC + "blockquote", count))
+}
+take_paragraph(around: Around) as bool := {
+	count = #reader.stack
+	if not wholly(() => pass_spaces() and not opens_block() and is_deep(around)) { return no }
+	push_mark("para{") and take_inlines(yes) and push_mark("}") and close(DOC + "para", count)
+}
+take_header(around: Around) as bool := {
+	count = #reader.stack
+	if not is_deep(around) or not wholly(() => is_line_begin(around) and pass_spaces() and follows([HASH])) { return no }
+	if not is_line_begin(around) { return no }
+	level = run_length(HASH)
+	take_run(level)
+	reader.stack.pop()
+	push_mark("header(")
+	if not pass(SPACE) { return no }
+	pass_spaces()
+	if line_ends() { return no }
+	push(node(NUMBER_KIND, [Syntax(Form.Atom, text(level - 1), [], reader.place, reader.place, reader.place)]))
+	push_mark(")")
+	push_mark("{")
+	take_inlines(no) and push_mark("}") and close(DOC + "header", count)
+}
+is_fence(point: int, width: int) as bool := run_length(point) >= width
+take_code_block(around: Around) as bool := {
+	count = #reader.stack
+	start = reader.place
+	pass_spaces()
+	at = here_column()
+	width = run_length(BACKQUOTE)
+	if at < around.least or width < LEAST_FENCE {
+		reader.place = start
+		return no
+	}
+	take_run(width)
+	pass_spaces()
+	or_spoilt(maybe_one(take_name_and_arguments) and take_word("\n"))
+	begun = reader.place
+	while pass_blank_line() or pass_code_line(around, at, width) { }
+	push_text(begun, outdented(written(begun, reader.place), at))
+	or_spoilt(is_line_begin(around) and pass_spaces() and here_column() == at and run_length(BACKQUOTE) == width)
+	take_run(width)
+	pass_spaces()
+	or_spoilt(line_ends())
+	close(DOC + "codeblock", count)
+}
+pass_code_line(around: Around, at: int, width: int) as bool := {
+	if not wholly(() => is_line_begin(around) and pass_spaces() and here_column() >= at and not is_fence(BACKQUOTE, width)) { return no }
+	skip_until(point => point == LINE_END)
+	or_spoilt(pass(LINE_END))
+}
+outdented(code: text, width: int) as text := {
+	made = ""
+	for line in (if code.ends_with("\n") then bytes_between(code, 0, byte_count(code) - 1) else code).split("\n") {
+		at = 0
+		for passed in 0 .. width { if at < byte_count(line) { at += width_of(byte_at(line, at)) } }
+		made += bytes_between(line, at, byte_count(line)) + "\n"
+	}
+	made
+}
+take_directive(around: Around) as bool := {
+	count = #reader.stack
+	start = reader.place
+	pass_spaces()
+	at = here_column()
+	width = run_length(COLON)
+	if at < around.least or width < LEAST_FENCE or width >= around.colons {
+		reader.place = start
+		return no
+	}
+	take_run(width)
+	pass_spaces()
+	or_spoilt(take_name_and_arguments() and pass(LINE_END))
+	push_mark("\n")
+	pass_blank_lines()
+	if not take_blocks(nested(around, at, around.lists, width), 0) { return no }
+	or_spoilt(is_line_begin(around) and pass_spaces() and here_column() == at and run_length(COLON) == width)
+	take_run(width)
+	pass_spaces()
+	or_spoilt(line_ends())
+	close(DOC + "directive", count)
+}
+# `[name]:` at a line's start
+take_reference_name(around: Around, open: text, ends: list<int>) as bool := wholly(() => is_line_begin(around) and pass_spaces() and is_deep(around) and take_word(open) and take_reference_text(ends) and take_word("]:"))
+take_reference_text(ends: list<int>) as bool := {
+	start = reader.place
+	if not pass_other(ends) { return no }
+	while not at_end(reader.place) and here() != CLOSE_SQUARE { if not pass_other([]) { return no } }
+	text_since(start)
+}
+take_link_reference(around: Around) as bool := {
+	count = #reader.stack
+	if not take_reference_name(around, "[", [CLOSE_SQUARE, CARET]) { return no }
+	pass_spaces()
+	start = reader.place
+	skip_until(point => point == LINE_END)
+	text_since(start)
+	line_ends() and close(DOC + "link_ref", count)
+}
+take_footnote_reference(around: Around) as bool := {
+	count = #reader.stack
+	if not take_reference_name(around, "[^", [CLOSE_SQUARE]) { return no }
+	pass_spaces()
+	not opens_block() and is_deep(around) and take_inlines(yes) and close(DOC + "footnote_ref", count)
+}
+take_metadata_fence(around: Around) as bool := wholly(() => is_line_begin(around) and pass_spaces() and take_word(METADATA_FENCE))
+# fields of a structure between lines of %%%, which is a token there only
+take_metadata(around: Around, metadata: Metadata) as bool := {
+	count = #reader.stack
+	if not take_metadata_fence(around) { return no }
+	pass_spaces()
+	if not pass(LINE_END) { return no }
+	added = add_token_to(reader.tokens, METADATA_FENCE)
+	recovered = #engine.recovered
+	reader.kept_start = -1
+	run_cache_reset(Parser(run_part, [(metadata.parser)()]))
+	reader.kept_start = -1
+	if added != ø { added.token = "" }
+	or_spoilt(#engine.recovered == recovered)
+	went_well() and take_metadata_fence(around) and pass_spaces() and line_ends() and close(DOC + "metadata_block", count)
+}
+run_part(of: Parser) as bool := run(part(of))
+class Document { metadata: Metadata? = ø }
+document = Document()
+take_block(around: Around) as bool := first_of([
+	() => take_command(around),
+	() => take_bullets(around),
+	() => take_numbered(around),
+	() => take_definitions(around),
+	() => take_header(around),
+	() => take_code_block(around),
+	() => take_directive(around),
+	() => take_quote(around),
+	() => take_link_reference(around),
+	() => take_footnote_reference(around),
+	() => take_metadata(around, document.metadata!),
+	() => take_paragraph(around)
+])
+take_blocks(around: Around, least: int) as bool := many_parted(least, () => take_block(around), pass_between_blocks)
+
+# --- the comment
+
+# the least column of a line's first character after the first line, or `most`
+least_column(start: int, stop: int, most: int) as int := {
+	least = most
+	at = start
+	new_line = no
+	column = 0
+	while at < stop {
+		byte = byte_at(reader.source, at)
+		if byte == LINE_END {
+			new_line = yes
+			column = 0
+		} else if new_line and byte != SPACE {
+			least = min(least, column)
+			new_line = no
+		} else { column += 1 }
+		at += 1
+	}
+	least
+}
+# what surrounds the text that begins at `start` just after /-- and ends before the -/ at `stop`
+around_comment(start: int, stop: int) as Around := {
+	base = least_column(start, stop, min(column(start - OPENING_WIDTH), column(stop)))
+	if column(start) <= base { return Around(base: base) }
+	at = start
+	while byte_at(reader.source, at) == SPACE { at += 1 }
+	Around(first_line: line_start(at), first_column: column(at), base: base)
+}
+take_document(around: Around) as bool := {
+	pass_spaces()
+	pass_blank_lines()
+	take_blocks(around, 0) and at_end(reader.place)
+}
+# the rest of a documentation comment and its end; its text as it stands if it is no good document
+read_verso(metadata: Metadata) as bool := {
+	count = #reader.stack
+	start = reader.place
+	skip_comment(yes)
+	if failed() { return close(BODY_KIND, count) and no }
+	stop = reader.place - 2
+	around = around_comment(start, stop)
+	whole = reader.stop
+	context = engine.context
+	reader.stop = stop
+	reader.place = start
+	document.metadata = metadata
+	good = no
+	try { good = take_document(around) } catch why { if "${why}" != SPOILT { raise "${why}" } }
+	engine.context = context
+	reader.stop = whole
+	if not good {
+		restore(count, stop)
+		push(node(FAILURE_KIND, [Syntax(Form.Atom, written(start, stop), [], start, stop, stop)]))
+	}
+	reader.place = stop + 2
+	push_token(Form.Atom, "-/", stop, yes)
+	push(node(BODY_KIND, taken(count)))
+	fine()
+}

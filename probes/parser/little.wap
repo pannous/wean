@@ -2,7 +2,7 @@
 use "../../parser/syntax.wap"
 use "../../parser/tokens.wap"
 use "../../parser/engine.wap"
-add_category("term", BY_NAME)
+add_category("term", Lookup.ByName)
 terms = category_named("term")
 term(precedence: int) as Parser := category_parser("term", precedence)
 add_parser(terms, identifier, 0, no)

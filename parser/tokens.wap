@@ -48,6 +48,8 @@ class Branch { token: text = ""; next: map<int, Branch> = {} }
 
 class Reader {
 	source: text = ""
+	# where reading ends, before the source's end in a text within it
+	stop: int = 0
 	place: int = 0
 	stack: list<Syntax> = []
 	error: ParseError? = ø
@@ -59,9 +61,16 @@ class Reader {
 	kept: Syntax
 }
 reader = Reader(tokens: Branch(), kept: missing)
+read_from(source: text, place: int) := {
+	reader.source = source
+	reader.stop = byte_count(source)
+	reader.place = place
+	reader.kept_start = -1
+}
 
-add_token(token: text) := add_token_to(reader.tokens, token)
-add_token_to(tree: Branch, token: text) := {
+add_token(token: text) := { added = add_token_to(reader.tokens, token) }
+# where a token ends that was not known, for it to be taken back; ø if it was
+add_token_to(tree: Branch, token: text) as Branch? := {
 	if token == "" { raise "invalid empty symbol" }
 	branch = tree
 	for byte in token.bytes {
@@ -72,14 +81,16 @@ add_token_to(tree: Branch, token: text) := {
 			branch = made
 		} else { branch = next }
 	}
+	if branch.token != "" { return ø }
 	branch.token = token
+	branch
 }
 # the longest token that the source goes on with, "" if none
 token_at(start: int) as text := {
 	found = ""
 	branch = reader.tokens
 	at = start
-	while at < byte_count(reader.source) {
+	while at < reader.stop {
 		next = branch.next.get(byte_at(reader.source, at))
 		if next == ø { return found }
 		branch = next
@@ -91,16 +102,17 @@ token_at(start: int) as text := {
 
 # --- characters
 
-at_end(at: int) as bool := at >= byte_count(reader.source)
+at_end(at: int) as bool := at >= reader.stop
 width_of(byte: int) as int := if byte < FIRST_WIDE then 1 else if byte >= 0xF0 then 4 else if byte >= 0xE0 then 3 else 2
 after(at: int) as int := if at_end(at) then at + 1 else at + width_of(byte_at(reader.source, at))
-character(at: int) as int := {
-	if at_end(at) { return PAST_END }
-	first = byte_at(reader.source, at)
+character(at: int) as int := character_in(reader.source, at)
+character_in(source: text, at: int) as int := {
+	if at >= byte_count(source) { return PAST_END }
+	first = byte_at(source, at)
 	if first < FIRST_WIDE { return first }
 	width = width_of(first)
 	point = first & (0x7F >> width)
-	for more in 1 .. width { point = (point << 6) | (byte_at(reader.source, at + more) & 0x3F) }
+	for more in 1 .. width { point = (point << 6) | (byte_at(source, at + more) & 0x3F) }
 	point
 }
 here() as int := character(reader.place)
@@ -195,21 +207,21 @@ skip_comment(pushes: bool) := {
 
 written(start: int, stop: int) as text := bytes_between(reader.source, start, stop)
 # a token from `start` to here, the blanks after it passed over if `trails`
-push_token(form: int, word: text, start: int, trails: bool) := {
+push_token(form: Form, word: text, start: int, trails: bool) := {
 	stop = reader.place
 	if trails { skip_blanks() }
 	push(Syntax(form, word, [], start, stop, reader.place))
 }
 push_literal(kind: text, start: int, trails: bool) := {
 	if failed() { return }
-	push_token(ATOM, written(start, reader.place), start, trails)
+	push_token(Form.Atom, written(start, reader.place), start, trails)
 	push(node(kind, [reader.stack.pop()]))
 }
 push_symbol(token: text, start: int) := {
 	if token == "" { return fail_expected(["token"], start) }
 	if token in reader.forbidden { return fail_expected(["forbidden token"], start) }
 	reader.place = start + byte_count(token)
-	push_token(ATOM, token, start, yes)
+	push_token(Form.Atom, token, start, yes)
 }
 
 read_hex_digits(count: int) := {
@@ -363,14 +375,14 @@ read_name(start: int, token: text, trails: bool) := {
 		if more { reader.place += 1 }
 	}
 	if token != "" and byte_count(token) >= reader.place - start { return push_symbol(token, start) }
-	push_token(IDENTIFIER, written(start, reader.place), start, trails)
+	push_token(Form.Identifier, written(start, reader.place), start, trails)
 }
 read_quoted_name(start: int) := {
 	reader.place += 1
 	read_name(start, "", yes)
 	if failed() { return }
 	name = reader.stack.pop()
-	push(node(NAME_KIND, [Syntax(ATOM, name.word, [], name.start, name.stop, name.trail)]))
+	push(node(NAME_KIND, [Syntax(Form.Atom, name.word, [], name.start, name.stop, name.trail)]))
 }
 read_new_token() := {
 	start = reader.place
