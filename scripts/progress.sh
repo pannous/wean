@@ -1,55 +1,37 @@
 #!/usr/bin/env bash
-# scripts/progress.sh [<path>…]: how far wean is with Lean's own .lean files (AGENTS.md "How progress is measured"): how
-# many parse, how many elaborate, how many run with the same output; all of them, or those under the given paths of
-# lean/. Then the kernel's count, from the last comparison (test/kernel/loop.sh).
-# A file parses when `wap parser/main.wap <file>` ends with 0, elaborates when `wean elaborate <file>` does, and runs alike when
-# `wean run <file>` does and prints what Lean's suite expects beside it (<file>.out.expected), nothing where it expects
-# nothing. The files Lean's suite expects to fail (elab_fail) may end with 1.
-# A file is asked for the next step only once it has passed the one before.
-set -uo pipefail
-TREE=$(cd -P "$(dirname "$0")/.." && pwd -P)
-WEAN=${WEAN:-$TREE/data/seed/wean}
-PARSE=("$TREE/data/seed/wap" parser/main.wap)
-AREAS=(src/Init src/Std src/Lean tests)
-RUNNERS=3
-FILE_SECONDS=20         # wean's time for one step of one file
-EXPECTED=.out.expected
-LATEST=$TREE/data/loop/latest.txt
-
-# asked <file> <command…>: the command's answer about the file, and whether it is the end Lean's suite expects
-asked() {
-	local file=$1 status
-	shift
-	timeout "$FILE_SECONDS" nice -n 19 "$@" "$file" 2>&1
-	status=$?
-	[ $status = 0 ] || [[ $status = 1 && $file = */elab_fail/* ]]
-}
-# steps <file>: how many of the three it passes
-steps() {
-	local expected=/dev/null
-	[ ! -f "$1$EXPECTED" ] || expected=$1$EXPECTED
-	asked "$1" "${PARSE[@]}" >/dev/null || { echo 0; return; }
-	[ -x "$WEAN" ] && asked "$1" "$WEAN" elaborate >/dev/null || { echo 1; return; }
-	if asked "$1" "$WEAN" run | cmp -s - "$expected"; then echo 3; else echo 2; fi
-}
-if [ "${1-}" = --steps ]; then steps "$2"; exit; fi
-
-cd "$TREE" || exit 2   # where the parser finds its grammar
-[ $# -gt 0 ] || set -- "${AREAS[@]}"
-printf '%-12s %7s %7s %10s %10s\n' '' files parse elaborate 'run alike'
-for area in "$@" ; do
-	find "lean/$area" -name '*.lean' -type f -print0 | xargs -0 -P "$RUNNERS" -I {} bash "$TREE/scripts/progress.sh" --steps {} |
-		awk -v area="$area" '{ for (step = 1; step <= $1; step++) passed[step]++ } END { print area, NR, passed[1] + 0, passed[2] + 0, passed[3] + 0 }'
-done | awk '
-	function row() { printf "%-12s %7d %7d %10d %10d\n", $1, $2, $3, $4, $5 }
-	{ row(); for (at = 2; at <= 5; at++) sum[at] += $at }
-	END { $1 = "all"; for (at = 2; at <= 5; at++) $at = sum[at]; row() }'
-[ -x "$WEAN" ] || echo "none elaborated or run: there is no wean command ($WEAN)"
-echo
-if [ -f "$LATEST" ]; then
-	echo "kernel, declarations with Lean's verdict, at $(head -n 1 "$LATEST"), $(sed -n 2p "$LATEST"):"
-	grep -E '^[A-Za-z.]+: [0-9]+ files' "$LATEST"
-	grep '^WORST' "$LATEST"
-else
-	echo "kernel: not compared yet (test/kernel/loop.sh)"
-fi
+# scripts/progress.sh: how far wean is with Lean's own .lean files (AGENTS.md "Build and test"), from the reports of the
+# comparisons in notes/cloud/results (test/part.sh): for each kind of comparison and its folders the files there are, those
+# compared, and those alike; `not one commit` where its parts were compared at different ones.
+#   kernel   the module's declarations, each with Lean's verdict      parser   the file's syntax trees
+#   library  the module compiled, its files byte for byte as shipped  read     the test elaborated or run, its whole output
+# Of comparisons of the same folders dealt out differently the newest counts.
+set -euo pipefail
+cd "$(dirname "$0")/../notes/cloud/results"
+awk '
+	FNR == 1 {
+		split($0, title, ", part "); subject = title[1]; sub(/^# /, "", subject)
+		parts = title[2]; sub(/.* of /, "", parts); sub(/ *$/, "", parts)
+		dealt = subject "\t" parts; subjectOf[dealt] = subject; counting = 0
+	}
+	/^Commit / {
+		commit = $2; sub(/,$/, "", commit)
+		if (!(dealt in commits)) commits[dealt] = commit
+		else if (commits[dealt] != commit) commits[dealt] = "not one commit"
+		match($0, /[0-9]+ of [0-9]+ files, [-0-9]+ [:0-9]+/)
+		split(substr($0, RSTART, RLENGTH), said, /,? /)
+		compared[dealt] += said[1]; files[dealt] += said[3]
+		if (said[5] " " said[6] > at[dealt]) at[dealt] = said[5] " " said[6]
+	}
+	/^```/ { counting = !counting && !(FILENAME in counted); counted[FILENAME] }
+	counting && /^WORST: wean accepts/ { worst += $NF }
+	counting && /^alike: [0-9]+ declarations/ { alike[dealt] += $4; declarations += $2 }
+	counting && /^alike: [0-9]+ of/ { alike[dealt] += $2 }
+	counting && $2 == "alike" && $1 ~ /^[0-9]+$/ { alike[dealt] += $1 }
+	END {
+		for (dealt in at) if (!(subjectOf[dealt] in newest) || at[dealt] > at[newest[subjectOf[dealt]]]) newest[subjectOf[dealt]] = dealt
+		printf "%-66s %6s %9s %6s  %s\n", "", "files", "compared", "alike", "commit"
+		for (subject in newest) { dealt = newest[subject]
+			printf "%-66s %6d %9d %6d  %s\n", subject, files[dealt], compared[dealt], alike[dealt], commits[dealt] | "sort" }
+		close("sort")
+		printf "\nkernel: %d declarations with the verdict of Lean; %d that wean accepts and Lean refuses\n", declarations, worst
+	}' ./*.md

@@ -1,8 +1,13 @@
 # Progress  
 
-| 2026-12-22 | parse | elaborate | run alike |  
-|---|---|---|---|  
-| of Lean's `.lean` files | 5073 | 0 | 0 |  
+`bash scripts/progress.sh` adds up the reports of the comparisons in the cloud (`notes/cloud/results`). Of Lean's `.lean` files on 2026-12-22:  
+
+| | files | alike |  
+|---|---|---|  
+| parse (`Init`, `Std`, `Lean`, `tests/elab`) | 5486 | 5483 |  
+| library modules accepted by wean's kernel | 2356 | 2356 |  
+| Lean's tests elaborated or run | 3549 | 3486 |  
+| library modules compiled, byte for byte | 2356 | 58 of 60 sampled |  
 
 - The copy has its own seed (`data/seed`), builds (`data/builds`) and job class: it takes a slot only while wap uses none.  
 - The oracle judges any export file by Lean's own kernel (`test/kernel/oracle.sh`): `Init.Prelude`, 1824 declarations, all accepted.  
