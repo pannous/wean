@@ -60,8 +60,8 @@ def arrayOf (size value : Address) : BaseIO Address := do
   fillFrom (arrayValues x) (arrayPlace x size) value
   return x
 
-@[export lean_array_get_size] def arraySizeNat (x : Address) : BaseIO Address := return small (← arraySize x)
-@[export lean_array_size] def arraySizeWord (x : Address) : BaseIO USize := arraySize x
+@[inline, export lean_array_get_size] def arraySizeNat (x : Address) : BaseIO Address := return small (← arraySize x)
+@[inline, export lean_array_size] def arraySizeWord (x : Address) : BaseIO USize := arraySize x
 
 /-- A value for another owner. -/
 @[inline] def loadKept (place : Address) : BaseIO Address := do
@@ -69,21 +69,21 @@ def arrayOf (size value : Address) : BaseIO Address := do
   keepValue value
   return value
 
-@[export lean_array_uget_borrowed] def arrayLent (x index : Address) : BaseIO Address := load (arrayPlace x index)
-@[export lean_array_uget] def arrayGet (x index : Address) : BaseIO Address := loadKept (arrayPlace x index)
-@[export lean_array_fget_borrowed] def arrayLentNat (x index : Address) : BaseIO Address := arrayLent x (smallValue index)
-@[export lean_array_fget] def arrayGetNat (x index : Address) : BaseIO Address := arrayGet x (smallValue index)
+@[inline, export lean_array_uget_borrowed] def arrayLent (x index : Address) : BaseIO Address := load (arrayPlace x index)
+@[inline, export lean_array_uget] def arrayGet (x index : Address) : BaseIO Address := loadKept (arrayPlace x index)
+@[inline, export lean_array_fget_borrowed] def arrayLentNat (x index : Address) : BaseIO Address := arrayLent x (smallValue index)
+@[inline, export lean_array_fget] def arrayGetNat (x index : Address) : BaseIO Address := arrayGet x (smallValue index)
 
 @[inline] def isIndex (x index : Address) : BaseIO Bool := return isSmall index && smallValue index < (← arraySize x)
 
 
-@[export lean_array_get_borrowed]
+@[inline, export lean_array_get_borrowed]
 def arrayLentOr (default x index : Address) : BaseIO Address := do
   if ← isIndex x index then return ← arrayLentNat x index
   panicked "Error: index out of bounds"
   return default
 
-@[export lean_array_get]
+@[inline, export lean_array_get]
 def arrayGetOr (default x index : Address) : BaseIO Address := do
   let value ← arrayLentOr default x index
   keepValue value
@@ -187,7 +187,7 @@ def bytesOfRow (place size : Address) : BaseIO Address := do
   return x
 
 @[export lean_mk_empty_byte_array] def emptyBytes (room : Address) : BaseIO Address := do newBytes 0 (← sizeOfNat room)
-@[export lean_byte_array_size] def bytesSizeNat (x : Address) : BaseIO Address := arraySizeNat x
+@[inline, export lean_byte_array_size] def bytesSizeNat (x : Address) : BaseIO Address := arraySizeNat x
 
 partial def unboxBytes (place stop to : Address) : BaseIO Unit := do
   if place == stop then return
@@ -215,11 +215,11 @@ def arrayOfBytes (bytes : Address) : BaseIO Address := do
   drop bytes
   return x
 
-@[export lean_byte_array_uget]
+@[inline, export lean_byte_array_uget]
 def byteAt (x index : Address) : BaseIO UInt8 := return (← load8 (arrayValues x + index)).toUInt8
-@[export lean_byte_array_fget]
+@[inline, export lean_byte_array_fget]
 def byteAtNat (x index : Address) : BaseIO UInt8 := byteAt x (smallValue index)
-@[export lean_byte_array_get]
+@[inline, export lean_byte_array_get]
 def byteAtOr (x index : Address) : BaseIO UInt8 := do if ← isIndex x index then byteAtNat x index else return 0
 
 @[export lean_byte_array_uset]

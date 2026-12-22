@@ -3,6 +3,7 @@ import Backend.Pattern
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.InitAttr
+import Lean.Compiler.InlineAttrs
 import Lean.Compiler.NameMangling
 import Lean.Compiler.ModPkgExt
 import Lean.Compiler.LCNF.Types
@@ -39,7 +40,9 @@ def Part.label : Part → String
 
 /-- What a declaration's use becomes. -/
 inductive Callee where
-  | function (index : Nat)
+  /-- A function of the runtime that is marked `@[inline]` has its body put in the place of the call where that can be:
+  Lean's compiler does not see it behind an external declaration. -/
+  | function (index : Nat) (opened : Option Decl := none)
   | inline (pattern : Pattern)
   | constant
   deriving Inhabited
@@ -221,8 +224,11 @@ partial def calleeOf (name : Name) : Emitter Callee := do
           #[.instruction (.call (← get).importIndex[symbol]!)] (hostGives declaration)
       match (← read).exports[symbol]? with
       | some provider =>
-        sameSignature declaration (← declarationOf provider)
-        calleeOf provider
+        let provided ← declarationOf provider
+        sameSignature declaration provided
+        match ← calleeOf provider with
+        | .function index _ => return .function index <| if Compiler.hasInlineAttribute (← read).env provider then provided else none
+        | callee => return callee
       | none => lacking name symbol
     | _ => lacking name (toString name)
 where
@@ -234,7 +240,7 @@ where
 /-- A function of the runtime by the name it is exported under. -/
 def runtime (symbol : String) : Emitter Instruction := do
   let some name := (← read).exports[symbol]? | refuse s!"the runtime has no {symbol}"
-  let .function index ← calleeOf name | refuse s!"{symbol} is no function"
+  let .function index _ ← calleeOf name | refuse s!"{symbol} is no function"
   return .call index
 
 /-- An action of the runtime, whose unit value nobody wants. -/
@@ -318,10 +324,19 @@ structure FunctionState where
   places : Std.HashMap Index (Option Nat × IRType) := {}
   joins : Std.HashMap Index Join := {}
 
+/-- Where the value of a body goes that stands in the place of a call: to a local, and out of the block of that depth. -/
+structure Goal where
+  depth : Nat
+  place : Nat
+
 /-- The function being written, and its parameters. -/
 structure Self where
   name : Name
   params : Array Param
+  /-- Whether its body stands in the place of a call. -/
+  isOpened : Bool := false
+  /-- None if its value is that of the whole function. -/
+  goal : Option Goal := none
 
 abbrev Body := ReaderT Self <| StateRefT FunctionState Emitter
 
@@ -438,7 +453,7 @@ def readConstant (name : Name) : Emitter Code := do
 
 def callOf (callee : Callee) (name : Name) (given : Code) : Emitter Code :=
   match callee with
-  | .function index => return given.push (.call index)
+  | .function index _ => return given.push (.call index)
   | .inline pattern => inlined pattern given
   | .constant => readConstant name
 
@@ -544,16 +559,20 @@ def tagOf (x : VarId) (type : IRType) : Body Code := do
   | .object => return ofObject
   | _ => return isSmall x ++ #[.branchIf (some .i32) (unboxed x) ofObject]
 
+/-- Whether a variable is the function's own value, and nothing comes after it. -/
+def isLast (x : VarId) (rest : FnBody) : Body Bool := do
+  let .ret (.var y) := rest | return false
+  return x == y && (← read).goal.isNone
+
 /-- A call whose value is the function's own, if that is what comes next. -/
 def lastCall (x : VarId) (value : IR.Expr) (rest : FnBody) (depth : Nat) : Body (Option Code) := do
-  let .ret (.var y) := rest | return none
-  unless x == y do return none
+  unless ← isLast x rest do return none
   match value with
   | .fap name given =>
-    if name == (← read).name then
+    if name == (← read).name && !(← read).isOpened then
       let params := (← read).params
       return some <| (← argumentsFor params given) ++ (← assignAll params) ++ #[.jump (depth - 1)]
-    let (.function index, given) ← fullCall name given | return none
+    let (.function index _, given) ← fullCall name given | return none
     return some <| given.push (.returnCall index)
   | .ap f given =>
     let code ← application f given
@@ -561,9 +580,36 @@ def lastCall (x : VarId) (value : IR.Expr) (rest : FnBody) (depth : Nat) : Body 
     return some <| code.pop.push (.returnCall index)
   | _ => return none
 
+/-- The function whose body goes in the place of its call, and the arguments. Within such a body all calls stay calls. -/
+def openedCall (value : IR.Expr) : Body (Option (Decl × Code)) := do
+  let .fap name given := value | return none
+  if (← read).isOpened then return none
+  let (.function _ (some called), given) ← fullCall name given | return none
+  return some (called, given)
+
+/-- Makes the arguments of a call the parameters of its body: an argument stays where it is, for nobody changes it
+meanwhile. -/
+def takeArguments (params : Array Param) (given : Code) : Body Code := do
+  let mut code := #[]
+  let mut places := {}
+  for param in params.filter (!exists? ·.ty) do places := places.insert param.x.idx (none, param.ty)
+  for param in passed params, value in given do
+    let mut place := 0
+    if let .localGet known := value then place := known else
+      place ← newLocal (← valueType param.ty)
+      code := code ++ #[value, .localSet place]
+    places := places.insert param.x.idx (some place, param.ty)
+  modify fun state => { state with places, joins := {} }
+  return code
+
 /-- The code of a body, after `done`. `depth` counts the blocks around it: a label is named by how many lie between. -/
 partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
   | .vdecl x type value rest => do
+    if let some (called, given) ← openedCall value then
+      if ← isLast x rest then return done ++ (← opened depth called given none)
+      if let some place ← declare x type then
+        let inside ← opened (depth + 1) called given (some { depth, place })
+        return ← codeOf depth (done.push (.block none inside)) rest
     if let some call ← lastCall x value rest depth then return done ++ call
     match ← declare x type with
     | some place => codeOf depth (done ++ (← assign place type value)) rest
@@ -590,13 +636,24 @@ partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
     codeOf depth (done ++ (← action (if checked then "lean_dec" else "lean_dec_ref") #[← valueIn x])) rest
   | .del x rest => do codeOf depth (done ++ (← action "lean_del_object" #[← valueIn x])) rest
   | .case _ x type alternatives => do choice depth done (← tagOf x type) alternatives
-  | .ret value => return done ++ #[← argument value, giveBack]
+  | .ret value => do
+    let value ← argument value
+    match (← read).goal with
+    | none => return done ++ #[value, giveBack]
+    | some goal => return done ++ #[value, .localSet goal.place, .jump (depth - 1 - goal.depth)]
   | .jmp join given => do
     let some target := (← get).joins[join.idx]? | refuse s!"{(← read).name}: {join} is not declared"
     return done ++ (← argumentsFor target.params given) ++ (← assignAll target.params)
       ++ #[.jump (depth - 1 - target.depth)]
   | .unreachable => return done.push (named "unreachable")
 where
+  opened (depth : Nat) (called : Decl) (given : Code) (goal : Option Goal) : Body Code := do
+    let .fdecl (f := name) (xs := params) (body := body) .. := called | refuse s!"{called.name} has no body"
+    let { places, joins, .. } ← get
+    let start ← takeArguments params given
+    let code ← withReader (fun _ => { name, params, isOpened := true, goal }) <| codeOf depth start body
+    modify fun state => { state with places, joins }
+    return code
   /-- The last alternative is taken for every other tag. -/
   choice (depth : Nat) (done tag : Code) (alternatives : Array Alt) : Body Code := do
     match alternatives with

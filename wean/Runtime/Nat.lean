@@ -17,11 +17,13 @@ def natOf (big : Address) : BaseIO Address := do
   store (big.past limbCountAt) count
   return big
 
-def natOfWord (value : Address) : BaseIO Address := do
-  if value < smallLimit.toUSize then return small value
+@[noinline] def bigOfWord (value : Address) : BaseIO Address := do
   let big ← newBig 1
   store (limbsOf big) value
   return big
+
+@[inline] def natOfWord (value : Address) : BaseIO Address := do
+  if value < smallLimit.toUSize then return small value else bigOfWord value
 
 def natOfLong (value : UInt64) : BaseIO Address := do
   if value <= low then natOfWord value.toUSize else
@@ -45,40 +47,42 @@ def natOfLong (value : UInt64) : BaseIO Address := do
 
 @[inline] def bothSmall (a b : Address) : Bool := a &&& b &&& 1 != 0
 
-def natCompare (a b : Address) : BaseIO Address := do
+@[noinline] def natCompare (a b : Address) : BaseIO Address := do
   compareLimbs (← rowOf a firstPlace) (← rowLength a) (← rowOf b secondPlace) (← rowLength b)
 
-@[export lean_nat_dec_eq]
+@[inline, export lean_nat_dec_eq]
 def natEqual (a b : Address) : BaseIO Bool := do
   if bothSmall a b then return a == b
   return (← natCompare a b) == 1
 
-@[export lean_nat_dec_lt]
+@[inline, export lean_nat_dec_lt]
 def natLess (a b : Address) : BaseIO Bool := do
   if bothSmall a b then return a < b
   return (← natCompare a b) == 0
 
-@[export lean_nat_dec_le]
+@[inline, export lean_nat_dec_le]
 def natAtMost (a b : Address) : BaseIO Bool := do
   if bothSmall a b then return a <= b
   return (← natCompare a b) != 2
 
-def bigAdd (a b : Address) : BaseIO Address := do
+@[noinline] def bigAdd (a b : Address) : BaseIO Address := do
   let (n, m) := (← rowLength a, ← rowLength b)
   let (first, second) := (← rowOf a firstPlace, ← rowOf b secondPlace)
   if n < m then natOf (← addLimbs second m first n) else natOf (← addLimbs first n second m)
 
-@[export lean_nat_add]
+@[inline, export lean_nat_add]
 def natAdd (a b : Address) : BaseIO Address :=
   if bothSmall a b then natOfWord (smallValue a + smallValue b) else bigAdd a b
 
-@[export lean_nat_sub]
-def natSubtract (a b : Address) : BaseIO Address := do
-  if bothSmall a b then return if a < b then nothing else a - b ||| 1
+@[noinline] def bigSubtract (a b : Address) : BaseIO Address := do
   if (← natCompare a b) != 2 then return nothing
   natOf (← subtractLimbs (← rowOf a firstPlace) (← rowLength a) (← rowOf b secondPlace) (← rowLength b))
 
-@[export lean_nat_pred]
+@[inline, export lean_nat_sub]
+def natSubtract (a b : Address) : BaseIO Address := do
+  if bothSmall a b then return if a < b then nothing else a - b ||| 1 else bigSubtract a b
+
+@[inline, export lean_nat_pred]
 def natPredecessor (a : Address) : BaseIO Address := natSubtract a (small 1)
 
 @[export lean_nat_mul]
