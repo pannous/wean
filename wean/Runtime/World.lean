@@ -41,71 +41,63 @@ macro "compiled " value:ident : term => do
 
 /-! ## Time and chance -/
 
-@[extern wasm "wasi_snapshot_preview1.clock_time_get"]
-opaque hostTime (clock : Address) (precision : UInt64) (to : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.random_get"]
-opaque hostRandom (place size : Address) : BaseIO Address
-
-inductive Clock where
-  | real | steady
-
-/-- Nanoseconds; the host has both clocks. -/
-def nanoseconds (clock : Clock) : BaseIO UInt64 := do
-  let code := match clock with | .real => 0 | .steady => 1
-  discard <| hostTime code 1 rowAt
-  load64 rowAt
-
 @[export lean_io_mono_nanos_now] def steadyNanoseconds : BaseIO Nat := return (← nanoseconds .steady).toNat
 @[export lean_io_mono_ms_now] def steadyMilliseconds : BaseIO Nat := return (← nanoseconds .steady).toNat / 1000000
 
 @[export lean_io_get_random_bytes]
-def randomBytes (count : USize) : IO ByteArray := do
+partial def randomBytes (count : USize) : IO ByteArray := do
   let x ← newBytes count count
-  finished (← hostRandom (arrayValues x) count)
+  fillFrom (arrayValues x) count
   return valueAt x
+where
+  fillFrom (place left : Address) : IO Unit := do
+    if left == 0 then return
+    let piece := min left mostEntropy
+    finished (← C.getentropy place piece.toUInt64)
+    fillFrom (place + piece) (left - piece)
 
 /-! ## Bytes of files -/
 
-@[extern wasm "wasi_snapshot_preview1.fd_fdstat_get"]
-opaque hostFileState (file to : Address) : BaseIO Address
-
-/-- The host's kind of file that a terminal is: one of characters. -/
-@[inline] def characterDevice : Address := 2
-
 @[export lean_io_prim_handle_is_tty]
-def isTerminal (handle : Address) : BaseIO Bool := do
-  -- the state has 24 bytes, its first one the kind
-  let state ← allocate 32 0 0
-  let error ← hostFileState (← fileOf handle) state
-  let kind ← load8 state
-  release state
-  return error == 0 && kind == characterDevice
+def isTerminal (handle : Address) : BaseIO Bool := return (← C.isatty (← fileOf handle).toUInt64) == 1
+
+/-- The error of a memory that cannot hold what is asked for (`ENOMEM`). -/
+def noMemory : UInt32 := 12
+
+/-- Reads until all bytes are there or the file ends; an error counts only where nothing was read before it. -/
+partial def readAll (file place size done : Address) : IO Address := do
+  if done == size then return done
+  let count ← try readSome file (place + done) (size - done)
+    catch error => if done == 0 then throw error else pure 0
+  if count == 0 then return done else readAll file place size (done + count)
 
 @[export lean_io_prim_handle_read]
 def readBytes (handle : Address) (count : USize) : IO ByteArray := do
+  if arrayValuesAt.toUSize + count < count then throw (← errorOf noMemory)
   let x ← newBytes 0 count
-  if count != 0 then
-    let error ← withRow hostRead (← fileOf handle) (arrayValues x) count
-    if error != 0 then
+  let read ← try readAll (← fileOf handle) (arrayValues x) count 0
+    catch error =>
       drop x
-      throw (hostError error)
-    setArraySize x (← load countAt')
+      throw error
+  setArraySize x read
   return valueAt x
 
 @[export lean_io_prim_handle_write]
 def writeBytes (handle bytes : Address) : IO Unit := do
-  finished (← writeAll (← fileOf handle) (arrayValues bytes) (← arraySize bytes))
+  writeWhole (← fileOf handle) (arrayValues bytes) (← arraySize bytes)
 
 /-! ## The runtime itself -/
 
 @[export lean_io_initializing] def isInitializing : BaseIO Bool := return (← load runningAt) == 0
-/-- The start calls it when all initializers have run. -/
-@[export wean_initialized] def endInitializing : BaseIO Unit := store runningAt 1
+/-- The start calls it when all initializers have run. A closed pipe is then an error of who writes, no end. -/
+@[export wean_initialized] def endInitializing : BaseIO Unit := do
+  discard <| C.signal pipeSignal ignoreSignal
+  store runningAt 1
 
 @[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return 0
 @[export lean_io_set_heartbeats] def setHeartbeats (count : Address) : BaseIO Unit := dropValue count
 @[export lean_io_get_tid] def threadId : BaseIO UInt64 := return 1
-@[export lean_io_process_get_pid] def processId : BaseIO UInt32 := return 1
+@[export lean_io_process_get_pid] def processId : BaseIO UInt32 := C.getpid
 @[export lean_io_force_exit] def forceExit (code : UInt8) : BaseIO Address := exit code
 
 @[export lean_runtime_mark_multi_threaded] def markShared (x : Address) : BaseIO Address := return x

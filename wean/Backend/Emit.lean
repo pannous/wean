@@ -814,7 +814,7 @@ partial def writeParts (done : Array Function) : Emitter (Array Function) := do
 
 def pageBytes : Nat := 0x10000
 
-/-- What the runtime exports for the stacks beside the first (host/src/main.rs). -/
+/-- What the runtime exports for the stacks beside the first (host/host.c). -/
 def workerSymbol : String := "wean_worker"
 
 /-- All data in one row from `dataAt` on. -/

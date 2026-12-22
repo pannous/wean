@@ -158,15 +158,14 @@ partial def dropFields (field stop waiting : Address) : BaseIO Address := do
     if count != lasting.toUSize then store x (count - 1)
     dropFields next stop waiting
 
-@[extern wasm "wasi_snapshot_preview1.fd_close"]
-opaque hostClose (file : Address) : BaseIO Address
+@[extern wasm "c.close"] opaque C.close (file : UInt64) : BaseIO Address
 
 /-- The files that the program did not open itself stay open. -/
 @[inline] def firstOwnFile : Address := 3
 
 def closeHandle (x : Address) : BaseIO Unit := do
   let file ← load (x.past fieldsAt)
-  if file >= firstOwnFile then discard <| hostClose file
+  if file >= firstOwnFile then discard <| C.close file.toUInt64
 
 /-- A promise that nobody can keep any more, while its task has no value: that task is to learn it when next a task runs. -/
 def isBroken (x tag : Address) : BaseIO Bool := do

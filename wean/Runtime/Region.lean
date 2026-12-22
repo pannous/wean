@@ -179,28 +179,23 @@ partial def takeObjects (first part table file offset stop : Address) : BaseIO U
 
 partial def readFrom (file place size : Address) : IO Unit := do
   if size == 0 then return
-  finished (← withRow hostRead file place size)
-  let count ← load countAt'
+  let count ← readSome file place size
   if count == 0 then throw (.userError "the file ends too early")
   readFrom file (place + count) (size - count)
 
-/-- Seeking from a file's end. -/
-def fromEnd : Address := 2
-
 /-- The bytes of a file, after the header of a block of its own, and how many they are. -/
 def readWhole (path : String) : IO (Address × Address) := do
-  let file ← openFile path { reads := true }
+  let file ← openFile path .read
   try
-    finished (← hostSeek file 0 fromEnd rowAt)
-    let size ← load rowAt
-    finished (← hostSeek file 0 0 rowAt)
+    let size := (← seek file 0 .stop).toUSize
+    discard <| seek file 0 .start
     let block ← allocate (size.past fieldsAt) 0 0
     try readFrom file (block.past fieldsAt) size
     catch error =>
       release block
       throw error
     return (block, size)
-  finally discard <| hostClose file
+  finally discard <| C.close file.toUInt64
 
 /-- The region's fields after its file and its root, all of a word: the bytes it takes here, its number, and how far its
 root is from its start. -/

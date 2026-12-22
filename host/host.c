@@ -1,23 +1,22 @@
-// The host of wean's programs (wean/Backend), on wasmtime's C library: WASI for what the runtime asks of the system, and
-// one function more, `wean.switch`.
+// What starts wean's programs (wean/Backend), on wasmtime's C library, and what they cannot do themselves: call a function
+// of C, and have more than one stack. All else is the runtime's (wean/Runtime/System.lean).
 //   host compile <program.wasm> <program.cwasm>
 //   host run <program.cwasm> <the program's own name> [<argument>…]
 // A program has as many stacks as its runtime (wean/Runtime/Task.lean) asks for, and one of them runs. `switch(n)` goes on
 // with stack n where that left off; the first time, stack n begins with the program's `worker`. Each is an instance of
 // the module on a thread of its own, and all have the one memory, which the module imports.
-#include <dirent.h>
+// An import `c.name` is the function of C of that name. An i32 is a place in the program's memory, given as a pointer (0 as
+// NULL), an i64 a number or pointer of C as it is; a result of i32 is an int. `c.name/2` takes any number of arguments after
+// the second one.
+#include <dlfcn.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/random.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 #include <wasm.h>
 #include <wasmtime.h>
@@ -27,10 +26,6 @@ extern char** environ;
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
 static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker";
-static const char *const FOLDERS[] = {".", "/"}; // what the program finds opened, from FIRST_FOLDER on
-enum { FIRST_FOLDER = 3, FOLDER_COUNT = sizeof FOLDERS / sizeof *FOLDERS };
-enum { NANOSECONDS = 1000000000 };
-enum { MOST_RANDOM_BYTES = 256 }; // getentropy gives no more at once
 
 static void stop(const char* what, const char* why) {
 	fprintf(stderr, "Error: %s%s%s\n", what, *why ? ": " : "", why);
@@ -116,10 +111,7 @@ static void new_stack(void) {
 	if (error) stop("the host has no room for another stack", strerror(error));
 }
 
-typedef const wasmtime_val_raw_t* Given;
-
-static uint32_t goes_on_with(Given given) {
-	int next = given[0].i32;
+static int64_t goes_on_with(int64_t next) {
 	pthread_mutex_lock(&turn);
 	if (next < 0 || next > stack_count) stop("there is no such stack", "");
 	Stack* stack = stacks[running];
@@ -131,229 +123,85 @@ static uint32_t goes_on_with(Given given) {
 	return 0;
 }
 
-// --- WASI ---
+// --- what the program calls ---
 
-// the system's errors by WASI's numbers, which begin at 1
-static const int ERRORS[] = {
-	E2BIG, EACCES, EADDRINUSE, EADDRNOTAVAIL, EAFNOSUPPORT, EAGAIN, EALREADY, EBADF, EBADMSG, EBUSY, ECANCELED, ECHILD,
-	ECONNABORTED, ECONNREFUSED, ECONNRESET, EDEADLK, EDESTADDRREQ, EDOM, EDQUOT, EEXIST, EFAULT, EFBIG, EHOSTUNREACH, EIDRM,
-	EILSEQ, EINPROGRESS, EINTR, EINVAL, EIO, EISCONN, EISDIR, ELOOP, EMFILE, EMLINK, EMSGSIZE, EMULTIHOP, ENAMETOOLONG,
-	ENETDOWN, ENETRESET, ENETUNREACH, ENFILE, ENOBUFS, ENODEV, ENOENT, ENOEXEC, ENOLCK, ENOLINK, ENOMEM, ENOMSG, ENOPROTOOPT,
-	ENOSPC, ENOSYS, ENOTCONN, ENOTDIR, ENOTEMPTY, ENOTRECOVERABLE, ENOTSOCK, ENOTSUP, ENOTTY, ENXIO, EOVERFLOW, EOWNERDEAD,
-	EPERM, EPIPE, EPROTO, EPROTONOSUPPORT, EPROTOTYPE, ERANGE, EROFS, ESPIPE, ESRCH, ESTALE, ETIMEDOUT, ETXTBSY, EXDEV};
-enum { ERROR_COUNT = sizeof ERRORS / sizeof *ERRORS };
-
-static uint32_t error_of(int number) {
-	for (int i = 0; i < ERROR_COUNT; i++) if (ERRORS[i] == number) return i + 1;
-	return error_of(EIO);
-}
-// the answer of a call that gives -1 when it fails
-static uint32_t answer(long long result) { return result < 0 ? error_of(errno) : 0; }
-
-// The program's bytes from an address on.
-static uint8_t* at(uint32_t address, uint64_t length) {
-	if (address + length > wasmtime_sharedmemory_data_size(memory)) stop("the program gave the host a place outside its memory", "");
-	return wasmtime_sharedmemory_data(memory) + address;
-}
-static uint32_t load32(uint32_t address) { uint32_t value; memcpy(&value, at(address, sizeof value), sizeof value); return value; }
-static void store32(uint32_t address, uint32_t value) { memcpy(at(address, sizeof value), &value, sizeof value); }
-static void store64(uint32_t address, uint64_t value) { memcpy(at(address, sizeof value), &value, sizeof value); }
-
-typedef struct { char text[PATH_MAX]; } Path;
-// a path that is too long is refused by the system
-static Path path_at(uint32_t address, uint32_t length) {
-	Path path = {{0}};
-	size_t kept = length < sizeof path.text ? length : sizeof path.text - 1;
-	memcpy(path.text, at(address, length), kept);
-	return path;
-}
-#define PATH(address, length) path_at(given[address].i32, given[length].i32).text
-
-static uint32_t moved(Given given, bool writing) {
-	uint32_t total = 0;
-	for (uint32_t i = 0; i < (uint32_t)given[2].i32; i++) {
-		uint32_t row = given[1].i32 + 8 * i, length = load32(row + 4);
-		uint8_t* bytes = at(load32(row), length);
-		ssize_t done;
-		do done = writing ? write(given[0].i32, bytes, length) : read(given[0].i32, bytes, length);
-		while (done < 0 && errno == EINTR);
-		if (done < 0) return answer(done);
-		total += done;
-		if (done < length) break;
-	}
-	store32(given[3].i32, total);
-	return 0;
-}
-static uint32_t fd_write(Given given) { return moved(given, true); }
-static uint32_t fd_read(Given given) { return moved(given, false); }
-static uint32_t fd_close(Given given) { return answer(close(given[0].i32)); }
-static uint32_t fd_seek(Given given) {
-	static const int ORIGINS[] = {SEEK_SET, SEEK_CUR, SEEK_END};
-	uint32_t origin = given[2].i32;
-	if (origin >= sizeof ORIGINS / sizeof *ORIGINS) return error_of(EINVAL);
-	off_t reached = lseek(given[0].i32, given[1].i64, ORIGINS[origin]);
-	if (reached >= 0) store64(given[3].i32, reached);
-	return answer(reached);
-}
-static uint32_t fd_filestat_set_size(Given given) { return answer(ftruncate(given[0].i32, given[1].i64)); }
-
-enum { BLOCK_DEVICE = 1, CHARACTER_DEVICE = 2, FOLDER = 3, FILE_ = 4, SOCKET = 6, LINK = 7 };
-static uint8_t kind_of(mode_t mode) {
-	return S_ISDIR(mode) ? FOLDER : S_ISREG(mode) ? FILE_ : S_ISLNK(mode) ? LINK : S_ISCHR(mode) ? CHARACTER_DEVICE :
-		S_ISBLK(mode) ? BLOCK_DEVICE : S_ISSOCK(mode) ? SOCKET : 0;
-}
-enum { FILE_STATE_BYTES = 24 };
-static uint32_t fd_fdstat_get(Given given) {
-	struct stat state;
-	int result = fstat(given[0].i32, &state);
-	if (result == 0) *(uint8_t*)memset(at(given[1].i32, FILE_STATE_BYTES), 0, FILE_STATE_BYTES) = kind_of(state.st_mode);
-	return answer(result);
-}
-#ifdef __APPLE__
-#define TIME_OF(state, which) (state).st_##which##timespec
+static int last_error;
+static int64_t error_number(void) { return last_error; }
+static int64_t argument_places(void) { return (intptr_t)arguments; }
+static int64_t environment_place(void) { return (intptr_t)&environ; }
+enum { MAC_ARM = 1, LINUX_ARM, LINUX_X86 }; // as wean/Runtime/System.lean counts them
+static int64_t system_kind(void) {
+#if defined __APPLE__ && defined __aarch64__
+	return MAC_ARM;
+#elif defined __linux__ && defined __aarch64__
+	return LINUX_ARM;
+#elif defined __linux__ && defined __x86_64__
+	return LINUX_X86;
 #else
-#define TIME_OF(state, which) (state).st_##which##tim
+#error "wean/Runtime/System.lean has no numbers of this system"
 #endif
-static uint64_t nanoseconds(struct timespec time) { return (uint64_t)time.tv_sec * NANOSECONDS + time.tv_nsec; }
-
-enum { FOLLOWS = 1 };
-static uint32_t path_filestat_get(Given given) {
-	struct stat state;
-	int result = fstatat(given[0].i32, PATH(2, 3), &state, given[1].i32 & FOLLOWS ? 0 : AT_SYMLINK_NOFOLLOW);
-	if (result == 0) {
-		uint64_t row[] = {state.st_dev, state.st_ino, kind_of(state.st_mode), state.st_nlink, state.st_size,
-			nanoseconds(TIME_OF(state, a)), nanoseconds(TIME_OF(state, m)), nanoseconds(TIME_OF(state, c))};
-		memcpy(at(given[4].i32, sizeof row), row, sizeof row);
-	}
-	return answer(result);
-}
-enum { CREATES = 1, OPENS_FOLDER = 2, EXCLUSIVE = 4, EMPTIES = 8 };
-enum { MAY_READ = 1 << 1, MAY_WRITE = 1 << 6 };
-enum { APPENDS = 1 };
-static uint32_t path_open(Given given) {
-	int how = given[4].i32, rights = given[5].i64;
-	int file = openat(given[0].i32, PATH(2, 3),
-		(rights & MAY_WRITE ? rights & MAY_READ ? O_RDWR : O_WRONLY : O_RDONLY) | O_CLOEXEC |
-		(given[1].i32 & FOLLOWS ? 0 : O_NOFOLLOW) | (how & CREATES ? O_CREAT : 0) | (how & OPENS_FOLDER ? O_DIRECTORY : 0) |
-		(how & EXCLUSIVE ? O_EXCL : 0) | (how & EMPTIES ? O_TRUNC : 0) | (given[7].i32 & APPENDS ? O_APPEND : 0), 0666);
-	if (file >= 0) store32(given[8].i32, file);
-	return answer(file);
-}
-static uint32_t path_create_directory(Given given) { return answer(mkdirat(given[0].i32, PATH(1, 2), 0777)); }
-static uint32_t path_remove_directory(Given given) { return answer(unlinkat(given[0].i32, PATH(1, 2), AT_REMOVEDIR)); }
-static uint32_t path_unlink_file(Given given) { return answer(unlinkat(given[0].i32, PATH(1, 2), 0)); }
-static uint32_t path_rename(Given given) { return answer(renameat(given[0].i32, PATH(1, 2), given[3].i32, PATH(4, 5))); }
-static uint32_t path_link(Given given) {
-	return answer(linkat(given[0].i32, PATH(2, 3), given[4].i32, PATH(5, 6), given[1].i32 & FOLLOWS ? AT_SYMLINK_FOLLOW : 0));
-}
-static uint32_t path_readlink(Given given) {
-	ssize_t used = readlinkat(given[0].i32, PATH(1, 2), (char*)at(given[3].i32, given[4].i32), given[4].i32);
-	if (used >= 0) store32(given[5].i32, used);
-	return answer(used);
 }
 
-typedef struct { uint64_t next, number; uint32_t name_length; uint8_t kind, unused[3]; } Entry;
-// The entries from the start-th on, the last one cut where the room ends; its mark is the number of the next.
-static uint32_t fd_readdir(Given given) {
-	uint32_t size = given[2].i32, used = 0;
-	uint8_t* place = at(given[1].i32, size);
-	DIR* folder = fdopendir(openat(given[0].i32, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-	if (!folder) return answer(-1);
-	struct dirent* found;
-	for (uint64_t i = 1; used < size && (found = readdir(folder)); i++) {
-		if (i <= (uint64_t)given[3].i64) continue;
-		Entry entry = {.next = i, .number = found->d_ino, .name_length = strlen(found->d_name), .kind = kind_of(DTTOIF(found->d_type))};
-		const struct { const void* bytes; uint32_t length; } parts[] = {{&entry, sizeof entry}, {found->d_name, entry.name_length}};
-		for (int part = 0; part < 2; part++) {
-			uint32_t length = parts[part].length < size - used ? parts[part].length : size - used;
-			memcpy(place + used, parts[part].bytes, length);
-			used += length;
-		}
-	}
-	closedir(folder);
-	store32(given[4].i32, used);
-	return 0;
+enum { MOST_ARGUMENTS = 8 };
+typedef int64_t Row[MOST_ARGUMENTS];
+#define ALL(row) row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7]
+// The arguments beyond the eighth are on the stack, where Apple's C has all those a function takes in any number.
+typedef int64_t (*Function)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+	int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+static const struct { const char* name; Function function; } OWN_WORDS[] = {
+	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
+	{"environment", (Function)environment_place}, {"system", (Function)system_kind}};
+static const char *const OWN = "wean", *const OF_C = "c";
+static const char ANY_NUMBER_MARK = '/'; // before how many arguments a function has at least, if it takes any number
+
+typedef struct {
+	char* name;
+	Function function;
+	int count, fixed;
+	bool is_place[MOST_ARGUMENTS], is_long;
+} Word;
+
+static void* place(uint32_t address) {
+	if (address >= wasmtime_sharedmemory_data_size(memory)) stop("the program gave a place outside its memory", "");
+	return address ? wasmtime_sharedmemory_data(memory) + address : NULL;
 }
 
-static const char* folder_name(int file) { return file >= FIRST_FOLDER && file < FIRST_FOLDER + FOLDER_COUNT ? FOLDERS[file - FIRST_FOLDER] : NULL; }
-static uint32_t fd_prestat_get(Given given) {
-	const char* name = folder_name(given[0].i32);
-	if (!name) return error_of(EBADF);
-	store32(given[1].i32, 0); // the only kind there is: a folder
-	store32(given[1].i32 + 4, strlen(name));
-	return 0;
-}
-static uint32_t fd_prestat_dir_name(Given given) {
-	const char* name = folder_name(given[0].i32);
-	if (!name) return error_of(EBADF);
-	memcpy(at(given[1].i32, given[2].i32), name, strnlen(name, (uint32_t)given[2].i32));
-	return 0;
-}
-
-static uint32_t texts_sizes(char** texts, int count, Given given) {
-	uint32_t bytes = 0;
-	for (int i = 0; i < count; i++) bytes += strlen(texts[i]) + 1;
-	store32(given[0].i32, count);
-	store32(given[1].i32, bytes);
-	return 0;
-}
-static uint32_t texts_get(char** texts, int count, Given given) {
-	uint32_t place = given[1].i32;
-	for (int i = 0; i < count; i++) {
-		uint32_t length = strlen(texts[i]) + 1;
-		store32(given[0].i32 + 4 * i, place);
-		memcpy(at(place, length), texts[i], length);
-		place += length;
-	}
-	return 0;
-}
-static int variable_count(void) { int count = 0; while (environ[count]) count++; return count; }
-static uint32_t args_sizes_get(Given given) { return texts_sizes(arguments, argument_count, given); }
-static uint32_t args_get(Given given) { return texts_get(arguments, argument_count, given); }
-static uint32_t environ_sizes_get(Given given) { return texts_sizes(environ, variable_count(), given); }
-static uint32_t environ_get(Given given) { return texts_get(environ, variable_count(), given); }
-
-static uint32_t clock_time_get(Given given) {
-	static const clockid_t CLOCKS[] = {CLOCK_REALTIME, CLOCK_MONOTONIC, CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID};
-	uint32_t clock = given[0].i32;
-	struct timespec now;
-	if (clock >= sizeof CLOCKS / sizeof *CLOCKS) return error_of(EINVAL);
-	int result = clock_gettime(CLOCKS[clock], &now);
-	if (result == 0) store64(given[2].i32, nanoseconds(now));
-	return answer(result);
-}
-static uint32_t random_get(Given given) {
-	uint32_t left = given[1].i32;
-	uint8_t* place = at(given[0].i32, left);
-	while (left) {
-		uint32_t piece = left < MOST_RANDOM_BYTES ? left : MOST_RANDOM_BYTES;
-		if (getentropy(place, piece) != 0) return answer(-1);
-		place += piece, left -= piece;
-	}
-	return 0;
-}
-static uint32_t proc_exit(Given given) { _exit(given[0].i32); }
-
-typedef struct { const char *module, *name; uint32_t (*answer)(Given given); } Word;
-#define WASI(name) {"wasi_snapshot_preview1", #name, name}
-static const Word WORDS[] = {
-	{"wean", "switch", goes_on_with},
-	WASI(args_get), WASI(args_sizes_get), WASI(clock_time_get), WASI(environ_get), WASI(environ_sizes_get), WASI(fd_close),
-	WASI(fd_fdstat_get), WASI(fd_filestat_set_size), WASI(fd_prestat_dir_name), WASI(fd_prestat_get), WASI(fd_read),
-	WASI(fd_readdir), WASI(fd_seek), WASI(fd_write), WASI(path_create_directory), WASI(path_filestat_get), WASI(path_link),
-	WASI(path_open), WASI(path_readlink), WASI(path_remove_directory), WASI(path_rename), WASI(path_unlink_file),
-	WASI(proc_exit), WASI(random_get)};
-
-static wasm_trap_t* called(void* word, wasmtime_caller_t* caller, wasmtime_val_raw_t* values, size_t count) {
+static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_raw_t* values, size_t room_for) {
 	(void)caller;
-	uint32_t result = ((const Word*)word)->answer(values);
-	if (count) values[0].i32 = result;
+	const Word* word = given;
+	if (!word->function) stop("nobody provides the function", word->name);
+	Row all = {0}, stacked = {0};
+	for (int i = 0; i < word->count; i++) all[i] = word->is_place[i] ? (intptr_t)place(values[i].i32) : values[i].i64;
+	for (int i = word->fixed; i < word->count; i++) stacked[i - word->fixed] = all[i];
+	int64_t result = word->function(ALL(all), ALL(stacked));
+	last_error = errno;
+	if (!room_for) return NULL;
+	if (word->is_long) values[0].i64 = result;
+	else values[0].i32 = result;
 	return NULL;
 }
 
-// --- the commands ---
-
 static bool same(const wasm_name_t* name, const char* text) { return name->size == strlen(text) && !memcmp(name->data, text, name->size); }
+
+// NULL for a function of neither module
+static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const wasm_functype_t* type) {
+	if (!same(from, OWN) && !same(from, OF_C)) return NULL;
+	const wasm_valtype_vec_t *parameters = wasm_functype_params(type), *results = wasm_functype_results(type);
+	Word* word = room(sizeof *word);
+	word->name = strndup(name->data, name->size);
+	if (parameters->size > MOST_ARGUMENTS) stop("too many arguments", word->name);
+	word->count = word->fixed = parameters->size;
+	for (int i = 0; i < word->count; i++) word->is_place[i] = wasm_valtype_kind(parameters->data[i]) == WASM_I32;
+	word->is_long = results->size && wasm_valtype_kind(results->data[0]) == WASM_I64;
+	char* mark = strchr(word->name, ANY_NUMBER_MARK);
+	if (mark) *mark = 0, word->fixed = atoi(mark + 1);
+	if (same(from, OF_C)) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
+	else for (size_t i = 0; i < sizeof OWN_WORDS / sizeof *OWN_WORDS; i++)
+		if (!strcmp(OWN_WORDS[i].name, word->name)) word->function = OWN_WORDS[i].function;
+	return word;
+}
+
+// --- the commands ---
 
 static void make_engine(void) {
 	wasm_config_t* config = wasm_config_new();
@@ -384,12 +232,10 @@ static void provide(void) {
 			check(wasmtime_linker_define(linker, context, from->data, from->size, name->data, name->size, &item), "the memory");
 			continue;
 		}
-		const Word* word = NULL;
-		for (size_t at_ = 0; at_ < sizeof WORDS / sizeof *WORDS; at_++)
-			if (same(from, WORDS[at_].module) && same(name, WORDS[at_].name)) word = &WORDS[at_];
+		Word* word = word_of(from, name, wasm_externtype_as_functype_const(type));
 		if (word) check(wasmtime_linker_define_func_unchecked(linker, from->data, from->size, name->data, name->size,
-			wasm_externtype_as_functype_const(type), called, (void*)word, NULL), word->name);
-		// what is missing is said when the program begins
+			wasm_externtype_as_functype_const(type), called, word, NULL), word->name);
+		// what another module has to provide is said when the program begins
 	}
 	if (!memory) stop("the program imports no memory", "");
 }
@@ -397,16 +243,7 @@ static void provide(void) {
 static void run(const char* program) {
 	make_engine();
 	check(wasmtime_module_deserialize_file(engine, program, &module), program);
-	for (int i = 0; i < FOLDER_COUNT; i++) {
-		int folder = open(FOLDERS[i], O_RDONLY | O_DIRECTORY);
-		if (folder < 0) stop(FOLDERS[i], strerror(errno));
-		if (folder == FIRST_FOLDER + i) continue;
-		dup2(folder, FIRST_FOLDER + i);
-		close(folder);
-	}
 	provide();
-	// a closed pipe is an error of the call
-	signal(SIGPIPE, SIG_IGN);
 	new_stack();
 	for (;;) pause();
 }

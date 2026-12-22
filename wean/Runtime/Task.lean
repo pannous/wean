@@ -1,4 +1,5 @@
 import Runtime.Array
+import Runtime.Event
 
 /-!
 References, thunks, tasks and promises, and the locks.
@@ -238,9 +239,6 @@ def giveUp (promise : Address) : BaseIO Unit := do
 Who waits keeps its stack and leaves the turn to another (host/host.c). A stack waits until a word of the memory has
 another value than one it knows; those without a task are workers, which wait until the queue has something. -/
 
-/-- Goes on with the stack of this number, which begins with `worker` if it is the next new one. -/
-@[extern wasm "wean.switch"] opaque hostSwitch (number : Address) : BaseIO Unit
-
 /-! What is known of a stack: its number, the one made before it, the word it waits for with the value that this has as
 long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def stackBefore (stack : Address) : Address := stack + word 1
@@ -277,7 +275,7 @@ def goOnWith (next : Address) : BaseIO Unit := do
   put stack ownWords 0
   take next ownWords 0
   store stackAt next
-  hostSwitch (← load next)
+  hostSwitch (← load next).toUInt64
 where
   put (stack : Address) : List Address → Address → BaseIO Unit
     | [], _ => pure ()
@@ -297,14 +295,19 @@ where
     if stack != self && (← load (← load (awaitedPlace stack))) != (← load (awaitedValue stack)) then return stack
     readyFrom self (← load (stackBefore stack))
 
-/-- Leaves the turn to another stack, if any can go on, until the word at `place` is no longer `value`. -/
+/-- Leaves the turn to another stack that can go on; if there is none, waits for something from outside. Gives whether
+there was either. -/
 def leaveTurn (place value : Address) : BaseIO Bool := do
   let stack ← stackNow
   store (awaitedPlace stack) place
   store (awaitedValue stack) value
+  look false
   let next ← another
-  if next == 0 then return false
-  goOnWith next
+  if next != 0 then
+    goOnWith next
+    return true
+  if (← load eventsAt) == 0 then return false
+  look true
   return true
 
 /-- Leaves the turn once to each who can go on. -/
@@ -331,6 +334,25 @@ partial def waitWhile (place value : Address) : BaseIO Unit := do
   if (← load place) != value then return
   unless ← giveUpAbandoned <||> leaveTurn place value do deadlock
   waitWhile place value
+
+/-- Waits for an event that is entered, and takes it out. -/
+def waitForEvent (event : Address) : BaseIO Unit := do
+  waitWhile (hasCome event) 0
+  leave event
+
+/-- Waits until reading or writing a file does not have to. -/
+def waitUntilReady (file : Address) (direction : Direction) : BaseIO Unit := do
+  unless ← isReady file direction do waitForEvent (← enter file direction.code 0)
+
+def sleep (milliseconds : UInt64) : BaseIO Unit := do
+  waitForEvent (← enter noFile 0 ((← nanoseconds .steady) + milliseconds * nanosecondsOfMillisecond))
+
+/-- What is asked again and again, since nothing tells when to ask; the pauses grow up to `longestPause`. -/
+@[specialize] partial def askUntil (asked : IO (Option α)) (pause : UInt64 := 1) : IO α := do
+  if let some answer ← asked then return answer
+  sleep pause
+  askUntil asked (min longestPause (2 * pause))
+where longestPause : UInt64 := 16
 
 /-- What a stack beside the first does. -/
 @[export wean_worker]
@@ -414,10 +436,9 @@ where
 @[export lean_io_get_task_state]
 def taskState (task : Address) : BaseIO UInt8 := return if ← hasValue task then 2 else 0
 
-/-- Who sleeps leaves the time to another. -/
 @[export lean_dbg_sleep]
-def sleepFirst (_ : UInt32) (closure : Address) : BaseIO Address := do
-  discard letOthers
+def sleepFirst (milliseconds : UInt32) (closure : Address) : BaseIO Address := do
+  sleep milliseconds.toUInt64
   applyOne closure nothing
 
 /-! ## Promises: objects that hold a task whose value is an option -/

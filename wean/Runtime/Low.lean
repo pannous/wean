@@ -1,24 +1,13 @@
 import Runtime.Text
+import Runtime.System
 
 /-!
-The calls of the host, by WASI, and the writing that needs no more than bytes: what the runtime itself has to say.
+The words the parts of the runtime share, and the writing that needs no more than bytes: what the runtime itself has to
+say.
 -/
 
 namespace Runtime
 open Backend.Layout
-
-@[extern wasm "wasi_snapshot_preview1.fd_write"]
-opaque hostWrite (file rows count written : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.fd_read"]
-opaque hostRead (file rows count read : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.fd_seek"]
-opaque hostSeek (file : Address) (offset : UInt64) (from_ to : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.proc_exit"]
-opaque hostExit (code : Address) : BaseIO Unit
-@[extern wasm "wasi_snapshot_preview1.args_sizes_get"]
-opaque hostArgumentSizes (count bytes : Address) : BaseIO Address
-@[extern wasm "wasi_snapshot_preview1.args_get"]
-opaque hostArguments (places bytes : Address) : BaseIO Address
 
 /-! ## Values as places and back
 
@@ -39,13 +28,13 @@ would hold the address, and each call of it take the one owner. -/
 
 /-! ## Bytes -/
 
-/-- A row of bytes for the host, how many it took, and what the other parts keep behind. -/
+/-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/
 @[inline] def rowAt : Address := sharedAt.toUSize + 8
-@[inline] def countAt' : Address := rowAt + 8
-@[inline] def streamsAt : Address := countAt' + 4
+@[inline] def streamsAt : Address := rowAt + 12
 @[inline] def runningAt : Address := streamsAt + word 3
-@[inline] def folderNowAt : Address := runningAt + 4
-@[inline] def panicEndsAt : Address := folderNowAt + 4
+/-- What the stacks wait for that comes from outside. -/
+@[inline] def eventsAt : Address := runningAt + 4
+@[inline] def panicEndsAt : Address := eventsAt + 4
 @[inline] def partsAt : Address := panicEndsAt + 4
 @[inline] def framesAt : Address := partsAt + 4
 @[inline] def framesEndAt : Address := framesAt + 4
@@ -56,28 +45,45 @@ would hold the address, and each call of it take the one owner. -/
 @[inline] def givenAt : Address := currentAt + 4
 @[inline] def stackAt : Address := givenAt + 4
 @[inline] def stacksAt : Address := stackAt + 4
+/-- Seconds and nanoseconds, 8 bytes each. -/
+@[inline] def timeAt : Address := stacksAt + 4
 
-/-- Hands bytes to a call of the host; gives its error, zero for none. -/
-@[inline] def withRow (call : Address → Address → Address → Address → BaseIO Address) (file bytes size : Address) :
-    BaseIO Address := do
-  store rowAt bytes
-  store (rowAt + 4) size
-  call file rowAt 1 countAt'
-
-partial def writeAll (file bytes size : Address) : BaseIO Address := do
-  if size == 0 then return 0
-  let error ← withRow hostWrite file bytes size
-  if error != 0 then return error
-  let written ← load countAt'
-  writeAll file (bytes + written) (size - written)
+/-- Writes what the runtime has to say; an error of that is nobody's. -/
+partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do
+  if size == 0 then return
+  let written ← C.write file bytes size.toUInt64
+  if failedWide written then return
+  writeAll file (bytes + written.toUSize) (size - written.toUSize)
 
 /-- Writes a line past any stream the program has set. -/
 def complain (line : String) : BaseIO Unit := do
-  placed (line ++ "\n") fun line => do discard <| writeAll 2 (textBytes line) (← textSize line)
+  placed (line ++ "\n") fun line => do writeAll 2 (textBytes line) (← textSize line)
 
 /-- Ends the program for a fault that it cannot catch. -/
 def stopWith (message : String) : BaseIO Unit := do
   complain message
-  hostExit 1
+  C.exit 1
+
+/-! ## Texts of C, and the time -/
+
+/-- A text of C's memory as one of ours. -/
+def textOfC (place : Wide) : BaseIO Address := do
+  let size := (← C.strlen place).toUSize
+  let x ← newText size 0 size
+  discard <| C.memcpy (textBytes x) place size.toUInt64
+  store (x.past textLengthAt) (← countChars (textBytes x) (textBytes x + size) 0)
+  return x
+
+inductive Clock where
+  | real | steady
+
+def nanosecondsOfSecond : UInt64 := 1000000000
+
+def nanoseconds (clock : Clock) : BaseIO UInt64 := do
+  let code ← match clock with
+    | .real => pure 0
+    | .steady => do pure (← numbers).steadyClock
+  discard <| C.clockGettime code timeAt
+  return (← load64 timeAt) * nanosecondsOfSecond + (← load64 (timeAt + 8))
 
 end Runtime

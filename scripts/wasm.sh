@@ -32,7 +32,7 @@ makeHost() {
 	[ "$tree/host/host.c" -nt "$host" ] || return 0
 	mkdir -p "$(dirname "$host")"
 	library=$(engineFolder) || exit 1
-	cc -O2 -Wall -Wextra -Wno-sign-compare -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -o "$host"
+	cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-cast-function-type -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -o "$host"
 }
 build() {
 	mkdir -p "$made"
@@ -49,7 +49,7 @@ make() {
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
 	unset LEAN_PATH LEAN_SYSROOT
-	exec "$host" run "$made/$name.cwasm" "$name.cwasm" "$@"
+	exec "$host" run "$made/$name.cwasm" "$made/$name.cwasm" "$@"
 }
 # a folder as Lean's own, where the command finds the library from its own place
 home=$tree/data/lean/wean
