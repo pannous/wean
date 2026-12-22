@@ -1,6 +1,7 @@
 /* Files of lean4export, read line by line: each states one name, level or term by its number, or declares something
    (data/lean4export/format_ndjson.md). A declaration is given to the kernel at once. */
 use json
+use lines
 use store
 use levels
 use substitute
@@ -244,10 +245,19 @@ read_line(line: text) := {
 	raise "nothing is declared by ${key}"
 }
 # a file whose first line is its description; a line that cannot be read ends it, as nothing after it is sure
-read_export(content: text) := {
-	lines = content.split("\n")
-	try {
-		field(json_of(lines[0]), "meta")
-		for at in 1 .. #lines { if lines[at] != "" { read_line(lines[at]) } }
-	} catch why { print "unreadable: ${why}" }
+read_export(path: text) := {
+	described = Described()
+	each_line(path, line => {
+		try {
+			first = not described.already
+			described.already = yes
+			if first { field(json_of(line), "meta") } else if line != "" { read_line(line) }
+			yes
+		} catch why {
+			print "unreadable: ${why}"
+			no
+		}
+	})
+	if not described.already { print "unreadable: no line describes the file" }
 }
+class Described { already: bool = no }

@@ -3,4 +3,4 @@
    else beside it), or gave up (no verdict: a limit, or a form the kernel doesn't know). */
 use export
 
-for path in args { read_export(read(path)) }
+for path in args { read_export(path) }

@@ -1,0 +1,22 @@
+/* A file's lines one after the other, read by pieces: wap's `read` gives a file of more than 64 MB as "" (notes.md). */
+use types.host
+use types.system
+
+PIECE_BYTES := 1 << 22
+
+each_line(path: text, take: (text) -> bool) := {
+	file = opened_for_reading(path)
+	begun = ""
+	more = yes
+	while more {
+		at = scratch(PIECE_BYTES)
+		got = bytes_read(file, at, PIECE_BYTES)
+		lines = (begun + memory_text(at, got)).split("\n")
+		more = got == PIECE_BYTES
+		# the last one may go on in the next piece
+		begun = lines#(#lines)
+		for number in 0 .. #lines - 1 { if not take(lines[number]) { more = no; begun = ""; break } }
+	}
+	if begun != "" { take(begun) }
+	fd_close(file)
+}
