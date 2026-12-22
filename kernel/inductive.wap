@@ -82,22 +82,22 @@ place_among(items: list<int>, item: int) as int := {
 # --- a search for a part of a term, which remembers the terms searched
 
 class Search { meets: (int) -> bool; known: map<int, bool> }
-search_for(names: list<int>) as Search := Search(part => term_kind(part) == CONSTANT and term_first(part) in names, {})
+search_for(names: list<int>) as Search := Search(part => term_kind(part) == TermKind.Constant and term_first(part) in names, {})
 occurs(search: Search, term: int) as bool := {
 	if search.meets(term) { return yes }
 	kind = term_kind(term)
-	if kind < APPLY or kind == NATURAL or kind == STRING { return no }
+	if is_leaf(kind) { return no }
 	known = search.known.get(term)
 	if known != ø { return known }
 	found = occurs_inside(search, term, kind)
 	search.known[term] = found
 	found
 }
-occurs_inside(search: Search, term: int, kind: int) as bool := {
-	if kind == PROJECTION { return occurs(search, term_third(term)) }
-	if kind == MARKED { return occurs(search, term_first(term)) }
+occurs_inside(search: Search, term: int, kind: TermKind) as bool := {
+	if kind == TermKind.Projection { return occurs(search, term_third(term)) }
+	if kind == TermKind.Marked { return occurs(search, term_first(term)) }
 	if occurs(search, term_first(term)) or occurs(search, term_second(term)) { return yes }
-	kind == LET and occurs(search, term_third(term))
+	kind == TermKind.Let and occurs(search, term_third(term))
 }
 
 # --- what is refused before anything is computed
@@ -105,7 +105,7 @@ occurs_inside(search: Search, term: int, kind: int) as bool := {
 refuse_auxiliary_names(types: list<StatedType>) := {
 	search = Search(part => {
 		kind = term_kind(part)
-		(kind == CONSTANT or kind == PROJECTION) and starts_with(term_first(part), auxiliary_prefix)
+		(kind == TermKind.Constant or kind == TermKind.Projection) and starts_with(term_first(part), auxiliary_prefix)
 	}, {})
 	for type in types {
 		refuse_occurrence(search, type.name, type.type)
@@ -131,15 +131,15 @@ refuse_uneven(of: Evenness, term: int, depth: int) := {
 	of.visited[key] = yes
 	kind = term_kind(term)
 	head = head_of(term)
-	if term_kind(head) == CONSTANT and term_first(head) in of.declared and argument_count(term) <= of.count {
+	if term_kind(head) == TermKind.Constant and term_first(head) in of.declared and argument_count(term) <= of.count {
 		if not is_even(of, head, arguments(term), depth) { raise "invalid occurrence of datatype '${name_text(term_first(head))}' being declared: it must be applied to the parameters and universe levels of the mutual declaration" }
 		return
 	}
-	if kind == PROJECTION { refuse_uneven(of, term_third(term), depth); return }
-	if kind == MARKED { refuse_uneven(of, term_first(term), depth); return }
+	if kind == TermKind.Projection { refuse_uneven(of, term_third(term), depth); return }
+	if kind == TermKind.Marked { refuse_uneven(of, term_first(term), depth); return }
 	refuse_uneven(of, term_first(term), depth)
 	refuse_uneven(of, term_second(term), if is_binder(kind) then depth + 1 else depth)
-	if kind == LET { refuse_uneven(of, term_third(term), depth + 1) }
+	if kind == TermKind.Let { refuse_uneven(of, term_third(term), depth + 1) }
 }
 is_even(of: Evenness, head: int, items: list<int>, depth: int) as bool := {
 	if #items != of.count or depth < of.count or term_second(head) != of.level_list { return no }
@@ -152,7 +152,7 @@ is_even(of: Evenness, head: int, items: list<int>, depth: int) as bool := {
 # the type an annotated type means
 without_annotations(type: int) as int := {
 	head = head_of(type)
-	if term_kind(head) != CONSTANT { return type }
+	if term_kind(head) != TermKind.Constant { return type }
 	count = type_annotations.get(term_first(head))
 	if count == ø { return type }
 	if argument_count(type) != count { return type }
@@ -167,7 +167,7 @@ opened(type: int, given: list<int>) as Opened := {
 	locals: list<int> = []
 	domains: list<int> = []
 	body = type
-	while term_kind(body) == PI {
+	while term_kind(body) == TermKind.Pi {
 		domain = filled(term_first(body), locals)
 		domains.add(domain)
 		locals.add(if #locals < #given then given[#locals] else plain_local(domain, binder_names[body - 1]))
@@ -180,7 +180,7 @@ opened_reduced(type: int, given: list<int>, compared: bool) as Opened := {
 	locals: list<int> = []
 	domains: list<int> = []
 	normal = whnf(type)
-	while term_kind(normal) == PI {
+	while term_kind(normal) == TermKind.Pi {
 		domain = term_first(normal)
 		domains.add(domain)
 		if #locals < #given {
@@ -254,7 +254,7 @@ check_types(of: Block) := {
 domains_as_written(type: int) as list<int> := {
 	domains: list<int> = []
 	body = type
-	while term_kind(body) == PI { domains.add(term_first(body)); body = term_second(body) }
+	while term_kind(body) == TermKind.Pi { domains.add(term_first(body)); body = term_second(body) }
 	domains
 }
 declare_types(of: Block) := {
@@ -263,7 +263,7 @@ declare_types(of: Block) := {
 	for type in of.types { for constructor in type.constructors { for domain in domains_as_written(constructor.type) {
 		if occurs(of.occurring, domain) {
 			recursive = yes
-			if term_kind(domain) == PI { reflexive = yes }
+			if term_kind(domain) == TermKind.Pi { reflexive = yes }
 		}
 	} } }
 	all = of.types.map(type => type.name)
@@ -293,7 +293,7 @@ occurrence_in(of: Block, term: int) as Occurrence? := {
 refuse_negative(of: Block, domain: int, constructor: int, place: int) := {
 	type = whnf(domain)
 	while occurs(of.occurring, type) {
-		if term_kind(type) != PI {
+		if term_kind(type) != TermKind.Pi {
 			if occurrence_in(of, type) == ø { raise "arg #${place} of '${name_text(constructor)}' contains a non valid occurrence of the datatypes being declared" }
 			return
 		}
@@ -373,7 +373,7 @@ add_eliminations(of: Block) := {
 		indices = opened_reduced(of.types[at].type, of.parameters, no).locals.drop(of.count)
 		major = plain_local(applied(applied(of.type_constants[at], of.parameters), indices), named("t"))
 		motive_name = named("motive")
-		motive = plain_local(binding_locals(PI, indices.concat([major]), sort(of.elimination_level)), if #of.types > 1 then numbered_name(motive_name, at + 1) else motive_name)
+		motive = plain_local(binding_locals(TermKind.Pi, indices.concat([major]), sort(of.elimination_level)), if #of.types > 1 then numbered_name(motive_name, at + 1) else motive_name)
 		of.eliminations.add(Elimination(motive, indices, major))
 	}
 }
@@ -396,7 +396,7 @@ case_of(of: Block, constructor: StatedConstructor) as Case := {
 motive_for(of: Block, occurrence: Occurrence, value: int) as int := apply(applied(of.eliminations[occurrence.place].motive, occurrence.indices), value)
 constructed(of: Block, case: Case) as int := applied(applied(constant(case.constructor, of.level_list), of.parameters), case.fields)
 hypothesis(of: Block, recursive: RecursiveField) as int := {
-	type = binding_locals(PI, recursive.arguments, motive_for(of, recursive.occurrence, applied(recursive.field, recursive.arguments)))
+	type = binding_locals(TermKind.Pi, recursive.arguments, motive_for(of, recursive.occurrence, applied(recursive.field, recursive.arguments)))
 	field_name = checker.local_names#term_first(recursive.field)
 	plain_local(type, hypothesis_name(field_name))
 }
@@ -407,7 +407,7 @@ add_cases(of: Block) := {
 	for at in 0 .. #of.types { for constructor in of.types[at].constructors {
 		case = case_of(of, constructor)
 		hypotheses = case.recursive_fields.map(recursive => hypothesis(of, recursive))
-		type = binding_locals(PI, case.fields.concat(hypotheses), motive_for(of, case.result, constructed(of, case)))
+		type = binding_locals(TermKind.Pi, case.fields.concat(hypotheses), motive_for(of, case.result, constructed(of, case)))
 		case.minor = plain_local(type, with_other_prefix(constructor.name, of.types[at].name, ANONYMOUS))
 		of.eliminations[at].cases.add(case)
 	} }
@@ -423,17 +423,17 @@ minors_of(of: Block) as list<int> := {
 }
 # what all recursors of the declaration take first
 shared_arguments(of: Block) as list<int> := of.parameters.concat(motives_of(of)).concat(minors_of(of))
-gives_proofs(of: Block) as bool := level_kind(of.elimination_level) != PARAMETER
+gives_proofs(of: Block) as bool := level_kind(of.elimination_level) != LevelKind.Parameter
 recursor_level_parameters(of: Block) as list<int> := if gives_proofs(of) then of.level_parameters else [level_left(of.elimination_level)].concat(of.level_parameters)
 recursor_applied(of: Block, shared: list<int>, occurrence: Occurrence, value: int) as int := {
 	level_list = if gives_proofs(of) then of.level_list else listed(of.elimination_level, of.level_list)
 	apply(applied(applied(constant(recursor_name(of.types[occurrence.place].name), level_list), shared), occurrence.indices), value)
 }
 rule_of(of: Block, case: Case, shared: list<int>) as Rule := {
-	recursions = case.recursive_fields.map(recursive => binding_locals(LAMBDA, recursive.arguments,
+	recursions = case.recursive_fields.map(recursive => binding_locals(TermKind.Lambda, recursive.arguments,
 		recursor_applied(of, shared, recursive.occurrence, applied(recursive.field, recursive.arguments))))
 	value = applied(applied(case.minor, case.fields), recursions)
-	Rule(case.constructor, #case.fields, binding_locals(LAMBDA, shared.concat(case.fields), value))
+	Rule(case.constructor, #case.fields, binding_locals(TermKind.Lambda, shared.concat(case.fields), value))
 }
 declare_recursors(of: Block) := {
 	shared = shared_arguments(of)
@@ -443,7 +443,7 @@ declare_recursors(of: Block) := {
 	for at in 0 .. #of.types {
 		elimination = of.eliminations[at]
 		result = motive_for(of, Occurrence(at, elimination.indices), elimination.major)
-		type = binding_locals(PI, shared.concat(elimination.indices).concat([elimination.major]), result)
+		type = binding_locals(TermKind.Pi, shared.concat(elimination.indices).concat([elimination.major]), result)
 		rules = elimination.cases.map(case => rule_of(of, case, shared))
 		add_recursor(recursor_name(of.types[at].name), recursor_level_parameters(of), type, of.safety,
 			Recursor(ANONYMOUS, of.count, #elimination.indices, motives, minors, rules, of.by_type_alone, all))
@@ -521,7 +521,7 @@ binders_opened(term: int, count: int, missing: text) as Opened := {
 type_without_nesting(of: Unnested, type: int) as int := {
 	shape = parameters_opened(type, of.count)
 	changed = replaced(shape.result, 0, new_stamp(), (part, offset) => without_nested_head(of, shape.locals, part))
-	binding_locals(PI, shape.locals, changed)
+	binding_locals(TermKind.Pi, shape.locals, changed)
 }
 # `I Ds is` with a declared type in `Ds` as `Iaux As is`, a part without any as it is, NO_TERM to look inside
 without_nested_head(of: Unnested, locals: list<int>, term: int) as int := {
@@ -545,7 +545,7 @@ known_constant(name: int) as Constant? := {
 # the family a term applies, if a declared type occurs in its parameters
 nesting_family(of: Unnested, term: int) as Family? := {
 	head = head_of(term)
-	if term_kind(term) != APPLY or term_kind(head) != CONSTANT { return ø }
+	if term_kind(term) != TermKind.Apply or term_kind(head) != TermKind.Constant { return ø }
 	known = known_constant(term_first(head))
 	if known == ø { return ø }
 	family = known.family
@@ -561,7 +561,7 @@ nesting_family(of: Unnested, term: int) as Family? := {
 add_auxiliary_types(of: Unnested, locals: list<int>, family: Family, head: int, items: list<int>) as int := {
 	level_list = term_second(head)
 	values = items.take(family.parameters)
-	specialized = name => binding_locals(PI, locals, parameters_filled(type_at_levels(name, level_list), values))
+	specialized = name => binding_locals(TermKind.Pi, locals, parameters_filled(type_at_levels(name, level_list), values))
 	made = ANONYMOUS
 	for name in family.all {
 		copy = new_auxiliary_name(of, name)
@@ -594,7 +594,7 @@ new_auxiliary_name(of: Unnested, name: int) as int := {
 parameters_filled(type: int, values: list<int>) as int := {
 	body = type
 	for value in values {
-		if term_kind(body) != PI { raise "invalid nested inductive datatype, ill-formed declaration" }
+		if term_kind(body) != TermKind.Pi { raise "invalid nested inductive datatype, ill-formed declaration" }
 		body = term_second(body)
 	}
 	filled(body, values)
@@ -672,7 +672,7 @@ restored_constructor(of: Restoration, name: int) as int := {
 }
 constructor_of_nested(of: Restoration, name: int, place: int) as int := {
 	head = head_of(of.from_types.nested[place])
-	if term_kind(head) != CONSTANT { raise "failed to restore nested inductive types, nested occurrence is not an inductive type application" }
+	if term_kind(head) != TermKind.Constant { raise "failed to restore nested inductive types, nested occurrence is not an inductive type application" }
 	with_other_prefix(name, of.from_types.auxiliary[place], term_first(head))
 }
 # a function or function type over the parameters, with the nested types for the auxiliary ones
@@ -681,7 +681,7 @@ restored(of: Restoration, term: int, with_recursors: bool) as int := {
 	shape = binders_opened(term, unnested.count, "failed to restore nested inductive types, fewer binders than parameters")
 	nested = unnested.nested.map(type => moved(type, unnested.parameters, shape.locals))
 	changed = replaced(shape.result, 0, new_stamp(), (part, offset) => {
-		if with_recursors and term_kind(part) == CONSTANT {
+		if with_recursors and term_kind(part) == TermKind.Constant {
 			kept_name = of.recursor_names.get(term_first(part))
 			if kept_name != ø { return constant(kept_name, term_second(part)) }
 		}
@@ -692,7 +692,7 @@ restored(of: Restoration, term: int, with_recursors: bool) as int := {
 # an auxiliary type or its constructor applied, as the nested one applied; NO_TERM if the term is neither
 restored_head(of: Restoration, nested: list<int>, term: int) as int := {
 	head = head_of(term)
-	if term_kind(head) != CONSTANT { return NO_TERM }
+	if term_kind(head) != TermKind.Constant { return NO_TERM }
 	name = term_first(head)
 	count = of.from_types.count
 	place = place_among(of.from_types.auxiliary, name)

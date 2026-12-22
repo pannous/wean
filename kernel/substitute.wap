@@ -16,14 +16,14 @@ last_stamp = 0
 new_stamp() as int := { global last_stamp += 1; last_stamp }
 
 # the term with each of its direct parts changed
-with_parts(term: int, kind: int, offset: int, change: (int, int) -> int) as int := {
+with_parts(term: int, kind: TermKind, offset: int, change: (int, int) -> int) as int := {
 	first = term_first(term)
 	second = term_second(term)
-	if kind == APPLY { return apply(change(first, offset), change(second, offset)) }
-	if kind == LAMBDA { return lambda(change(first, offset), change(second, offset + 1)) }
-	if kind == PI { return pi(change(first, offset), change(second, offset + 1)) }
-	if kind == LET { return let_in(change(first, offset), change(second, offset), change(term_third(term), offset + 1)) }
-	if kind == MARKED { return marked(change(first, offset)) }
+	if kind == TermKind.Apply { return apply(change(first, offset), change(second, offset)) }
+	if kind == TermKind.Lambda { return lambda(change(first, offset), change(second, offset + 1)) }
+	if kind == TermKind.Pi { return pi(change(first, offset), change(second, offset + 1)) }
+	if kind == TermKind.Let { return let_in(change(first, offset), change(second, offset), change(term_third(term), offset + 1)) }
+	if kind == TermKind.Marked { return marked(change(first, offset)) }
 	projection(first, second, change(term_third(term), offset))
 }
 # the term with each part for which `change` gives a term replaced by it; `change` gets the count of binders above the part
@@ -31,11 +31,11 @@ replaced(term: int, offset: int, stamp: int, change: (int, int) -> int) as int :
 	changed = change(term, offset)
 	if changed != NO_TERM { return changed }
 	kind = term_kind(term)
-	if kind < APPLY or kind == NATURAL or kind == STRING { return term }
+	if is_leaf(kind) { return term }
 	slot = (term + offset * OFFSET_FACTOR + stamp) & (MEMO_SLOTS - 1)
 	if memo_stamps[slot] == stamp and memo_terms[slot] == term and memo_offsets[slot] == offset { return memo_made[slot] }
 	made = with_parts(term, kind, offset, (part, inside) => replaced(part, inside, stamp, change))
-	if is_binder(kind) or kind == LET { name_binder(made, binder_names[term - 1]) }
+	if is_binder(kind) or kind == TermKind.Let { name_binder(made, binder_names[term - 1]) }
 	memo_stamps[slot] = stamp
 	memo_terms[slot] = term
 	memo_offsets[slot] = offset
@@ -47,7 +47,7 @@ lifted(term: int, by: int) as int := {
 	if by == 0 or loose(term) == 0 { return term }
 	replaced(term, 0, new_stamp(), (part, offset) => {
 		if loose(part) <= offset { return part }
-		if term_kind(part) == BOUND then bound(term_first(part) + by) else NO_TERM
+		if term_kind(part) == TermKind.Bound then bound(term_first(part) + by) else NO_TERM
 	})
 }
 # `count` of the values, from place `from`, for the innermost bound variables: the last value for the innermost one
@@ -55,7 +55,7 @@ filled_from(term: int, values: list<int>, from: int, count: int) as int := {
 	if loose(term) == 0 or count == 0 { return term }
 	replaced(term, 0, new_stamp(), (part, offset) => {
 		if loose(part) <= offset { return part }
-		if term_kind(part) != BOUND { return NO_TERM }
+		if term_kind(part) != TermKind.Bound { return NO_TERM }
 		index = term_first(part) - offset
 		if index < count then lifted(values[from + count - 1 - index], offset) else bound(term_first(part) - count)
 	})
@@ -67,7 +67,7 @@ closed_over(term: int, frees: list<int>, count: int) as int := {
 	if count == 0 or not holds_free(term) { return term }
 	replaced(term, 0, new_stamp(), (part, offset) => {
 		if not holds_free(part) { return part }
-		if term_kind(part) != FREE { return NO_TERM }
+		if term_kind(part) != TermKind.Free { return NO_TERM }
 		at = count - 1
 		while at >= 0 {
 			if frees[at] == part { return bound(offset + count - 1 - at) }
@@ -82,8 +82,8 @@ with_levels(term: int, parameters: list<int>, level_list: int, anew: bool) as in
 	replaced(term, 0, new_stamp(), (part, offset) => {
 		if not holds_parameter(part) { return part }
 		kind = term_kind(part)
-		if kind == SORT { return sort(level_filled(term_first(part), parameters, given, anew)) }
-		if kind == CONSTANT then constant(term_first(part), list_number(list_items(term_second(part)).map(level => level_filled(level, parameters, given, anew)))) else NO_TERM
+		if kind == TermKind.Sort { return sort(level_filled(term_first(part), parameters, given, anew)) }
+		if kind == TermKind.Constant then constant(term_first(part), list_number(list_items(term_second(part)).map(level => level_filled(level, parameters, given, anew)))) else NO_TERM
 	})
 }
 
@@ -91,7 +91,7 @@ with_levels(term: int, parameters: list<int>, level_list: int, anew: bool) as in
 
 head_of(term: int) as int := {
 	place = term
-	while term_kind(place) == APPLY { place = term_first(place) }
+	while term_kind(place) == TermKind.Apply { place = term_first(place) }
 	place
 }
 arguments(term: int) as list<int> := {
@@ -108,7 +108,7 @@ arguments(term: int) as list<int> := {
 argument_count(term: int) as int := {
 	count = 0
 	place = term
-	while term_kind(place) == APPLY { count += 1; place = term_first(place) }
+	while term_kind(place) == TermKind.Apply { count += 1; place = term_first(place) }
 	count
 }
 applied_from(function: int, items: list<int>, start: int, end: int) as int := {
@@ -117,5 +117,5 @@ applied_from(function: int, items: list<int>, start: int, end: int) as int := {
 	made
 }
 applied(function: int, items: list<int>) as int := applied_from(function, items, 0, #items)
-is_constant_named(term: int, name: int) as bool := term_kind(term) == CONSTANT and term_first(term) == name
-is_binder(kind: int) as bool := kind == LAMBDA or kind == PI
+is_constant_named(term: int, name: int) as bool := term_kind(term) == TermKind.Constant and term_first(term) == name
+is_binder(kind: TermKind) as bool := kind == TermKind.Lambda or kind == TermKind.Pi

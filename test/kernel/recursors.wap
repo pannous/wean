@@ -16,23 +16,23 @@ name_tuple(name: int) as text := {
 }
 level_tuple(level: int) as text := {
 	kind = level_kind(level)
-	if kind == LEVEL_ZERO { return "0" }
-	if kind == PARAMETER { return "'${name_text(level_left(level))}'" }
+	if kind == LevelKind.Zero { return "0" }
+	if kind == LevelKind.Parameter { return "'${name_text(level_left(level))}'" }
 	left = level_tuple(level_left(level))
-	if kind == SUCCESSOR { return "('succ',${left})" }
-	"(${if kind == MAX then "'max'" else "'imax'"},${left},${level_tuple(level_right(level))})"
+	if kind == LevelKind.Successor { return "('succ',${left})" }
+	"(${if kind == LevelKind.Max then "'max'" else "'imax'"},${left},${level_tuple(level_right(level))})"
 }
 term_tuple(term: int) as text := {
 	kind = term_kind(term)
 	first = term_first(term)
 	second = term_second(term)
-	if kind == BOUND { return "('bvar',${first})" }
-	if kind == SORT { return "('sort',${level_tuple(first)})" }
-	if kind == CONSTANT { return "('const',${name_tuple(first)},${tuple(list_items(second).map(level_tuple))})" }
-	if kind == MARKED { return "('mdata',${term_tuple(first)})" }
-	if kind == PROJECTION { return "('proj',${name_tuple(first)},${second},${term_tuple(term_third(term))})" }
-	if kind == LET { return "('letE',${term_tuple(first)},${term_tuple(second)},${term_tuple(term_third(term))})" }
-	word = if kind == APPLY then "app" else if kind == PI then "forallE" else "lam"
+	if kind == TermKind.Bound { return "('bvar',${first})" }
+	if kind == TermKind.Sort { return "('sort',${level_tuple(first)})" }
+	if kind == TermKind.Constant { return "('const',${name_tuple(first)},${tuple(list_items(second).map(level_tuple))})" }
+	if kind == TermKind.Marked { return "('mdata',${term_tuple(first)})" }
+	if kind == TermKind.Projection { return "('proj',${name_tuple(first)},${second},${term_tuple(term_third(term))})" }
+	if kind == TermKind.Let { return "('letE',${term_tuple(first)},${term_tuple(second)},${term_tuple(term_third(term))})" }
+	word = if kind == TermKind.Apply then "app" else if kind == TermKind.Pi then "forallE" else "lam"
 	"('${word}',${term_tuple(first)},${term_tuple(second)})"
 }
 bit(holds: bool) as text := if holds then "1" else "0"

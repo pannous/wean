@@ -124,7 +124,7 @@ local_type(local: int) as int := checker.local_types#term_first(local)
 local_value(local: int) as int := checker.local_values#term_first(local)
 
 # the body with the locals bound again, each by a binder of this kind, or by a let that is left out if nothing uses it
-binding_locals(kind: int, locals: list<int>, body: int) as int := {
+binding_locals(kind: TermKind, locals: list<int>, body: int) as int := {
 	made = closed_over(body, locals, #locals)
 	at = #locals
 	while at > 0 {
@@ -133,7 +133,7 @@ binding_locals(kind: int, locals: list<int>, body: int) as int := {
 		type = closed_over(local_type(local), locals, at)
 		value = local_value(local)
 		if value == NO_TERM {
-			made = if kind == PI then pi(type, made) else lambda(type, made)
+			made = if kind == TermKind.Pi then pi(type, made) else lambda(type, made)
 			name_binder(made, checker.local_names#term_first(local))
 		} else {
 			# filled with one thing and with another it is the same exactly if it has no place to fill
@@ -150,15 +150,15 @@ binding_locals(kind: int, locals: list<int>, body: int) as int := {
 # --- types
 
 ensure_sort(term: int) as int := {
-	if term_kind(term) == SORT { return term }
+	if term_kind(term) == TermKind.Sort { return term }
 	normal = whnf(term)
-	if term_kind(normal) != SORT { raise "type expected" }
+	if term_kind(normal) != TermKind.Sort { raise "type expected" }
 	normal
 }
 ensure_pi(term: int) as int := {
-	if term_kind(term) == PI { return term }
+	if term_kind(term) == TermKind.Pi { return term }
 	normal = whnf(term)
-	if term_kind(normal) != PI { raise "function expected" }
+	if term_kind(normal) != TermKind.Pi { raise "function expected" }
 	normal
 }
 check_level(level: int) := {
@@ -190,19 +190,19 @@ type_of(term: int, checking: bool) as int := {
 }
 type_by_kind(term: int, checking: bool) as int := {
 	kind = term_kind(term)
-	if kind == APPLY { return if checking then checked_application(term) else inferred_application(term) }
-	if kind == CONSTANT { return constant_type(term, checking) }
-	if kind == FREE { return local_type(term) }
-	if kind == LAMBDA { return lambda_type(term, checking) }
-	if kind == PI { return pi_type(term, checking) }
-	if kind == SORT {
+	if kind == TermKind.Apply { return if checking then checked_application(term) else inferred_application(term) }
+	if kind == TermKind.Constant { return constant_type(term, checking) }
+	if kind == TermKind.Free { return local_type(term) }
+	if kind == TermKind.Lambda { return lambda_type(term, checking) }
+	if kind == TermKind.Pi { return pi_type(term, checking) }
+	if kind == TermKind.Sort {
 		if checking { check_level(term_first(term)) }
 		return sort(successor(term_first(term)))
 	}
-	if kind == LET { return let_type(term, checking) }
-	if kind == PROJECTION { return projection_type(term, checking) }
-	if kind == MARKED { return type_of(term_first(term), checking) }
-	if kind == NATURAL then nat_type else string_type
+	if kind == TermKind.Let { return let_type(term, checking) }
+	if kind == TermKind.Projection { return projection_type(term, checking) }
+	if kind == TermKind.Marked { return type_of(term_first(term), checking) }
+	if kind == TermKind.Natural then nat_type else string_type
 }
 constant_type(term: int, checking: bool) as int := {
 	of = constant_named(term_first(term))
@@ -218,19 +218,19 @@ constant_type(term: int, checking: bool) as int := {
 lambda_type(term: int, checking: bool) as int := {
 	locals: list<int> = []
 	body = term
-	while term_kind(body) == LAMBDA {
+	while term_kind(body) == TermKind.Lambda {
 		domain = filled(term_first(body), locals)
 		if checking { ensure_sort(type_of(domain, yes)) }
 		locals.add(new_local(domain, NO_TERM, binder_names[body - 1]))
 		body = term_second(body)
 	}
-	binding_locals(PI, locals, beta_if_cheap(type_of(filled(body, locals), checking)))
+	binding_locals(TermKind.Pi, locals, beta_if_cheap(type_of(filled(body, locals), checking)))
 }
 pi_type(term: int, checking: bool) as int := {
 	locals: list<int> = []
 	domain_levels: list<int> = []
 	body = term
-	while term_kind(body) == PI {
+	while term_kind(body) == TermKind.Pi {
 		domain = filled(term_first(body), locals)
 		domain_levels.add(term_first(ensure_sort(type_of(domain, checking))))
 		locals.add(new_local(domain, NO_TERM, binder_names[body - 1]))
@@ -258,7 +258,7 @@ inferred_application(term: int) as int := {
 	type = infer(head_of(term))
 	from = 0
 	for at in 0 .. #items {
-		if term_kind(type) != PI {
+		if term_kind(type) != TermKind.Pi {
 			type = ensure_pi(filled_from(type, items, from, at - from))
 			from = at
 		}
@@ -269,7 +269,7 @@ inferred_application(term: int) as int := {
 let_type(term: int, checking: bool) as int := {
 	locals: list<int> = []
 	body = term
-	while term_kind(body) == LET {
+	while term_kind(body) == TermKind.Let {
 		type = filled(term_first(body), locals)
 		value = filled(term_second(body), locals)
 		if checking {
@@ -279,7 +279,7 @@ let_type(term: int, checking: bool) as int := {
 		locals.add(new_local(type, value, binder_names[body - 1]))
 		body = term_third(body)
 	}
-	binding_locals(PI, locals, beta_if_cheap(type_of(filled(body, locals), checking)))
+	binding_locals(TermKind.Pi, locals, beta_if_cheap(type_of(filled(body, locals), checking)))
 }
 projection_type(term: int, checking: bool) as int := {
 	of = term_third(term)
@@ -307,7 +307,7 @@ projection_type(term: int, checking: bool) as int := {
 }
 projected_pi(type: int) as int := {
 	normal = whnf(type)
-	if term_kind(normal) != PI { raise "invalid projection" }
+	if term_kind(normal) != TermKind.Pi { raise "invalid projection" }
 	normal
 }
 
@@ -316,19 +316,19 @@ projected_pi(type: int) as int := {
 # a lambda applied, reduced where that only drops arguments or picks one
 beta_if_cheap(term: int) as int := {
 	body = head_of(term)
-	if term_kind(term) != APPLY or term_kind(body) != LAMBDA { return term }
+	if term_kind(term) != TermKind.Apply or term_kind(body) != TermKind.Lambda { return term }
 	items = arguments(term)
 	taken = 0
-	while term_kind(body) == LAMBDA and taken < #items { taken += 1; body = term_second(body) }
+	while term_kind(body) == TermKind.Lambda and taken < #items { taken += 1; body = term_second(body) }
 	if loose(body) == 0 { return applied_from(body, items, taken, #items) }
-	if term_kind(body) == BOUND then applied_from(items[taken - 1 - term_first(body)], items, taken, #items) else term
+	if term_kind(body) == TermKind.Bound then applied_from(items[taken - 1 - term_first(body)], items, taken, #items) else term
 }
 /* The head reduced without unfolding definitions. A cheap recursor's argument is not checker.unfolded either, nor is what a
    cheap projection projects. */
 whnf_core(term: int, cheap_recursor: bool, cheap_projection: bool) as int := {
 	kind = term_kind(term)
-	if kind == MARKED { return whnf_core(term_first(term), cheap_recursor, cheap_projection) }
-	if kind != APPLY and kind != LET and kind != PROJECTION and (kind != FREE or local_value(term) == NO_TERM) { return term }
+	if kind == TermKind.Marked { return whnf_core(term_first(term), cheap_recursor, cheap_projection) }
+	if kind != TermKind.Apply and kind != TermKind.Let and kind != TermKind.Projection and (kind != TermKind.Free or local_value(term) == NO_TERM) { return term }
 	known = checker.heads.get(term)
 	if known != ø { return known }
 	deeper()
@@ -337,20 +337,20 @@ whnf_core(term: int, cheap_recursor: bool, cheap_projection: bool) as int := {
 	if not cheap_recursor and not cheap_projection { checker.heads[term] = normal }
 	normal
 }
-head_step(term: int, kind: int, cheap_recursor: bool, cheap_projection: bool) as int := {
-	if kind == FREE { return whnf_core(local_value(term), cheap_recursor, cheap_projection) }
-	if kind == LET { return whnf_core(filled_with(term_third(term), term_second(term)), cheap_recursor, cheap_projection) }
-	if kind == PROJECTION {
+head_step(term: int, kind: TermKind, cheap_recursor: bool, cheap_projection: bool) as int := {
+	if kind == TermKind.Free { return whnf_core(local_value(term), cheap_recursor, cheap_projection) }
+	if kind == TermKind.Let { return whnf_core(filled_with(term_third(term), term_second(term)), cheap_recursor, cheap_projection) }
+	if kind == TermKind.Projection {
 		field = projected(term, cheap_recursor, cheap_projection)
 		return if field == NO_TERM then term else whnf_core(field, cheap_recursor, cheap_projection)
 	}
 	first_head = head_of(term)
 	head = whnf_core(first_head, cheap_recursor, cheap_projection)
-	if term_kind(head) == LAMBDA {
+	if term_kind(head) == TermKind.Lambda {
 		items = arguments(term)
 		body = term_second(head)
 		taken = 1
-		while term_kind(body) == LAMBDA and taken < #items { body = term_second(body); taken += 1 }
+		while term_kind(body) == TermKind.Lambda and taken < #items { body = term_second(body); taken += 1 }
 		return whnf_core(applied_from(filled_from(body, items, 0, taken), items, taken, #items), cheap_recursor, cheap_projection)
 	}
 	if head != first_head { return whnf_core(applied(head, arguments(term)), cheap_recursor, cheap_projection) }
@@ -363,9 +363,9 @@ projected(term: int, cheap_recursor: bool, cheap_projection: bool) as int := {
 }
 # the field of a structure's constructor applied, NO_TERM if the term is none
 field_of(term: int, structure: int, field: int) as int := {
-	made = if term_kind(term) == STRING then whnf(string_as_constructor(term)) else term
+	made = if term_kind(term) == TermKind.String then whnf(string_as_constructor(term)) else term
 	head = head_of(made)
-	if term_kind(head) != CONSTANT { return NO_TERM }
+	if term_kind(head) != TermKind.Constant { return NO_TERM }
 	constructor = constant_named(term_first(head)).constructor
 	if constructor == ø { return NO_TERM }
 	if constructor.family != structure { return NO_TERM }
@@ -374,7 +374,7 @@ field_of(term: int, structure: int, field: int) as int := {
 }
 # a quotient's or an inductive type's recursor one step on, NO_TERM if it is stuck
 recursion_step(term: int, head: int, cheap_recursor: bool, cheap_projection: bool) as int := {
-	if term_kind(head) != CONSTANT { return NO_TERM }
+	if term_kind(head) != TermKind.Constant { return NO_TERM }
 	name = term_first(head)
 	if environment_state.has_quotients {
 		if name == quotient_lift { return quotient_step(term, 5) }
@@ -402,11 +402,11 @@ recursor_step(term: int, head: int, of: Constant, recursor: Recursor, cheap_recu
 	if recursor.by_type_alone { major = constructor_by_type(major, recursor, cheap_recursor, cheap_projection) }
 	major = recursor_whnf(major, cheap_recursor, cheap_projection)
 	kind = term_kind(major)
-	if kind == NATURAL { major = natural_as_constructor(major) } else if kind == STRING {
+	if kind == TermKind.Natural { major = natural_as_constructor(major) } else if kind == TermKind.String {
 		major = recursor_whnf(string_as_constructor(major), cheap_recursor, cheap_projection)
 	} else { major = structure_expanded(major, recursor.family, cheap_recursor, cheap_projection) }
 	major_head = head_of(major)
-	if term_kind(major_head) != CONSTANT { return NO_TERM }
+	if term_kind(major_head) != TermKind.Constant { return NO_TERM }
 	rule = recursor.rules.find(rule => rule.constructor == term_first(major_head))
 	if rule == ø { return NO_TERM }
 	given = arguments(major)
@@ -444,7 +444,7 @@ structure_expanded(term: int, name: int, cheap_recursor: bool, cheap_projection:
 }
 is_constructor_applied(term: int) as bool := {
 	head = head_of(term)
-	if term_kind(head) != CONSTANT { return no }
+	if term_kind(head) != TermKind.Constant { return no }
 	of = constants.get(term_first(head))
 	if of == ø then no else of.kind == ConstantKind.Constructor
 }
@@ -475,7 +475,7 @@ unfolding(term: int) as int := {
 }
 whnf(term: int) as int := {
 	kind = term_kind(term)
-	if kind == SORT or kind == PI or kind == NATURAL or kind == STRING or kind == BOUND or (kind == FREE and local_value(term) == NO_TERM) { return term }
+	if kind == TermKind.Sort or kind == TermKind.Pi or kind == TermKind.Natural or kind == TermKind.String or kind == TermKind.Bound or (kind == TermKind.Free and local_value(term) == NO_TERM) { return term }
 	known = checker.normals.get(term)
 	if known != ø { return known }
 	normal = term
@@ -491,12 +491,12 @@ whnf(term: int) as int := {
 }
 # Lean's kernel runs compiled code here (Lean.ofReduceBool): wean has none to run
 refuse_native(term: int) := {
-	if term_kind(term) == APPLY and term_kind(term_second(term)) == CONSTANT and (term_first(term) == reduce_bool or term_first(term) == reduce_nat_natively) { give_up("compiled code is not run: Lean.reduceBool, Lean.reduceNat") }
+	if term_kind(term) == TermKind.Apply and term_kind(term_second(term)) == TermKind.Constant and (term_first(term) == reduce_bool or term_first(term) == reduce_nat_natively) { give_up("compiled code is not run: Lean.reduceBool, Lean.reduceNat") }
 }
 
 # --- numerals
 
-is_numeral(term: int) as bool := term == nat_zero or term_kind(term) == NATURAL
+is_numeral(term: int) as bool := term == nat_zero or term_kind(term) == TermKind.Natural
 numeral_value(term: int) as int := if term == nat_zero then 0 else natural_value(term)
 too_large = 2 ** MOST_BITS
 # a power of two, at least 64, that the value has no more bits than
@@ -531,13 +531,13 @@ common_divisor(left: int, right: int) as int := {
 }
 # the value of a function on numerals that Lean's kernel computes itself, NO_TERM if the term is none
 nat_computed(term: int) as int := {
-	if term_kind(term) != APPLY or not checker.computes { return NO_TERM }
+	if term_kind(term) != TermKind.Apply or not checker.computes { return NO_TERM }
 	function = term_first(term)
 	if function == nat_successor {
 		of = whnf(term_second(term))
 		return if is_numeral(of) then sized(numeral_value(of) + 1) else NO_TERM
 	}
-	if term_kind(function) != APPLY { return NO_TERM }
+	if term_kind(function) != TermKind.Apply { return NO_TERM }
 	operation = nat_operations.get(term_first(function))
 	if operation == ø { return NO_TERM }
 	left = whnf(term_second(function))
@@ -625,8 +625,8 @@ compared(left: int, right: int) as bool := {
 	if one == other { return yes }
 	kind = term_kind(one)
 	if kind == term_kind(other) {
-		if kind == CONSTANT and term_first(one) == term_first(other) and same_levels(term_second(one), term_second(other)) { return yes }
-		if kind == PROJECTION and term_first(one) == term_first(other) and term_second(one) == term_second(other) {
+		if kind == TermKind.Constant and term_first(one) == term_first(other) and same_levels(term_second(one), term_second(other)) { return yes }
+		if kind == TermKind.Projection and term_first(one) == term_first(other) and term_second(one) == term_second(other) {
 			if same_projected(Sides(term_third(one), term_third(other)), term_first(one), term_second(one)) { return yes }
 		}
 	}
@@ -645,11 +645,11 @@ quickly_same(left: int, right: int) as Sameness := {
 	kind = term_kind(left)
 	if kind != term_kind(right) { return Sameness.Unsettled }
 	if is_binder(kind) { return answer(same_binders(left, right, kind)) }
-	if kind == MARKED { return answer(is_same(term_first(left), term_first(right))) }
-	if kind == SORT { return answer(same_level(term_first(left), term_first(right))) }
-	if kind == NATURAL or kind == STRING then Sameness.Different else Sameness.Unsettled
+	if kind == TermKind.Marked { return answer(is_same(term_first(left), term_first(right))) }
+	if kind == TermKind.Sort { return answer(same_level(term_first(left), term_first(right))) }
+	if kind == TermKind.Natural or kind == TermKind.String then Sameness.Different else Sameness.Unsettled
 }
-same_binders(left: int, right: int, kind: int) as bool := {
+same_binders(left: int, right: int, kind: TermKind) as bool := {
 	locals: list<int> = []
 	one = left
 	other = right
@@ -684,10 +684,10 @@ same_by_unfolding(sides: Sides) as Sameness := {
 	}
 	Sameness.Unsettled
 }
-is_zero_numeral(term: int) as bool := term == nat_zero or (term_kind(term) == NATURAL and natural_value(term) == 0)
+is_zero_numeral(term: int) as bool := term == nat_zero or (term_kind(term) == TermKind.Natural and natural_value(term) == 0)
 predecessor(term: int) as int := {
-	if term_kind(term) == NATURAL { return if natural_value(term) == 0 then NO_TERM else natural(natural_value(term) - 1) }
-	if term_kind(term) == APPLY and term_first(term) == nat_successor then term_second(term) else NO_TERM
+	if term_kind(term) == TermKind.Natural { return if natural_value(term) == 0 then NO_TERM else natural(natural_value(term) - 1) }
+	if term_kind(term) == TermKind.Apply and term_first(term) == nat_successor then term_second(term) else NO_TERM
 }
 same_successors(left: int, right: int) as Sameness := {
 	if is_zero_numeral(left) and is_zero_numeral(right) { return Sameness.Same }
@@ -699,7 +699,7 @@ same_successors(left: int, right: int) as Sameness := {
 unfolded_on(term: int) as int := whnf_core(unfolding(term), no, yes)
 # a projection applied, reduced; NO_TERM if the term is none or stays as it is
 projection_reduced(term: int) as int := {
-	if term_kind(head_of(term)) != PROJECTION { return NO_TERM }
+	if term_kind(head_of(term)) != TermKind.Projection { return NO_TERM }
 	reduced = whnf_core(term, no, no)
 	if reduced == term then NO_TERM else reduced
 }
@@ -715,7 +715,7 @@ unfolding_step(sides: Sides) as Sameness := {
 		reduced = projection_reduced(sides.left)
 		if reduced == NO_TERM { sides.right = unfolded_on(sides.right) } else { sides.left = reduced }
 	} else if one.hint > other.hint { sides.left = unfolded_on(sides.left) } else if one.hint < other.hint { sides.right = unfolded_on(sides.right) } else {
-		if one.name == other.name and one.hint >= 0 and one.hint < ABBREVIATION and term_kind(sides.left) == APPLY and term_kind(sides.right) == APPLY {
+		if one.name == other.name and one.hint >= 0 and one.hint < ABBREVIATION and term_kind(sides.left) == TermKind.Apply and term_kind(sides.right) == TermKind.Apply {
 			key = pair_key(sides.left, sides.right)
 			if checker.different_pairs.get(key) == ø {
 				if same_levels(term_second(head_of(sides.left)), term_second(head_of(sides.right))) and same_arguments(sides.left, sides.right) { return Sameness.Same }
@@ -732,12 +732,12 @@ unfolding_step(sides: Sides) as Sameness := {
 same_arguments(left: int, right: int) as bool := {
 	one = left
 	other = right
-	while term_kind(one) == APPLY and term_kind(other) == APPLY {
+	while term_kind(one) == TermKind.Apply and term_kind(other) == TermKind.Apply {
 		if not is_same(term_second(one), term_second(other)) { return no }
 		one = term_first(one)
 		other = term_first(other)
 	}
-	term_kind(one) != APPLY and term_kind(other) != APPLY
+	term_kind(one) != TermKind.Apply and term_kind(other) != TermKind.Apply
 }
 same_projected(sides: Sides, structure: int, field: int) as bool := {
 	found = Sameness.Moved
@@ -753,7 +753,7 @@ same_projected(sides: Sides, structure: int, field: int) as bool := {
 	is_same_core(sides.left, sides.right)
 }
 same_applications(left: int, right: int) as bool := {
-	if term_kind(left) != APPLY or term_kind(right) != APPLY { return no }
+	if term_kind(left) != TermKind.Apply or term_kind(right) != TermKind.Apply { return no }
 	if not is_same(head_of(left), head_of(right)) { return no }
 	ones = arguments(left)
 	others = arguments(right)
@@ -763,14 +763,14 @@ same_applications(left: int, right: int) as bool := {
 }
 # a lambda and a function that is none
 same_by_eta(left: int, right: int) as bool := {
-	if term_kind(left) != LAMBDA or term_kind(right) == LAMBDA { return no }
+	if term_kind(left) != TermKind.Lambda or term_kind(right) == TermKind.Lambda { return no }
 	type = whnf(infer(right))
-	term_kind(type) == PI and is_same(left, lambda(term_first(type), apply(right, bound(0))))
+	term_kind(type) == TermKind.Pi and is_same(left, lambda(term_first(type), apply(right, bound(0))))
 }
 # a value and a structure's constructor applied to each of that value's fields
 same_as_structure(left: int, right: int) as bool := {
 	head = head_of(right)
-	if term_kind(head) != CONSTANT { return no }
+	if term_kind(head) != TermKind.Constant { return no }
 	constructor = constant_named(term_first(head)).constructor
 	if constructor == ø { return no }
 	if argument_count(right) != constructor.parameters + constructor.fields or not is_plain_structure(constructor.family) { return no }
@@ -782,14 +782,14 @@ same_as_structure(left: int, right: int) as bool := {
 	yes
 }
 same_as_text(left: int, right: int) as Sameness := {
-	if term_kind(left) != STRING or term_kind(right) != APPLY or term_first(right) != string_of_list { return Sameness.Unsettled }
+	if term_kind(left) != TermKind.String or term_kind(right) != TermKind.Apply or term_first(right) != string_of_list { return Sameness.Unsettled }
 	answer(is_same_core(whnf(string_as_constructor(left)), right))
 }
 # two values of a structure without fields
 same_as_units(left: int, right: int) as bool := {
 	type = whnf(infer(left))
 	head = head_of(type)
-	if term_kind(head) != CONSTANT or not is_plain_structure(term_first(head)) { return no }
+	if term_kind(head) != TermKind.Constant or not is_plain_structure(term_first(head)) { return no }
 	maker = (constant_named(term_first(head)).family)!.constructors[0]
 	if (constant_named(maker).constructor)!.fields != 0 { return no }
 	is_same_core(type, infer(right))

@@ -53,19 +53,19 @@ declare_quotients() := {
 	r = new_local(arrow(alpha, arrow(alpha, prop)), NO_TERM, named("r"))
 	quotient = applied(constant(quot, listed(u, EMPTY)), [alpha, r])
 	a = new_local(alpha, NO_TERM, named("a"))
-	add_quotient(quot, [named("u")], binding_locals(PI, [alpha, r], sort(u)))
-	add_quotient(quotient_maker, [named("u")], binding_locals(PI, [alpha, r, a], quotient))
+	add_quotient(quot, [named("u")], binding_locals(TermKind.Pi, [alpha, r], sort(u)))
+	add_quotient(quotient_maker, [named("u")], binding_locals(TermKind.Pi, [alpha, r, a], quotient))
 	beta = new_local(sort(v), NO_TERM, named("β"))
 	f = new_local(arrow(alpha, beta), NO_TERM, named("f"))
 	b = new_local(alpha, NO_TERM, named("b"))
 	agree = applied(constant(named("Eq"), listed(v, EMPTY)), [beta, apply(f, a), apply(f, b)])
-	respected = binding_locals(PI, [a, b], arrow(applied(r, [a, b]), agree))
-	add_quotient(quotient_lift, [named("u"), named("v")], binding_locals(PI, [alpha, r, beta, f], arrow(respected, arrow(quotient, beta))))
+	respected = binding_locals(TermKind.Pi, [a, b], arrow(applied(r, [a, b]), agree))
+	add_quotient(quotient_lift, [named("u"), named("v")], binding_locals(TermKind.Pi, [alpha, r, beta, f], arrow(respected, arrow(quotient, beta))))
 	motive = new_local(arrow(quotient, prop), NO_TERM, named("β"))
 	made = applied(constant(quotient_maker, listed(u, EMPTY)), [alpha, r, a])
 	q = new_local(quotient, NO_TERM, named("q"))
-	for_each_made = binding_locals(PI, [a], apply(motive, made))
-	add_quotient(quotient_induction, [named("u")], binding_locals(PI, [alpha, r, motive], arrow(for_each_made, binding_locals(PI, [q], apply(motive, q)))))
+	for_each_made = binding_locals(TermKind.Pi, [a], apply(motive, made))
+	add_quotient(quotient_induction, [named("u")], binding_locals(TermKind.Pi, [alpha, r, motive], arrow(for_each_made, binding_locals(TermKind.Pi, [q], apply(motive, q)))))
 	environment_state.has_quotients = yes
 }
 add_quotient(name: int, parameters: list<int>, type: int) := { add_constant(Constant(name, ConstantKind.Quotient, parameters, type)) }
@@ -78,10 +78,10 @@ refuse_other_equality() := {
 	if #equality.parameters != 1 { raise "failed to initialize quot module, unexpected number of universe params at 'Eq' type" }
 	if #family.constructors != 1 { raise "failed to initialize quot module, unexpected number of constructors for 'Eq' type" }
 	alpha = new_local(sort(parameter(equality.parameters[0])), NO_TERM, named("α"))
-	if equality.type != binding_locals(PI, [alpha], arrow(alpha, arrow(alpha, prop))) { raise "failed to initialize quot module, 'Eq' has an expected type" }
+	if equality.type != binding_locals(TermKind.Pi, [alpha], arrow(alpha, arrow(alpha, prop))) { raise "failed to initialize quot module, 'Eq' has an expected type" }
 	reflexivity = constant_named(family.constructors[0])
 	level = parameter(reflexivity.parameters[0])
 	other_alpha = new_local(sort(level), NO_TERM, named("α"))
 	a = new_local(other_alpha, NO_TERM, named("a"))
-	if reflexivity.type != binding_locals(PI, [other_alpha, a], applied(constant(named("Eq"), listed(level, EMPTY)), [other_alpha, a, a])) { raise "failed to initialize quot module, unexpected type for 'Eq' type constructor" }
+	if reflexivity.type != binding_locals(TermKind.Pi, [other_alpha, a], applied(constant(named("Eq"), listed(level, EMPTY)), [other_alpha, a, a])) { raise "failed to initialize quot module, unexpected type for 'Eq' type constructor" }
 }

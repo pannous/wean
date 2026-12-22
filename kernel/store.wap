@@ -13,6 +13,7 @@ HASH_FACTOR := 16777619
 HASH_BITS := 30
 HASH_MASK := (1 << HASH_BITS) - 1
 
+# a record's kind is a NamePart, a LevelKind or a TermKind `as int`; lists have one kind only
 class Table { kinds: list<int>; firsts: list<int>; seconds: list<int>; thirds: list<int>; slots: list<int> }
 table() as Table := Table([], [], [], [], zeros(FIRST_SLOTS))
 zeros(count: int) as list<int> := {
@@ -71,8 +72,7 @@ widened(of: Table) := {
 
 # --- names: a name is its prefix and one part, a text or a number
 
-NAME_TEXT := 1
-NAME_NUMBER := 2
+enum NamePart { Text, Number }
 ANONYMOUS := 0
 names: Table = table()
 words: list<text> = []
@@ -85,11 +85,11 @@ word_number(word: text) as int := {
 	word_places[word] = #words
 	#words
 }
-name_of_text(prefix: int, word: text) as int := interned(names, NAME_TEXT, prefix, word_number(word), 0)
-name_of_number(prefix: int, number: int) as int := interned(names, NAME_NUMBER, prefix, number, 0)
+name_of_text(prefix: int, word: text) as int := interned(names, NamePart.Text as int, prefix, word_number(word), 0)
+name_of_number(prefix: int, number: int) as int := interned(names, NamePart.Number as int, prefix, number, 0)
 name_prefix(name: int) as int := names.firsts[name - 1]
 name_part(name: int) as text := if name_is_text(name) then words[names.seconds[name - 1] - 1] else text(name_number(name))
-name_is_text(name: int) as bool := names.kinds[name - 1] == NAME_TEXT
+name_is_text(name: int) as bool := names.kinds[name - 1] == (NamePart.Text as int)
 name_number(name: int) as int := names.seconds[name - 1]
 # `Nat.add` of a dotted text, each part a text
 named(dotted: text) as int := dotted.split(".").fold(ANONYMOUS, name_of_text)
@@ -101,21 +101,21 @@ name_text(name: int) as text := {
 # --- universe levels
 
 LEVEL_ZERO := 0
-SUCCESSOR := 1
-MAX := 2
-IMAX := 3
-PARAMETER := 4
+enum LevelKind { Zero, Successor, Max, Imax, Parameter }
+# the cases by their number: `number as LevelKind` makes a list of all of them each time it runs
+level_kinds: list<LevelKind> = []
+for number in 0 to (LevelKind.Parameter as int) { level_kinds.add(number as LevelKind) }
 levels: Table = table()
-level_kind(level: int) as int := if level == LEVEL_ZERO then LEVEL_ZERO else levels.kinds[level - 1]
+level_kind(level: int) as LevelKind := if level == LEVEL_ZERO then LevelKind.Zero else level_kinds[levels.kinds[level - 1]]
 level_left(level: int) as int := levels.firsts[level - 1]
 level_right(level: int) as int := levels.seconds[level - 1]
 # whether a level names a parameter
 level_open(level: int) as bool := level != LEVEL_ZERO and levels.thirds[level - 1] == 1
 open_bit(open: bool) as int := if open then 1 else 0
-successor(of: int) as int := interned(levels, SUCCESSOR, of, 0, open_bit(level_open(of)))
-raw_max(left: int, right: int) as int := interned(levels, MAX, left, right, open_bit(level_open(left) or level_open(right)))
-raw_imax(left: int, right: int) as int := interned(levels, IMAX, left, right, open_bit(level_open(left) or level_open(right)))
-parameter(name: int) as int := interned(levels, PARAMETER, name, 0, 1)
+successor(of: int) as int := interned(levels, LevelKind.Successor as int, of, 0, open_bit(level_open(of)))
+raw_max(left: int, right: int) as int := interned(levels, LevelKind.Max as int, left, right, open_bit(level_open(left) or level_open(right)))
+raw_imax(left: int, right: int) as int := interned(levels, LevelKind.Imax as int, left, right, open_bit(level_open(left) or level_open(right)))
+parameter(name: int) as int := interned(levels, LevelKind.Parameter as int, name, 0, 1)
 
 # --- lists of numbers, a constant's levels: a first one and the rest
 
@@ -138,19 +138,25 @@ list_items(number: int) as list<int> := {
 # --- terms
 
 NO_TERM := 0
-BOUND := 1       # the count of binders between it and its own
-FREE := 2        # a binder the kernel is inside, by its number
-SORT := 3        # its level
-CONSTANT := 4    # its name, its levels
-APPLY := 5       # the function, the argument
-LAMBDA := 6      # the domain, the body
-PI := 7          # the domain, the body
-LET := 8         # the type, the value, the body
-NATURAL := 9     # its place in naturals
-STRING := 10     # its place in words
-PROJECTION := 11 # the structure's name, the field counted from 0, the value
-MARKED := 12     # the term that metadata stands around: what the metadata says is left out, as Lean's reader of export files does
+# those without a part that holds more terms stand first (is_leaf)
+enum TermKind {
+	Bound      # the count of binders between it and its own
+	Free       # a binder the kernel is inside, by its number
+	Sort       # its level
+	Constant   # its name, its levels
+	Natural    # its place in naturals
+	String     # its place in words
+	Apply      # the function, the argument
+	Lambda     # the domain, the body
+	Pi         # the domain, the body
+	Let        # the type, the value, the body
+	Projection # the structure's name, the field counted from 0, the value
+	Marked     # the term that metadata stands around: what the metadata says is left out, as Lean's reader of export files does
+}
+is_leaf(kind: TermKind) as bool := (kind as int) < (TermKind.Apply as int)
 terms: Table = table()
+# of each term: its kind once more, as a case: read far more often than any other part, and a case made of a number costs a lookup
+term_kinds: list<TermKind> = []
 # of each term: how many binders around it its loose variables reach, twice doubled, + 2 with a free variable, + 1 with a level parameter
 reaches: list<int> = []
 HOLDS_PARAMETER := 1
@@ -161,7 +167,7 @@ binder_names: list<int> = []
 naturals: list<int> = []
 natural_places: map<int, int> = {}
 
-term_kind(term: int) as int := terms.kinds[term - 1]
+term_kind(term: int) as TermKind := term_kinds[term - 1]
 term_first(term: int) as int := terms.firsts[term - 1]
 term_second(term: int) as int := terms.seconds[term - 1]
 term_third(term: int) as int := terms.thirds[term - 1]
@@ -169,9 +175,10 @@ loose(term: int) as int := reaches[term - 1] >> LOOSE_SHIFT
 holds_free(term: int) as bool := (reaches[term - 1] & HOLDS_FREE) != 0
 holds_parameter(term: int) as bool := (reaches[term - 1] & HOLDS_PARAMETER) != 0
 
-made_term(kind: int, first: int, second: int, third: int, loose: int, holds: int) as int := {
-	term = interned(terms, kind, first, second, third)
+made_term(kind: TermKind, first: int, second: int, third: int, loose: int, holds: int) as int := {
+	term = interned(terms, kind as int, first, second, third)
 	if term > #reaches {
+		term_kinds.add(kind)
 		reaches.add((loose << LOOSE_SHIFT) | holds)
 		binder_names.add(ANONYMOUS)
 	}
@@ -181,19 +188,19 @@ name_binder(term: int, name: int) := { if binder_names[term - 1] == ANONYMOUS { 
 # forgets the terms made since there were `count` of them
 forget_terms(count: int) := {
 	shortened(terms, count)
-	while #reaches > count { reaches.pop(); binder_names.pop() }
+	while #reaches > count { term_kinds.pop(); reaches.pop(); binder_names.pop() }
 }
 holding(term: int) as int := reaches[term - 1] & (HOLDS_FREE | HOLDS_PARAMETER)
 under_binder(term: int) as int := max(loose(term) - 1, 0)
 
-bound(index: int) as int := made_term(BOUND, index, 0, 0, index + 1, 0)
-free(number: int) as int := made_term(FREE, number, 0, 0, 0, HOLDS_FREE)
-sort(level: int) as int := made_term(SORT, level, 0, 0, 0, open_bit(level_open(level)))
-constant(name: int, level_list: int) as int := made_term(CONSTANT, name, level_list, 0, 0, open_bit(list_items(level_list).any(level_open)))
-apply(function: int, argument: int) as int := made_term(APPLY, function, argument, 0, max(loose(function), loose(argument)), holding(function) | holding(argument))
-lambda(domain: int, body: int) as int := made_term(LAMBDA, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
-pi(domain: int, body: int) as int := made_term(PI, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
-let_in(type: int, value: int, body: int) as int := made_term(LET, type, value, body, max(max(loose(type), loose(value)), under_binder(body)), holding(type) | holding(value) | holding(body))
+bound(index: int) as int := made_term(TermKind.Bound, index, 0, 0, index + 1, 0)
+free(number: int) as int := made_term(TermKind.Free, number, 0, 0, 0, HOLDS_FREE)
+sort(level: int) as int := made_term(TermKind.Sort, level, 0, 0, 0, open_bit(level_open(level)))
+constant(name: int, level_list: int) as int := made_term(TermKind.Constant, name, level_list, 0, 0, open_bit(list_items(level_list).any(level_open)))
+apply(function: int, argument: int) as int := made_term(TermKind.Apply, function, argument, 0, max(loose(function), loose(argument)), holding(function) | holding(argument))
+lambda(domain: int, body: int) as int := made_term(TermKind.Lambda, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
+pi(domain: int, body: int) as int := made_term(TermKind.Pi, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
+let_in(type: int, value: int, body: int) as int := made_term(TermKind.Let, type, value, body, max(max(loose(type), loose(value)), under_binder(body)), holding(type) | holding(value) | holding(body))
 natural_place(value: int) as int := {
 	known = natural_places.get(value)
 	if known != ø { return known }
@@ -201,9 +208,9 @@ natural_place(value: int) as int := {
 	natural_places[value] = #naturals
 	#naturals
 }
-natural(value: int) as int := made_term(NATURAL, natural_place(value), 0, 0, 0, 0)
+natural(value: int) as int := made_term(TermKind.Natural, natural_place(value), 0, 0, 0, 0)
 natural_value(term: int) as int := naturals[term_first(term) - 1]
-text_literal(value: text) as int := made_term(STRING, word_number(value), 0, 0, 0, 0)
+text_literal(value: text) as int := made_term(TermKind.String, word_number(value), 0, 0, 0, 0)
 string_value(term: int) as text := words[term_first(term) - 1]
-marked(term: int) as int := made_term(MARKED, term, 0, 0, loose(term), holding(term))
-projection(structure: int, field: int, of: int) as int := made_term(PROJECTION, structure, field, of, loose(of), holding(of))
+marked(term: int) as int := made_term(TermKind.Marked, term, 0, 0, loose(term), holding(term))
+projection(structure: int, field: int, of: int) as int := made_term(TermKind.Projection, structure, field, of, loose(of), holding(of))

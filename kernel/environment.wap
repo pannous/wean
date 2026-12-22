@@ -54,7 +54,7 @@ major_family(type: int, major: int) as int := {
 # the unfoldable constant a term is or applies, with as many levels as it declares
 unfoldable(term: int) as Constant? := {
 	head = head_of(term)
-	if term_kind(head) != CONSTANT { return ø }
+	if term_kind(head) != TermKind.Constant { return ø }
 	found = constants.get(term_first(head))
 	if found == ø { return ø }
 	if (found.kind == ConstantKind.Definition or found.kind == ConstantKind.Theorem) and #list_items(term_second(head)) == #found.parameters then found else ø

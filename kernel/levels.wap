@@ -5,25 +5,25 @@ use store
 level_one = successor(LEVEL_ZERO)
 
 # a level is a base, no successor, raised by an offset
-level_base(level: int) as int := if level_kind(level) == SUCCESSOR then level_base(level_left(level)) else level
-level_offset(level: int) as int := if level_kind(level) == SUCCESSOR then 1 + level_offset(level_left(level)) else 0
+level_base(level: int) as int := if level_kind(level) == LevelKind.Successor then level_base(level_left(level)) else level
+level_offset(level: int) as int := if level_kind(level) == LevelKind.Successor then 1 + level_offset(level_left(level)) else 0
 is_explicit(level: int) as bool := level_base(level) == LEVEL_ZERO
 raised(level: int, by: int) as int := if by == 0 then level else successor(raised(level, by - 1))
 
 is_not_zero(level: int) as bool := {
 	kind = level_kind(level)
-	if kind == SUCCESSOR { return yes }
-	if kind == MAX { return is_not_zero(level_left(level)) or is_not_zero(level_right(level)) }
-	kind == IMAX and is_not_zero(level_right(level))
+	if kind == LevelKind.Successor { return yes }
+	if kind == LevelKind.Max { return is_not_zero(level_left(level)) or is_not_zero(level_right(level)) }
+	kind == LevelKind.Imax and is_not_zero(level_right(level))
 }
 # whether the level is zero whatever its parameters are
 is_zero(level: int) as bool := {
 	if level == LEVEL_ZERO { return yes }
 	kind = level_kind(level)
-	if kind == MAX { return is_zero(level_left(level)) and is_zero(level_right(level)) }
-	kind == IMAX and is_zero(level_right(level))
+	if kind == LevelKind.Max { return is_zero(level_left(level)) and is_zero(level_right(level)) }
+	kind == LevelKind.Imax and is_zero(level_right(level))
 }
-is_side_of(level: int, of: int) as bool := level_kind(of) == MAX and (level_left(of) == level or level_right(of) == level)
+is_side_of(level: int, of: int) as bool := level_kind(of) == LevelKind.Max and (level_left(of) == level or level_right(of) == level)
 
 max_level(left: int, right: int) as int := {
 	if is_explicit(left) and is_explicit(right) { return if level_offset(left) >= level_offset(right) then left else right }
@@ -67,13 +67,13 @@ is_level_before(left: int, right: int) as bool := {
 	right_base = level_base(right)
 	if left_base == right_base { return level_offset(left) < level_offset(right) }
 	kind = level_kind(left_base)
-	if kind != level_kind(right_base) { return kind < level_kind(right_base) }
-	if kind == PARAMETER { return compared_names(level_left(left_base), level_left(right_base)) < 0 }
+	if kind != level_kind(right_base) { return (kind as int) < (level_kind(right_base) as int) }
+	if kind == LevelKind.Parameter { return compared_names(level_left(left_base), level_left(right_base)) < 0 }
 	if level_left(left_base) != level_left(right_base) { return is_level_before(level_left(left_base), level_left(right_base)) }
 	is_level_before(level_right(left_base), level_right(right_base))
 }
 add_max_sides(level: int, sides: list<int>) := {
-	if level_kind(level) == MAX {
+	if level_kind(level) == LevelKind.Max {
 		add_max_sides(level_left(level), sides)
 		add_max_sides(level_right(level), sides)
 	} else { sides.add(level) }
@@ -99,8 +99,8 @@ normalized(level: int) as int := {
 	base = level_base(level)
 	offset = level_offset(level)
 	kind = level_kind(base)
-	if kind == IMAX { return raised(imax_level(normal_level(level_left(base)), normal_level(level_right(base))), offset) }
-	if kind != MAX { return level }
+	if kind == LevelKind.Imax { return raised(imax_level(normal_level(level_left(base)), normal_level(level_right(base))), offset) }
+	if kind != LevelKind.Max { return level }
 	sides: list<int> = []
 	add_max_sides(base, sides)
 	flat: list<int> = []
@@ -143,10 +143,10 @@ is_at_least(greater: int, lesser: int) as bool := {
 	if left == right or right == LEVEL_ZERO { return yes }
 	left_kind = level_kind(left)
 	right_kind = level_kind(right)
-	if right_kind == MAX { return is_at_least(left, level_left(right)) and is_at_least(left, level_right(right)) }
-	if left_kind == MAX and (is_at_least(level_left(left), right) or is_at_least(level_right(left), right)) { return yes }
-	if right_kind == IMAX { return is_at_least(left, level_left(right)) and is_at_least(left, level_right(right)) }
-	if left_kind == IMAX { return is_at_least(level_right(left), right) }
+	if right_kind == LevelKind.Max { return is_at_least(left, level_left(right)) and is_at_least(left, level_right(right)) }
+	if left_kind == LevelKind.Max and (is_at_least(level_left(left), right) or is_at_least(level_right(left), right)) { return yes }
+	if right_kind == LevelKind.Imax { return is_at_least(left, level_left(right)) and is_at_least(left, level_right(right)) }
+	if left_kind == LevelKind.Imax { return is_at_least(level_right(left), right) }
 	if level_base(left) == level_base(right) or level_base(right) == LEVEL_ZERO { return level_offset(left) >= level_offset(right) }
 	level_offset(left) == level_offset(right) and level_offset(left) > 0 and is_at_least(level_base(left), level_base(right))
 }
@@ -160,23 +160,23 @@ level_filled(level: int, parameters: list<int>, given: list<int>, anew: bool) as
 	if not level_open(level) { return level }
 	kind = level_kind(level)
 	left = level_left(level)
-	if kind == PARAMETER {
+	if kind == LevelKind.Parameter {
 		for at in 0 .. #parameters { if parameters[at] == left { return given[at] } }
 		return level
 	}
 	new_left = level_filled(left, parameters, given, anew)
-	if kind == SUCCESSOR { return successor(new_left) }
+	if kind == LevelKind.Successor { return successor(new_left) }
 	right = level_right(level)
 	new_right = level_filled(right, parameters, given, anew)
 	if not anew and new_left == left and new_right == right { return level }
-	if kind == MAX then max_level(new_left, new_right) else imax_level(new_left, new_right)
+	if kind == LevelKind.Max then max_level(new_left, new_right) else imax_level(new_left, new_right)
 }
 # the name of a parameter that is not among those declared, ANONYMOUS if there is none
 undeclared_parameter(level: int, declared: list<int>) as int := {
 	if not level_open(level) { return ANONYMOUS }
 	kind = level_kind(level)
 	left = level_left(level)
-	if kind == PARAMETER { return if left in declared then ANONYMOUS else left }
+	if kind == LevelKind.Parameter { return if left in declared then ANONYMOUS else left }
 	found = undeclared_parameter(left, declared)
-	if found != ANONYMOUS or kind == SUCCESSOR then found else undeclared_parameter(level_right(level), declared)
+	if found != ANONYMOUS or kind == LevelKind.Successor then found else undeclared_parameter(level_right(level), declared)
 }
