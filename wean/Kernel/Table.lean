@@ -67,7 +67,9 @@ variable [Keyed α κ] [BEq κ] [Hashable κ]
     else table.widened (Nat.max firstSlots (table.slots.size * 2))
   let slot := table.slotOf (Keyed.key record)
   let { records, slots } := table
-  { records := records.push record, slots := slots.set! slot (records.size + 1) }
+  -- the size is read after the push: read of the old array, it would keep that one, and the push would copy it
+  let records := records.push record
+  { records, slots := slots.set! slot records.size }
 
 /-- The table without the latest records, as long as they are unwanted. -/
 @[specialize] partial def withdrawn (table : Table α) (unwanted : α → Bool) : Table α :=
