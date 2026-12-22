@@ -11,6 +11,8 @@ SECONDS_EACH=${SECONDS_EACH:-20}
 # the Mac is shared: one at a time there, a machine of the cloud is all ours
 case $(uname) in Darwin) AT_ONCE=${AT_ONCE:-1} ;; *) AT_ONCE=${AT_ONCE:-$(nproc)} ;; esac
 STACK_KB=65520
+# to make a program, which may hold all of Lean
+MAKING_SECONDS=600
 # for a module of the library
 MODULE_SECONDS=1200
 LIBRARY=$TREE/lean/src
@@ -62,7 +64,7 @@ one() { # <file.lean>: its row: result, file, detail
 	if isRead "$file"; then
 		start=("$reader" "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
 		[[ $file == */elab_fail/* ]] || start=("${start[@]:0:1}" -Dcompiler.postponeCompile=false "${start[@]:1}")
-	elif ! timeout 120 bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1; then row not-made "$(head -n 3 "$out")"; return; fi
+	elif ! timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1; then row not-made "$(head -n 3 "$out")"; return; fi
 	ulimit -s $STACK_KB
 	status=0
 	timeout "$SECONDS_EACH" "${start[@]}" >"$out" 2>&1 || status=$?
