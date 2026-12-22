@@ -15,12 +15,19 @@ namespace Runtime.Terms
   valueNow x
 
 /-- What is made to find the answer is not counted as work of who asks: Lean's own runtime makes no such objects, and a
-limit is to end the same programs. -/
-@[noinline] def uncounted {α : Type} (answer : Unit → BaseIO α) : BaseIO α := do
+limit is to end the same programs. The call must be of a function that is not inlined, else parts of it may be moved to
+where the answer is used. -/
+@[inline] def uncountedCall {α : Type} (call : BaseIO α) : BaseIO α := do
   let before ← load64 heartbeatsAt.toUSize
-  let made ← answer ()
+  let made ← call
   store64 heartbeatsAt.toUSize before
   return made
+
+@[noinline] def uncounted {α : Type} (answer : Unit → BaseIO α) : BaseIO α := uncountedCall (answer ())
+
+private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := unsafeBaseIO act
+/-- The answer of an action that only reads values and makes new ones. -/
+@[implemented_by runNow] def answerOf {α : Type} [Nonempty α] (_ : BaseIO α) : α := Classical.ofNonempty
 
 /-- Whether an object has more than one owner, or lasts. -/
 @[extern wasm inline "#1 i32.load i32.const 1 i32.ne"] opaque isShared {α : Type} (value : @& α) : Bool
@@ -41,12 +48,29 @@ instance : Hashable Key := ⟨fun key => key.bits >>> 3 ^^^ key.bits >>> 32⟩
 
 abbrev Table (α : Type) := Std.HashMap Key α
 
+/-! A walk's own table, whose rows are not counted as work. -/
+
+abbrev Seen (α : Type) := IO.Ref (Table α)
+
+@[noinline] private def Seen.make (α : Type) : BaseIO (Seen α) := IO.mkRef {}
+@[noinline] private def Seen.look {α : Type} (seen : @& Seen α) (key : Key) : BaseIO (Option α) := return (← seen.get)[key]?
+@[noinline] private def Seen.put {α : Type} (seen : @& Seen α) (key : Key) (value : α) : BaseIO Unit :=
+  seen.modify (·.insert key value)
+@[noinline] private def Seen.enter (seen : @& Seen Unit) (key : Key) : BaseIO Bool :=
+  seen.modifyGet fun table => table.containsThenInsert key ()
+
+@[inline] def Seen.new (α : Type) : BaseIO (Seen α) := uncountedCall (Seen.make α)
+@[inline] def Seen.find? {α : Type} (seen : @& Seen α) (key : Key) : BaseIO (Option α) := uncountedCall (seen.look key)
+@[inline] def Seen.add {α : Type} (seen : @& Seen α) (key : Key) (value : α) : BaseIO Unit := uncountedCall (seen.put key value)
+/-- Whether the walk was here before; from now on it was. -/
+@[inline] def Seen.wasHere (seen : @& Seen Unit) (key : Key) : BaseIO Bool := uncountedCall (seen.enter key)
+
 /-- The result for `key`, computed once if its value is `shared`. -/
-@[inline] def once {α : Type} (shared : Bool) (key : Key) (compute : StateM (Table α) α) : StateM (Table α) α := do
-  if !shared then compute else
-  if let some known := (← get)[key]? then return known
+@[inline] def Seen.once {α : Type} (seen : @& Seen α) (shared : Bool) (key : Key) (compute : BaseIO α) : BaseIO α := do
+  if !shared then return ← compute
+  if let some known ← seen.find? key then return known
   let made ← compute
-  modify (·.insert key made)
+  seen.add key made
   return made
 
 end Runtime.Terms

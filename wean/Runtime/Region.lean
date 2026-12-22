@@ -168,12 +168,12 @@ def mapsStillOf (regions : Address) : BaseIO Address := do
   let count ← arraySize regions
   let mut maps ← newArray 0 mostParts.toUSize
   for map in ← lastMaps.swap #[] do
-    let start ← load ((addressOf map).past mapStartAt)
-    for back in [1 : mostParts + 1] do
-      if back.toUSize <= count then
-        if (← regionStart (← regionAt regions (count - back.toUSize))) == start then
-          keepValue (addressOf map)
-          maps ← withMap maps (addressOf map)
+    let map := addressOf map
+    let start ← load (map.past mapStartAt)
+    let isOf (back : Address) : BaseIO Bool := do
+      if back > count then return false
+      return (← regionStart (← regionAt regions (count - back))) == start
+    if ← (List.range mostParts).anyM (isOf ·.succ.toUSize) then maps ← withMap maps map else drop map
   return maps
 
 /-- Which program may take an extended file: the one that wrote it, for a function is its place in the program's table. -/
@@ -238,7 +238,7 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
 @[export lean_compacted_region_free]
 def freeRegion (region : Address) : IO Unit := do
   let start ← regionStart region
-  lastMaps.set (← (← lastMaps.swap #[]).filterM fun map => return (← load ((addressOf map).past mapStartAt)) != start)
+  lastMaps.set (← (← lastMaps.swap #[]).filterM fun map => placed map fun map => return (← load (map.past mapStartAt)) != start)
   if start + (← fieldOf region regionSizeField) == (← extend 0) then store topAt.toUSize start
   drop region
 

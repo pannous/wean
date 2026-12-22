@@ -198,7 +198,8 @@ def withNewName (call : Address → IO α) : IO (α × String) := do
   let folder ← temporaryFolder
   let path := folder ++ (if folder.endsWith "/" then "" else "/") ++ "tmp.XXXXXXXX"
   -- a copy that nobody else has, for it is written over
-  let own ← textOf (textBytes (addressOf path)) path.utf8ByteSize.toUSize
+  let size := path.utf8ByteSize.toUSize
+  let own ← placed path fun path => textOf (textBytes path) size
   let result ← call (textBytes own)
   return (result, valueAt own)
 

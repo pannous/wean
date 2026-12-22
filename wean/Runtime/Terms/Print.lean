@@ -43,12 +43,13 @@ def startsWithNumber (name : Name) : Bool := name.getRoot matches .num ..
 
 /-- Whether a name would be mistaken for one in the term. -/
 def isTaken (term : Expr) (name : Name) : Bool :=
-  let found := findFrom true 0 (term := term) (depth := 0) fun part _ =>
+  answerOf do
+  let found ← findFrom true 0 (seen := ← Seen.new Unit) (term := term) (depth := 0) fun part _ =>
     match part with
     | .const other _ => if other.getRoot == name then .found else .done
     | .fvar other => if other.name == name then .found else .done
     | _ => .visit
-  (found.run' {}).run.isSome
+  return found.isSome
 
 partial def freeName (term : Expr) (name : Name) (tries : Nat := 0) : Name :=
   let candidate := if tries == 0 then name else name.appendIndexAfter tries
@@ -57,7 +58,7 @@ partial def freeName (term : Expr) (name : Name) (tries : Nat := 0) : Name :=
 /-- The name shown for a binder, and its body with that name in the variable's place. -/
 def opened (name : Name) (body : Expr) : Name × Expr :=
   let name := freeName body (if startsWithNumber name then `x else name)
-  (name, putIn body 1 fun _ => .fvar ⟨name⟩)
+  (name, answerOf <| putIn body 1 fun _ => .fvar ⟨name⟩)
 
 /-- A metavariable's name does not begin with a number. -/
 def metaName : Name → Name
@@ -74,7 +75,7 @@ partial def isAtomic : Expr → Bool
   | _ => false
 
 def isArrow : Expr → Bool
-  | .forallE _ _ body .default => !hasVariable body 0
+  | .forallE _ _ body .default => !answerOf (hasVariable body 0)
   | _ => false
 
 def bracketsOf : BinderInfo → String × String
@@ -122,7 +123,7 @@ partial def termText (term : Expr) : String :=
   | .lam .. => "fun" ++ bindersText term
   | .forallE _ type body _ =>
     if !isArrow term then "forall" ++ bindersText term else
-    let body := lowerFrom body 1 1
+    let body := answerOf <| lowerFrom body 1 1
     childText type ++ " -> " ++ (if isArrow body then termText body else childText body)
 
 partial def childText (term : Expr) : String :=

@@ -14,7 +14,7 @@ with the highest number that is written.
 
 namespace Runtime.Interpreter
 open Lean Lean.IR Backend.Layout
-open Runtime.Terms (lent placeOf samePlace)
+open Runtime.Terms (lent placeOf samePlace uncountedCall)
 
 /-! ## What the program has compiled -/
 
@@ -167,7 +167,7 @@ initialize
     { name := prefersCompiledOption, defValue := true
       descr := "(interpreter) whether to use precompiled code where available" }
 
-def Session.new (env : Environment) (options : Options) : BaseIO Session :=
+@[noinline] def Session.new (env : Environment) (options : Options) : BaseIO Session :=
   return { env, options, symbols := ← IO.mkRef {}, constants := ← IO.mkRef {}
            prefersCompiled := options.getBool prefersCompiledOption true }
 
@@ -176,13 +176,13 @@ def Session.new (env : Environment) (options : Options) : BaseIO Session :=
   let before ← current.get
   if let some session := before then
     if samePlace session.env env && samePlace session.options options then return ← use session
-  let session ← Session.new env options
+  let session ← uncountedCall (Session.new env options)
   current.set (some session)
   let result ← use session
   current.set before
   return result
 
-def Session.find? (session : @& Session) (name : @& Name) : BaseIO (Option Symbol) := do
+@[noinline] private def Session.look (session : @& Session) (name : @& Name) : BaseIO (Option Symbol) := do
   if let some known := (← session.symbols.get)[name]? then return some known
   let some declaration := findDeclaration session.env name | return none
   let isWanted := session.prefersCompiled || declaration matches .extern .. || hasInitAttr session.env name
@@ -190,12 +190,27 @@ def Session.find? (session : @& Session) (name : @& Name) : BaseIO (Option Symbo
   session.symbols.modify (·.insert name symbol)
   return some symbol
 
+@[inline] def Session.find? (session : @& Session) (name : @& Name) : BaseIO (Option Symbol) :=
+  uncountedCall (session.look name)
+
 def unknown (name : Name) : String := s!"(interpreter) unknown declaration '{name}'"
 
 def Session.symbolOf (session : @& Session) (name : @& Name) : BaseIO Symbol := do
   if let some symbol ← session.find? name then return symbol
   stopWith (unknown name)
   return default
+
+@[noinline] private def Session.lookConstant (session : @& Session) (name : @& Name) : BaseIO (Option NonScalar) := do
+  if let some known := (← session.constants.get)[name]? then return some known
+  return (← initialized.get)[name]?
+@[noinline] private def Session.putConstant (session : @& Session) (name : @& Name) (value : NonScalar) : BaseIO Unit :=
+  session.constants.modify (·.insert name value)
+
+/-- The value of a constant that was computed before. -/
+@[inline] def Session.knownConstant (session : @& Session) (name : @& Name) : BaseIO (Option NonScalar) :=
+  uncountedCall (session.lookConstant name)
+@[inline] def Session.keepConstant (session : @& Session) (name : @& Name) (value : NonScalar) : BaseIO Unit :=
+  uncountedCall (session.putConstant name value)
 
 /-- Ends the program for a declaration that has no code. -/
 def lacking (name : Name) : BaseIO Unit :=
@@ -281,8 +296,7 @@ partial def chosen (alternatives : @& Array Alt) (tag : Address) (index : Nat) :
 mutual
 
 partial def Session.constant (session : @& Session) (name : @& Name) (type : @& IRType) : BaseIO UInt64 := do
-  if let some known := (← session.constants.get)[name]? then return ← unboxed type (placeOf known)
-  if let some known := (← initialized.get)[name]? then return ← unboxed type (placeOf known)
+  if let some known ← session.knownConstant name then return ← unboxed type (placeOf known)
   let symbol ← session.symbolOf name
   if let some place := symbol.compiled then
     return ← takenOut type (← callAt argumentsAt.toUSize place)
@@ -295,7 +309,7 @@ partial def Session.constant (session : @& Session) (name : @& Name) (type : @& 
   let value ← session.run name frame #[] (placeOf body) (placeOf body)
   store framesAt frame
   let kept ← boxed type value
-  session.constants.modify (·.insert name (← valueNow kept))
+  session.keepConstant name (← valueNow kept)
   return value
 
 partial def Session.call (session : @& Session) (name : @& Name) (frame : Address) (values : @& Array Arg) :

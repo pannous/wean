@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # scripts/runtime.sh: elaborates the runtime (wean/Runtime) into data/lean/runtime, where the backend finds it.
+#   runtime.sh [<folder>]   into another folder, to check a change while programs are made with what is there
 # Not by lake: that would emit C, which the runtime's WebAssembly instructions have none of.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT=$PWD/data/lean/runtime
+OUT=$PWD/${1:-data/lean/runtime}
 lean=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' wean/lean-toolchain)/bin/lean
 export LEAN_PATH=$OUT
 declare -A done=()

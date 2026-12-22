@@ -90,11 +90,11 @@ partial def applyBeta (function : Expr) (count : Nat) (reversed : Array Expr) : 
 where
   /-- `taken` binders are passed whose arguments are to be put in. -/
   step (function : Expr) (taken : Nat) : Expr :=
-    let filled (body : Expr) (taken : Nat) := putIn body taken fun index => reversed[count - taken + index]!
+    let filled (body : Expr) (taken : Nat) := answerOf <| putIn body taken fun index => reversed[count - taken + index]!
     let stop (_ : Unit) := applyReversed (filled function taken) (count - taken) reversed
     match function with
     | .lam _ _ body _ => if taken + 1 < count then step body (taken + 1) else filled body count
-    | .letE _ _ value body _ => if taken < count then step (putIn body 1 fun _ => value) taken else stop ()
+    | .letE _ _ value body _ => if taken < count then step (answerOf <| putIn body 1 fun _ => value) taken else stop ()
     | .mdata _ body => step body taken
     | _ => stop ()
 

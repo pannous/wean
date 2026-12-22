@@ -13,6 +13,7 @@ open Backend.Layout
 
 The parts above the memory are ordinary Lean; here is the way between the two. -/
 
+/-- The value is given away: who only looks at it takes `placed`. -/
 @[extern wasm inline "#1"] opaque addressOf {α : Type} (value : α) : Address
 @[extern wasm inline "#1"] opaque valueAt {α : Type} [Nonempty α] (x : Address) : α
 /-- The same as a step of its own, which happens once and is not moved to where the value is used: a function made there

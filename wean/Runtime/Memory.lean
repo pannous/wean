@@ -73,10 +73,17 @@ def extend (bytes : Address) : BaseIO Address := do
 /-- What an object's header says of its bytes: zero for more than it can say. -/
 @[inline] def headerBytes (bytes : Address) : Address := if bytes < 0x10000 then bytes else 0
 
+/-- For the search after what makes objects: a program that sets its heartbeats to this many less than `lastBeat` ends
+at the last of them, and the way there is shown. -/
+@[inline] def isTraced : Bool := false
+@[inline] def lastBeat : UInt64 := 0x10000000000
+
 /-- The room of an object of `bytes`, whose header says how it is freed; `other` and `tag` are its kind's. -/
 @[export wean_allocate]
 def allocate (bytes other tag : Address) : BaseIO Address := do
-  store64 heartbeatsAt.toUSize ((← load64 heartbeatsAt.toUSize) + 1)
+  let beats := (← load64 heartbeatsAt.toUSize) + 1
+  if isTraced && beats == lastBeat then discard trap
+  store64 heartbeatsAt.toUSize beats
   if bytes <= mostSmall.toUSize then
     let room := aligned bytes
     let x ← takeFrom (smallList room) room

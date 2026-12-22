@@ -24,7 +24,7 @@ def levelsEqual (a b : Address) : BaseIO Bool := return sameLevels (← lent a) 
 
 /-- Whether two terms are the same, with the names and kinds of their binders if `binders` says so. A pair of shared
 parts that was compared before is not compared again: had it differed, all would be over. -/
-partial def sameTerms (binders : Bool) (a b : @& Expr) : StateM (Table Unit) Bool := do
+partial def sameTerms (binders : Bool) (seen : @& Seen Unit) (a b : @& Expr) : BaseIO Bool := do
   if samePlace a b then return true
   if a.hash != b.hash then return false
   match a, b with
@@ -36,28 +36,28 @@ partial def sameTerms (binders : Bool) (a b : @& Expr) : StateM (Table Unit) Boo
   | .const a levels, .const b levels' => return a == b && levels == levels'
   | _, _ =>
   if isShared a && isShared b then
-    let key := keyOf a (placeOf b).toUInt32
-    if (← get).contains key then return true
-    modify (·.insert key ())
+    if ← seen.wasHere (keyOf a (placeOf b).toUInt32) then return true
   match a, b with
-  | .mdata data a, .mdata data' b => sameTerms binders a b <&&> pure (data.entries == data'.entries)
+  | .mdata data a, .mdata data' b => sameTerms binders seen a b <&&> pure (data.entries == data'.entries)
   | .proj type index a, .proj type' index' b =>
-    sameTerms binders a b <&&> pure (type == type' && index == index')
-  | .app f a, .app g b => sameTerms binders a b <&&> sameTerms binders f g
+    sameTerms binders seen a b <&&> pure (type == type' && index == index')
+  | .app f a, .app g b => sameTerms binders seen a b <&&> sameTerms binders seen f g
   | .lam name type body info, .lam name' type' body' info'
   | .forallE name type body info, .forallE name' type' body' info' =>
-    sameTerms binders type type' <&&> sameTerms binders body body' <&&>
+    sameTerms binders seen type type' <&&> sameTerms binders seen body body' <&&>
       pure (!binders || name == name' && info == info')
   | .letE name type value body nondep, .letE name' type' value' body' nondep' =>
-    sameTerms binders type type' <&&> sameTerms binders value value' <&&> sameTerms binders body body' <&&>
+    sameTerms binders seen type type' <&&> sameTerms binders seen value value' <&&> sameTerms binders seen body body' <&&>
       pure (nondep == nondep' && (!binders || name == name'))
   | _, _ => return false
 
 @[export lean_expr_eqv]
-def termsEquivalent (a b : Address) : BaseIO Bool := return (sameTerms false (← lent a) (← lent b)).run' {} |>.run
+def termsEquivalent (a b : Address) : BaseIO Bool := do
+  sameTerms false (← Seen.new Unit) (← lent a) (← lent b)
 
 @[export lean_expr_equal]
-def termsEqual (a b : Address) : BaseIO Bool := return (sameTerms true (← lent a) (← lent b)).run' {} |>.run
+def termsEqual (a b : Address) : BaseIO Bool := do
+  sameTerms true (← Seen.new Unit) (← lent a) (← lent b)
 
 /-! ## An order -/
 
