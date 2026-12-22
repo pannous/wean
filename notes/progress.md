@@ -6,4 +6,11 @@
 
 - The copy has its own seed (`data/seed`), builds (`data/builds`) and job class: it takes a slot only while wap uses none.  
 - The oracle judges any export file by Lean's own kernel (`test/kernel/oracle.sh`): `Init.Prelude`, 1824 declarations, all accepted.  
-- Next: the kernel's reader and term store (`notes/plan.md`, step 1).  
+- **wean's kernel** (`wap kernel/main.wap <file.ndjson>`), its verdicts beside Lean's on 2026-12-22 (`test/kernel/compare.sh`):  
+  - the kernel arena, 68 files, 406 declarations: all alike  
+  - 703 mutated files, 11512 declarations: all alike but for 2 files that declare a name twice (Lean's reader stops there, wean refuses the declaration and reads on)  
+  - 150 crafted inductive declarations: all alike  
+  - `Init.Prelude` (1824) and `Init.SizeOf` (2517): all alike  
+- Accepted whole, as Lean's own modules have to be; not yet compared one by one: `Init.Core` 3468, `Init.WF` 4376, `Init.Data.List.Basic` 4854, `Init.Data.Array.Basic` 6857, `Init.Omega` 9900, `Init.Data.BitVec.Lemmas` 24996 (139 MB, 130 s CPU, 460 MB).  
+- Limits: numerals over 65536 bits and `Lean.reduceBool` give up; both are said aloud.  
+- Next: all of `Init` through the kernel, and the parser (`notes/plan.md`, step 3, now before step 2).  
