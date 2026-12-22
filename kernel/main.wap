@@ -1,0 +1,6 @@
+/* wean's kernel as a checker of export files: wap kernel/main.wap <file.ndjson>
+   A line for each declaration: accepted, refused (with the reason), differs (accepted, but the file states something
+   else beside it), or gave up (no verdict: a limit, or a form the kernel doesn't know). */
+use export
+
+for path in args { read_export(read(path)) }

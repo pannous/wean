@@ -1,0 +1,186 @@
+/* JSON, strictly and fast enough for export files of millions of lines: what is no JSON is refused with its place. */
+OBJECT := 1
+LIST := 2
+TEXT := 3
+NUMBER := 4
+WORD := 5   # true, false, null
+
+QUOTE := 34
+BACKSLASH := 92
+COMMA := 44
+COLON := 58
+OPEN_LIST := 91
+CLOSE_LIST := 93
+OPEN_OBJECT := 123
+CLOSE_OBJECT := 125
+MINUS := 45
+DIGIT_ZERO := 48
+DIGIT_NINE := 57
+BLANKS := [32, 9, 13]
+LINE_END := 10
+# n r t b f " \ / after a backslash, and the byte each spells
+ESCAPE_MARKS := [110, 114, 116, 98, 102, 34, 92, 47]
+ESCAPE_BYTES := [10, 13, 9, 8, 12, 34, 92, 47]
+LETTER_U := 117
+HEX_DIGITS := "0123456789abcdef"
+
+# an object's keys stand beside its items
+class Json { form: int; number: int = 0; word: text = ""; keys: list<text> = []; items: list<Json> = [] }
+
+class JsonReader { source: text; place: int = 0 }
+json_reader = JsonReader("")
+# what the text holds, whole
+json_of(line: text) as Json := {
+	json_reader.source = line
+	json_reader.place = 0
+	value = json_value()
+	skip_blanks_here()
+	if here() != 0 { broken("the end") }
+	value
+}
+
+here() as int := if json_reader.place < byte_count(json_reader.source) then byte_at(json_reader.source, json_reader.place) else 0
+broken(what: text) := { raise "no JSON at byte ${json_reader.place}: ${what} expected" }
+skip_blanks_here() := { while here() in BLANKS { json_reader.place += 1 } }
+expect(byte: int, what: text) := {
+	skip_blanks_here()
+	if here() != byte { broken(what) }
+	json_reader.place += 1
+}
+# whether another item follows in a list or an object that ends with `closing`
+goes_on(closing: int) as bool := {
+	skip_blanks_here()
+	next = here()
+	if next != COMMA and next != closing { broken("a comma or the end") }
+	json_reader.place += 1
+	next == COMMA
+}
+is_closed(closing: int) as bool := {
+	skip_blanks_here()
+	if here() != closing { return no }
+	json_reader.place += 1
+	yes
+}
+json_value() as Json := {
+	skip_blanks_here()
+	first = here()
+	if first == OPEN_OBJECT { return json_object_here() }
+	if first == OPEN_LIST { return json_list_here() }
+	if first == QUOTE { return Json(TEXT, 0, quoted_here()) }
+	if first >= DIGIT_ZERO and first <= DIGIT_NINE { return Json(NUMBER, number_here()) }
+	for word in ["true", "false", "null"] {
+		if word_here(word) {
+			json_reader.place += #word
+			return Json(WORD, 0, word)
+		}
+	}
+	raise "no JSON at byte ${json_reader.place}: a value expected, and numbers without sign or fraction"
+}
+word_here(word: text) as bool := {
+	for at in 0 .. #word { if json_reader.place + at >= byte_count(json_reader.source) or byte_at(json_reader.source, json_reader.place + at) != byte_at(word, at) { return no } }
+	yes
+}
+number_here() as int := {
+	value = 0
+	while here() >= DIGIT_ZERO and here() <= DIGIT_NINE {
+		value = value * 10 + here() - DIGIT_ZERO
+		json_reader.place += 1
+	}
+	value
+}
+json_object_here() as Json := {
+	json_reader.place += 1
+	made = Json(OBJECT)
+	if is_closed(CLOSE_OBJECT) { return made }
+	more = yes
+	while more {
+		skip_blanks_here()
+		if here() != QUOTE { broken("a key") }
+		key = quoted_here()
+		if key in made.keys { broken("another key than ${key} again") }
+		made.keys.add(key)
+		expect(COLON, "a colon")
+		made.items.add(json_value())
+		more = goes_on(CLOSE_OBJECT)
+	}
+	made
+}
+json_list_here() as Json := {
+	json_reader.place += 1
+	made = Json(LIST)
+	if is_closed(CLOSE_LIST) { return made }
+	more = yes
+	while more {
+		made.items.add(json_value())
+		more = goes_on(CLOSE_LIST)
+	}
+	made
+}
+quoted_here() as text := {
+	json_reader.place += 1
+	bytes: list<int> = []
+	while here() != QUOTE {
+		byte = here()
+		if byte < 32 { broken("the text's end") }
+		json_reader.place += 1
+		if byte == BACKSLASH { add_escaped(bytes) } else { bytes.add(byte) }
+	}
+	json_reader.place += 1
+	bytes_text(bytes)
+}
+add_escaped(bytes: list<int>) := {
+	mark = here()
+	json_reader.place += 1
+	if mark != LETTER_U {
+		for at in 0 .. #ESCAPE_MARKS {
+			if ESCAPE_MARKS[at] == mark {
+				bytes.add(ESCAPE_BYTES[at])
+				return
+			}
+		}
+		broken("an escape")
+	}
+	point = hex_here()
+	# a pair of halves spells a character beyond the first 65536
+	if point >= 0xD800 and point < 0xDC00 {
+		if not word_here("\\u") { broken("the second half of a character") }
+		json_reader.place += 2
+		point = 0x10000 + ((point - 0xD800) << 10) + (hex_here() - 0xDC00)
+	}
+	for byte in "${codepoint(point)}".bytes { bytes.add(byte) }
+}
+hex_here() as int := {
+	value = 0
+	for turn in 0 .. 4 {
+		# counted from 1; 0 where it is none
+		digit = HEX_DIGITS.find(bytes_text([here()]).lower())
+		if digit == 0 { broken("a hexadecimal digit") }
+		value = value * 16 + digit - 1
+		json_reader.place += 1
+	}
+	value
+}
+
+# --- what an object holds
+
+field_or(of: Json, key: text) as Json? := {
+	for at in 0 .. #of.keys { if of.keys[at] == key { return of.items[at] } }
+	ø
+}
+field(of: Json, key: text) as Json := {
+	found = field_or(of, key)
+	if found == ø { raise "no field ${key}" }
+	found
+}
+formed(of: Json, form: int, key: text) as Json := {
+	if of.form != form { raise "${key} is of another form" }
+	of
+}
+number_at(of: Json, key: text) as int := formed(field(of, key), NUMBER, key).number
+text_at(of: Json, key: text) as text := formed(field(of, key), TEXT, key).word
+yes_at(of: Json, key: text) as bool := {
+	word = formed(field(of, key), WORD, key).word
+	word == "true"
+}
+items_at(of: Json, key: text) as list<Json> := formed(field(of, key), LIST, key).items
+numbers_at(of: Json, key: text) as list<int> := items_at(of, key).map(item => formed(item, NUMBER, key).number)

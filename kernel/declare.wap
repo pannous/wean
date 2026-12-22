@@ -1,0 +1,85 @@
+/* Declarations checked and added, as Lean's kernel does it (lean/src/kernel/environment.cpp, quot.cpp). A refused one
+   raises its reason and adds nothing. */
+use store
+use levels
+use substitute
+use environment
+use check
+
+refuse_twice(name: int) := { if constants.get(name) != ø { raise "already declared ${name_text(name)}" } }
+refuse_repeated_levels(parameters: list<int>) := {
+	for at in 0 .. #parameters {
+		if parameters[at] in parameters.drop(at + 1) { raise "failed to add declaration to environment, duplicate universe level parameter: '${name_text(parameters[at])}'" }
+	}
+}
+check_header(of: Constant) := {
+	refuse_twice(of.name)
+	refuse_repeated_levels(of.parameters)
+	ensure_sort(check(of.type, of.parameters))
+}
+check_value(of: Constant) := {
+	if not is_same(check(of.value, of.parameters), of.type) { raise "declaration type mismatch" }
+}
+# an axiom, a definition, a theorem or an opaque constant
+declare(of: Constant) := {
+	# an unsafe definition may name itself, so it is known before its value is checked
+	names_itself = of.kind == DEFINITION and of.safety == UNSAFE
+	new_checker(if names_itself or (of.kind == AXIOM and of.safety == UNSAFE) then UNSAFE else SAFE)
+	check_header(of)
+	if of.kind == THEOREM and not is_proposition(of.type) { raise "theorem type is no proposition" }
+	if names_itself {
+		add_constant(of)
+		new_checker(UNSAFE)
+	}
+	if of.kind != AXIOM { try { check_value(of) } catch why { forget_constant(of.name); raise "${why}" } }
+	add_constant(of)
+}
+forget_constant(name: int) := { constants.remove(name) }
+
+# --- quotients
+
+prop = sort(LEVEL_ZERO)
+arrow(domain: int, body: int) as int := pi(domain, lifted(body, 1))
+declare_quotients() := {
+	refuse_other_equality()
+	u = parameter(named("u"))
+	v = parameter(named("v"))
+	quot = named("Quot")
+	for name in [quot, quotient_maker, quotient_lift, quotient_induction] { refuse_twice(name) }
+	new_checker(SAFE)
+	alpha = new_local(sort(u), NO_TERM, named("α"))
+	r = new_local(arrow(alpha, arrow(alpha, prop)), NO_TERM, named("r"))
+	quotient = applied(constant(quot, listed(u, EMPTY)), [alpha, r])
+	a = new_local(alpha, NO_TERM, named("a"))
+	add_quotient(quot, [named("u")], binding_locals(PI, [alpha, r], sort(u)))
+	add_quotient(quotient_maker, [named("u")], binding_locals(PI, [alpha, r, a], quotient))
+	beta = new_local(sort(v), NO_TERM, named("β"))
+	f = new_local(arrow(alpha, beta), NO_TERM, named("f"))
+	b = new_local(alpha, NO_TERM, named("b"))
+	agree = applied(constant(named("Eq"), listed(v, EMPTY)), [beta, apply(f, a), apply(f, b)])
+	respected = binding_locals(PI, [a, b], arrow(applied(r, [a, b]), agree))
+	add_quotient(quotient_lift, [named("u"), named("v")], binding_locals(PI, [alpha, r, beta, f], arrow(respected, arrow(quotient, beta))))
+	motive = new_local(arrow(quotient, prop), NO_TERM, named("β"))
+	made = applied(constant(quotient_maker, listed(u, EMPTY)), [alpha, r, a])
+	q = new_local(quotient, NO_TERM, named("q"))
+	for_each_made = binding_locals(PI, [a], apply(motive, made))
+	add_quotient(quotient_induction, [named("u")], binding_locals(PI, [alpha, r, motive], arrow(for_each_made, binding_locals(PI, [q], apply(motive, q)))))
+	environment_state.has_quotients = yes
+}
+add_quotient(name: int, parameters: list<int>, type: int) := { add_constant(Constant(name, QUOTIENT, parameters, type)) }
+# quotients speak of equality, so it has to be the one they mean
+refuse_other_equality() := {
+	new_checker(SAFE)
+	equality = constant_named(named("Eq"))
+	family = equality.family
+	if family == ø { raise "failed to initialize quot module, environment does not have 'Eq' type" }
+	if #equality.parameters != 1 { raise "failed to initialize quot module, unexpected number of universe params at 'Eq' type" }
+	if #family.constructors != 1 { raise "failed to initialize quot module, unexpected number of constructors for 'Eq' type" }
+	alpha = new_local(sort(parameter(equality.parameters[0])), NO_TERM, named("α"))
+	if equality.type != binding_locals(PI, [alpha], arrow(alpha, arrow(alpha, prop))) { raise "failed to initialize quot module, 'Eq' has an expected type" }
+	reflexivity = constant_named(family.constructors[0])
+	level = parameter(reflexivity.parameters[0])
+	other_alpha = new_local(sort(level), NO_TERM, named("α"))
+	a = new_local(other_alpha, NO_TERM, named("a"))
+	if reflexivity.type != binding_locals(PI, [other_alpha, a], applied(constant(named("Eq"), listed(level, EMPTY)), [other_alpha, a, a])) { raise "failed to initialize quot module, unexpected type for 'Eq' type constructor" }
+}

@@ -1,0 +1,38 @@
+/* Names as Lean writes them: a part that is no identifier stands in «» (Name.toString, lean/src/Init/Meta/Defs.lean). */
+use store
+
+OPENING := "«"
+CLOSING := "»"
+# ranges of code points, first and last, that count as letters beside a-z and A-Z
+LETTERS := [[0x3b1, 0x3ba], [0x3bc, 0x3c9], [0x391, 0x39f], [0x3a1, 0x3a2], [0x3a4, 0x3a9], [0x3ca, 0x3fb], [0x1f00, 0x1ffe], [0x2100, 0x214f], [0x1d49c, 0x1d59f], [0xc0, 0xd6], [0xd8, 0xf6], [0xf8, 0xff], [0x100, 0x17f], [65, 90], [97, 122], [95, 95]]
+# what else may stand after the first: digits, ' ! ?, and small ones below the line
+LATER_ONES := [[48, 57], [39, 39], [33, 33], [63, 63], [0x2080, 0x2089], [0x2090, 0x209c], [0x1d62, 0x1d6a], [0x2c7c, 0x2c7c]]
+
+in_ranges(point: int, ranges: list<list<int>>) as bool := ranges.any(range => point >= range[0] and point <= range[1])
+is_identifier(part: text) as bool := {
+	points = part.codepoints
+	if #points == 0 or not in_ranges(ord(points#1), LETTERS) { return no }
+	points.all(point => in_ranges(ord(point), LETTERS) or in_ranges(ord(point), LATER_ONES))
+}
+shown_part(part: text) as text := if is_identifier(part) or part.contains(CLOSING) then part else OPENING + part + CLOSING
+last_text(name: int) as text := {
+	if name == ANONYMOUS { return "" }
+	if name_is_text(name) then name_part(name) else last_text(name_prefix(name))
+}
+first_text(name: int) as text := {
+	if name == ANONYMOUS { return "" }
+	if name_prefix(name) != ANONYMOUS { return first_text(name_prefix(name)) }
+	if name_is_text(name) then name_part(name) else ""
+}
+# names that only Lean makes, and holes, are written as they are
+is_written_plain(name: int) as bool := {
+	last = last_text(name)
+	first = first_text(name)
+	last == "_hyg" or last == "_inaccessible" or last.contains("✝") or name == named("_") or first.starts_with("#") or first.starts_with("?")
+}
+shown_name(name: int) as text := if is_written_plain(name) then name_text(name) else joined_parts(name)
+joined_parts(name: int) as text := {
+	if name == ANONYMOUS { return "[anonymous]" }
+	part = if name_is_text(name) then shown_part(name_part(name)) else name_part(name)
+	if name_prefix(name) == ANONYMOUS then part else joined_parts(name_prefix(name)) + "." + part
+}

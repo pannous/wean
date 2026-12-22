@@ -1,0 +1,69 @@
+/* The constants declared so far, each with what the kernel knows of it (lean/src/kernel/declaration.h, environment.h). */
+use store
+use substitute
+
+AXIOM := 1
+DEFINITION := 2
+THEOREM := 3
+OPAQUE := 4
+QUOTIENT := 5
+INDUCTIVE := 6
+CONSTRUCTOR := 7
+RECURSOR := 8
+
+SAFE := 0
+PARTIAL := 1
+UNSAFE := 2
+
+# how willingly a definition is unfolded: of two different ones the more willing goes first; between these the definition's height
+NEVER_FIRST := -1
+ABBREVIATION := 1 << 40
+
+# what is known of an inductive type, a constructor or a recursor; counts are of binders in its type
+class Family { parameters: int; indices: int; constructors: list<int>; recursive: bool; reflexive: bool; nested: int; all: list<int> }
+class Constructor { family: int; place: int; parameters: int; fields: int }
+class Rule { constructor: int; fields: int; value: int }
+class Recursor { family: int; parameters: int; indices: int; motives: int; minors: int; rules: list<Rule>; by_type_alone: bool; all: list<int> }
+class Constant { name: int; kind: int; parameters: list<int>; type: int; value: int = 0; hint: int = NEVER_FIRST; safety: int = SAFE; family: Family? = ø; constructor: Constructor? = ø; recursor: Recursor? = ø }
+
+constants: map<int, Constant> = {}
+# gave_up is set before a raise when the kernel stops short of a verdict: the declaration is neither accepted nor refused
+class EnvironmentState { has_quotients: bool = no; gave_up: bool = no }
+environment_state = EnvironmentState()
+# the constants declared without a verdict: what uses one gets none either
+unsettled: map<int, bool> = {}
+give_up(why: text) := {
+	environment_state.gave_up = yes
+	raise why
+}
+
+add_constant(made: Constant) := { constants[made.name] = made }
+constant_named(name: int) as Constant := {
+	found = constants.get(name)
+	if found == ø and unsettled.get(name) != ø { give_up("uses ${name_text(name)}, which has no verdict") }
+	if found == ø { raise "unknown constant ${name_text(name)}" }
+	found
+}
+# the place of the recursor's argument that it takes apart
+major_place(of: Recursor) as int := of.parameters + of.motives + of.minors + of.indices
+# the type of the argument a recursor takes apart, by its name; a nested type's recursors take apart types declared elsewhere
+major_family(type: int, major: int) as int := {
+	rest = type
+	for at in 0 .. major { rest = term_second(rest) }
+	term_first(head_of(term_first(rest)))
+}
+# the unfoldable constant a term is or applies, with as many levels as it declares
+unfoldable(term: int) as Constant? := {
+	head = head_of(term)
+	if term_kind(head) != CONSTANT { return ø }
+	found = constants.get(term_first(head))
+	if found == ø { return ø }
+	if (found.kind == DEFINITION or found.kind == THEOREM) and #list_items(term_second(head)) == #found.parameters then found else ø
+}
+type_with_levels(of: Constant, level_list: int) as int := with_levels(of.type, of.parameters, level_list)
+# a type of one constructor and no indices that doesn't contain itself
+is_plain_structure(name: int) as bool := {
+	family = constant_named(name).family
+	if family == ø { return no }
+	#family.constructors == 1 and family.indices == 0 and not family.recursive
+}

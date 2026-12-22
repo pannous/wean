@@ -50,6 +50,18 @@ interned(of: Table, kind: int, first: int, second: int, third: int) as int := {
 	if #of.kinds * SLOTS_PER_RECORD > #of.slots { widened(of) }
 	#of.kinds
 }
+# the table without its latest records, back to `count` of them
+shortened(of: Table, count: int) := {
+	at = #of.kinds
+	while at > count {
+		of.slots[record_slot(of, of.kinds#at, of.firsts#at, of.seconds#at, of.thirds#at)] = 0
+		of.kinds.pop()
+		of.firsts.pop()
+		of.seconds.pop()
+		of.thirds.pop()
+		at -= 1
+	}
+}
 widened(of: Table) := {
 	of.slots = zeros(#of.slots * 2)
 	for at in 0 .. #of.kinds {
@@ -76,7 +88,9 @@ word_number(word: text) as int := {
 name_of_text(prefix: int, word: text) as int := interned(names, NAME_TEXT, prefix, word_number(word), 0)
 name_of_number(prefix: int, number: int) as int := interned(names, NAME_NUMBER, prefix, number, 0)
 name_prefix(name: int) as int := names.firsts[name - 1]
-name_part(name: int) as text := if names.kinds[name - 1] == NAME_TEXT then words[names.seconds[name - 1] - 1] else text(names.seconds[name - 1])
+name_part(name: int) as text := if name_is_text(name) then words[names.seconds[name - 1] - 1] else text(name_number(name))
+name_is_text(name: int) as bool := names.kinds[name - 1] == NAME_TEXT
+name_number(name: int) as int := names.seconds[name - 1]
 # `Nat.add` of a dotted text, each part a text
 named(dotted: text) as int := dotted.split(".").fold(ANONYMOUS, name_of_text)
 name_text(name: int) as text := {
@@ -142,7 +156,7 @@ HOLDS_PARAMETER := 1
 HOLDS_FREE := 2
 LOOSE_SHIFT := 2
 # a binder's name, for showing only and no part of the term: of two terms alike but for it, the first one's stays
-binder_names: map<int, int> = {}
+binder_names: list<int> = []
 naturals: list<int> = []
 natural_places: map<int, int> = {}
 
@@ -156,8 +170,17 @@ holds_parameter(term: int) as bool := (reaches[term - 1] & HOLDS_PARAMETER) != 0
 
 made_term(kind: int, first: int, second: int, third: int, loose: int, holds: int) as int := {
 	term = interned(terms, kind, first, second, third)
-	if term > #reaches { reaches.add((loose << LOOSE_SHIFT) | holds) }
+	if term > #reaches {
+		reaches.add((loose << LOOSE_SHIFT) | holds)
+		binder_names.add(ANONYMOUS)
+	}
 	term
+}
+name_binder(term: int, name: int) := { if binder_names[term - 1] == ANONYMOUS { binder_names[term - 1] = name } }
+# forgets the terms made since there were `count` of them
+forget_terms(count: int) := {
+	shortened(terms, count)
+	while #reaches > count { reaches.pop(); binder_names.pop() }
 }
 holding(term: int) as int := reaches[term - 1] & (HOLDS_FREE | HOLDS_PARAMETER)
 under_binder(term: int) as int := max(loose(term) - 1, 0)
@@ -170,16 +193,15 @@ apply(function: int, argument: int) as int := made_term(APPLY, function, argumen
 lambda(domain: int, body: int) as int := made_term(LAMBDA, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
 pi(domain: int, body: int) as int := made_term(PI, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
 let_in(type: int, value: int, body: int) as int := made_term(LET, type, value, body, max(max(loose(type), loose(value)), under_binder(body)), holding(type) | holding(value) | holding(body))
-natural(value: int) as int := {
-	place = natural_places.get(value)
-	if place == ø {
-		naturals.add(value)
-		natural_places[value] = #naturals
-		place = #naturals
-	}
-	made_term(NATURAL, place, 0, 0, 0, 0)
+natural_place(value: int) as int := {
+	known = natural_places.get(value)
+	if known != ø { return known }
+	naturals.add(value)
+	natural_places[value] = #naturals
+	#naturals
 }
+natural(value: int) as int := made_term(NATURAL, natural_place(value), 0, 0, 0, 0)
 natural_value(term: int) as int := naturals[term_first(term) - 1]
-string(value: text) as int := made_term(STRING, word_number(value), 0, 0, 0, 0)
+text_literal(value: text) as int := made_term(STRING, word_number(value), 0, 0, 0, 0)
 string_value(term: int) as text := words[term_first(term) - 1]
 projection(structure: int, field: int, of: int) as int := made_term(PROJECTION, structure, field, of, loose(of), holding(of))

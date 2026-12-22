@@ -1,0 +1,236 @@
+/* Files of lean4export, read line by line: each states one name, level or term by its number, or declares something
+   (data/lean4export/format_ndjson.md). A declaration is given to the kernel at once. */
+use json
+use store
+use levels
+use substitute
+use environment
+use check
+use declare
+use inductive
+use shown
+
+# the store's number of each name, level and term the file has numbered; every file's first name and level are the store's
+file_names: list<int> = [ANONYMOUS]
+file_levels: list<int> = [LEVEL_ZERO]
+file_terms: list<int> = []
+
+numbered(of: list<int>, number: int, what: text) as int := {
+	if number >= #of { raise "no ${what} ${number}" }
+	of[number]
+}
+name_at(of: Json, key: text) as int := numbered(file_names, number_at(of, key), "name")
+level_numbered(number: int) as int := numbered(file_levels, number, "level")
+term_at(of: Json, key: text) as int := numbered(file_terms, number_at(of, key), "term")
+names_at(of: Json, key: text) as list<int> := numbers_at(of, key).map(number => numbered(file_names, number, "name"))
+add_numbered(to_list: list<int>, number: int, made: int) := {
+	if number != #to_list { raise "number ${number} where ${#to_list} is next" }
+	to_list.add(made)
+}
+
+stated_name(line: Json) as int := {
+	word = field_or(line, "str")
+	if word != ø { return name_of_text(name_at(word, "pre"), text_at(word, "str")) }
+	number = field(line, "num")
+	name_of_number(name_at(number, "pre"), number_at(number, "i"))
+}
+level_pair(of: Json, key: text) as list<int> := {
+	sides = numbers_at(of, key).map(level_numbered)
+	if #sides != 2 { raise "${key} of two levels expected" }
+	sides
+}
+stated_level(line: Json) as int := {
+	if field_or(line, "succ") != ø { return successor(level_numbered(number_at(line, "succ"))) }
+	if field_or(line, "param") != ø { return parameter(name_at(line, "param")) }
+	if field_or(line, "max") != ø {
+		sides = level_pair(line, "max")
+		return raw_max(sides[0], sides[1])
+	}
+	sides = level_pair(line, "imax")
+	raw_imax(sides[0], sides[1])
+}
+decimal(digits: text) as int := {
+	if digits == "" or not digits.bytes.all(byte => byte >= DIGIT_ZERO and byte <= DIGIT_NINE) { raise "a decimal number expected, not ${digits}" }
+	int(digits)
+}
+stated_binder(of: Json, is_function: bool) as int := {
+	made = if is_function then lambda(term_at(of, "type"), term_at(of, "body")) else pi(term_at(of, "type"), term_at(of, "body"))
+	name_binder(made, name_at(of, "name"))
+	made
+}
+# what the kernel doesn't see is left out: a binder's kind, a let's nondep, metadata
+stated_term(line: Json) as int := {
+	# the key beside `ie` tells the term's form
+	at = if line.keys[0] == "ie" then 1 else 0
+	key = line.keys[at]
+	of = line.items[at]
+	if key == "app" { return apply(term_at(of, "fn"), term_at(of, "arg")) }
+	if key == "bvar" { return bound(number_at(line, key)) }
+	if key == "const" { return constant(name_at(of, "name"), list_number(numbers_at(of, "us").map(level_numbered))) }
+	if key == "lam" { return stated_binder(of, yes) }
+	if key == "forallE" { return stated_binder(of, no) }
+	if key == "sort" { return sort(level_numbered(number_at(line, key))) }
+	if key == "letE" {
+		made = let_in(term_at(of, "type"), term_at(of, "value"), term_at(of, "body"))
+		name_binder(made, name_at(of, "name"))
+		return made
+	}
+	if key == "proj" { return projection(name_at(of, "typeName"), number_at(of, "idx"), term_at(of, "struct")) }
+	if key == "natVal" { return natural(decimal(text_at(line, key))) }
+	if key == "strVal" { return text_literal(text_at(line, key)) }
+	if key == "mdata" { return term_at(of, "expr") }
+	raise "no term is written ${key}"
+}
+
+# --- declarations
+
+safety_of(of: Json) as int := {
+	word = field_or(of, "safety")
+	if word == ø { return if yes_at(of, "isUnsafe") then UNSAFE else SAFE }
+	stated = text_at(of, "safety")
+	if stated == "safe" { return SAFE }
+	if stated == "partial" { return PARTIAL }
+	if stated != "unsafe" { raise "no safety ${stated}" }
+	UNSAFE
+}
+hint_of(of: Json) as int := {
+	hints = field(of, "hints")
+	if hints.form == OBJECT { return number_at(hints, "regular") }
+	if text_at(of, "hints") == "abbrev" { return ABBREVIATION }
+	if text_at(of, "hints") != "opaque" { raise "no hint ${text_at(of, "hints")}" }
+	NEVER_FIRST
+}
+stated_constant(of: Json, kind: int) as Constant := Constant(name_at(of, "name"), kind, names_at(of, "levelParams"), term_at(of, "type"),
+	value: if kind == AXIOM or kind == QUOTIENT then NO_TERM else term_at(of, "value"),
+	hint: if kind == DEFINITION then hint_of(of) else NEVER_FIRST,
+	safety: if kind == THEOREM or kind == QUOTIENT then SAFE else safety_of(of))
+
+# the declaration's verdict, printed; terms made on the way are forgotten
+judge(name: int, declared: () -> text) := {
+	made = #terms.kinds
+	environment_state.gave_up = no
+	shown = shown_name(name)
+	try {
+		difference = declared()
+		print if difference == "" then "accepted ${shown}" else "differs ${shown}: ${difference}"
+	} catch why {
+		if environment_state.gave_up { unsettled[name] = yes }
+		print "${if environment_state.gave_up then "gave up" else "refused"} ${shown}: ${"${why}".split("\n")#1}"
+	}
+	forget_terms(made)
+}
+judge_constant(of: Constant) := judge(of.name, () => { declare(of); "" })
+judge_quotient(of: Constant) := judge(of.name, () => {
+	if not environment_state.has_quotients { declare_quotients() }
+	made = constants.get(of.name)
+	if made == ø { return "is not made" }
+	if made.parameters == of.parameters and made.type == of.type then "" else "type"
+})
+
+# --- inductive types, and what the file states beside them that the kernel makes by itself
+
+flag_at(of: Json, key: text) as bool := field_or(of, key) != ø and yes_at(of, key)
+# the lists by their names of format 3.1 or of 3.0
+either_items(of: Json, key: text, older_key: text) as list<Json> := if field_or(of, key) != ø then items_at(of, key) else items_at(of, older_key)
+judge_inductive(of: Json) := {
+	types = either_items(of, "types", "inductiveVals")
+	constructors = either_items(of, "ctors", "constructorVals")
+	recursors = either_items(of, "recs", "recursorVals")
+	if #types == 0 { raise "an inductive declaration of no type" }
+	constructor_types: map<int, int> = {}
+	for constructor in constructors { constructor_types[name_at(constructor, "name")] = term_at(constructor, "type") }
+	stated: list<StatedType> = []
+	for type in types {
+		made: list<StatedConstructor> = []
+		for name in names_at(type, "ctors") {
+			constructor_type = constructor_types.get(name)
+			if constructor_type == ø { raise "no constructor ${name_text(name)}" }
+			made.add(StatedConstructor(name, constructor_type))
+		}
+		stated.add(StatedType(name_at(type, "name"), term_at(type, "type"), made))
+	}
+	first = types[0]
+	level_parameters = names_at(first, "levelParams")
+	parameters = number_at(first, "numParams")
+	safety = if flag_at(first, "isUnsafe") then UNSAFE else SAFE
+	judge(stated[0].name, () => {
+		declare_inductive(level_parameters, parameters, stated, safety)
+		inductive_difference(types, constructors, recursors)
+	})
+	if environment_state.gave_up { for part in types.concat(constructors).concat(recursors) { unsettled[name_at(part, "name")] = yes } }
+}
+# the first thing stated that is not what the kernel made, "" if all is
+inductive_difference(types: list<Json>, constructors: list<Json>, recursors: list<Json>) as text := {
+	for part in types.concat(constructors).concat(recursors) {
+		name = name_at(part, "name")
+		made = constants.get(name)
+		if made == ø { return "${name_text(name)} is not made" }
+		differing = constant_difference(part, made)
+		if differing != "" { return "${name_text(name)} ${differing}" }
+	}
+	""
+}
+differs_in(of: Json, key: text, made: int) as bool := field_or(of, key) != ø and number_at(of, key) != made
+differs_in_flag(of: Json, key: text, made: bool) as bool := field_or(of, key) != ø and yes_at(of, key) != made
+constant_difference(of: Json, made: Constant) as text := {
+	if made.parameters != names_at(of, "levelParams") { return "levelParams" }
+	if made.type != term_at(of, "type") { return "type" }
+	if differs_in_flag(of, "isUnsafe", made.safety == UNSAFE) { return "isUnsafe" }
+	family = made.family
+	if family != ø {
+		if differs_in(of, "numParams", family.parameters) { return "numParams" }
+		if differs_in(of, "numIndices", family.indices) { return "numIndices" }
+		if differs_in(of, "numNested", family.nested) { return "numNested" }
+		if differs_in_flag(of, "isRec", family.recursive) { return "isRec" }
+		if differs_in_flag(of, "isReflexive", family.reflexive) { return "isReflexive" }
+		return if names_at(of, "all") == family.all then "" else "all"
+	}
+	constructor = made.constructor
+	if constructor != ø {
+		if differs_in(of, "cidx", constructor.place) { return "cidx" }
+		if differs_in(of, "numParams", constructor.parameters) { return "numParams" }
+		if differs_in(of, "numFields", constructor.fields) { return "numFields" }
+		return if name_at(of, "induct") == constructor.family then "" else "induct"
+	}
+	recursor = made.recursor
+	if recursor == ø { return "is of another kind" }
+	if differs_in(of, "numParams", recursor.parameters) { return "numParams" }
+	if differs_in(of, "numIndices", recursor.indices) { return "numIndices" }
+	if differs_in(of, "numMotives", recursor.motives) { return "numMotives" }
+	if differs_in(of, "numMinors", recursor.minors) { return "numMinors" }
+	if differs_in_flag(of, "k", recursor.by_type_alone) { return "k" }
+	if names_at(of, "all") != recursor.all { return "all" }
+	rules = items_at(of, "rules")
+	if #rules != #recursor.rules { return "rules" }
+	for at in 0 .. #rules {
+		rule = recursor.rules[at]
+		if name_at(rules[at], "ctor") != rule.constructor or number_at(rules[at], "nfields") != rule.fields or term_at(rules[at], "rhs") != rule.value { return "rules" }
+	}
+	""
+}
+
+# a line that numbers something, or declares
+read_line(line: text) := {
+	stated = json_of(line)
+	if field_or(stated, "ie") != ø { add_numbered(file_terms, number_at(stated, "ie"), stated_term(stated)); return }
+	if field_or(stated, "in") != ø { add_numbered(file_names, number_at(stated, "in"), stated_name(stated)); return }
+	if field_or(stated, "il") != ø { add_numbered(file_levels, number_at(stated, "il"), stated_level(stated)); return }
+	if #stated.keys != 1 { raise "a declaration of one key expected" }
+	key = stated.keys[0]
+	of = stated.items[0]
+	if key == "axiom" { judge_constant(stated_constant(of, AXIOM)); return }
+	if key == "def" { judge_constant(stated_constant(of, DEFINITION)); return }
+	if key == "thm" { judge_constant(stated_constant(of, THEOREM)); return }
+	if key == "opaque" { judge_constant(stated_constant(of, OPAQUE)); return }
+	if key == "quot" { judge_quotient(stated_constant(of, QUOTIENT)); return }
+	if key == "inductive" { judge_inductive(of); return }
+	raise "nothing is declared by ${key}"
+}
+# a file whose first line is its description; a line that cannot be read ends it, as nothing after it is sure
+read_export(content: text) := {
+	lines = content.split("\n")
+	try {
+		field(json_of(lines[0]), "meta")
+		for at in 1 .. #lines { if lines[at] != "" { read_line(lines[at]) } }
+	} catch why { print "unreadable: ${why}" }
+}

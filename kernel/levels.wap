@@ -1,0 +1,180 @@
+/* Universe levels as Lean's kernel compares them (lean/src/kernel/level.cpp): two are the same when their normal forms
+   are. The makers simplify a little, exactly as Lean's do, because the simplified form is what later steps meet. */
+use store
+
+level_one = successor(LEVEL_ZERO)
+
+# a level is a base, no successor, raised by an offset
+level_base(level: int) as int := if level_kind(level) == SUCCESSOR then level_base(level_left(level)) else level
+level_offset(level: int) as int := if level_kind(level) == SUCCESSOR then 1 + level_offset(level_left(level)) else 0
+is_explicit(level: int) as bool := level_base(level) == LEVEL_ZERO
+raised(level: int, by: int) as int := if by == 0 then level else successor(raised(level, by - 1))
+
+is_not_zero(level: int) as bool := {
+	kind = level_kind(level)
+	if kind == SUCCESSOR { return yes }
+	if kind == MAX { return is_not_zero(level_left(level)) or is_not_zero(level_right(level)) }
+	kind == IMAX and is_not_zero(level_right(level))
+}
+# whether the level is zero whatever its parameters are
+is_zero(level: int) as bool := {
+	if level == LEVEL_ZERO { return yes }
+	kind = level_kind(level)
+	if kind == MAX { return is_zero(level_left(level)) and is_zero(level_right(level)) }
+	kind == IMAX and is_zero(level_right(level))
+}
+is_side_of(level: int, of: int) as bool := level_kind(of) == MAX and (level_left(of) == level or level_right(of) == level)
+
+max_level(left: int, right: int) as int := {
+	if is_explicit(left) and is_explicit(right) { return if level_offset(left) >= level_offset(right) then left else right }
+	if left == right or right == LEVEL_ZERO or is_side_of(right, left) { return left }
+	if left == LEVEL_ZERO or is_side_of(left, right) { return right }
+	if level_base(left) == level_base(right) { return if level_offset(left) > level_offset(right) then left else right }
+	raw_max(left, right)
+}
+imax_level(left: int, right: int) as int := {
+	if is_not_zero(right) { return max_level(left, right) }
+	if right == LEVEL_ZERO or left == LEVEL_ZERO or left == level_one { return right }
+	if left == right then left else raw_imax(left, right)
+}
+
+# --- order and normal form
+
+name_limbs(name: int) as list<int> := {
+	if name == ANONYMOUS { return [] }
+	limbs = name_limbs(name_prefix(name))
+	limbs.add(name)
+	limbs
+}
+# below 0, 0 or above 0; a number sorts before a text
+compared_names(left: int, right: int) as int := {
+	if left == right { return 0 }
+	lefts = name_limbs(left)
+	rights = name_limbs(right)
+	for at in 0 .. min(#lefts, #rights) {
+		one = lefts[at]
+		other = rights[at]
+		if name_is_text(one) != name_is_text(other) { return if name_is_text(one) then 1 else -1 }
+		if name_is_text(one) {
+			if name_part(one) != name_part(other) { return if name_part(one) < name_part(other) then -1 else 1 }
+		} else if name_number(one) != name_number(other) { return name_number(one) - name_number(other) }
+	}
+	#lefts - #rights
+}
+is_level_before(left: int, right: int) as bool := {
+	if left == right { return no }
+	left_base = level_base(left)
+	right_base = level_base(right)
+	if left_base == right_base { return level_offset(left) < level_offset(right) }
+	kind = level_kind(left_base)
+	if kind != level_kind(right_base) { return kind < level_kind(right_base) }
+	if kind == PARAMETER { return compared_names(level_left(left_base), level_left(right_base)) < 0 }
+	if level_left(left_base) != level_left(right_base) { return is_level_before(level_left(left_base), level_left(right_base)) }
+	is_level_before(level_right(left_base), level_right(right_base))
+}
+add_max_sides(level: int, sides: list<int>) := {
+	if level_kind(level) == MAX {
+		add_max_sides(level_left(level), sides)
+		add_max_sides(level_right(level), sides)
+	} else { sides.add(level) }
+}
+# adds the level where it belongs among those sorted already
+add_in_order(level: int, sorted_levels: list<int>) := {
+	sorted_levels.add(level)
+	at = #sorted_levels - 1
+	while at > 0 and is_level_before(level, sorted_levels[at - 1]) {
+		sorted_levels[at] = sorted_levels[at - 1]
+		sorted_levels[at - 1] = level
+		at -= 1
+	}
+}
+normal_levels: map<int, int> = {}
+normal_level(level: int) as int := {
+	known = normal_levels.get(level)
+	if known != ø { return known }
+	normal_levels[level] = normalized(level)
+	normal_levels[level]
+}
+normalized(level: int) as int := {
+	base = level_base(level)
+	offset = level_offset(level)
+	kind = level_kind(base)
+	if kind == IMAX { return raised(imax_level(normal_level(level_left(base)), normal_level(level_right(base))), offset) }
+	if kind != MAX { return level }
+	sides: list<int> = []
+	add_max_sides(base, sides)
+	flat: list<int> = []
+	for side in sides { add_max_sides(normal_level(side), flat) }
+	ordered: list<int> = []
+	for side in flat { add_in_order(side, ordered) }
+	kept: list<int> = []
+	for at in first_kept(ordered) .. #ordered {
+		side = ordered[at]
+		if #kept > 0 and level_base(kept[#kept - 1]) == level_base(side) {
+			if level_offset(kept[#kept - 1]) < level_offset(side) { kept[#kept - 1] = side }
+		} else { kept.add(side) }
+	}
+	made = raised(kept[#kept - 1], offset)
+	at = #kept - 2
+	while at >= 0 { made = max_level(raised(kept[at], offset), made); at -= 1 }
+	made
+}
+# of the numbers a max starts with only the greatest counts, and not even that one beside a side raised as far
+first_kept(ordered: list<int>) as int := {
+	if not is_explicit(ordered[0]) { return 0 }
+	at = 0
+	while at + 1 < #ordered and is_explicit(ordered[at + 1]) { at += 1 }
+	for later in at + 1 .. #ordered {
+		if level_offset(ordered[later]) >= level_offset(ordered[at]) { return at + 1 }
+	}
+	at
+}
+
+same_level(left: int, right: int) as bool := left == right or normal_level(left) == normal_level(right)
+same_levels(left_list: int, right_list: int) as bool := {
+	if left_list == right_list { return yes }
+	lefts = list_items(left_list)
+	rights = list_items(right_list)
+	#lefts == #rights and (0 to #lefts - 1).all(at => same_level(lefts[at], rights[at]))
+}
+is_at_least(greater: int, lesser: int) as bool := {
+	left = normal_level(greater)
+	right = normal_level(lesser)
+	if left == right or right == LEVEL_ZERO { return yes }
+	left_kind = level_kind(left)
+	right_kind = level_kind(right)
+	if right_kind == MAX { return is_at_least(left, level_left(right)) and is_at_least(left, level_right(right)) }
+	if left_kind == MAX and (is_at_least(level_left(left), right) or is_at_least(level_right(left), right)) { return yes }
+	if right_kind == IMAX { return is_at_least(left, level_left(right)) and is_at_least(left, level_right(right)) }
+	if left_kind == IMAX { return is_at_least(level_right(left), right) }
+	if level_base(left) == level_base(right) or level_base(right) == LEVEL_ZERO { return level_offset(left) >= level_offset(right) }
+	level_offset(left) == level_offset(right) and level_offset(left) > 0 and is_at_least(level_base(left), level_base(right))
+}
+
+# --- parameters
+
+# the level with each parameter named in `parameters` replaced by the given level of the same place
+level_filled(level: int, parameters: list<int>, given: list<int>) as int := {
+	if not level_open(level) { return level }
+	kind = level_kind(level)
+	left = level_left(level)
+	if kind == PARAMETER {
+		for at in 0 .. #parameters { if parameters[at] == left { return given[at] } }
+		return level
+	}
+	new_left = level_filled(left, parameters, given)
+	if kind == SUCCESSOR { return successor(new_left) }
+	right = level_right(level)
+	new_right = level_filled(right, parameters, given)
+	if new_left == left and new_right == right { return level }
+	if kind == MAX then max_level(new_left, new_right) else imax_level(new_left, new_right)
+}
+# the name of a parameter that is not among those declared, ANONYMOUS if there is none
+undeclared_parameter(level: int, declared: list<int>) as int := {
+	if not level_open(level) { return ANONYMOUS }
+	kind = level_kind(level)
+	left = level_left(level)
+	if kind == PARAMETER { return if left in declared then ANONYMOUS else left }
+	found = undeclared_parameter(left, declared)
+	if found != ANONYMOUS or kind == SUCCESSOR then found else undeclared_parameter(level_right(level), declared)
+}
