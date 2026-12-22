@@ -9,31 +9,33 @@ Wean's kernel behind the names Lean's elaborator calls it by (lean/src/library/e
 namespace Runtime.ForElaborator
 open Lean (Declaration LocalContext Expr)
 open Lean.Kernel (Exception)
-open Runtime.Terms (lent)
+open Runtime.Terms (lent uncounted)
 
 @[extern "lean_elab_environment_to_kernel_env"] opaque ofElaborator (env : Lean.Environment) : Lean.Kernel.Environment
 @[extern "lean_elab_environment_update_base_after_kernel_add"]
 opaque withAdded (env : Lean.Environment) (added : Lean.Kernel.Environment) (declaration : Declaration) : Lean.Environment
 
 /-- The elaborator's environment with the declaration too. -/
-unsafe def elaboratorAdds (env : Lean.Environment) (declaration : Declaration) (checked : Bool) : Except Exception Lean.Environment :=
-  return withAdded env (← Kernel.added (ofElaborator env) declaration checked) declaration
+unsafe def elaboratorAdds (env : Lean.Environment) (declaration : Declaration) (checked : Bool)
+    (limits : Kernel.Limits := {}) : Except Exception Lean.Environment :=
+  return withAdded env (← Kernel.added (ofElaborator env) declaration checked limits) declaration
 
-/-! The limits on time and depth are the kernel's own (Kernel/Check.lean). -/
+def limitsOf (mostHeartbeats deepest : USize) (cancelled : Address) : BaseIO Kernel.Limits :=
+  return { mostHeartbeats := mostHeartbeats.toNat, mostDepth := deepest.toNat, cancelled := ← lent cancelled }
 
 @[export lean_add_decl]
-unsafe def add (env : Lean.Kernel.Environment) (_mostHeartbeats _deepest : USize) (declaration _cancelled : Address) :
-    BaseIO (Except Exception Lean.Kernel.Environment) :=
-  return Kernel.added env (← lent declaration)
+unsafe def add (env : Lean.Kernel.Environment) (mostHeartbeats deepest : USize) (declaration cancelled : Address) :
+    BaseIO (Except Exception Lean.Kernel.Environment) := uncounted fun _ => do
+  return Kernel.added env (← lent declaration) (limits := ← limitsOf mostHeartbeats deepest cancelled)
 
 @[export lean_add_decl_without_checking]
 unsafe def addUnchecked (env : Lean.Kernel.Environment) (declaration : Address) : BaseIO (Except Exception Lean.Kernel.Environment) :=
   return Kernel.added env (← lent declaration) (checked := false)
 
 @[export lean_elab_add_decl]
-unsafe def elaboratorAdd (env : Lean.Environment) (_mostHeartbeats _deepest : USize) (declaration _cancelled : Address) :
-    BaseIO (Except Exception Lean.Environment) :=
-  return elaboratorAdds env (← lent declaration) true
+unsafe def elaboratorAdd (env : Lean.Environment) (mostHeartbeats deepest : USize) (declaration cancelled : Address) :
+    BaseIO (Except Exception Lean.Environment) := uncounted fun _ => do
+  return elaboratorAdds env (← lent declaration) true (← limitsOf mostHeartbeats deepest cancelled)
 
 @[export lean_elab_add_decl_without_checking]
 unsafe def elaboratorAddUnchecked (env : Lean.Environment) (declaration : Address) : BaseIO (Except Exception Lean.Environment) :=

@@ -4,6 +4,7 @@ import Runtime.Nat
 import Runtime.Text
 import Runtime.Host
 import Runtime.World
+import Runtime.Sharing
 import Runtime.Float
 import Runtime.File
 import Runtime.Process

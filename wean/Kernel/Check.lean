@@ -10,10 +10,6 @@ is found before the limits are reached.
 namespace Kernel
 open Lean (Name)
 
-/-- How deep the checker may call itself, and how many steps a declaration may take, before it gives up. -/
-def deepest := 40000
-def mostSteps := 50000000
-
 /-- What one step of a comparison makes of two terms. -/
 inductive Step where
   | settled (same : Bool) (left right : Term)
@@ -27,8 +23,10 @@ inductive Step where
 @[inline] def deeper (call : KernelM α) : KernelM α := do
   let { checker, findings, .. } ← get
   let { depth, scope, .. } := checker
-  if depth ≥ deepest then giveUp .depth
-  if findings.steps ≥ mostSteps then giveUp .steps
+  let outside ← read
+  if depth ≥ outside.deepest then giveUp .depth
+  if outside.isInterrupted findings.steps then giveUp .interrupted
+  if findings.steps ≥ outside.mostSteps then giveUp .steps
   modify fun state => { state with
     checker := { state.checker with depth := depth + 1 }
     findings := { state.findings with steps := state.findings.steps + 1 } }
@@ -47,11 +45,23 @@ def checkLevel (level : Level) : KernelM Unit := do
   if let some missing := level.undeclared? declared then
     refuse s!"invalid reference to undefined universe level parameter '{missing}'"
 
-/-- Lean's kernel runs compiled code here (`Lean.ofReduceBool`): wean has none to run. -/
-def refuseNative (term : Term) : KernelM Unit := do
-  if let .apply function argument := term.form then
-    if argument.form matches .constant .. && (function.isPlain `Lean.reduceBool || function.isPlain `Lean.reduceNat) then
-      giveUp (.other "compiled code is not run: Lean.reduceBool, Lean.reduceNat")
+/-- What the compiled code of a constant gives, on which `Lean.ofReduceBool` and `Lean.ofReduceNat` rest. -/
+def nativeComputed? (term : Term) : KernelM (Option Term) := do
+  let .apply function argument := term.form | return none
+  let .constant name _ := argument.form | return none
+  let { compiled, .. } ← read
+  let given {α : Type} : Except String α → KernelM α
+    | .ok value => pure value
+    | .error why => giveUp (.other why)
+  if function.isPlain `Lean.reduceBool then return some (← truth (← given (compiled.truth name)))
+  if function.isPlain `Lean.reduceNat then return some (← natural (← given (compiled.number name)))
+  return none
+
+/-- Notes that the head's rule or definition is used, for who wants to know. -/
+def recordUnfolding (head : Term) : KernelM Unit := do
+  unless (← read).diagnoses do return
+  if let .constant name _ := head.form then
+    modify fun state => { state with unfoldings := state.unfoldings.push name }
 
 def isEagerReduction (term : Term) : Bool := term.head.isConstantNamed `eagerReduce && term.argumentCount == 2
 
@@ -71,6 +81,7 @@ def unfolded? (term : Term) : KernelM (Option Term) := do
   let some (constant, value, _) ← unfoldable? term | return none
   let head := term.head
   let .constant _ levels := head.form | return none
+  recordUnfolding head
   let value ← match (← get).findings.unfolded.value? head with
     | some known => pure known
     | none =>
@@ -112,7 +123,9 @@ partial def ensurePi (term : Term) (why : Refusal) : KernelM (Term × Term) := d
 
 /-- The level of the sort a type belongs to. -/
 partial def sortOf (type : Term) : KernelM Level := do ensureSort (← infer type) type
-partial def isProposition (type : Term) : KernelM Bool := return (← sortOf type).isZero
+partial def isProposition (type : Term) : KernelM Bool := do
+  let sort ← infer type
+  return (← ensureSort sort sort).isZero
 
 /-- The term's type, the term taken to be well typed. -/
 partial def infer (term : Term) : KernelM Term := typeOf term false
@@ -132,7 +145,10 @@ partial def typeByForm (term : Term) (checking : Bool) : KernelM Term := do
   match term.form with
   | .apply function argument => if checking then checkedApplication term function argument else inferredApplication term
   | .constant name levels => constantType name levels checking
-  | .free _ => return (← localOf term).type
+  | .free _ =>
+    let found ← localOf term
+    if let some why := found.untyped then refuse why
+    return found.type
   | .binder .lambda .. => lambdaType term checking
   | .binder .pi .. => piType term checking
   | .letIn .. => letType term checking
@@ -283,7 +299,9 @@ partial def headStep (term : Term) (cheap : Bool) : KernelM (Option Term) := do
         taken := taken + 1
       return ← applied (← filled body items 0 taken) items taken
     if head != term.head then return ← applied head items
-    recursionStep head items
+    let made ← recursionStep head items
+    if made.isSome then recordUnfolding head
+    return made
 
 /-- The field of a structure's constructor applied, none if the term is no such thing. -/
 partial def fieldOf? (term : Term) (family : Name) (field : Nat) : KernelM (Option Term) := do
@@ -362,8 +380,7 @@ partial def whnf (term : Term) : KernelM Term := do
   if let some known := (← get).findings.normals.value? term then return known
   let mut normal ← whnfCore term
   repeat
-    refuseNative normal
-    if let some computed ← natComputed? normal then
+    if let some computed ← computed? normal then
       normal := computed
       break
     let some next ← unfolded? normal | break
@@ -371,6 +388,10 @@ partial def whnf (term : Term) : KernelM Term := do
   let made := normal
   modifyFindings fun findings => { findings with normals := findings.normals.add (term, made) }
   return made
+
+partial def computed? (term : Term) : KernelM (Option Term) := do
+  if let some computed ← nativeComputed? term then return some computed
+  natComputed? term
 
 /-- The value of a function on numerals that Lean's kernel computes itself. -/
 partial def natComputed? (term : Term) : KernelM (Option Term) := do
@@ -468,8 +489,8 @@ partial def unfoldedWhile (left right : Term) : KernelM Step := do
   if (← get).checker.eager || !(left.holdsFree || right.holdsFree) then
     if let some computed ← natComputed? left then return .settled (← isSameCore computed right) left right
     if let some computed ← natComputed? right then return .settled (← isSameCore left computed) left right
-  refuseNative left
-  refuseNative right
+  if let some computed ← nativeComputed? left then return .settled (← isSameCore computed right) left right
+  if let some computed ← nativeComputed? right then return .settled (← isSameCore left computed) left right
   match ← unfoldingStep left right with
   | .moved left right => unfoldedWhile left right
   | ended => return ended

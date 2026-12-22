@@ -94,9 +94,9 @@ def writeBytes (handle bytes : Address) : IO Unit := do
   discard <| C.signal pipeSignal ignoreSignal
   store runningAt 1
 
-@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return 0
-@[export lean_io_set_heartbeats] def setHeartbeats (count : Address) : BaseIO Unit := dropValue count
-@[export lean_io_get_tid] def threadId : BaseIO UInt64 := return 1
+@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 heartbeatsAt.toUSize).toNat
+@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := store64 heartbeatsAt.toUSize count.toUInt64
+@[export lean_io_get_tid] def threadId : BaseIO UInt64 := return (← threadNumber).toUInt64
 @[export lean_io_process_get_pid] def processId : BaseIO UInt32 := C.getpid
 @[export lean_io_force_exit] def forceExit (code : UInt8) : BaseIO Address := exit code
 
@@ -187,18 +187,5 @@ partial def sameNames (a b : Address) : BaseIO Bool := do
   sameNames (← fieldOf a 0) (← fieldOf b 0)
 
 @[export lean_name_eq] def nameEqual (a b : Address) : BaseIO Bool := sameNames a b
-
-/-! ## Sharing: a value stands for itself, which says the same and shares less -/
-
-@[export lean_sharecommon_eq] def sameObject (a b : Address) : Bool := a == b
-@[export lean_sharecommon_hash] def objectHash (x : Address) : UInt64 := (x >>> 3).toUInt64
-
-@[export lean_sharecommon_quick]
-def shareQuick (x : Address) : BaseIO Address := do
-  keepValue x
-  return x
-
-@[export lean_state_sharecommon]
-def shareIn (_ state x : Address) : BaseIO Address := newPair 0 x state
 
 end Runtime

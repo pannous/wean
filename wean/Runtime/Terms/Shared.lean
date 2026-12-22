@@ -14,6 +14,14 @@ namespace Runtime.Terms
   keepValue x
   valueNow x
 
+/-- What is made to find the answer is not counted as work of who asks: Lean's own runtime makes no such objects, and a
+limit is to end the same programs. -/
+@[noinline] def uncounted {α : Type} (answer : Unit → BaseIO α) : BaseIO α := do
+  let before ← load64 heartbeatsAt.toUSize
+  let made ← answer ()
+  store64 heartbeatsAt.toUSize before
+  return made
+
 /-- Whether an object has more than one owner, or lasts. -/
 @[extern wasm inline "#1 i32.load i32.const 1 i32.ne"] opaque isShared {α : Type} (value : @& α) : Bool
 

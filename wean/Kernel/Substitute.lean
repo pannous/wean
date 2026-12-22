@@ -82,7 +82,7 @@ def Constant.typeWithLevels (constant : Constant) (levels : List Level) : Kernel
 /-- The body with the locals bound again, each by a binder of this kind, or by a let that is left out if nothing uses it. -/
 def bindingLocals (kind : Binder) (locals : Array Term) (body : Term) : KernelM Term := do
   locals.size.foldRevM (init := ← closedOver body locals) fun place _ made => do
-    let { type, value, label } ← localOf locals[place]
+    let { type, value, label, .. } ← localOf locals[place]
     let type ← closedOver type locals place
     let some value := value | make (.binder kind label type made)
     -- filled with one thing and with another it is the same exactly if it has no place to fill

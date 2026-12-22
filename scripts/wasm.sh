@@ -61,6 +61,8 @@ wean() {
 	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$home/bin/wean.cwasm" "$home/bin/wean" >"$home/bin/wean"
 	chmod +x "$home/bin/wean"
 	ln -sf wean "$home/bin/lean"
+	# the solver that Lean brings: its answers are proofs that wean checks
+	ln -sf "$bin/cadical" "$home/bin/cadical"
 }
 command=$1; shift
 case $command in

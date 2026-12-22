@@ -30,7 +30,9 @@ two as its size, and its class stands before the object. The runtime's own words
 @[inline] def sharedAt : Nat := topAt + wordBytes
 /-- Promises that nobody can keep. -/
 @[inline] def abandonedAt : Nat := sharedAt + 96
-@[inline] def sharedEnd : Nat := abandonedAt + 2 * wordBytes
+/-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
+@[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
+@[inline] def sharedEnd : Nat := heartbeatsAt + 8
 @[inline] def largeHeader : Nat := 8
 /-- What growing the memory gives when the host has no more. -/
 @[inline] def refused : Address := 0xffffffff
@@ -71,6 +73,7 @@ def extend (bytes : Address) : BaseIO Address := do
 /-- The room of an object of `bytes`, whose header says how it is freed; `other` and `tag` are its kind's. -/
 @[export wean_allocate]
 def allocate (bytes other tag : Address) : BaseIO Address := do
+  store64 heartbeatsAt.toUSize ((← load64 heartbeatsAt.toUSize) + 1)
   if bytes <= mostSmall.toUSize then
     let bytes := aligned bytes
     let x ← takeFrom (smallList bytes) bytes
@@ -254,9 +257,14 @@ def markLasting (x : Address) : BaseIO Unit := do
 
 /-! ## Constructors -/
 
+/-- What the object has more room for than it asked is zero, so that equal objects are equal byte for byte. -/
 @[export lean_alloc_ctor]
-def newConstructor (tag fields scalarBytes : Address) : BaseIO Address :=
-  allocate (fieldsAt.toUSize + word fields + scalarBytes) fields tag
+def newConstructor (tag fields scalarBytes : Address) : BaseIO Address := do
+  let bytes := fieldsAt.toUSize + word fields + scalarBytes
+  let x ← allocate bytes fields tag
+  if bytes <= mostSmall.toUSize then store (x + aligned bytes - wordBytes.toUSize) 0 else
+    fill (x + bytes) 0 ((← roomOf x) - bytes)
+  return x
 
 @[inline] def fieldPlace (x index : Address) : Address := (x + word index).past fieldsAt
 @[inline] def fieldOf (x index : Address) : BaseIO Address := load (fieldPlace x index)
@@ -381,13 +389,16 @@ def applyOne (closure value : Address) : BaseIO Address := do
   store argumentsAt.toUSize value
   apply closure 1
 
+/-- Calls a closure with two values. -/
+def applyTwo (closure first second : Address) : BaseIO Address := do
+  store argumentsAt.toUSize first
+  store (argumentsAt.toUSize.past wordBytes) second
+  apply closure 2
+
 /-- Runs an action; its argument is the world, which does not exist. -/
 def runAction (action : Address) : BaseIO Address := applyOne action nothing
 
 /-- Calls a closure whose result is an action, and runs that. -/
-def applyAndRun (closure value : Address) : BaseIO Address := do
-  store argumentsAt.toUSize value
-  store (argumentsAt.toUSize.past wordBytes) nothing
-  apply closure 2
+def applyAndRun (closure value : Address) : BaseIO Address := applyTwo closure value nothing
 
 end Runtime

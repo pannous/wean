@@ -13,16 +13,18 @@ open Lean (Name Expr FVarId LocalContext ConstantInfo BinderInfo PtrMap mkPtrMap
 
 /-! ### Lean's terms read -/
 
-/-- `terms`: by the place of the expression, so that a shared part is read once. `locals`: Lean's free variables by the
-place of the kernel's local; `places`: the other way round, for one variable may come as many expressions. -/
+/-- `terms`: by the place of the expression, so that a shared part is read once. `locals`: Lean's free variables and its
+metavariables by the place of the kernel's local; `places`: the other way round, for one variable may come as many
+expressions. -/
 unsafe structure Reading where
   terms : PtrMap Expr Term := mkPtrMap
-  locals : Array FVarId := #[]
-  places : Std.HashMap FVarId Nat := {}
+  locals : Array Expr := #[]
+  places : Std.HashMap Expr Nat := {}
 
 unsafe abbrev ReadingM := ReaderT LocalContext (StateT Reading KernelM)
 
-def refuseMetavariable : KernelM α := refuse "kernel type checker does not support meta variables"
+/-- A level's metavariable is a parameter whose name ends so. -/
+def levelHole := "_hole"
 
 def levelOf : Lean.Level → KernelM Level
   | .zero => return .zero
@@ -30,7 +32,7 @@ def levelOf : Lean.Level → KernelM Level
   | .max left right => return .max (← levelOf left) (← levelOf right)
   | .imax left right => return .imax (← levelOf left) (← levelOf right)
   | .param name => return .parameter name
-  | .mvar _ => refuseMetavariable
+  | .mvar id => return .parameter (.str id.name levelHole)
 
 def mannerOf : BinderInfo → Manner
   | .default => .explicit
@@ -44,8 +46,12 @@ unsafe def termOf (expression : Expr) : ReadingM Term := do
   if let some known := (← get).terms.find? expression then return known
   let made ← match expression with
     | .bvar index => make (.bound index)
-    | .fvar id => localFor id
-    | .mvar _ => refuseMetavariable
+    | .fvar id => localFor expression do
+      let some found := (← read).find? id | newUntyped id.name "unknown free variable"
+      let type ← termOf found.type
+      let value ← found.value?.mapM termOf
+      newLocal type { name := found.userName, manner := mannerOf found.binderInfo } value
+    | .mvar id => localFor expression do newUntyped id.name "kernel type checker does not support meta variables"
     | .sort level => make (.sort (← levelOf level))
     | .const name levels => make (.constant name (← levels.mapM (levelOf ·)))
     | .app function argument => apply (← termOf function) (← termOf argument)
@@ -64,14 +70,13 @@ where
   binder (kind : Binder) (name : Name) (domain body : Expr) (manner : BinderInfo) : ReadingM Term := do
     make (.binder kind { name, manner := mannerOf manner } (← termOf domain) (← termOf body))
 
-unsafe def localFor (id : FVarId) : ReadingM Term := do
-  if let some place := (← get).places[id]? then return ← make (.free place)
-  let some found := (← read).find? id | refuse "unknown free variable"
-  let type ← termOf found.type
-  let value ← found.value?.mapM termOf
-  let made ← newLocal type { name := found.userName, manner := mannerOf found.binderInfo } value
-  modify fun reading =>
-    { reading with locals := reading.locals.push id, places := reading.places.insert id reading.locals.size }
+/-- The local of a variable, made when it is first met. -/
+unsafe def localFor (variable_ : Expr) (new : ReadingM Term) : ReadingM Term := do
+  if let some place := (← get).places[variable_]? then return ← make (.free place)
+  let made ← new
+  modify fun reading => { reading with
+    locals := reading.locals.push variable_
+    places := reading.places.insert variable_ reading.locals.size }
   return made
 
 end
@@ -114,10 +119,10 @@ unsafe def constantOf (information : ConstantInfo) : KernelM Constant := do
 
 /-! ### The kernel's terms written -/
 
-/-- `expressions`: by the term's dress. `known`: which of Lean's free variables the first locals are; the others are
+/-- `expressions`: by the term's dress. `known`: which of Lean's variables the first locals are; the others are
 added to the context, in their order, when a term names them. -/
 structure Writing where
-  known : Array FVarId := #[]
+  known : Array Expr := #[]
   context : LocalContext := {}
   expressions : Std.HashMap Nat Expr := {}
 
@@ -130,7 +135,9 @@ def writtenLevel : Level → Lean.Level
   | .successor level => .succ (writtenLevel level)
   | .max left right => .max (writtenLevel left) (writtenLevel right)
   | .imax left right => .imax (writtenLevel left) (writtenLevel right)
-  | .parameter name => .param name
+  | .parameter name => match name with
+    | .str id mark => if mark == levelHole then .mvar ⟨id⟩ else .param name
+    | _ => .param name
 
 def writtenManner : Manner → BinderInfo
   | .explicit | .opaquely => .default
@@ -173,8 +180,8 @@ partial def written (term : Term) : WritingM Expr := do
   return made
 where
   writtenLocal (place : Nat) (term : Term) : WritingM Expr := do
-    if let some id := (← get).known[place]? then return .fvar id
-    let { type, value, label } ← localOf term
+    if let some known := (← get).known[place]? then return known
+    let { type, value, label, .. } ← localOf term
     let id := ⟨.num freshPrefix place⟩
     let type ← written type
     let value ← value.mapM written
@@ -228,8 +235,32 @@ open Lean.Kernel (Environment Exception)
 @[extern "lean_environment_quot_init"] opaque hasQuotients (env : Environment) : Bool
 @[extern "lean_environment_mark_quot_init"] opaque markQuotients (env : Environment) : Environment
 
-unsafe def outsideOf (env : Environment) : Outside where
-  constant? name := (env.find? name).mapM fun information => (constantOf information).run {}
+/-- The limits of who asks, zero for none: heartbeats, the depth of recursion, and the token that says when to stop. -/
+structure Limits where
+  mostHeartbeats : Nat := 0
+  mostDepth : Nat := 0
+  cancelled : Option IO.CancelToken := none
+
+/-- The kernel calls itself more often than the elaborator does for the same term, so it may go that much deeper. -/
+def depthFactor := 16
+
+@[extern "lean_elab_environment_of_kernel_env"] opaque elaboratorOf (env : Environment) : Lean.Environment
+
+/-- Runs the code of a constant of a type whose values are `α`. -/
+unsafe def codeValue (α : Type) (env : Environment) (name : Name) : Except String α :=
+  (elaboratorOf env).evalConst α {} name
+
+unsafe def outsideOf (env : Environment) (limits : Limits) : Outside :=
+  let outside : Outside := {
+    constant? := fun name => (env.find? name).mapM fun information => (constantOf information).run {}
+    compiled := { truth := codeValue Bool env, number := codeValue Nat env }
+    diagnoses := env.isDiagnosticsEnabled }
+  let outside := match limits.cancelled with
+    | some token => { outside with isInterrupted := fun _ => unsafeBaseIO token.isSet }
+    | none => outside
+  { outside with
+    mostSteps := if limits.mostHeartbeats == 0 then outside.mostSteps else limits.mostHeartbeats
+    deepest := if limits.mostDepth == 0 then outside.deepest else min outside.deepest (limits.mostDepth * depthFactor) }
 
 /-- What is wrong, as Lean says it. -/
 def writtenRefusal (env : Environment) (declaration : Lean.Declaration) (name : Name) (why : Refusal) :
@@ -257,12 +288,13 @@ where
 def writtenLimit : Limit → Exception
   | .depth => .deepRecursion
   | .steps => .deterministicTimeout
+  | .interrupted => .interrupted
   | .other why => .other why
 
 /-- The answer to a question about terms, in which the free variables of the context may occur. -/
 unsafe def answered (env : Environment) (question : List Term → KernelM α) (answer : α → WritingM β)
     (terms : List Expr := []) (context : LocalContext := {}) (declaration : Lean.Declaration := .quotDecl)
-    (name : Name := .anonymous) : Except Exception β :=
+    (name : Name := .anonymous) (limits : Limits := {}) : Except Exception β :=
   let whole : KernelM (Except Exception β) := do
     let (terms, { locals, .. }) ← ((terms.mapM termOf).run context).run {}
     let writing := { known := locals, context }
@@ -270,7 +302,7 @@ unsafe def answered (env : Environment) (question : List Term → KernelM α) (a
     catch
       | .refused why => .error <$> (writtenRefusal env declaration name why).run' writing
       | .gaveUp why => return .error (writtenLimit why)
-  match whole.run (outsideOf env) { hasQuotients := hasQuotients env } with
+  match whole.run (outsideOf env limits) { hasQuotients := hasQuotients env } with
   | .ok result _ => result
   | .error (.refused why) _ => .error (.other (toString why))
   | .error (.gaveUp why) _ => .error (writtenLimit why)
@@ -333,22 +365,28 @@ unsafe def inductiveOf (parameters : List Name) (count : Nat) (types : List Lean
     return { name := type.name, type := ← closedTermOf type.type, constructors : StatedType }
   return { levelParameters := parameters, count, types, safety := .of isUnsafe }
 
+/-- The environment that also knows what was unfolded. -/
+def withUnfoldings (env : Environment) (unfoldings : Array Name) : Environment :=
+  env.setDiagnostics (unfoldings.foldl Lean.Kernel.Environment.Diagnostics.recordUnfold env.getDiagnostics)
+
 /-- The environment with the declaration, `checked` or taken as it is; what an inductive type brings is always made. -/
-unsafe def added (env : Environment) (declaration : Lean.Declaration) (checked := true) : Except Exception Environment := do
+unsafe def added (env : Environment) (declaration : Lean.Declaration) (checked := true) (limits : Limits := {}) :
+    Except Exception Environment := do
   let ask (question : KernelM Unit) (stated : List (Name × Expr)) (name : Name := .anonymous) :=
-    answered env (declaration := declaration) (name := name) (fun _ => question)
-      (writtenAdditions stated)
+    answered env (declaration := declaration) (name := name) (limits := limits) (fun _ => question) fun made =>
+      return (← writtenAdditions stated made, (← getThe State).unfoldings)
+  let withMade (made : List ConstantInfo × Array Name) := withUnfoldings (made.1.foldl addInformation env) made.2
   match declaration with
   | .quotDecl =>
     if hasQuotients env then return env
-    return markQuotients ((← ask declareQuotients []).foldl addInformation env)
+    return markQuotients (withMade (← ask declareQuotients []))
   | .inductDecl parameters count types isUnsafe =>
     let stated := statedTypes types
     refuseHoles env stated
-    let made ← ask (do declareInductive (← inductiveOf parameters count types isUnsafe)) stated
-    return made.foldl addInformation env
+    return withMade (← ask (do declareInductive (← inductiveOf parameters count types isUnsafe)) stated)
   | _ =>
     let stated := statedInformation declaration
+    let mut env := env
     if checked then
       for information in stated do
         if (env.find? information.name).isSome then throw (.alreadyDeclared env information.name)
@@ -359,8 +397,9 @@ unsafe def added (env : Environment) (declaration : Lean.Declaration) (checked :
         match declaration, constants with
         | .mutualDefnDecl _, _ => declareTogether constants
         | _, _ => constants.forM declare
-      discard <| answered env (declaration := declaration) (name := name)
-        (fun _ => question) pure
+      let unfoldings ← answered env (declaration := declaration) (name := name) (limits := limits)
+        (fun _ => question) fun _ => return (← getThe State).unfoldings
+      env := withUnfoldings env unfoldings
     return stated.foldl addInformation env
 
 end

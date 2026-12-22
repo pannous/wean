@@ -125,6 +125,8 @@ def Refusal.terms : Refusal → List Term
 inductive Limit where
   | depth
   | steps
+  /-- Whoever asked wants no answer any more. -/
+  | interrupted
   | other (why : String)
 
 inductive Stop where
@@ -148,12 +150,15 @@ instance : ToString Limit where
   toString
     | .depth => "deep recursion"
     | .steps => "too many steps"
+    | .interrupted => "interrupted"
     | .other why => why
 
+/-- `untyped`: why the kernel cannot say its type, for a variable that it knows by its name alone. -/
 structure Local where
   type : Term
   value : Option Term
   label : Label
+  untyped : Option String := none
 
 /-- What one declaration's check stands on. `eager`: numerals are computed though locals are about. `computes`: off
 while a function on numerals is compared with its own definition. `declaredLevels`: none while they are not asked for. -/
@@ -198,10 +203,25 @@ structure State where
   hasQuotients : Bool := false
   checker : Checker := {}
   findings : Findings := {}
+  /-- The constants unfolded so far, if `Outside.diagnoses`. -/
+  unfoldings : Array Name := #[]
 
-/-- Where the constants are that were declared before the kernel was asked. -/
+/-- Where a constant's compiled code is run to know its value. -/
+structure Compiled where
+  truth : Name → Except String Bool := fun _ => throw "compiled code is not run: Lean.reduceBool"
+  number : Name → Except String Nat := fun _ => throw "compiled code is not run: Lean.reduceNat"
+
+/-- Who asks the kernel: where the constants are that were declared before, and how far a check may go. `deepest`: how
+deep the checker may call itself; `mostSteps`: how many steps a declaration may take, before it gives up. -/
 structure Outside where
   constant? : Name → EStateM Stop State (Option Constant) := fun _ => pure none
+  compiled : Compiled := {}
+  deepest : Nat := 40000
+  mostSteps : Nat := 50000000
+  /-- Asked at each step, whose number it is given. -/
+  isInterrupted : Nat → Bool := fun _ => false
+  /-- Whether the constants unfolded are to be told. -/
+  diagnoses : Bool := false
 
 abbrev KernelM := ReaderT Outside (EStateM Stop State)
 
@@ -307,12 +327,25 @@ def newChecker (safety : Safety := .safe) : KernelM Unit := do
 /-- The constants whose parameters are of the kernel's own making from here on. -/
 def renew (renewed : Name → Bool) : KernelM Unit := modifyChecker ({ · with renewed })
 
-def newLocal (type : Term) (label : Label := {}) (value : Option Term := none) : KernelM Term := do
-  modifyChecker fun checker => { checker with locals := checker.locals.push { type, value, label } }
+def addLocal (added : Local) : KernelM Term := do
+  modifyChecker fun checker => { checker with locals := checker.locals.push added }
   -- counted in the new state: read from the old one, that would be kept, and its locals copied to grow
   let place := (← get).checker.locals.size - 1
   modifyChecker fun checker => { checker with scope := place :: checker.scope }
   make (.free place)
+
+/-- Opens locals that a later refusal is not about. -/
+def aside (act : KernelM α) : KernelM α := do
+  let { scope, .. } := (← get).checker
+  let made ← act
+  modifyChecker ({ · with scope })
+  return made
+
+def newLocal (type : Term) (label : Label := {}) (value : Option Term := none) : KernelM Term :=
+  addLocal { type, value, label }
+
+def newUntyped (name : Name) (why : String) : KernelM Term := do
+  addLocal { type := ← make (.sort .zero), value := none, label := name, untyped := some why }
 
 def localOf (term : Term) : KernelM Local := do
   if let .free place := term.form then

@@ -475,7 +475,9 @@ def fillLevelIn (context : MetavarContext) (level : Level) : MetavarContext × L
   (state.context, level)
 
 @[export lean_instantiate_expr_mvars]
-def fillTermIn (context : MetavarContext) (term : Expr) : MetavarContext × Expr :=
+def fillTermIn (context : MetavarContext) (term : Expr) : BaseIO (MetavarContext × Expr) := uncounted fun _ =>
+  return filledIn context term
+where filledIn (context : MetavarContext) (term : Expr) : MetavarContext × Expr :=
   let (first, direct) := (fillDirect term).run { levels := { context } }
   if !direct.hasDelayed then (direct.levels.context, first) else
   let (second, delayed) := (fillDelayed first).run { context := direct.levels.context }

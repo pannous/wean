@@ -264,10 +264,10 @@ def restoreNesting (unnested : Unnested) (declaration : Declaration) : KernelM U
   let all := declaration.names
   let mut recursors := []
   for type in declaration.types do
-    restoration.addType type all
-    recursors := (← restoration.addRecursor (recursorName type.name) all) :: recursors
+    aside do restoration.addType type all
+    recursors := (← aside do restoration.addRecursor (recursorName type.name) all) :: recursors
   for name in auxiliaryRecursors do
-    recursors := (← restoration.addRecursor name all) :: recursors
+    recursors := (← aside do restoration.addRecursor name all) :: recursors
   -- the parameters of a nested type are not in the auxiliary declaration, so nothing has checked them yet
   for auxiliary in unnested.auxiliary do discard <| check auxiliary.nested declaration.levelParameters
   forgetFindings
@@ -289,8 +289,8 @@ def declareInductive (declaration : Declaration) : KernelM Unit := do
     let declaration := { declaration with count := declaration.count % (mostCount + 1) }
     refuseUnevenOccurrences declaration
     newChecker declaration.safety
-    let unnested ← withoutNesting declaration
-    addPlainInductive { declaration with types := unnested.types.toList, nested := unnested.auxiliary.size }
+    let unnested ← aside do withoutNesting declaration
+    aside do addPlainInductive { declaration with types := unnested.types.toList, nested := unnested.auxiliary.size }
     unless unnested.auxiliary.isEmpty do restoreNesting unnested declaration
   catch stop =>
     discard withdrawAdditions

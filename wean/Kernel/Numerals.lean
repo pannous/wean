@@ -8,8 +8,10 @@ The functions on numerals that Lean's kernel computes itself, by their name alon
 namespace Kernel
 open Lean (Name)
 
-/-- The size of the greatest numeral. -/
-def mostBytes := 128 * 1024 * 1024
+def usualMostBytes := 128 * 1024 * 1024
+def mostBytesVariable := "LEAN_NAT_MAX_SIZE"
+/-- The size of the greatest numeral, which Lean lets the environment set. -/
+initialize mostBytes : Nat ← return (← IO.getEnv mostBytesVariable).bind String.toNat? |>.getD usualMostBytes
 def wordBytes := 8
 def wordBits := 64
 /-- What an exponent, a shift and a field's place have to fit in. -/
@@ -40,8 +42,11 @@ def NatOperation.named? : Name → Option NatOperation
 
 def sizeInBytes (value : Nat) : Nat := (value.log2 / wordBits + 1) * wordBytes
 
+def refuseSize (what : String) : KernelM α :=
+  refuse s!"the kernel refused {what}; increase the {mostBytesVariable} environment variable to allow it"
+
 def refuseLarge (bytes : Nat) : KernelM Unit := do
-  if bytes > mostBytes then refuse "the kernel refused a `Nat` numeral because its size exceeds the maximum"
+  if bytes > mostBytes then refuseSize "a `Nat` numeral because its size exceeds the maximum"
 
 /-- The numeral, unless it is too large. -/
 def sized (value : Nat) : KernelM Term := do
@@ -55,7 +60,7 @@ def refuseCount (count : Nat) (operation : String) : KernelM Unit := do
 def power (base exponent : Nat) : KernelM Term := do
   refuseCount exponent "Nat.pow"
   if base > 1 && sizeInBytes base * exponent > mostBytes then
-    refuse "the kernel refused to evaluate `Nat.pow` because the result would exceed the maximum numeral size"
+    refuseSize "to evaluate `Nat.pow` because the result would exceed the maximum numeral size"
   natural (base ^ exponent)
 
 def shiftedLeft (value count : Nat) : KernelM Term := do

@@ -39,7 +39,7 @@ def referenceSet (x value : Address) : BaseIO Unit := do
   if before != 0 then dropValue before
 
 @[export lean_st_ref_ptr_eq]
-def referencesShare (a b : Address) : BaseIO Bool := return (← load (held a)) == (← load (held b))
+def isSameReference (a b : Address) : Bool := a == b
 
 /-! ## Thunks -/
 
@@ -92,13 +92,16 @@ def isPure (use : Address) : Bool := use == Use.map.code || use == Use.bind.code
 @[inline] def isCanceledAt (task : Address) : Address := held task + word 3
 /-- How many tasks were made before. -/
 @[inline] def agePlace (task : Address) : Address := held task + word 4
+/-- Whether its function has still to begin. What a promise holds has none, so it counts as running. -/
+@[inline] def isWaitingAt (task : Address) : Address := held task + word 5
 
 def newTask (value : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUSize + word 5) 0 Tag.task.code.toUSize
+  let x ← allocate (fieldsAt.toUSize + word 6) 0 Tag.task.code.toUSize
   store (held x) value
   store (later x) 0
   store (source x) 0
   store (isCanceledAt x) 0
+  store (isWaitingAt x) 0
   let made ← load tasksMadeAt
   store (agePlace x) made
   store tasksMadeAt (made + 1)
@@ -157,12 +160,15 @@ def waitFor (task use : Address) : BaseIO Unit := do
   store (nextPlace use) (if others == 0 then nothing else others)
   store (later task) use
 
-/-- What a program sets for the task that runs: its streams. A new one begins with none. -/
+/-- What a program sets for the task that runs: its streams. A new one begins with none. Its work is not the work of
+who waits for it. -/
 def withOwnState (task : Address) (act : BaseIO Address) : BaseIO Address := do
   let before ← load currentAt
   let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
+  let heartbeats ← load64 heartbeatsAt.toUSize
   setState task 0 0 0
   let result ← act
+  store64 heartbeatsAt.toUSize heartbeats
   for stream in [← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2)] do
     if stream != 0 then drop stream
   setState before input output errors
@@ -207,6 +213,7 @@ partial def runUse (use : Address) : BaseIO Unit := do
     dropValue value
     drop target
     return
+  store (isWaitingAt target) 0
   if kind == Use.same.code then giveValue target value else
   let result ← withOwnState target do
     if kind == Use.run.code then runAction function
@@ -245,7 +252,9 @@ long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def awaitedPlace (stack : Address) : Address := stack + word 2
 @[inline] def awaitedValue (stack : Address) : Address := stack + word 3
 @[inline] def ownPlace (stack : Address) : Address := stack + word 4
-def ownWords : List Address := [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt]
+def ownWords : List Address :=
+  [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUSize,
+   heartbeatsAt.toUSize + word 1]
 
 /-- Enters a stack, for which nothing is kept so far. -/
 def newStack : BaseIO Address := do
@@ -381,6 +390,7 @@ partial def finishTasks : BaseIO Unit := do
 def newTaskOf (use : Use) (function task priority : Address) (atOnce : Bool) : BaseIO Address := do
   dropValue priority
   let target ← newTask 0
+  store (isWaitingAt target) 1
   keep target
   let atOnce := atOnce || (← load runningAt) == 0
   let use ← newUse use function target atOnce
@@ -434,7 +444,9 @@ where
 
 /-- As `IO.TaskState` counts them: 0 waits, 2 has its value. -/
 @[export lean_io_get_task_state]
-def taskState (task : Address) : BaseIO UInt8 := return if ← hasValue task then 2 else 0
+def taskState (task : Address) : BaseIO UInt8 := do
+  if ← hasValue task then return 2
+  return if (← load (isWaitingAt task)) != 0 then 0 else 1
 
 @[export lean_dbg_sleep]
 def sleepFirst (milliseconds : UInt32) (closure : Address) : BaseIO Address := do
@@ -465,11 +477,22 @@ def optionGetOrBlock (option : Address) : BaseIO Address := do
 
 /-! ## Locks
 
-A lock counts how often it is held, below the readers' part of a shared one. -/
+A lock counts how often it is held, below the readers' part of a shared one; a recursive one also knows by whom. -/
 
-def newLock : BaseIO Address := boxSize 0
+def newLock : BaseIO Address := do
+  let lock ← newConstructor 0 0 (word 2)
+  store (fieldPlace lock 0) 0
+  store (fieldPlace lock 1) 0
+  return lock
 
-@[inline] def lockCount (lock : Address) : Address := lock.past fieldsAt
+/-- Each task counts as a thread, the program itself as the first. -/
+def threadNumber : BaseIO Address := do
+  let task ← load currentAt
+  if task == 0 then return 1
+  return (← load (agePlace task)) + 2
+
+@[inline] def lockCount (lock : Address) : Address := fieldPlace lock 0
+@[inline] def lockOwner (lock : Address) : Address := fieldPlace lock 1
 @[inline] def writing : Address := 0x10000
 
 /-- Adds `step` if the lock's state is one of `free` to `most`. -/
@@ -493,8 +516,18 @@ partial def waitStep (lock most step : Address) : BaseIO Unit := do
 @[export lean_io_basemutex_unlock] def mutexUnlock (x : Address) : BaseIO Unit := stepBack x 1
 
 @[export lean_io_baserecmutex_new] def newRecursiveMutex : BaseIO Address := newLock
-@[export lean_io_baserecmutex_lock] def recursiveLock (x : Address) : BaseIO Unit := waitStep x refused 1
-@[export lean_io_baserecmutex_try_lock] def recursiveTryLock (x : Address) : BaseIO Bool := tryStep x refused 1
+@[export lean_io_baserecmutex_try_lock]
+def recursiveTryLock (x : Address) : BaseIO Bool := do
+  let self ← threadNumber
+  let most := if (← load (lockOwner x)) == self then refused else 0
+  if ← tryStep x most 1 then
+    store (lockOwner x) self
+    return true
+  return false
+@[export lean_io_baserecmutex_lock] partial def recursiveLock (x : Address) : BaseIO Unit := do
+  unless ← recursiveTryLock x do
+    waitWhile (lockCount x) (← load (lockCount x))
+    recursiveLock x
 @[export lean_io_baserecmutex_unlock] def recursiveUnlock (x : Address) : BaseIO Unit := stepBack x 1
 
 @[export lean_io_basesharedmutex_new] def newSharedMutex : BaseIO Address := newLock

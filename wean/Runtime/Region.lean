@@ -104,11 +104,15 @@ partial def takeValues (first part source place stop : Address) : BaseIO Unit :=
   store place (← valueOf first part (← load64 source))
   takeValues first part (source.past longBytes) (place.past wordBytes) stop
 
-/-- Room for an object that lasts. -/
+/-- More bytes than an object's header can say. -/
+@[inline] def headerLimit : Address := 0x10000
+
+/-- Room for an object that lasts. Its header says how large it is where it can, as for every constructor. -/
 @[inline] def newLasting (bytes other tag : Address) : BaseIO Address := do
-  let x ← extend (aligned bytes)
+  let bytes := aligned bytes
+  let x ← extend bytes
   store x lasting.toUSize
-  store (x.past sizeAt) (other <<< 16 ||| tag <<< 24)
+  store (x.past sizeAt) ((if bytes < headerLimit then bytes else 0) ||| other <<< 16 ||| tag <<< 24)
   return x
 
 @[inline] def newLastingArray (bytes size other tag : Address) : BaseIO Address := do
