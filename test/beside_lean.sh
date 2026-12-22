@@ -34,4 +34,4 @@ each_file() {
 	find "$parts" -name '*.rows' -exec cat {} + | LC_ALL=C sort -t "$(printf '\t')" -k 2,2 -s >"$parts/all"
 }
 # the parts of one file are named by its path
-part_of() { echo "$2/$(printf %s "$1" | md5 | cut -c1-16)"; }
+part_of() { echo "$2/$(printf %s "$1" | sha256sum | cut -c1-16)"; }
