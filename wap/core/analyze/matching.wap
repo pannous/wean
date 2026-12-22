@@ -1,0 +1,298 @@
+/* The typing of matches (wiki/pattern-matching.md), called from the typing stage's dispatch (core/analyze/types.wap
+   typed_form): each arm's pattern of the subject's type, the names it binds, and whether the arms fit every value. */
+
+use folder
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use kernel.terms
+use kernel.environment
+use kernel.compute
+
+/* A choice by patterns: each arm's pattern of the subject's type, a name holding the subject; each result expected the
+   Case's type. When the arms fit every value of the subject's type, the Case has the results' joined type; a match on
+   an enum that misses a case is refused naming it (wiki/pattern-matching.md "Every case"), any other only where its
+   value is wanted. */
+case_typed(n: Node, subject: Node, arms: list, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	type = value_of(subject, "to match")
+	# Each arm receives its expected type (a family result's arm its own instance, terms.wap arm_expected).
+	arm_wanted = arms.map(arm => arm_expected(arm_pattern(arm), subject, f, expected, s))
+	typed = parts_met(n, #arms, at => arm_typed(arms#at, subject, type, s, f, arm_wanted#at), s, f, expected)
+	witness = unmatched(typed.map(arm => [arm_pattern(arm)]), [type], s)
+	# a shape's value of another shape, which only a narrowing gone wrong gives, raises naming the match
+	if narrowed_type(type) != ø and witness == ø and not arms.any(arm => fits_any(arm_pattern(arm))) {
+		typed += [raising_arm(other_shape(type, n, s), n, subject, type, s, f, expected)]
+	}
+	# only an enum the kernel holds is split by its cases; one it refused or assumed is not checked again
+	if witness != ø and enum_member(type) != ø {
+		refused(n, "refused by covering: match on ${type_text(type)} misses ${pattern_text(witness#1)}: add the missing arm or `_`${shape_offered(arms)}")
+	}
+	/* a statement no arm fits does nothing; where its value may be wanted, a value of any other type no arm fits raises
+	   at run time (wiki/pattern-matching.md "Every case") */
+	if witness != ø and expected == EMPTY_TERM { return refitted(Case(subject, typed), n) }
+	if witness != ø { typed += [raising_arm("no case for ${pattern_text(witness#1)}", n, subject, type, s, f, expected)] }
+	# An arm added here receives the Case's expected type; the arms join only where all expect the same type.
+	wanted = (1 to #typed).list().map(at => if at > #arms then expected else arm_wanted#at)
+	shared = wanted.all(type => type == expected)
+	joined = if shared then parts_type(typed, s, expected) else expected
+	fitted = (1 to #typed).list().map(at => arm_as(typed#at, if shared then joined else wanted#at, s, f))
+	joined_of(refitted(Case(subject, fitted), n), fitted, s, expected)
+}
+# The last arm, `_`, raises this message where no preceding arm fits.
+raising_arm(message: text, n: Node, subject: Node, type: Term, s: TypingState, f: TypeFrame, expected: Term?) as Node := arm_typed(placed_like(Arm(symbol(WILDCARD), raised(message, n, s)), n), subject, type, s, f, expected)
+# When every arm names one declared pattern, `Record(…)`, the fix suggests taking that shape instead.
+shape_offered(arms: list) as text := {
+	shapes = arms.map(arm => fact_of(arm_pattern(arm), SHAPE_OF))
+	if shapes.any(shape => shape == ø or text(shape) != text(shapes#1)) then "" else ", or take a ${shapes#1}: write the parameter as `x: ${shapes#1}`"
+}
+/* an arm's result, its variable subject known of the shape a declared pattern's pattern names: `n` a Record in
+   `Record(name, fields, variants) => n` */
+arm_typed(arm: Arm, subject: Node, type: Term, s: TypingState, f: TypeFrame, expected: Term?) as Node := match arm {
+	Arm(pattern, result) => {
+		f.casts = []
+		tested = pattern_typed(pattern, type, s, f)
+		casts = f.casts
+		shape = shape_named(pattern, s)
+		known = if shape != ø and is_variable(subject) and narrowed_type(shape) != ø then [Finding(place_key(defined_at(subject)), 1, shape)] else []
+		given = cast_led(casts, () => present_typed(result, known, s, f, expected), result, s, f)
+		typed_like(refitted(Arm(tested, given), arm), given)
+	}
+}
+/* an arm's result led by the casts its pattern's names take their values by, a block's lets: each name bound in a
+   scope of their own, `v` of `full(v)` on a box<nat>, and the block's term read once the scope closes, as a block's is */
+cast_led(casts: list<Node>, typing: () -> Node, result: Node, s: TypingState, f: TypeFrame) as Node := if casts is empty then typing() else termed(scoped(f, () => {
+	bound = casts.map(cast => match cast { Set(place, value) => typed_like(refitted(Set(with_binder_made(place, value, s, f), value), cast), cast); _ => cast })
+	typed = typing()
+	typed_like(refitted(Block(bound + [typed]), result), typed)
+}), s, f)
+/* an arm whose result is as the match's type has it, `10` of `1 => 10; _ => ø` boxed as an int?; converted in the
+   match's frame, so a retyped result takes its term there */
+arm_as(arm: Arm, type: Term?, s: TypingState, f: TypeFrame) as Node := match arm { Arm(pattern, result) => {
+	given = as_wanted(result, type, s, f)
+	typed_like(refitted(Arm(pattern, given), arm), given)
+} }
+# A pattern names a variable that takes the value, `x` but not `_`.
+binds_name(pattern: Node) as bool := fits_any(pattern) and pattern != symbol(WILDCARD)
+/* A pattern of a value of this type: a name holding the value, `_`, a case, `Dot`, a case with the patterns of its
+   fields, `Circle(r)`, `Two(Dot, 3)`, or a value it equals, as the type has it: `":"`, a char, read as its text */
+pattern_typed(pattern: Node, type: Term, s: TypingState, f: TypeFrame) as Node := {
+	if fits_any(pattern) and not names_subject_case(pattern, type, s) {
+		if pattern == symbol(WILDCARD) { return pattern }
+		remembered(pattern, type, s, f)
+		# the name holds its local as its TERM, as a let's does; the arm's reading enters it (terms.wap minor_of)
+		return with_binder_made(pattern, with_type_of(pattern, type), s, f)
+	}
+	/* a name both a case and a function with an inverse name, `zero` beside enum Even's: the subject's enum's case where
+	   it has one, else the inverse */
+	if has_fact(pattern, INVERSE) {
+		return if case_named(type, case_name(pattern), s) == ø then inverse_pattern_typed(pattern, type, s, f) else pattern_typed(without_attribute(pattern, INVERSE), type, s, f)
+	}
+	if narrowed_type(type) != ø { return shape_pattern_typed(pattern, type, s, f) }
+	/* an arm naming a declared pattern on a value of the type it narrows, `Record(name, fields, variants)` on a Node: its
+	   holes hold their types too */
+	named = shape_named(pattern, s)
+	narrows = narrowed_type(named)
+	if named != ø and narrows != ø and narrows == type { holes_remembered(pattern, named, s, f) }
+	if list_pattern_items(pattern) != ø { return list_pattern_typed(pattern, type, s, f) }
+	# A case of an optional's value, `Text(name)`, fits a Node? holding a text node, never ø.
+	base = base_of_optional(type)
+	if base != ø and (pattern is Call or is_case_name(pattern)) { return pattern_typed(pattern, base, s, f) }
+	# A case of an enum a union holds, `red` on a Light or int, fits where the value is of that enum: the part's optional
+	part = if is_union(type) then union_parts(type).find(each => case_named(each, case_name(pattern), s) != ø) else ø
+	if part != ø { return with_fact(pattern_typed(pattern, optional_type(part!), s, f), Fact.UnionPart, True) }
+	written = if pattern is Call then case_pattern_typed(pattern, type, s, f) else if is_case_name(pattern) or names_subject_case(pattern, type, s) then case_in_enum_typed(case_bound(pattern, type, s), s, type) else as_wanted(typed_form(pattern, s, f, type), type, s, f)
+	# a text is a reference as it is, so on an any no box says its type
+	tested = if boxed_fit(value_type(written) ?? type, type, s.reads) then with_type_of(written, type) else written
+	# a constant no value of the subject's type equals is no reading of the name: the pattern is a new name, as a note says
+	if value_type(tested) ?? type != type and not one_family(value_type(tested)!, type, s) {
+		if fact_of(pattern, VALUED) == ø then refused(pattern, "this pattern can never fit a value of type ${type_text(type)}") else {
+			hint(warning_of(pattern, "${pattern} is a new name here; the value ${pattern}, a ${type_text(value_type(tested)!)}, is no ${type_text(type)}"))
+			return placed_like(symbol(WILDCARD), pattern)
+		}
+	}
+	# A constant's value, typed as its call, remains a value pattern.
+	if fact_of(pattern, VALUED) == ø then tested else with_fact(tested, VALUED, True)
+}
+/* A pattern by inverse, `successor(k)`: its inverse called on a value of the type gives ø where it does not fit, and the
+   field's pattern, one at most, is of what it gives otherwise, the call unwrapped its INVERSE (wiki/enum.md "Patterns by
+   inverse") */
+inverse_pattern_typed(pattern: Call, type: Term, s: TypingState, f: TypeFrame) as Node := match pattern {
+	Call(called, parts) => {
+		if #parts > 1 { refused(pattern, "${called}${INVERSE_MARK} gives one value, so the pattern names one field of it") }
+		given = typed_form(placed_like(Call(fact_of(pattern, INVERSE)!, [with_fact(with_type_of(placed_like(symbol(WILDCARD), pattern), type), Fact.TypedHole, True)]), pattern), s, f, ø)
+		base = base_of_optional(value_type(given)) ?? refused(pattern, "${called}${INVERSE_MARK} gives no optional, so it cannot say where ${called} does not fit")
+		with_type_of(with_fact(refitted(Call(called, parts.map(part => pattern_typed(part, base, s, f))), pattern), INVERSE, unboxed(given, base, pattern)), type)
+	}
+}
+/* A pattern of a shape's value, `Record(name, fields, variants)` of a Record, as one of the type the shape narrows; a
+   declared pattern's holes named in it hold their holes' types, `fields` a List */
+shape_pattern_typed(pattern: Node, type: Term, s: TypingState, f: TypeFrame) as Node := {
+	holes_remembered(pattern, type, s, f)
+	with_type_of(pattern_typed(pattern, shape_narrows(type, s), s, f), type)
+}
+/* the variables a declared pattern's arm names at its holes, of their holes' types, `fields` a List: known before the
+   pattern binds them as the narrowed type's parts, as a variable's first type is its type */
+holes_remembered(pattern: Node, shape: Term, s: TypingState, f: TypeFrame) := {
+	form = form_named(type_text(shape), s) ?? return
+	parts = form_parts(form_taken(form, s), pattern) ?? []
+	holes = hole_types(form, s)
+	for at in 1 to #parts { if binds_name(parts#at) { remembered(parts#at, holes#at, s, f) } }
+}
+/* A list pattern of a list's type: each item's pattern of its item type, a `...name` anywhere holding the items the
+   others leave, those before it counted from the start and those after it from the end: `[.., last]`, `[a, ...rest]` */
+list_pattern_typed(pattern: Node, type: Term, s: TypingState, f: TypeFrame) as Node := {
+	items = list_pattern_items(pattern) ?? refused(pattern, "a list pattern is a list of patterns")
+	item = item_type(type) ?? refused(pattern, "a list pattern fits a list, not ${type_text(type)}")
+	typed = (1 to #items).map(at => if rest_named(items#at) == ø then pattern_typed(items#at, item, s, f) else rest_typed(items#at, type, s, f))
+	with_type_of(refitted(data_list(typed), pattern), type)
+}
+rest_typed(rest: Call, type: Term, s: TypingState, f: TypeFrame) as Node := match rest {
+	Call(called, names) => if names#1 is symbol then refitted(Call(called, [pattern_typed(names#1, type, s, f)]), rest) else refused(rest, "a rest names the items it holds, `...rest`; ${names#1} before `...` is no pattern")
+}
+/* The values no arm fits, as one pattern of them, a witness (`Dot`, `Two(Circle(_), _)`), or ø when the arms fit every
+   value: the classic usefulness check over rows of patterns, one for each of these types, the witness built on the way
+   back. Where a column holds a case, its enum's values are split by case, each case's fields joining the patterns; any
+   other column keeps only the rows whose pattern there fits any value. */
+unmatched(rows: list<list<Node>>, types: list<Term>, s: TypingState) as list<Node>? := {
+	if types is empty { return if rows is empty then [] else ø }
+	if narrowed_type(types#1) != ø and subset_condition(types#1) == ø { return shape_missing(rows, types, s) }
+	if item_type(types#1) != ø and rows.any(row => list_pattern_items(row#1) != ø) { return list_missing(rows, types, s) }
+	member = enum_member(types#1)
+	if member == ø or rows.all(row => fits_any(row#1)) {
+		rest = unmatched(rows.filter(row => fits_any(row#1)).map(row => row[1 ..]), types[1 ..], s)
+		return if rest == ø then ø else [symbol(WILDCARD)] + rest
+	}
+	cases_missing(rows, types, member!, s)
+}
+/* The values of a member of the kernel's block that no row fits, split by the block's cases (those named `only`), each
+   case's fields joining the patterns: a row reaches a case by its constructor, as the case split does */
+cases_missing(rows: list<list<Node>>, types: list<Term>, member: Term, s: TypingState, only: text? = ø) as list<Node>? := {
+	facts = member_facts(member)
+	own = type_place(facts, head(member))
+	cases = facts.block.types#own.cases
+	for place in (1 to #cases).list().filter(place => only == ø or only == cases#place.name) {
+		case = cases#place
+		id = facts.cases#own#place
+		fields = case_of(id, member, facts).fields
+		inner = unmatched(rows.filter(row => fits_any(row#1) or pattern_constructor(row#1) == id).map(row => case_opened(row, #fields)), fields + types[1 ..], s)
+		if inner != ø {
+			return [if fields is empty then symbol(case.name) else Call(symbol(case.name), inner[.. #fields])] + inner[#fields ..]
+		}
+	}
+	ø
+}
+/* The values of a shape no row fits: a case's, as its one case; a declared pattern's, by the patterns at its holes, of
+   its holes' types (a row of another shape is left out) */
+shape_missing(rows: list<list<Node>>, types: list<Term>, s: TypingState) as list<Node>? := {
+	form = form_named(type_text(types#1), s)
+	if form == ø {
+		return cases_missing(rows, types, enum_member(narrowed_type(types#1)!) ?? refused_type(types#1, "a case's shape narrows its enum"), s, type_text(types#1))
+	}
+	holes = hole_types(form, s)
+	taken = form_taken(form, s)
+	kept = rows.filter(row => fits_any(row#1) or form_parts(taken, row#1) != ø)
+	inner = unmatched(kept.map(row => (if fits_any(row#1) then wildcards(#holes) else form_parts(taken, row#1) ?? []) + row[1 ..]), holes + types[1 ..], s)
+	if inner == ø then ø else [Call(symbol(type_text(types#1)), inner[.. #holes])] + inner[#holes ..]
+}
+# The row's first pattern opens into patterns of the case's fields: a name, `_` or a bare case fits each field.
+case_opened(row: list<Node>, count: int) as list<Node> := (if row#1 is symbol then wildcards(count) else case_fields(row#1)) + row[1 ..]
+wildcards(count: int) as list<Node> := spread(symbol(WILDCARD), count)
+/* Where a column holds list patterns, its lists are split by count, each count up to the longest pattern's and then the
+   longer lists, their items joining the patterns */
+list_missing(rows: list<list<Node>>, types: list<Term>, s: TypingState) as list<Node>? := {
+	longest = rows.map(row => fixed_count(row#1)).max
+	for count in 0 to longest + 1 {
+		longer = count > longest
+		inner = unmatched(rows.filter(row => fits_count(row#1, count, longer)).map(row => items_opened(row, count)), spread(item_type(types#1) ?? refused_type(types#1, "a list pattern's value is a list"), count) + types[1 ..], s)
+		if inner != ø {
+			return [data_list(inner[.. count] + (if longer then [Call(symbol(REST_MARK), [symbol(WILDCARD)])] else []))] + inner[count ..]
+		}
+	}
+	ø
+}
+# The count of items a list pattern names by place, excluding its rest.
+fixed_count(pattern: Node) as int := #fixed_items(list_pattern_items(pattern) ?? [])
+/* whether a pattern fits lists of a count, or longer ones: any name, a list pattern of that many items, or of no more
+   and a rest */
+fits_count(pattern: Node, count: int, longer: bool) as bool := {
+	if fits_any(pattern) { return yes }
+	items = list_pattern_items(pattern) ?? return no
+	if fixed_count(pattern) < #items then fixed_count(pattern) <= count else not longer and fixed_count(pattern) == count
+}
+# The row's first pattern opens into patterns for a count of items: the list pattern's own, or `_` for the others.
+items_opened(row: list<Node>, count: int) as list<Node> := (if fits_any(row#1) then wildcards(count) else fixed_items(list_pattern_items(row#1) ?? []) + wildcards(count - fixed_count(row#1))) + row[1 ..]
+# The pattern appears as the program writes it: `Two(Circle(_), _)`, `[_, ..._]`.
+pattern_text(pattern: Node) as text := match pattern {
+	List(items, Square, separator) => "[${items.map(pattern_text).join(", ")}]"
+	Call(called, parts) => if rest_named(pattern) != ø then REST_MARK + pattern_text(parts#1) else "${called}(${parts.map(pattern_text).join(", ")})"
+	_ => text(pattern)
+}
+# A pattern fits every value if it is a name that is no case, or _.
+fits_any(pattern: Node) as bool := pattern is symbol and not is_bound(pattern, DefinitionKind.Case) and fact_of(pattern, VALUED) == ø
+# A case's bare name fits the case as a pattern, whatever its fields hold.
+is_case_name(pattern: Node) as bool := pattern is symbol and is_bound(pattern, DefinitionKind.Case)
+# The declared pattern an arm names by its shape, `Record(name, fields, variants)`; ø for any other pattern
+shape_named(pattern: Node, s: TypingState) as Term? := shaped(word_term(text(fact_of(pattern, SHAPE_OF) ?? return ø)), s)
+/* a bare name of a case of the value's enum, `bytes` of a Unit: that case, also where a function or a variable has its
+   name (wiki/enum.md) */
+names_subject_case(pattern: Node, type: Term, s: TypingState) as bool := pattern is symbol and case_named(type, pattern, s) != ø
+
+# a case pattern's name, the case of that name in the subject's enum when it has one (two enums may share the name)
+in_enum(name: Node, type: Term, s: TypingState) as Node := with_fact(name, DEFINED_AT, case_name(case_named(type, name, s) ?? return name))
+# The case of a name in an enum is returned, or ø where the type is no enum or has no such case.
+case_named(type: Term, name: Node, s: TypingState) as Node? := cases_of(record_named(s.records, type) ?? return ø).find(case => text(case_name(case)) == text(name))
+case_in_enum_typed(name: Node, s: TypingState, subject: Term? = ø) as Node := case_typed_as(name, name, [], s, subject_holder(name, subject, s))
+/* the type a case pattern's value has on a subject of its enum: the subject's; of a case writing the member it gives,
+   that member settled against the subject's, `same` on a `Same(1, 1)`; none on a subject of another type, where the
+   pattern keeps its enum's own type and fits no value (pattern_typed) */
+subject_holder(called: Node, subject: Term?, s: TypingState) as Term? := {
+	enum = enum_declaring(s.records, called)
+	case = case_declaring(s.records, called)
+	if subject == ø or not of_enum(subject!, enum) then ø else if case_result(case) == ø then subject else {
+		made = case_signature(enum, case, called, s)
+		holder_bound(enum, case, made, letter_holes(made, s), called, s, subject)
+	}
+}
+field_names(fields: list) as text := fields.map(field => text(declared_name(field))).join(", ")
+# A case pattern, `Circle(r)`, has a pattern for each field, of the field's type.
+case_pattern_typed(pattern: Call, type: Term, s: TypingState, f: TypeFrame) as Node := match pattern {
+	Call(written, parts) => {
+		called = in_enum(written, type, s)
+		case = case_declaring(s.records, called)
+		fields = case_fields(case)
+		if #parts != #fields { refused(pattern, "${called} names each of its fields: ${field_names(fields)}") }
+		enum = enum_declaring(s.records, called)
+		given = arguments(type)
+		proof = given is not empty and record_sort(record_declared(enum)) == PROP
+		constructor = declared_constructor(constructor_of(enum, case)).type
+		typed_parts: list<Node> = []
+		for at in 1 to #parts {
+			own = field_type_in(fields#at, type, enum)
+			typed_parts += [if proof then pattern_typed(parts#at, next_field_type(constructor, given) ?? own, s, f) else part_typed(parts#at, fields#at, own, enum, s, f)]
+			if f.gamma != ø and (f.gamma!).variables is not empty and binds_name(parts#at) { given += [(f.gamma!).variables.last] }
+		}
+		case_typed_as(pattern, called, typed_parts, s, subject_holder(called, type, s))
+	}
+}
+# the type a proof's next field takes after its type's parts and the fields before it: `P(a)` of `witness(a: T, holds: P(a))`
+next_field_type(constructor: Term, given: list<Term>) as Term? := match given.fold(constructor, (t: Term, part: Term) => match t.shape { Pi(name, domain, body) => instantiated(body, part); _ => t }).shape {
+	Pi(name, domain, body) => beta(head(domain), arguments(domain))
+	_ => ø
+}
+/* a case pattern's part, of its field's type on the subject; a name for a field of the enum's letter, `first` of
+   `item(first: T, …)` on a Stack<int>, holds the any the field is laid out as and gives the name its value through the
+   cast typing writes, where the arm starts */
+part_typed(part: Node, field: Node, wanted: Term, enum: Node, s: TypingState, f: TypeFrame) as Node := {
+	if not binds_name(part) or has_letters(wanted) or not letter_field(field, enum) { return pattern_typed(part, wanted, s, f) }
+	# the held name is the field's local in Γ, at the type the kernel gives the field, as a plain pattern name is
+	named = held_name(part, s)
+	held = with_binder_made(with_type_of(named, ANY_TERM), with_type_of(named, wanted), s, f)
+	remembered(held, ANY_TERM, s, f)
+	remembered(part, wanted, s, f)
+	cast = termed(checked_cast(held, wanted), s, f)
+	# the name is bound by its cast as a let's name is, where the arm starts (cast_led)
+	f.casts += [with_type_of(placed_like(Set(with_name_fact(part, TYPE, type_fact(wanted)), cast), part), wanted)]
+	held
+}

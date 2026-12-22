@@ -1,0 +1,94 @@
+/* Binding analysis sees the modules a program uses (core/analyze/scope.wap) by file name. It refuses two modules
+   defining one name, naming both, and binds a module's word named by the module, `a.twice`. Languages: bound. */
+
+use core.errors
+use core.paths
+use core.stage
+use core.type_notation
+use core.bindings
+use core.parse.operator_table
+use kernel.environment
+use kernel.forms
+use folder
+
+/* The scope contains the words of the modules a program uses and each module's name. A word an earlier module defines
+   identically belongs to that module and is one word. */
+modules_scope(modules: list<Module>) as list<Definition> := (1 to #modules).flat_map(at => [Definition(module_name(modules#at.code), DefinitionKind.Module, modules#at.code, MODULE_DEPTH)] + modules#at.signatures.filter(signature => not modules.take(at - 1).any(earlier => defines_identically(earlier, modules#at, signature))).flat_map(signature => library_words(signature, MODULE_DEPTH)))
+# A module's name is its file's name without the folder and the extension.
+module_name(module: Node) as text := file_module_name(file_of(module) ?? "")
+file_module_name(file: text) as text := file.split("/").last.split(".")#1
+/* A word from a module the file does not use is described with the use that reaches it: by name where
+   `use name` finds the module, otherwise by path where it is a file; none for a file only a compiled module holds. */
+unused_module_said(word: text, module: text, file: text) as text := {
+	name = file_module_name(module)
+	reaching = if modules_found(name, file) == [normalized_path(module)] then "use ${name}" else if exists(module) then "use \"${module}\"" else ""
+	"${word} is defined in ${name}, " + (if reaching is empty then "which no use of this file reaches" else "which this file does not use: add ${reaching}")
+}
+# A module declares the names of its functions, variables and types, but not their fields or cases.
+module_names(module: Node) as list := signatures_of(module).map(signature => signature.definer)
+/* Two used modules cannot define one word alike unless both definitions are identical, even where nothing calls it.
+   The refusal names both modules. The definitions share a name and parameter types, or a type or variable name.
+   Words of one name taking other types are one word's overloads. */
+clashes_refused(modules: list<Module>) := for later in 2 to #modules {
+	for earlier in modules.take(later - 1) {
+		for signature in modules#later.signatures {
+			for other in earlier.signatures {
+				if alike(other, signature) and not defines_identically(earlier, modules#later, signature) {
+					refused(signature.definer, "${module_name(earlier.code)}.wap line ${line_of(other.definer)} and ${module_name(modules#later.code)}.wap line ${line_of(signature.definer)} both define ${described(signature)}: rename one")
+				}
+			}
+		}
+	}
+}
+# An earlier module defines a word identically if the definitions are alike and their code reads alike.
+defines_identically(earlier: Module, module: Module, signature: Signature) as bool := earlier.signatures.any(other => alike(other, signature) and definition_text(earlier.code, other) == definition_text(module.code, signature))
+/* A module's definition of a word reads as code without its places, with each fresh name as the rule wrote it.
+   Two identical definitions read alike, as do the expansions of one rule. */
+definition_text(module: Node, signature: Signature) as text := text(as_written(defining_statement(module, signature) ?? signature.definer))
+as_written(n: Node) as Node := fact_of(n, FRESH) ?? with_parts(unwrapped(n), as_written)
+/* Two modules cannot both define these words if they share a name and both are functions with the same parameter and
+   result types, or neither is a function; one giving another result is an overload, chosen by the type expected. */
+alike(one: Signature, other: Signature) as bool := one.name == other.name and is_function(one) == is_function(other) and (not is_function(one) or one.result == other.result and #one.parameters == #other.parameters and (1 to #one.parameters).all(at => one.parameters#at == other.parameters#at))
+# A word two modules cannot both define is described as `twice(int)`, or as a type's or a variable's bare name.
+described(signature: Signature) as text := if is_function(signature) then "${signature.name}(${signature.parameters.map(type => (if type == ø then "" else type_text(type!))).join(", ")})" else signature.name
+/* A used module's word named by the module, `a.twice(3)`, read as twice(a, 3), binds to the module's definitions of
+   that name as the bare name would if they were the only ones, also where a function shares the module's name,
+   `json.parse(t)`. It returns ø where the subject names no module, or names a value nearer: a variable `a`, or a
+   constant `storage := Store(yes, {})`, a function of no parameters. */
+module_word(n: Node, subject: Node, key: text, scope: Scope) as Node? := {
+	if not subject is symbol or definitions_meant(text(subject), scope).any(definition => not is_function(definition) or definition.fields == 0) { return ø }
+	for definition in named_in(scope, text(subject)) {
+		if definition.kind == DefinitionKind.Module {
+			named = module_names(definition.definer).filter(name => text(name) == key)
+			if named is empty { refused(n, "${subject}.wap defines no ${key}") }
+			found = with_binding(placed_like(symbol(key), n), DefinitionKind.Library)
+			return if #named == 1 then with_fact(found, DEFINED_AT, named#1) else with_fact(found, CANDIDATES, data_list([data_list(named)]))
+		}
+	}
+	ø
+}
+/* a call of a used module's word, `a.twice(3)`, or of an enum's case, `Shape.Circle(3)`, its other arguments bound;
+   ø for any other call */
+module_call(n: Node, called: Node, arguments: list, scope: Scope, depth: int) as Node? := {
+	if not called is symbol or arguments is empty { return ø }
+	word = module_word(called, arguments#1, text(called), scope) ?? qualified_case(called, arguments#1, Text(text(called)), scope) ?? type_word(called, arguments#1, scope, depth) ?? return ø
+	refitted(Call(word, arguments_bound(if has_fact(word, OWNER) then arguments else arguments.drop(1), scope, depth)), n)
+}
+
+# This message refuses an undefined name here and where a proof's `by` names one (prove/laws.wap).
+nothing_defines(name: Node) as text := "nothing defines ${text(name)}, neither the program nor the library"
+undefined_refused(name: Node) := rule_refused(name, UNKNOWN_NAME, nothing_defines(name))
+/* A word defined only by standard modules the code does not use binds to those modules' files. The pipeline brings
+   them in (pipeline.wap standard_brought) as one word's overloads. A word none of them defines binds to no file: a
+   module another word brings in may declare it, `event` of markup's `on`, else the pipeline refuses it. */
+standard_word_bound(name: Node, scope: Scope) as Node := {
+	modules = scope.standard.get(text(name)) ?? []
+	with_fact(with_binding(name, Standard), DEFINED_AT, data_list(modules.map(module => Text(module))))
+}
+/* A call of this name is a call of a field's value if nothing defines the name, or only a standard module the code
+   does not use. Such a module's word ranks below the program's own names, including a record's field, but above a field
+   of the types library's own records. */
+field_meant(name: text, scope: Scope) as bool := {
+	word = if definitions_meant(name, scope) is empty and not scope.standard.has(name) then word_aliased(name) else name
+	definitions_meant(word, scope) is empty and not scope.letters.contains(name) and (not scope.standard.has(word) or every_definition(scope).any(definition => definition.depth != TYPES_DEPTH and definition.kind == DefinitionKind.Record and field_named(definition.definer, symbol(name)) != ø))
+}

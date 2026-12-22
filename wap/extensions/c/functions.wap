@@ -1,0 +1,33 @@
+/* Programs call C functions through the native warp using lib's foreign lines `strlen(s: text): i64 from 'c'` (lowered
+   by extensions/c/foreign.wap, their texts by lib/foreign.wap). The module describes each C library import in its
+   custom section warp.c_functions, one tab-separated line per import for the native warp (core/native/driver.warp "C
+   calls"): the import's module, library and name, its parameters' kinds, the result's register, how the result
+   crosses, and three empty fields. Each kind follows the import's value type: an i32 is an address in the module's
+   memory, which the host gives C as a pointer (as extensions/native/c.wap has it); an i64 is a number or C pointer; an
+   f64 is a double. */
+use core.emit.wasm
+use kernel.opcodes
+
+C_FUNCTIONS_SECTION := "warp.c_functions"
+/* A build loads these rules in addition to every program's rules: the foreign lines' and the laws' rules. The file sits
+   beside the compiler, as the types module does (extensions/rules.wap). */
+BUILD_RULES := "extensions/rules.wap"
+/* These import modules are not C libraries: WASI's and the native warp's host words. A compiled module is named by its
+   path, which ends in .wasm. */
+NOT_C := ["wasi_snapshot_preview1", "host"]
+NO_RESULT := "void"
+CROSSES_AS := "number"
+FIELDS_LEFT_EMPTY := ["", "", ""]
+
+# The module's bytes include a section describing its C imports, if it has any.
+c_described(m: WasmModule, bytes: list<int>) as list<int> := {
+	lines = m.imported_functions.filter(is_c).map(c_line)
+	if lines is empty then bytes else bytes + custom_section(C_FUNCTIONS_SECTION, lines.join("\n").bytes)
+}
+is_c(function: ImportedFunction) as bool := not NOT_C.contains(function.module) and not function.module.ends_with(MODULE_ENDING)
+c_line(function: ImportedFunction) as text := {
+	result = if function.results is empty then NO_RESULT else kind(function.results#1, "i32")
+	([function.module, function.module, function.name.split(" ")#1, function.parameters.map(type => kind(type, "address")).join(","), result, CROSSES_AS] + FIELDS_LEFT_EMPTY).join("\t")
+}
+# The kind of a value type names an i32 as given: a parameter is an address, and a result is a number.
+kind(type: list<int>, i32: text) as text := if type == I32 then i32 else (number_layout(type)!).name

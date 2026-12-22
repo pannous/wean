@@ -1,0 +1,152 @@
+/* Equality compares two values of one type for `==` and a map's search for a key. Plain values, texts and the values
+   of `any` use their own comparison; cases, records, lists and optionals use helpers that compare their parts. A helper
+   may call itself through a part of its own type, as when a Node holds Nodes, so each helper takes its place in the
+   module before its code is written. */
+
+use folder
+use kernel.opcodes
+use kernel.primitives
+use kernel.forms
+use core.errors
+use core.stage
+use core.type_notation
+
+# These instructions compare two values of a type on the stack and give yes or no.
+type_equality(type: Term, p: Emission) as list<int> := {
+	by_parts = (key, compared) => parts_compared(p, key, known_layout(type, p), compared)
+	if base_of_optional(type) != ø {
+		return by_parts("optional_equal ${type_text(type, yes)}", optionals_compared(type, p))
+	}
+	if item_type(type) != ø {
+		return parts_compared(p, "list_equal ${type_text(type, yes)}", list_layout(type, p), lists_compared(type, p))
+	}
+	# a memory build's map is an address
+	if key_type(type) != ø and p.m.memory == ø { return by_parts("map_equal ${type_text(type, yes)}", maps_compared(type, p)) }
+	record = record_named(p.records, type)
+	if type_text(type) == ENUM_TYPE or record != ø and cases_of(record) is not empty {
+		if plain_enums(p.m) { return equality(I32, p) }
+		return parts_compared(p, "tag_equal", nullable(enum_base(p.m)), cases_compared(p))
+	}
+	if record != ø { return by_parts("record_equal ${place_key(record_declared(record!))}", records_compared(record, p)) }
+	# Compare a text by its bytes in any layout: a memory build's text is an address, which compares only itself.
+	if unrefined(type) == TEXT_TERM { return runtime_call(p, TEXT_EQUALITY) }
+	equality(known_layout(type, p), p)
+}
+/* These instructions compare two values of a wasm type: an int, float, yes/no or character, an `any`; they compare any
+   other reference, a function value, only to itself. */
+equality(type: list<int>, p: Emission) as list<int> := {
+	if number_layout(type) != ø { return (number_layout(type)!).equal }
+	if type == ANYREF { return helper_call(p, ANY_EQUALITY, q => reserved_function(q.m, [ANYREF, ANYREF], [I32])) }
+	if is_reference(type) { return REF_EQ }
+	refused(Text("${type}"), "wap compares ints, floats, yes/no, characters and texts")
+}
+/* These instructions tell whether two values of a wasm type are one: a plain value by its value, in its box too, a
+   reference only when it is the same one, never an equal copy (types/prelude.wap same_object). */
+identity(type: list<int>, p: Emission) as list<int> := {
+	if type == ANYREF { return helper_call(p, "any_same", any_identity_function) }
+	equality(type, p)
+}
+# The helper of identity of two values of `any`: two ø are one, plain values by their boxes' values. Locals 0 and 1.
+any_identity_function(p: Emission) as int := added_function(p.m, [ANYREF, ANYREF], [I32], [], missing_compared(p.m) + boxes_compared(p) + references_same())
+/* Call the helper that compares two values of one layout by their parts, with locals after the values. The helper
+   takes its place before its code is written, so its code may call it again. */
+class Compared { locals: list<list<int>>; code: list<int> }
+parts_compared(p: Emission, key: text, layout: list<int>, compared: function) as list<int> := {
+	if p.helpers.has(key) { return instruction(CALL, [p.helpers[key]]) }
+	index = reserved_function(p.m, [layout, layout], [I32])
+	p.helpers[key] = index
+	made = compared()
+	bodied(p.m, index, made.locals, made.code + i32_const(1))
+	instruction(CALL, [index])
+}
+# Compare the values read from locals 0 and 1, giving no unless they are equal.
+pair_compared(read: function, compare: list<int>) as list<int> := read(0) + read(1) + compare + NO_UNLESS_YES
+
+/* Two cases are equal when their tags match and, for a case with fields, their fields are equal. Tags count the cases
+   of every enum, so one helper serves them all. Locals 0 and 1 hold the cases. */
+cases_compared(p: Emission) as function := () => {
+	tags = pair_compared(local => tag_in(local, p), I32_EQ)
+	fielded = record => cases_of(record).filter(case => case_fields(case) is not empty)
+	fields = p.records.items.flat_map(record => fielded(record).flat_map(case => fields_compared(record, case, p)))
+	Compared([], tags + fields)
+}
+tag_in(local: int, p: Emission) as list<int> := local_get(local) + tagged(p.m)
+# When both cases are this one, compare each pair of fields using the field's equality.
+fields_compared(record: Record, case: Node, p: Emission) as list<int> := {
+	cast = case_struct_of(record, case, p.m, p.records)
+	field = (local, at) => local_get(local) + case_field_read(cast, record, at)
+	fields = case_fields(case)
+	field_pair = at => pair_compared(local => field(local, at), type_equality(field_declared(fields#at, record), p))
+	compared = (1 to #fields).flat_map(field_pair)
+	tag_in(0, p) + i32_const(declared_tag(case, p)) + I32_EQ + if_block(compared)
+}
+# Two instances of a class are equal when each field is equal. Locals 0 and 1 hold the instances.
+records_compared(record: Record, p: Emission) as function := () => {
+	at = [struct_of(record, p.m, p.records)]
+	# Field 0 holds the class's tag: two classes of one shape share a struct type.
+	field_value = (local, field) => local_get(local) + instruction(STRUCT_GET, at + [field])
+	field_equality = field => {
+		if field == 0 then I32_EQ
+		else type_equality(field_declared(fields_of(record)#field, record), p)
+	}
+	field_compared = field => pair_compared(local => field_value(local, field), field_equality(field))
+	Compared([], (0 to #fields_of(record)).flat_map(field_compared))
+}
+# Lists are equal when their counts match and their items are equal in order. Locals 0 and 1 hold the lists, 2 a count.
+lists_compared(type: Term, p: Emission) as function := () => {
+	item = local => item_read(type, local_get(local), local_get(2), p)
+	counts = pair_compared(local => count_in(type, local, p), I32_EQ)
+	Compared([I32], counts + counted(2, count_in(type, 0, p), pair_compared(item, type_equality(list_item(type), p))))
+}
+/* Maps are equal when their counts match and each key of the first is a key of the second with an equal value, in any
+   order (types/maps.wap ==): the search for a key starts at its own place, so maps of one order are walked once.
+   Locals 0 and 1 hold the maps, 2 a key's place, 3 how far the search went, 4 whether it found the key. */
+maps_compared(type: Term, p: Emission) as function := () => {
+	parts = map_parts(type).map(list_type)
+	held = (local, part) => local_get(local) + instruction(STRUCT_GET, [map_struct(type, p), part])
+	count = local => held(local, MAP_KEYS) + list_field(parts#1, ø, ListField.Count, p)
+	places = [local_get(2), local_get(2) + local_get(3) + I32_ADD + count(1) + I32_REM_U]
+	compared = part => (0 to 1).flat_map(local => item_read(parts[part], held(local, part), places[local], p)) + type_equality(list_item(parts[part]), p)
+	found = compared(MAP_VALUES) + NO_UNLESS_YES + i32_const(1) + local_set(4) + instruction(BRANCH, [2])
+	searched = i32_const(0) + local_set(4) + counted(3, count(1), compared(MAP_KEYS) + if_block(found)) + local_get(4) + NO_UNLESS_YES
+	Compared([I32, I32, I32], pair_compared(count, I32_EQ) + counted(2, count(0), searched))
+}
+# Two optionals are equal when both are ø, or both are present and their values are equal. Locals 0 and 1 hold them.
+optionals_compared(type: Term, p: Emission) as function := () => {
+	base = base_of_optional(type) ?? refused_type(type, "this is no optional type")
+	held = local => local_get(local) + box_opened_of(base, p)
+	Compared([], missing_compared(p.m) + pair_compared(held, type_equality(base, p)))
+}
+
+# When either local 0 or 1 is ø, give yes if both are ø and no otherwise.
+missing_compared(m: WasmModule) as list<int> := {
+	missing_at = local => local_get(local) + missing_tested(m)
+	missing_at(0) + if_block(missing_at(1) + RETURN) + missing_at(1) + if_block(i32_const(0) + RETURN)
+}
+
+/* The helper of equality of two values of `any` or `number`: two ø are equal; two plain values of one type in their
+   boxes, two texts, two instances and two lists or maps of one type by their values; any other two references only when they
+   are the same one. Its place is taken by the first call and its code written here once the module's other code is, as
+   it compares the lists and maps of every type the module makes. Its locals: 0 and 1 the values. */
+ANY_EQUALITY := "any_equal"
+any_equality_bodied(p: Emission) := {
+	index = p.helpers.get(ANY_EQUALITY) ?? return
+	texts = compared_as(text_type(p.m), [], runtime_call(p, TEXT_EQUALITY))
+	base_class = record => cases_of(record) is empty and subtype_base(record_term(record), p.records) == ø
+	classes = p.records.items.filter(base_class)
+	instance_compared = record => compared_as(struct_of(record, p.m, p.records), [], type_equality(record_term(record), p))
+	instances = classes.flat_map(instance_compared)
+	collections = p.records.collections.keys.flat_map(index => compared_as(index, [], type_equality(p.records.collections[index], p)))
+	bodied(p.m, index, [], missing_compared(p.m) + boxes_compared(p) + texts + instances + collections + references_same())
+}
+# Two values in their boxes compared by their values, each kind of box in turn. Locals 0 and 1.
+boxes_compared(p: Emission) as list<int> := BOXED_WORDS.flat_map(word => compared_as(box_index(p.m, word), box_opened(word, p), equality(WORD_LAYOUTS[word], p)))
+# Two references in locals 0 and 1, the same one or not.
+references_same() as list<int> := local_get(0) + REF_CAST + EQ_HEAP + local_get(1) + REF_CAST + EQ_HEAP + REF_EQ
+# When the value in local 0 is of a type, give no unless local 1 is too; otherwise take both out and compare them.
+compared_as(type: int, taken: list<int>, compare: list<int>) as list<int> := {
+	cast_value = local => local_get(local) + heap_instruction(REF_CAST, type) + taken
+	instance_test = local => local_get(local) + heap_instruction(REF_TEST, type)
+	both = cast_value(0) + cast_value(1)
+	instance_test(0) + if_block(instance_test(1) + NO_UNLESS_YES + both + compare + RETURN)
+}

@@ -1,0 +1,179 @@
+/* The host's operations: the leaves a `prim` names (forms.wap Prim) whose wasm types are the same in every module,
+   one row each by the name the prim writes: the wasm types it takes and gives, and its instructions. A function the
+   host imports (WASI) has no instructions: the emitter calls its import. Every other operation the emitter performs
+   itself depends on the module or on its operands' types (core/emit/primitives.wap). */
+use kernel.opcodes
+
+class WasmOperation { takes: list<list<int>>; gives: list<list<int>>; code: list<int> }
+# Operations with one signature pair each name with its instructions.
+class Operations { takes: list<list<int>>; gives: list<list<int>>; codes: map<text, list<int>> }
+
+PRIMITIVES = rows_of([
+	Operations([I64, I64], [I64], {
+		"i64.add": I64_ADD
+		"i64.sub": I64_SUB
+		"i64.mul": [0x7E]
+		"i64.div_s": [0x7F]
+		"i64.rem_s": [0x81]
+		"i64.rem_u": [0x82]
+		"i64.and": [0x83]
+		"i64.or": [0x84]
+		"i64.xor": [0x85]
+		"i64.shl": [0x86]
+		"i64.shr_s": [0x87]
+		"i64.shr_u": [0x88]
+		"i64.rotl": [0x89]
+		"i64.rotr": [0x8A]
+	}),
+	Operations([I64, I64], [I32], {
+		text(EqualRow.Ints): I64_EQ
+		"i64.ne": [0x52]
+		"i64.lt_s": [0x53]
+		"i64.gt_s": [0x55]
+		"i64.le_s": [0x57]
+		"i64.ge_s": I64_GE_S
+		"i64.ge_u": [0x5A]
+	}),
+	Operations([I64], [I64], { "i64.clz": [0x79], "i64.ctz": [0x7A], "i64.popcnt": [0x7B] }),
+	# an int's 64 bits read as an i64 and back, as they are: a big int's handle is no word (types/big.wap)
+	Operations([I64], [I64], { text(Reinterpret.Word): NOP, text(Reinterpret.Int): NOP }),
+	Operations([F64, F64], [F64], { "f64.add": [0xA0], "f64.sub": [0xA1], "f64.mul": [0xA2], "f64.div": [0xA3] }),
+	Operations([F64, F64], [I32], {
+		"f64.eq": F64_EQ
+		"f64.ne": [0x62]
+		"f64.lt": [0x63]
+		"f64.gt": [0x64]
+		"f64.le": [0x65]
+		"f64.ge": [0x66]
+	}),
+	Operations([F64], [F64], {
+		"f64.neg": [0x9A]
+		"f64.floor": [0x9C]
+		"f64.ceil": [0x9B]
+		"f64.abs": [0x99]
+		"f64.sqrt": [0x9F]
+	}),
+	Operations([F64], [I64], { "i64.trunc_f64_s": [0xB0], "i64.reinterpret_f64": [0xBD] }),
+	Operations([I64], [F64], { "f64.convert_i64_s": [0xB9], "f64.reinterpret_i64": [0xBF] }),
+	Operations([I32], [I64], { "i64.extend_i32_u": I64_EXTEND_I32_U, "i64.extend_i32_s": [0xAC] }),
+	Operations([I64], [I32], { "i32.wrap_i64": I32_WRAP_I64 }),
+	Operations([I32], [I32], { "i32.eqz": I32_EQZ }),
+	Operations([F64], [F32], { "f32.demote_f64": [0xB6] }),
+	Operations([F32], [F64], { "f64.promote_f32": [0xBB] }),
+	Operations([], [], { "unreachable": UNREACHABLE }),
+	# The module's memory loads and stores have an alignment and offset; the module also imports the host's functions.
+	Operations([I32], [I32], { "i32.load8_u": I32_LOAD8_U + [0, 0], "i32.load": I32_LOAD + [2, 0], "fd_close": [] }),
+	Operations([I32, I32], [], { "i32.store": I32_STORE + [2, 0], "i32.store8": I32_STORE8 + [0, 0] }),
+	Operations([], [I32], { "memory.size": MEMORY_SIZE + [0] }),
+	Operations([I32, I32, I32, I32], [I32], { "fd_write": [], "fd_read": [], "poll_oneoff": [] }),
+	Operations([I32, I32], [I32], {
+		"args_sizes_get": []
+		"args_get": []
+		"environ_sizes_get": []
+		"environ_get": []
+		"random_get": []
+	}),
+	Operations([I32], [], { "proc_exit": [] }),
+	Operations([I32, I64, I32, I32], [I32], { "fd_seek": [] }),
+	Operations([I32, I32, I32, I32, I32, I64, I64, I32, I32], [I32], { "path_open": [] }),
+	Operations([I32, I64, I32], [I32], { "clock_time_get": [] }),
+	Operations([I32, I32, I32, I64, I32], [I32], { "fd_readdir": [] })
+])
+# The module imports the host's functions, whose rows have no instructions of their own.
+HOST_FUNCTIONS = PRIMITIVES.keys().filter(name => PRIMITIVES[name].code is empty)
+# The program prints and exits through this system interface.
+WASI := "wasi_snapshot_preview1"
+# These operations divide by their second operand and fail when it is 0.
+DIVIDING := ["i64.div_s", "i64.rem_s"]
+/* The layouts of the types a word names that need no type of the module, the same in every module: `number` and `any`
+   hold any value, a plain one boxed (core/emit/values.wap fitted)
+   (an i32 is wasm's own i32, the machine word that wraps at 32 bits and the int a foreign function's signature writes:
+   an address in the module's memory too; int32 is its other spelling, sugar/types.wap)
+   (a float32 is wasm's f32, the float a foreign function's signature writes for C's float)
+   (a ø parameter, which an argument giving no value is passed to, an anyref holding null) */
+WORD_LAYOUTS = {
+	"int": I64
+	"float": F64
+	"float32": F32
+	"bool": I32
+	"codepoint": I32
+	"i32": I32
+	"i64": I64
+	"number": ANYREF
+	"any": ANYREF
+	"or": ANYREF
+	"ø": ANYREF
+}
+# These words give a whole numeral its type when expected, as in `x: i32 = 5`, with their bits (core/analyze/types.wap).
+WHOLE_BITS = { "int": 64, "i64": 64, "i32": 32, "codepoint": 32 }
+/* the layouts of plain values: the only ones a build keeping its values in the memory takes, and the words of them, each
+   boxed where an `any` holds it */
+PLAIN_VALUES := [I32, I64, F32, F64]
+BOXED_WORDS = WORD_LAYOUTS.keys.filter(word => WORD_LAYOUTS[word] in PLAIN_VALUES)
+/* The types library's functions the emitter calls itself, each by its name and its parameters' types: two texts
+   compared, two joined, one written to a file. Every program types them, as the emitter may call them where the
+   program does not */
+TEXT_EQUALITY := "equal(text, text)"
+TEXT_JOINING := "joined(text, text)"
+TEXT_WRITING := "write(text, int, bool)"
+TEXT_WORDS := [TEXT_EQUALITY, TEXT_JOINING, TEXT_WRITING]
+# an int written past the small ints, made from its digits when the program runs
+INT_OF_DIGITS := "int_of_digits(text)"
+/* int's rows (wiki/int.md: an int is exact): each runs its machine instruction where all its guards hold, else calls its
+   slow word, which carries the value into a big int (types/big.wap); `wap fast` builds each as its machine instruction */
+enum Guard {
+	# the operands are small ints
+	Operands,
+	# the machine's result is a small int
+	Result,
+	# both factors lie below FACTOR_LIMIT in size, so their product is a small int
+	Factors,
+	# the shift count lies in 0 ..< 64, which the machine takes as it is, not modulo 64
+	Count,
+	# the result shifted back right gives the left operand: no bit was shifted out
+	Reversible
+}
+class CheckedRow { machine: text; slow: text; guards: list<Guard> }
+# a sum's or a quotient's guards; a comparison's and a remainder's, whose results never grow
+EXACT_WHERE_SMALL := [Guard.Operands, Guard.Result]
+SMALL_OPERANDS := [Guard.Operands]
+INT_ROWS = {
+	"int.add": CheckedRow("i64.add", "carried_sum(int, int)", EXACT_WHERE_SMALL)
+	"int.sub": CheckedRow("i64.sub", "carried_difference(int, int)", EXACT_WHERE_SMALL)
+	"int.mul": CheckedRow("i64.mul", "carried_product(int, int)", [Guard.Factors])
+	"int.div": CheckedRow("i64.div_s", "carried_quotient(int, int)", EXACT_WHERE_SMALL)
+	"int.rem": CheckedRow("i64.rem_s", "carried_remainder(int, int)", SMALL_OPERANDS)
+	"int.lt": CheckedRow("i64.lt_s", "carried_below(int, int)", SMALL_OPERANDS)
+	"int.le": CheckedRow("i64.le_s", "carried_not_above(int, int)", SMALL_OPERANDS)
+	"int.gt": CheckedRow("i64.gt_s", "carried_above(int, int)", SMALL_OPERANDS)
+	"int.ge": CheckedRow("i64.ge_s", "carried_not_below(int, int)", SMALL_OPERANDS)
+	"int.and": CheckedRow("i64.and", "carried_and(int, int)", SMALL_OPERANDS)
+	"int.or": CheckedRow("i64.or", "carried_or(int, int)", SMALL_OPERANDS)
+	"int.xor": CheckedRow("i64.xor", "carried_xor(int, int)", SMALL_OPERANDS)
+	"int.shl": CheckedRow("i64.shl", "carried_shifted(int, int)", [Guard.Operands, Guard.Count, Guard.Result, Guard.Reversible])
+	"int.shr": CheckedRow("i64.shr_s", "carried_shifted_right(int, int)", [Guard.Operands, Guard.Count])
+	"int.shr_u": CheckedRow("i64.shr_u", "carried_unsigned_shifted(int, int)", [Guard.Operands, Guard.Count, Guard.Result])
+	# an i64 met by an int and back, converted exactly (types/words.wap): the same bits where the value is a small int
+	"int.of_i64": CheckedRow(text(Reinterpret.Int), "int_of_word(i64)", [Guard.Result])
+	"i64.of_int": CheckedRow(text(Reinterpret.Word), "word_of_int(int)", SMALL_OPERANDS)
+}
+# the rows that take a value's 64 bits as the other of int and i64, unconverted
+enum Reinterpret { Word = "i64.reinterpret_int", Int = "int.reinterpret_i64" }
+# int's slow words, each typed only for a program whose code holds its row (core/analyze/types.wap slow_words_typed)
+RUNTIME_WORDS := TEXT_WORDS + [INT_OF_DIGITS] + INT_ROWS.values().map(row => row.slow)
+# Each row on two texts calls its runtime word; the kernel computes it for two literal texts.
+# the rows that test two values equal: two ints', two texts'
+enum EqualRow { Ints = "i64.eq", Texts = "text.equal" }
+TEXT_ROWS = { text(EqualRow.Texts): TEXT_EQUALITY, "text.join": TEXT_JOINING }
+rows_of(groups: list<Operations>) as map<text, WasmOperation> := {
+	rows: map<text, WasmOperation> = {}
+	for group in groups {
+		for name in group.codes.keys { rows[name] = WasmOperation(group.takes, group.gives, group.codes[name]) }
+	}
+	rows
+}
+# An operation is imported if it is a function the host imports.
+is_imported(operation: WasmOperation) as bool := operation.code is empty
+
+# This is the largest whole number an i64 holds.
+WHOLE_LARGEST := 9223372036854775807

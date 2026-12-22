@@ -1,0 +1,171 @@
+/* Kernel terms as bytes and back. A closed term is written straight to bytes, each subterm once, constants and
+   binders by name, so a module's definitions (extensions/wasm/modules.wap) and a proof (notes/proof-cache-plan.md) can
+   be read again in another run, their constants resolved by the reader. The bytes list the term's subterms in order,
+   each after its parts: a tag byte, then its parts. A part is written by how many entries back it was written, a text
+   by its place among the texts written before (a new one by that place, its length and its bytes), a level by its own
+   tag and parts. A subterm is shared with one written already when its shape, its texts and its parts' hashes match:
+   the kernel's hash tells parts apart, and a reader who trusts the bytes still has the kernel check the term. */
+use kernel.terms
+use kernel.magnitude
+use core.emit.wasm
+use extensions.wasm.sections
+
+BOUND_TAG := 0
+SORT_TAG := 1
+CONSTANT_TAG := 2
+APPLY_TAG := 3
+LAMBDA_TAG := 4
+PI_TAG := 5
+LET_TAG := 6
+NUMERAL_TAG := 7
+LARGE_TAG := 8
+QUOTED_TAG := 9
+PROJECTION_TAG := 10
+ZERO_TAG := 0
+SUCCESSOR_TAG := 1
+MAX_TAG := 2
+IMAX_TAG := 3
+PARAMETER_TAG := 4
+
+/* A writing holds the name each constant is written by, the bytes so far, each subterm's entry by its key, how many
+   entries, each text's place and the names of the constants written. */
+class TermWriter {
+	named: (text, int) -> text
+	bytes: list<int> = []
+	entries: map<text, int> = {}
+	count: int = 0
+	texts: map<text, int> = {}
+	constants: map<text, bool> = {}
+}
+# Write a closed term as bytes, each constant by its name, or by the name `named` gives it.
+term_bytes(t: Term) as text := bytes_text(written(t).bytes)
+term_bytes(t: Term, named: (text, int) -> text) as text := bytes_text(written(t, named).bytes)
+# Write a closed term, keeping its bytes and the constants it names.
+written(t: Term) as TermWriter := written(t, (name, id) => name)
+written(t: Term, named: (text, int) -> text) as TermWriter := {
+	w = TermWriter(named)
+	term_written(w, t)
+	w
+}
+# Write a subterm's entry once and return its place.
+term_written(w: TermWriter, t: Term) as int := {
+	key = entry_key(t)
+	found = w.entries.get(key)
+	if found != ø { return found! }
+	written: list<int> = match t.shape {
+		Bound(index) => [BOUND_TAG] + unsigned(index)
+		Free(id) => raise "a term with a free variable is no closed term to write"
+		Sort(level) => [SORT_TAG] + level_bytes(w, level)
+		Constant(name, levels, id) => {
+			w.constants[name] = yes
+			written_name = w.named
+			[CONSTANT_TAG] + text_bytes(w, written_name(name, id)) + unsigned(#levels) + levels.flat_map(level => level_bytes(w, level))
+		}
+		Apply(function, argument) => {
+			f = term_written(w, function)
+			a = term_written(w, argument)
+			[APPLY_TAG] + unsigned(w.count - f) + unsigned(w.count - a)
+		}
+		Lambda(binder, domain, body) => binder_bytes(w, LAMBDA_TAG, binder, [domain, body])
+		Pi(binder, domain, body) => binder_bytes(w, PI_TAG, binder, [domain, body])
+		LetIn(binder, type, value, body) => binder_bytes(w, LET_TAG, binder, [type, value, body])
+		Numeral(value) => [NUMERAL_TAG] + signed(value)
+		Large(value) => [LARGE_TAG] + unsigned(#value.limbs) + value.limbs.flat_map(unsigned)
+		Quoted(value) => [QUOTED_TAG] + text_bytes(w, value)
+		Projection(structure, field, of) => {
+			s = term_written(w, structure)
+			o = term_written(w, of)
+			[PROJECTION_TAG] + unsigned(w.count - s) + unsigned(field) + unsigned(w.count - o)
+		}
+	}
+	for byte in written { w.bytes.add(byte) }
+	w.entries[key] = w.count
+	w.count += 1
+	w.count - 1
+}
+# A binder's entry writes its parts first, then its tag, its name and how far back each part is.
+binder_bytes(w: TermWriter, tag: int, binder: text, parts: list<Term>) as list<int> := {
+	entries = parts.map(part => term_written(w, part))
+	[tag] + text_bytes(w, binder) + entries.flat_map(entry => unsigned(w.count - entry))
+}
+# A subterm's key is its shape, its texts and numbers, and its parts by their hashes.
+entry_key(t: Term) as text := match t.shape {
+	Bound(index) => "b${index}"
+	Free(id) => "f${id}"
+	Sort(level) => "s${t.hash}"
+	Constant(name, levels, id) => "c${name} ${t.hash}"
+	Apply(function, argument) => "a${function.hash} ${argument.hash}"
+	Lambda(binder, domain, body) => "l${binder} ${domain.hash} ${body.hash}"
+	Pi(binder, domain, body) => "p${binder} ${domain.hash} ${body.hash}"
+	LetIn(binder, type, value, body) => "t${binder} ${type.hash} ${value.hash} ${body.hash}"
+	Numeral(value) => "n${value}"
+	Large(value) => "g${value.limbs}"
+	Quoted(value) => "q${value}"
+	Projection(structure, field, of) => "j${structure.hash} ${field} ${of.hash}"
+}
+text_bytes(w: TermWriter, t: text) as list<int> := {
+	place = w.texts.get(t)
+	if place != ø { return unsigned(place!) }
+	w.texts[t] = #w.texts
+	unsigned(#w.texts - 1) + unsigned(byte_count(t)) + bytes(t)
+}
+level_bytes(w: TermWriter, level: Level) as list<int> := match level {
+	Zero => [ZERO_TAG]
+	Successor(of) => [SUCCESSOR_TAG] + level_bytes(w, of)
+	Max(left, right) => [MAX_TAG] + level_bytes(w, left) + level_bytes(w, right)
+	Imax(left, right) => [IMAX_TAG] + level_bytes(w, left) + level_bytes(w, right)
+	Parameter(name) => [PARAMETER_TAG] + text_bytes(w, name)
+}
+
+# A reading holds the bytes, the subterms read so far, the texts and the constant each name means where it is read.
+class TermReader { read: BytesRead; terms: list<Term> = []; texts: list<text> = []; resolved: (text) -> Term }
+# Read a term's bytes back, each constant the one `resolved` gives for its name.
+bytes_term(written: text, resolved: (text) -> Term) as Term := {
+	r = TermReader(BytesRead(written), resolved: resolved)
+	while r.read.at < byte_count(written) { r.terms.add(entry_read(r)) }
+	r.terms.last
+}
+entry_read(r: TermReader) as Term := {
+	tag = byte_read(r.read)
+	if tag == BOUND_TAG { return bound(leb_read(r.read)) }
+	if tag == SORT_TAG { return universe(level_read(r)) }
+	if tag == CONSTANT_TAG {
+		name = text_read(r)
+		return at_levels(r.resolved(name), ((0) .. leb_read(r.read)).map(each => level_read(r)))
+	}
+	if tag == APPLY_TAG { function = part_read(r); return apply(function, part_read(r)) }
+	if tag == LAMBDA_TAG { binder = text_read(r); domain = part_read(r); return lambda(binder, domain, part_read(r)) }
+	if tag == PI_TAG { binder = text_read(r); domain = part_read(r); return pi(binder, domain, part_read(r)) }
+	if tag == LET_TAG {
+		binder = text_read(r)
+		type = part_read(r)
+		value = part_read(r)
+		return let_in(binder, type, value, part_read(r))
+	}
+	if tag == NUMERAL_TAG { return numeral(leb_read(r.read, yes)) }
+	if tag == LARGE_TAG { return large(Magnitude(((0) .. leb_read(r.read)).map(each => leb_read(r.read)))) }
+	if tag == QUOTED_TAG { return quoted(text_read(r)) }
+	if tag == PROJECTION_TAG {
+		structure = part_read(r)
+		field = leb_read(r.read)
+		return projection(structure, field, part_read(r))
+	}
+	raise "no term is written with the tag ${tag}, at byte ${r.read.at - 1}"
+}
+part_read(r: TermReader) as Term := r.terms[#r.terms - leb_read(r.read)]
+text_read(r: TermReader) as text := {
+	place = leb_read(r.read)
+	if place < #r.texts { return r.texts[place] }
+	r.texts.add(name_read(r.read))
+	r.texts.last
+}
+level_read(r: TermReader) as Level := {
+	tag = byte_read(r.read)
+	if tag == ZERO_TAG { return Zero }
+	if tag == SUCCESSOR_TAG { return Successor(level_read(r)) }
+	if tag == MAX_TAG { left = level_read(r); return Max(left, level_read(r)) }
+	if tag == IMAX_TAG { left = level_read(r); return Imax(left, level_read(r)) }
+	if tag == PARAMETER_TAG { return Parameter(text_read(r)) }
+	raise "no level is written with the tag ${tag}, at byte ${r.read.at - 1}"
+}
+

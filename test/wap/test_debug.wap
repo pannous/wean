@@ -1,0 +1,31 @@
+# debug builds (wiki/debug.md): `-g` writes which wap line each piece of code comes from, as DWARF, so wasmtime, lldb
+# and the browser devtools name wap lines and stop at them
+use process
+use test.check
+use test.wap.scripted
+
+SUMMED = "add(a: int, b: int) as int := {\n\tc = a + b\n\tc * 2\n}\nprint add(1, 2)"
+# a run stopped at its second line, by a missing value forced
+STOPPED = "first(t: text?) as text := {\n\tshown = t!\n\tshown\n}\nprint first(ø)"
+# the wasmtime words that run a module's main with its debug information, the types module beside it
+# lldb as the system gives it: Xcode's where xcrun finds one (macOS), else the one on PATH
+DEBUGGER = try { run(["xcrun", "--find", "lldb"]); ["xcrun", "lldb"] } catch e { ["lldb"] }
+DEBUG_RUN = ["run", "-D", "debug-info", "-O", "opt-level=0", "-W", "gc=y,function-references=y,exceptions=y"]
+
+# the program compiled with -g into its module
+debug_compiled(name: text, program: text): Ran := run([script.wap, script.compiler, "-g", written(name, program), module_of(name)], merged: yes)
+# the debug module's main run by wasmtime, with the words before them
+debug_ran(name: text, program: text, before: list<text> = []): text := then_ran(debug_compiled(name, program), () => said(before + ["wasmtime"] + DEBUG_RUN + ["--preload", preloaded(types_module()), "--invoke", "main", module_of(name)]))
+# the line of each row of the module's line table but the rows ending a function's
+line_rows(name: text): text := grepped(said(["llvm-dwarfdump", "--debug-line", module_of(name)]), "^0x.*is_stmt$").split("\n").map(row => row.split(" ").filter(word => word != "").drop(1).take(1).join("")).join(" ")
+
+check("a debug build runs as a plain one", then_ran(debug_compiled("summed", SUMMED), () => said(run_words("summed"))), ran("plain", SUMMED))
+check("the line table names the wap file", lines_with(said(["llvm-dwarfdump", "--debug-line", module_of("summed")]), "summed.wap"), 1)
+check("the line table has a row for each statement's line", line_rows("summed"), "2 3 5")
+check("a trap's backtrace names its wap line", lines_with(debug_ran("stopped", STOPPED, ["env", "WASMTIME_BACKTRACE_DETAILS=1"]), "stopped.wap:2"), 1)
+check("a breakpoint at a wap line stops there", lines_with(debug_ran("summed", SUMMED, DEBUGGER + ["-b", "-o", "b summed.wap:3", "-o", "run", "-o", "kill", "--"]), "stop reason = breakpoint"), 1)
+# a stop shows the function's parameters and variables with their values (wiki/debug.md), each one the code still
+# reads there: a value read for the last time before the stop is gone from the machine
+SCALED = "scaled(a: int, b: int) as int := {\n\tc = a + b\n\tc * a\n}\nprint scaled(1, 2)"
+stopped_scaling = debug_ran("scaled", SCALED, DEBUGGER + ["-b", "-o", "b scaled.wap:3", "-o", "run", "-o", "frame variable", "-o", "kill", "--"])
+check("a breakpoint shows the parameters and variables with their values", [lines_with(stopped_scaling, ") a = 1"), lines_with(stopped_scaling, ") c = 3")], [1, 1])

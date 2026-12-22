@@ -1,0 +1,4 @@
+class Processor { transform: ((int) -> int)? = ø }
+PROCESSOR: Processor = Processor()
+install(increment: int) := { PROCESSOR.transform = value => value + increment }
+reset() := { global PROCESSOR = Processor() }

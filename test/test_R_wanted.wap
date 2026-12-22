@@ -1,0 +1,6 @@
+# the forms lib/R.wap promises that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use R
+
+# wiki/argument.md "Gathering": c takes its items as separate arguments
+check("c gathers its arguments into a list", c(1, 2, 3), [1, 2, 3])

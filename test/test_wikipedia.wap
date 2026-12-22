@@ -1,0 +1,5 @@
+# lib/wikipedia.wap (wiki/world.md): the edits of every Wikimedia wiki as they happen
+use wikipedia
+use test.check
+
+check("an edit of the English Wikipedia names its wiki", { wikis = []; for edit in changes("enwiki").take(1) { wikis.add(as_data_map(edit).wiki) }; wikis }, ["enwiki"])

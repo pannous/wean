@@ -1,0 +1,17 @@
+/* `parse "1 + 2 * x"`, run as parse.wasm beside the compiler (scripts/lib/wap-beside.sh WAP_TOOLS) by a program that
+   uses it (lib/code.wap): a text read as the data `data` quotes, its operations calls of their operators
+   (core/parse/operators.wap operated); a text it cannot read raises why, which `try` catches; and a node written as the
+   code it stands for (core/format.wap) */
+use core.format
+use core.language
+use core.parse.operators
+use core.parse.reader
+
+# the file a text `parse` reads is said to come from
+PARSED_FILE := "parse"
+language = base_language()
+parse(code: text) as Node := match notation(code, PARSED_FILE) {
+	Error(Key(Text(why), op, place)) => raise why
+	read => operated(language, read)
+}
+written_code(n: Node) as text := formatted(language, n)

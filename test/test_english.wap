@@ -1,0 +1,11 @@
+/* English phrases as plain functions (lib/english.wap; wiki/argument.md "Named arguments"): the preposition is the
+   label of the argument it introduces, and the list given is the caller's. */
+use english
+use test.check
+
+pixels = [1, 2]
+add(3, to: pixels)
+check("add … to: puts the item at the list's end", pixels, [1, 2, 3])
+add 4 to: pixels
+check("the call reads as the phrase", pixels, [1, 2, 3, 4])
+

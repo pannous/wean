@@ -1,0 +1,16 @@
+/* wap dev's server (lib/dev/command.wap): the program's site built and served. The build's --dev --site options are
+   not in the native wap yet. Each red line is a to-do, fixed by building the form */
+use lib.dev.command
+use os
+use test.check
+
+command("mkdir -p data/dev-builds")
+site.source = "test/test_dev.wap"
+site.builds = "data/dev-builds"
+site.stamp = "data/dev-builds/built"
+rebuilt()
+check("the program is built into a version", site.version, 1)
+check("and the version is served", site.serving, "data/dev-builds/1")
+check("the page is answered with the dev script", answered("/").contains("<script>"), yes)
+check("the state says the version", answered("/warp-dev/state").contains("\"version\":1"), yes)
+

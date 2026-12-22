@@ -1,0 +1,13 @@
+/* wap app's words (lib/app/command.wap): a program is named, else the usage is the answer; a check's steps become the
+   page-steps lines. */
+use lib.app.command
+use test.check
+
+check("no program named is a refusal", app_command([]), 1)
+check("two programs named is a refusal too", app_command(["a.wap", "b.wap"]), 1)
+check("a check's steps are one line each, the words by tabs", step_lines("click \"+1\", type \"name\" \"Ann\""), "click\t+1\ntype\tname\tAnn")
+check("a quoted word keeps its commas and spaces", step_lines("type \"a, b\""), "type\ta, b")
+check("white space compares as one space", spaced("  a \n b\t"), "a b")
+check("a page's HTML starts with a tag", is_page(" <p>hi</p>"), yes)
+check("a failure's words are no page", is_page("error: no file"), no)
+

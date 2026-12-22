@@ -1,0 +1,18 @@
+# wap's typing stage (core/analyze/types.wap), the checks beside a name the types module has too (===, int, Program):
+# kept apart from test_types.wap, where the types module's own ones are tested
+# Source: wiki/type.md
+use test.check
+
+front(xs: list<T>): T := xs#1
+check("a one-letter type is generic, every T of a signature the same, the more specific overload wins: text(1 === 1)", text(1 === 1), "yes")
+check("a one-letter type is generic, every T of a signature the same, the more specific overload wins: text(0 === false)", text(0 === false), "no")
+check("a one-letter type is generic, every T of a signature the same, the more specific overload wins: text(\"ab\" === \"ab\")", text("ab" === "ab"), "yes")
+check("a one-letter type is generic, every T of a signature the same, the more specific overload wins: text(front([7, 8]) + 1)", text(front([7, 8]) + 1), "8")
+check("a one-letter type is generic, every T of a signature the same, the more specific overload wins: front([\"x\", \"y\"])", front(["x", "y"]), "x")
+check("a type's word after is tests the type, even beside a function of that name", 3 is int, yes)
+class Program { m: int }
+p = Program(3)
+check("a program's own class shadows the types module's of the same name", p.m, 3)
+# wiki/function.md: a program adds to a library function for a type it declares, the library's own staying
+count(program: Program) := program.m * 10
+check("a program's method of a library word for its own type, beside the library's", [count(p), count([1, 2])], [30, 2])

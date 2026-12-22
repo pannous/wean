@@ -1,0 +1,11 @@
+# the forms wiki/array.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+ys: 3 * int
+ys#1 = 4
+check("a name declared n * int starts as n zeros", ys, [4, 0, 0])
+zeros(n: nat): n * int := (n * int)()
+check("n * int with n a parameter", zeros(4), [0, 0, 0, 0])
+class Spot { x: int = 0, y: int = 2 }
+check("a class with defaults makes n of them", (2 * Spot)()#2.y, 2)
+check("n * a list type is n empty lists, n * n * int a matrix", [(2 * list<int>)(), (2 * (2 * int))()], [[[], []], [[0, 0], [0, 0]]])

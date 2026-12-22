@@ -1,0 +1,7 @@
+# the forms wiki/typing.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+class Shape {name: text}
+class Circle extends Shape {r: int}
+lax = Circle("a", 2)
+check("an unannotated name reads the field of what it holds", lax.r, 2)

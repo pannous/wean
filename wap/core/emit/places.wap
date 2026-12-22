@@ -1,0 +1,177 @@
+/* Where values live: the layout of a typed form, a record's field or a list's item
+   reached, read and written, and the variables a bound name refers to. */
+
+use folder
+use kernel.opcodes
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+
+/* Typing gives a form's value its layout: none if the form has no value, NEVER if the form
+   never finishes. */
+typed_layout(n: Node, p: Emission) as list<int> := result_layout(valued_type(n) ?? return [], p, n)
+/* A type's layout as a value or result is empty for ø and for a proposition, as a proof has no run-time form
+   (erasure.wap), and NEVER for never. */
+result_layout(type: Term, p: Emission, at: Node? = ø) as list<int> := {
+	if type_text(type) == EMPTY_TYPE or in_prop(type) then []
+	else if type_text(type) == NEVER_TYPE then NEVER
+	else known_layout(type, p, at)
+}
+layout(n: Node, p: Emission) as list<int> := layout_of(type_of(n), p.m, p.records, n) ?? layout_refused(type_of(n), n)
+/* A record's field has instructions to reach, read and write it, and a layout for the value it holds.
+   A letter's field can hold any value; a list's item or a map's entry comes as a call of its `#` and
+   its set (core/analyze/data.wap item_got). */
+class Place { reached: list<int>; read: list<int>; written: list<int>; held: list<int> }
+place_of(subject: Node, key: Node, p: Emission, f: Frame) as Place := {
+	record = record_named(p.records, type_of(subject)) ?? refused(subject, "a part reaching the emitter is a record's field: typing writes an item as a call of #")
+	field = index_where(fields_of(record), field => same_name(field, key))
+	if p.m.memory != ø { return field_place(code(subject, p, f).instructions, record_layouts(record, p), field) }
+	at = [struct_of(record, p.m, p.records), field]
+	reached = code(subject, p, f).instructions
+	Place(reached, instruction(STRUCT_GET, at), instruction(STRUCT_SET, at), record_layouts(record, p)#field)
+}
+/* A record's instance in memory has the layout of a C struct, so C can read it as one. Its fields follow the
+   record's order, each at the next multiple of its width, and the whole is a multiple of its widest field's width. */
+memory_place(reached: list<int>, offset: int, type: list<int>) as Place := {
+	Place(reached + i32_const(offset) + I32_ADD, item_loaded(type).code, item_stored(type).code, type)
+}
+# A field's place and value in a struct at the address reached; field numbers start from 1.
+field_place(reached: list<int>, layouts: list<list<int>>, at: int) as Place := {
+	memory_place(reached, field_offset(layouts, at), layouts#at)
+}
+field_read(reached: list<int>, layouts: list<list<int>>, at: int) as list<int> := {
+	read_code(layouts#at, field_place(reached, layouts, at)).instructions
+}
+record_layouts(record: Record, p: Emission) as list<list<int>> := {
+	fields_of(record).map(field => known_layout(field_declared(field, record), p))
+}
+aligned(bytes: int, width: int) as int := (bytes + width - 1) ÷ width * width
+fields_end(layouts: list<list<int>>) as int := {
+	layouts.fold(0, (end, layout) => aligned(end, layout_bytes(layout)) + layout_bytes(layout))
+}
+field_offset(layouts: list<list<int>>, field: int) as int := {
+	aligned(fields_end(layouts.take(field - 1)), layout_bytes(layouts#field))
+}
+struct_bytes(layouts: list<list<int>>) as int := aligned(fields_end(layouts), max(layouts.map(layout_bytes)))
+/* A new struct takes its fields' values from the stack. In memory, a helper stores one value for each field layout;
+   an instance with no fields takes no bytes but has an address past 0, which is ø. Otherwise, GC makes the struct. */
+struct_made(layouts: list<list<int>>, gc_struct: () -> int, p: Emission) as list<int> := {
+	if p.m.memory != ø then memory_struct_made(layouts, p)
+	else instruction(STRUCT_NEW, [gc_struct()])
+}
+memory_struct_made(layouts: list<list<int>>, p: Emission) as list<int> := {
+	if layouts is empty then i32_const(0) + helper_call(p, text(MemoryTaken), memory_taking_function)
+	else helper_call(p, "memory struct ${layouts}", q => memory_struct_function(layouts, q))
+}
+memory_struct_function(layouts: list<list<int>>, p: Emission) as int := {
+	address = #layouts
+	stored = (1 to #layouts).flat_map(at => {
+		written_code(field_place(local_get(address), layouts, at), Code(layouts#at, local_get(at - 1))).instructions
+	})
+	allocated = i32_const(struct_bytes(layouts)) + helper_call(p, text(MemoryTaken), memory_taking_function)
+	added_function(p.m, layouts, [I32], [I32], allocated + local_set(address) + stored + local_get(address))
+}
+read_code(type: list<int>, place: Place) as Code := Code(type, place.reached + place.read)
+written_code(place: Place, value: Code) as Code := Code([], place.reached + value.instructions + place.written)
+
+/* A map, `{yes: 1, no: 0}`, holds its keys in one new list and its values in another, both in a
+   new struct of the map's type. A word's spelling is a text. */
+map_code(form: Node, entries: list<Node>, p: Emission, f: Frame) as Code := {
+	keys = entries.map(entry => match entry {
+		Key(key, Colon, value) => code(key, p, f)
+		_ => refused(entry, NOT_AN_ENTRY)
+	})
+	Code(layout(form, p), map_made(type_of(form), keys, entries.map(entry => code(given_value(entry), p, f)), p))
+}
+
+# An instance, `Point{x: 1, y: 2}`, holds its fields' values in a new struct in the record's order.
+instance_code(form: Node, record: Record, items: list<Node>, p: Emission, f: Frame) as Code := {
+	filled = fields_of(record).flat_map(field => {
+		code(given_value(items.filter(item => same_name(item, field))#1), p, f).instructions
+	})
+	if p.m.memory != ø { return Code(layout(form, p), filled + memory_struct_made(record_layouts(record, p), p)) }
+	tag_and_fields = i32_const(class_tag(record)) + filled
+	Code(layout(form, p), tag_and_fields + instruction(STRUCT_NEW, [struct_of(record, p.m, p.records)]))
+}
+given_value(field: Node) as Node := match field {
+	Key(name, Colon, value) => value
+	_ => refused(field, NOT_A_FIELD)
+}
+
+# A value given to a place sets a name or a record's field to that value.
+assigned_code(form: Node, place: Node, value: Node, p: Emission, f: Frame) as Code := match place {
+	Get(subject, key) => {
+		field = place_of(subject, key, p, f)
+		written_code(field, code(value, p, f))
+	}
+	_ => set_code(form, declared_name(place), value, p, f)
+}
+
+# An assignment has the value given to a name, as `x = 3` has the value 3. The first value decides the type.
+set_code(form: Node, place: Node, given: Node, p: Emission, f: Frame) as Code := {
+	value = code(given, p, f)
+	held = variable_of(place, p, f) ?? added_variable(place, typed_layout(place, p), p, f)
+	if not valued(value.type) { refused(form, "this gives no value to set") }
+	# A global defined by a constant starts with it, so a module using this one reads it before anything runs.
+	start = constant(given, p.m)
+	if not held.local and has_fact(place, DEFINER) and start != ø and (start!).type == held.type {
+		initial_given(p.m, held.index, (start!).instructions)
+	}
+	Code(held.type, value.instructions + kept(held))
+}
+
+# A name's value comes from a parameter, local, capture or global, or from a function's name (an empty struct).
+name_code(name: Node, p: Emission, f: Frame) as Code := {
+	if is_case(name) { return case_value_code(name, name, [], p, f) }
+	if names_function(name) or has_fact(name, FUNCTION_VALUE) { return function_value_code(name, p, f) }
+	variable_code(name, p, f)
+}
+variable_code(name: Node, p: Emission, f: Frame) as Code := {
+	/* A function can read a global before the statement that sets it when the function is emitted at its use. The
+	   global is made here, and its statement sets it later. */
+	held = variable_of(name, p, f) ?? {
+		if not is_bound(name, Global) { refused(name, "this name is read before any value is given to it") }
+		added_variable(name, layout(name, p), p, f)
+	}
+	Code(held.type, fetched(held))
+}
+
+/* A bound name refers to a variable, or ø while nothing has given it a value. A local or parameter lives in the
+   frame, and a global lives in the module. */
+variable_of(name: Node, p: Emission, f: Frame) as Placed? := {
+	if FRAME_BINDINGS.any(kind => is_bound(name, kind)) { return placed_for(f.slots, name) }
+	if is_bound(name, Global) { return placed_for(p.globals, name) ?? foreign_placed(name, p) }
+	refused(name, "the emitter reads and sets parameters, locals and globals, not a ${binding_of(name)}")
+}
+added_variable(name: Node, type: list<int>, p: Emission, f: Frame) as Placed := {
+	if is_bound(name, Global) {
+		return filed(p.globals, Placed(defining_key(name), added_global(p.m, type, MUTABLE, default_of(type)), type))
+	}
+	slotted(f, defining_key(name), type, text(name))
+}
+fetched(held: Placed) as list<int> := {
+	if held.local then local_get(held.index)
+	else instruction(GLOBAL_GET, [held.index])
+}
+# A stored value stays on the stack.
+kept(held: Placed) as list<int> := {
+	if held.local then instruction(LOCAL_TEE, [held.index])
+	else instruction(GLOBAL_SET, [held.index]) + fetched(held)
+}
+# A bound name refers to a local, parameter, capture, global, function or library.
+binding_of(name: Node) as text := text(fact_of(name, BINDING) ?? refused(name, "this name reached the emitter unbound"))
+# A bound name refers to a definition among those placed so far.
+placed_for(placed: T, name: Node) as Placed? := placed_by_key(placed, defining_key(name))
+placed_by_key(placed: list<Placed>, key: text) as Placed? := placed.find(each => each.key == key)
+placed_by_key(placed: map<text, Placed>, key: text) as Placed? := placed.get(key)
+# A placed definition is filed by its key.
+filed(placed: map<text, Placed>, entry: Placed) as Placed := {
+	placed[entry.key] = entry
+	entry
+}
+# A bound name's key identifies its definition.
+defining_key(name: Node) as text := {
+	place_key(definer_of(name) ?? refused(name, "this name reached the emitter without its definition"))
+}

@@ -1,0 +1,11 @@
+# the forms wiki/call.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("a minus before a call negates it", -sin 0.0, -(sin 0.0))
+doubled(x: int) := x*2
+check("a call without parentheses after an operator takes the values after it", 1 + doubled 3, 7)
+# an any argument is taken by an int parameter as it is alone, beside a function argument too
+turned(done: () -> bool, times: int): bool := done()
+always(): bool := yes
+handed(times: any) := turned(always, times)
+check("an any argument beside a function argument is taken as alone", handed(3), yes)

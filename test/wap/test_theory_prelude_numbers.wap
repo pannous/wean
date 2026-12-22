@@ -1,0 +1,29 @@
+# the arithmetic and comparisons of the types module's numbers through `wap verify`'s door: laws that hold by computing.
+# Source: wiki/number.md, wiki/proof.md "By computing"
+use test.check
+use test.wap.scripted
+
+verified(name: text, program: text): text := said_of(name, program, VERIFY_DOOR)
+
+check("2 + 2 == 4 by computing", verified("four", "law four: 2 + 2 == 4"), "four: Proved")
+check("a big product computes at once", verified("product", "law product: 1000000 * 1000000 == 1000000000000"), "product: Proved")
+check("the comparisons answer with a bool", verified("comparison", "law comparison: (7 <= 3) == (5 == 6)"), "comparison: Proved")
+check("a big quotient and its remainder compute at once", verified("quotient", "law quotient: 1000000000001 ÷ 1000 + 1000000000001 % 1000 == 1000000001"), "quotient: Proved")
+check("an integer sum crosses zero", verified("across", "law across: -3 + 5 == 2"), "across: Proved")
+check("an integer below zero is the negative number before minus it", verified("below", "law below: 2 - 5 == -3"), "below: Proved")
+check("a sum just below 2^63 computes at once", verified("largest", "law largest: 9223372036854775806 + 1 == 9223372036854775807"), "largest: Proved")
+check("a wrong sum is reported FAILED", verified("five", "law five: 2 + 2 == 5"), "five: FAILED")
+# a count past 2^63 is a literal of its own, computed exactly through magnitude's arithmetic
+check("a product past 2^63 computes exactly", verified("exact_product", "law exact_product: 4294967296 * 4294967296 - 4294967296 * 4294967295 == 4294967296"), "exact_product: Proved")
+check("two counts past 2^63 computed alike are equal", verified("exact_equal", "law exact_equal: 4294967296 * 4294967296 == 65536 * (65536 * 4294967296)"), "exact_equal: Proved")
+check("one past the largest i64 is a count", verified("past_largest", "law past_largest: 9223372036854775807 + 1 - 1 == 9223372036854775807"), "past_largest: Proved")
+# red until the reader reads a literal past 2^63 as an int (T8a, notes/coc-plan.md "T8")
+check("a product past 2^63 is exact", verified("big", "law big: 4294967296 * 4294967296 == 18446744073709551616"), "big: Proved")
+# a literal past 2^63 is the int its digits write, never a nearby number (wiki/number.md: int is unbounded and exact)
+check("two literals past 2^63 one apart are unequal", verified("one_apart", "law one_apart: 123456789012345678901234 == 123456789012345678901235"), "one_apart: FAILED")
+check("a literal past 2^63 is one more than the one before it", verified("next_big", "law next_big: 123456789012345678901233 + 1 == 123456789012345678901234"), "next_big: Proved")
+# wap's ÷ and % are Euclidean, the remainder never negative (wiki/Footguns.md "Negative modulo"), and compute in a law
+check("a negative dividend's Euclidean parts compute", verified("minus_seven", "law minus_seven: -7 ÷ 2 == -4 and -7 % 2 == 1 and -7 == (-7 ÷ 2) * 2 + -7 % 2"), "minus_seven: Proved")
+check("successors over a literal compute to the count", verified("two_more", "law two_more: nat.successor(nat.successor(2)) == 4 := refl"), "two_more: Proved")
+check("successors over a name bound to a literal compute to the count", verified("bound_more", "two: nat := 2\nlaw bound_more: nat.successor(nat.successor(two)) == 4 := refl"), "bound_more: Proved")
+check("a sum over successors of a literal computes", verified("sum_more", "law sum_more: nat.successor(nat.successor(2)) + 3 == 7 := refl"), "sum_more: Proved")

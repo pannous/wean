@@ -1,0 +1,9 @@
+# Matrices, lib/matrix.wap (wiki/library-matrix.md): determinant, linear systems and inverses by Gaussian elimination
+use matrix
+use test.check
+
+check("the determinant of a 2 by 2 matrix", determinant([[1, 2], [3, 4]]), -2.0)
+check("the solution of a linear system", solve([[2, 1], [1, 3]], [3, 5]), [0.8, 1.4])
+check("the inverse of a matrix", inverse([[4, 7], [2, 6]]), [[0.6000000000000001, -0.7000000000000001], [-0.2, 0.4]])
+check("the dot product of two vectors, of floats and of whole numbers", [dot([1.5, 2.0], [2.0, 4.0]) == 11.0, dot([1, 2, 3], [4, 5, 6]) == 32], [yes, yes])
+check("matmul takes the dot product of each row and column", matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]]), [[19.0, 22.0], [43.0, 50.0]])

@@ -1,0 +1,38 @@
+# Loops and the words that leave them use While, Break, Continue and Return (wiki/keyword.md): these are the spellings
+# wap's own source uses.
+
+rule while $condition... $body: Braces => While($condition, $body)
+rule return $value... => Return($value)
+rule return => Return(Empty())
+rule break => Break()
+rule continue => Continue()
+rule until $condition... $body: Braces => While(If($condition, no, yes), $body)
+rule loop $body: Braces => While(yes, $body)
+rule $n times $body: Braces => for i in 1 to $n $body
+
+# A loop over each int of a range or each item of a list uses For over their places (wiki/keyword.md for); a range is
+# counted without a list, other values are walked as the list `walked` makes of them, and a map is walked by its keys.
+# The names the rule assigns itself are fresh, never the program's, including the place `at`.
+# `for` is two rules, a `to` range (`..` a spelling of it) or an iterator with next() returning Error when done OR
+#   (`i = iterator(xs)`, While(has_next(i), …)): wap's own source walks only these two; a Range held in a name
+#   (`r = 1 to 3; for i in r`) takes the list rule. Paid off by the first third kind of thing to walk.
+# a falling range walks its list: `for n in 3 down to 1` (sugar/ranges.wap)
+rule for $item in $from down to $last $body: Braces => for $item in reverse($last to $from) $body
+rule for $item in $from to $last $body: Braces => { first = $from; at = 0; For(at, $last + 1 - first, { $item = first + at - 1; $body }) }
+rule for $item in $from .. $end $body: Braces => for $item in $from to $end - 1 $body
+rule for $item in $items $body: Braces => { held = walked($items); at = 0; For(at, #held, { $item = held#at; $body }) }
+# A loop that does not name its item calls it `it`: `for 1..10 { print it }`, `for xs: print it` (wiki/for.md)
+rule for $items $body: Braces => for it in $items $body
+# `for each x in xs` is the same loop (wiki/inventions.md); a text has several units to walk, so it is asked which
+rule for each $item: Symbol in $items $body: Braces => for $item in for_each_items($items) $body
+rule for_each_items($items: text) => refuse "each of a text may be a byte, a char or a grapheme: walk the unit you mean, bytes(t), chars(t) or graphemes(t)"
+rule for_each_items($items: value) => $items
+# A loop names each key and value of a map, or each place and item of a list: `for key, value in scores { … }`
+# (wiki/inventions.md)
+rule for $key, $value in $map $body: Braces => { held = $map; for $key in pairs(held) { $value = held#$key; $body } }
+
+# A comprehension makes a list of values for items (wiki/keyword.md for … if): `[x * 2 for x in xs if x > 1]` gives
+# the value for each item the condition keeps.
+rule [$value... for $item in $items... for $other in $others... $clauses...] => flat_map($items, $item => [$value... for $other in $others... $clauses...])
+rule [$value... for $item in $items... if $condition...] => [$value... for $item in filter($items, $item => $condition)]
+rule [$value... for $item in $items...] => map($items, $item => $value)

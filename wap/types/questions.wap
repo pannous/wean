@@ -1,0 +1,23 @@
+/* The words the language reads itself where no program defines them (core/stage.wap question_word): the type test,
+   the compiler's questions and the words of a proof. Vocabulary only: the mechanism that answers each is core's
+   (core/analyze/scope.wap binds their arguments, calls.wap answers the questions). */
+
+# the words of a type test, `s is Circle`, where nothing else defines it, and of the equality `3 is 3` asks (scope.wap)
+TYPE_TEST_WORD := "is"
+# the word a value's static type is asked by, `type of x` (sugar/types.wap)
+TYPE_OF_WORD := "type_of"
+/* the words of a proof (wiki/proof.md): `by` the laws it follows from, `refl` an equation's sides the same, `assume` a
+   statement taken as true */
+BY_WORD := "by"
+REFL_WORD := "refl"
+UNPROVEN_WORD := "unproven"
+PROOF_WORDS := [REFL_WORD, UNPROVEN_WORD]
+# the word a function's effects are asked by, `effects of f` (sugar/types.wap)
+EFFECTS_OF_WORD := "effects_of"
+# the word the axioms a definition rests on are asked by, `axioms of f` (sugar/types.wap)
+AXIOMS_OF_WORD := "axioms_of"
+/* the compiler's questions, each answered by the compiler itself where no definition takes its word, its argument left
+   as written but for a value it names (core/analyze/scope.wap, calls.wap answered) */
+QUESTION_WORDS := [TYPE_OF_WORD, EFFECTS_OF_WORD, AXIOMS_OF_WORD]
+# the words whose arguments scope binds only where they name values: the questions, and `by`, whose arguments name laws
+NAMING_WORDS := QUESTION_WORDS + [BY_WORD]

@@ -1,0 +1,245 @@
+/* A term's type, and a declaration checked (notes/coc-plan.md 6.3 and 6.6; this folder's files: notes/theory.md).
+
+   Typing is the kernel's judgement: `type_of` gives a term's type or refuses, naming the rule the term breaks, and
+   `declared` lets a declaration into the environment only after its type and its value passed. Nothing is found
+   here: every level, every argument and every conversion stands in the term (6.8).
+
+   A term given to `type_of` holds no loose variable: under a binder the body is typed with the binder's variable
+   replaced by a free one (environment.wap `hypothesis`), and the type found is made the binder's body again. */
+
+use folder
+
+/* The type of t (6.3), kept for the rest of the check. A free variable is never made twice, so a term with free
+   variables keeps its type too: a hole stays a free variable in the kept type, and the type is given back with what an
+   elaboration found since filled in */
+type_of(c: Checker, t: Term) as Term := judgement(c, t).type
+/* The judgement of a term: the one made earlier in this check, else the rules' conclusion of the judgements of its
+   parts, bottom-up; its type with what an elaboration found filled in */
+judgement(c: Checker, t: Term) as Checked := {
+	made = earlier_judgement(c, t) ?? {
+		concluded = rules_walked(c, t)
+		c.judged[t.hash] = (c.judged.get(t.hash) ?? []) + [#c.judgements]
+		concluded
+	}
+	Checked(made.term, c.filled_in(made.type))
+}
+earlier_judgement(c: Checker, t: Term) as Checked? := {
+	for number in c.judged.get(t.hash) ?? [] { if same(c.judgements#number.term, t) { return c.judgements#number } }
+	ø
+}
+rules_walked(c: Checker, t: Term) as Checked := match t.shape {
+	Bound(index) => refused(NOT_CLOSED, "a variable bound nowhere reached typing")
+	Free(id) => free_rule(c, t)
+	Sort(level) => sort_rule(c, level)
+	Constant(name, levels, _) => constant_rule(c, t)
+	Apply(function, argument) => {
+		arguments(t).fold(judgement(c, head(t)), (so_far: Checked, given: Term) => apply_rule(c, so_far, judgement(c, given)))
+	}
+	Lambda(binder, domain, body) => {
+		domain_judged = judgement(c, domain)
+		variable = hypothesis(c, binder, domain)
+		lambda_rule(c, t, binder, domain_judged, variable, judgement(c, instantiated(body, variable)))
+	}
+	Pi(binder, domain, body) => {
+		pi_rule(c, t, judgement(c, domain), judgement(c, instantiated(body, hypothesis(c, binder, domain))))
+	}
+	LetIn(binder, type, value, body) => {
+		let_rule(c, t, binder, judgement(c, type), judgement(c, value), judgement(c, instantiated(body, value)))
+	}
+	Numeral(value) => numeral_rule(c, t)
+	Large(value) => numeral_rule(c, t)
+	Quoted(value) => quoted_rule(c, t)
+	Projection(structure, field, of) => projection_rule(c, structure, field, judgement(c, of))
+}
+
+/* --- the rules, one per row of 6.3: each takes its premises as judgements, checks them, and concludes one judgement,
+   kept in the checker's table */
+
+concluded(c: Checker, term: Term, type: Term) as Checked := {
+	made = Checked(term, type)
+	c.judgements.add(made)
+	made
+}
+# A free variable has the type the checker gave it.
+free_rule(c: Checker, t: Term) as Checked := concluded(c, t, hypothesis_of(c, variable_id(t)).type)
+# Sort(u) is a Sort(u + 1): no universe holds itself.
+sort_rule(c: Checker, level: Level) as Checked := {
+	levels_declared(c, level)
+	concluded(c, universe(level), universe(Successor(level)))
+}
+# A constant has its declared type at the given levels, one for each of its level parameters.
+constant_rule(c: Checker, t: Term) as Checked := {
+	d = declaration_of(c.environment, t)
+	if c.named != ø and not (c.named!).has(constant_id(t)) { set(no, c.named!, constant_id(t)) }
+	levels = constant_levels(t)
+	if #levels != #d.levels {
+		refused(LEVEL_COUNT, "${key_word(d.name)} takes ${counted(#d.levels, "level")} and is given ${#levels}")
+	}
+	for level in levels { levels_declared(c, level) }
+	concluded(c, t, with_levels(d.type, d.levels, levels))
+}
+/* `f(a)` has the result type of f with a put in: the type of f computes to a function type, and the type of a equals
+   its domain */
+apply_rule(c: Checker, function: Checked, argument: Checked) as Checked := {
+	function_type = computed(c, function.type)
+	match function_type.shape {
+		Pi(binder, domain, body) => {
+			if not equal(c, argument.type, domain) {
+				refused(ARGUMENT_TYPE, "${shown_by(c, argument.term)} is a ${shown_by(c, argument.type)}, and ${shown_by(c, function.term)} takes a ${shown_by(c, domain)}")
+			}
+			concluded(c, apply(function.term, argument.term), instantiated(body, argument.term))
+		}
+		_ => {
+			refused(NOT_A_FUNCTION, "${shown_by(c, function.term)} is a ${shown_by(c, function_type)}, no function, and is given ${shown_by(c, argument.term)}")
+		}
+	}
+}
+# `(x: A) => b` has type `(x: A) -> B` when A is a type and b has type B with x a variable of type A.
+lambda_rule(c: Checker, t: Term, binder: text, domain: Checked, variable: Term, body: Checked) as Checked := {
+	sort_level(c, computed(c, domain.type))
+	concluded(c, t, pi(binder, domain.term, abstracted(body.type, variable_id(variable))))
+}
+/* `(x: A) -> B` is a Sort(imax(u, v)) for A in Sort(u) and B in Sort(v): a function type that ends in a proposition is
+   a proposition, every other one lies at the larger of the two levels */
+pi_rule(c: Checker, t: Term, domain: Checked, body: Checked) as Checked := {
+	domain_level = sort_level(c, computed(c, domain.type))
+	body_level = sort_level(c, computed(c, body.type))
+	concluded(c, t, universe(imax_level(domain_level, body_level)))
+}
+# A let has the type of its body with the value substituted; the value has the declared type.
+let_rule(c: Checker, t: Term, binder: text, type: Checked, value: Checked, body: Checked) as Checked := {
+	sort_level(c, computed(c, type.type))
+	if not equal(c, value.type, type.term) {
+		refused(VALUE_TYPE, "${binder} is declared a ${shown_by(c, type.term)}, its value ${shown_by(c, value.term)} is a ${shown_by(c, value.type)}")
+	}
+	concluded(c, t, body.type)
+}
+# a number has the count's number type
+numeral_rule(c: Checker, t: Term) as Checked := {
+	if c.environment.numbers is not ø { return concluded(c, t, (c.environment.numbers!).number) }
+	declared_literals = c.environment.literals ?? refused(NO_NUMBERS, "the number ${shown_by(c, t)} belongs to no type: no numbers are declared")
+	concluded(c, t, declared_literals.number)
+}
+# a text has the literals' text type
+quoted_rule(c: Checker, t: Term) as Checked := {
+	declared_literals = c.environment.literals ?? refused(TEXTS, "the text ${shown_by(c, t)} belongs to no type: no texts are declared")
+	concluded(c, t, declared_literals.text)
+}
+
+/* A field of a value of a type of one case (6.3), alone in its block or not, as that case's eliminator reads it: the
+   value's type computes to the type at its parameters, and the field has the type the case gives it, with those parameters and the fields before it put in, each as the
+   projection of the same value. Out of a proof only a proof is taken, and no field passes that a later one's type
+   names unless it is a proof itself: the witness of an `exists` stays inside */
+projection_rule(c: Checker, structure: Term, field: int, judged: Checked) as Checked := {
+	of = judged.term
+	type = computed(c, judged.type)
+	name = constant_name(structure)
+	if not is_constant(head(type), structure) {
+		refused(NOT_A_STRUCTURE, "${shown_by(c, of)} is a ${shown_by(c, type)}, no ${name}")
+	}
+	levels = constant_levels(head(type))
+	facts = one_case_facts(c.environment, structure) ?? refused(NOT_A_STRUCTURE, "${name} is no structure: a structure has one case and no index")
+	own = type_place(facts, structure)
+	fields = facts.fields#own#1
+	if field < 1 or field > fields { refused(NOT_A_STRUCTURE, "${name} has ${fields} fields, so no field ${field}") }
+	proof = is_proposition(c, type)
+	case = facts.block.types#own.cases#1
+	case_body = body_under(with_levels(case.type, facts.block.levels, levels), facts.block.parameters)
+	rest = instantiated_all(case_body, arguments(type))
+	at = 1
+	while at < field {
+		rest = match rest.shape {
+			Pi(binder, domain, body) => {
+				if proof and body.loose > 0 and not is_proposition(c, domain) {
+					refused(DATA_FROM_PROOF, "field ${field} of ${shown_by(c, of)} names field ${at}, which is data inside a proof")
+				}
+				instantiated(body, projection(structure, at, of))
+			}
+			_ => refused(NOT_A_STRUCTURE, "${name}'s case has no field ${at}")
+		}
+		at += 1
+	}
+	match rest.shape {
+		Pi(binder, domain, body) => {
+			if proof and not is_proposition(c, domain) {
+				refused(DATA_FROM_PROOF, "field ${field} of ${shown_by(c, of)} is data, and ${shown_by(c, of)} is a proof")
+			}
+			concluded(c, projection(structure, field, of), domain)
+		}
+		_ => refused(NOT_A_STRUCTURE, "${name}'s case has no field ${field}")
+	}
+}
+# A type is a proposition when it lies in Prop.
+is_proposition(c: Checker, type: Term) as bool := is_zero(simplified(level_of(c, type)))
+
+# A type lies in a sort at this level; what lies in no sort is not a type.
+level_of(c: Checker, type: Term) as Level := sort_level(c, computed(c, type_of(c, type)))
+# A sort has a level; any other term is refused.
+sort_level(c: Checker, sort: Term) as Level := match sort.shape {
+	Sort(level) => level
+	_ => refused(NOT_A_TYPE, "${shown_by(c, sort)} is no sort, so what lies in it is no type")
+}
+
+# Every parameter a level names belongs to the declaration.
+levels_declared(c: Checker, level: Level) := {
+	for name in level_parameters(level) {
+		if not c.levels.contains(name) {
+			refused(LEVEL_PARAMETER, "the level ${name} is no level parameter of this declaration")
+		}
+	}
+}
+
+# A count includes its word: "1 level", "2 levels".
+counted(count: int, word: text) as text := "${count} ${word}" + (if count == 1 then "" else "s")
+
+/* A declaration checked and then part of the environment (6.6): its name is new, its level parameters are distinct,
+   its terms are closed, its type is a type, and its value's type equals its type; a theorem's type is a proposition.
+   An inductive block comes in through inductive.wap, which makes its declarations itself; a row, a host operation, is
+   checked as an axiom is, but rests on nothing. `core` declares it in core's scope (environment.wap added) */
+declared(e: Environment, d: Declaration, core: bool = no) := {
+	levels_distinct(d.levels)
+	closed(d.type, d.name)
+	value: Term? = match d.kind {
+		Axiom => ø
+		Row(operation) => ø
+		Defined(given) => given
+		Theorem(given) => given
+		Opaque(given) => given
+		_ => refused(UNKNOWN_NAME, "${key_word(d.name)} is of a block, which inductive.wap declares")
+	}
+	if value is not ø { closed(value!, d.name) }
+	vouched = e.vouched
+	if vouched(d) {
+		certified(e, d, core)
+		return
+	}
+	c = checker(e, d.levels)
+	declaration_rule(c, d, judgement(c, d.type), if value is ø then ø else judgement(c, value!), core)
+}
+/* A name promised its declaration: an axiom, opaque, until the declaration of its name, levels and type keeps the
+   promise (environment.wap added) */
+promise(e: Environment, d: Declaration, core: bool = no, called: bool = no) := {
+	declared(e, d, core)
+	e.promised[#e.log] = yes
+	if called { e.called[#e.log] = yes }
+}
+# a declaration a certificate says this kernel checked, let in without checking it again; it rests on what it names
+certified(e: Environment, d: Declaration, core: bool = no) := {
+	added(e, d, core)
+	rests_on(e, place(e, d.name), [d.type, unfolding(d)].compact(), d.kind is Axiom)
+}
+/* the rule that lets a declaration in: its type is a type, a theorem's a proposition, and its value has its type; it
+   rests on what its type and its value name, an axiom on itself too */
+declaration_rule(c: Checker, d: Declaration, type: Checked, value: Checked?, core: bool) := {
+	level = sort_level(c, computed(c, type.type))
+	if d.kind is Theorem and not is_zero(simplified(level)) {
+		refused(NOT_A_PROPOSITION, "${key_word(d.name)} is a law of ${shown_by(c, d.type)}, which is a ${shown_by(c, universe(level))}, no proposition")
+	}
+	if value is not ø and not equal(c, (value!).type, d.type) {
+		refused(VALUE_TYPE, "${key_word(d.name)} is declared a ${shown_by(c, d.type)}, its value ${shown_by(c, (value!).term)} is a ${shown_by(c, (value!).type)}")
+	}
+	added(c.environment, d, core)
+	rested_terms = [d.type] + (if value is ø then [] else [(value!).term])
+	rests_on(c.environment, place(c.environment, d.name), rested_terms, d.kind is Axiom)
+}
+

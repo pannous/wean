@@ -1,0 +1,58 @@
+# the outcomes of warp's test/graphics/test_forest.pairs.warp and test_forest_impostor.pairs.warp: a million trees
+# placed from their index, culled by chunk, and the impostor tiles of the four species
+# Source: wiki/standard-library.md
+use test.check
+use meshlets
+use forest
+use math
+
+check("the grid is a million cells, one tree each", [FOREST_TREES, FOREST_SIDE * FOREST_SIDE == FOREST_TREES, FOREST_CHUNKS * FOREST_CHUNKS * CHUNK_TREES], [1000000, yes, 1000000])
+a = tree_place(0)
+c = tree_place(424242)
+d = tree_place(999999)
+check("the same index is the same tree, inside its own cell", [a == tree_place(0), a[0] > 0, a[0] < 4, a[1] > 0, a[1] < 4, a[2] > 2, a[2] < 6, a[3] == 1, c[0] > 968, c[0] < 972, c[1] > 1696, c[1] < 1700, d[0] > 3996, d[0] < 4000, d[1] > 3996, d[1] < 4000, a[0] != tree_place(1)[0]], [yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes, yes])
+
+near = Glance(2.0, 1.7, -10.0, 0.0, 0.0, FOREST_FOV, 1.0, 0.25, 30.0)
+short = Glance(2.0, 1.7, -10.0, 0.0, 0.0, FOREST_FOV, 1.0, 0.25, 5.0)
+check("a tree just in front is kept, past a short far plane it is not, nor the far chunk", [tree_seen(0, near), tree_seen(0, short), chunk_seen(0, 0, near), chunk_seen(39, 39, near)], [yes, no, yes, no])
+
+away = forest_view(Glance(-100.0, 1.7, -100.0, 0.4, 0.0, FOREST_FOV, 1.0, 0.25, 30.0))
+check("looking away from the woods draws the sky and no tree", [away.total, away.candidate, away.submitted, away.nearest, away.scenery, #away.sprites], [1000000, 0, 0, -1, 1, 1])
+ahead = forest_view(Glance(0.0, 1.7, -40.0, 0.0, 0.0, FOREST_FOV, 1.0, 0.25, 20.0))
+check("yaw 0, pitch 0 looks along +z with +y up", [abs(ahead.forward[0]) < 0.000001, abs(ahead.forward[1]) < 0.000001, abs(ahead.forward[2] - 1) < 0.000001, abs(ahead.up[1] - 1) < 0.000001], [yes, yes, yes, yes])
+
+opening = Glance(80.0, 1.7, -12.0, 0.15, -0.18, FOREST_FOV, 240.0 / 135.0, FOREST_NEAR, FOREST_FAR)
+v = forest_view(opening)
+s = v.sprites[#v.sprites - 1]
+check("the opening camera: the budget is the cap, the closest tree near detail", [v.total, v.candidate, v.submitted, v.scenery, v.nearest, #v.sprites, int(s[3]) /! 16 == 2, s[0] > 0, s[0] < 4000], [1000000, 5797, 2400, 1, 0, 2401, yes, yes, yes])
+again = forest_view(opening)
+check("the same view again, the same counts", [v.candidate == again.candidate, v.submitted == again.submitted, s[0] == again.sprites[#again.sprites - 1][0]], [yes, yes, yes])
+
+south = forest_view(Glance(80.0, 1.7, -250.0, 0.0, -0.05, FOREST_FOV, 1.0, FOREST_NEAR, FOREST_FAR))
+check("far south every submitted tree is far detail", [south.candidate, south.submitted, south.nearest, south.candidate > south.submitted, south.submitted <= TREE_BUDGET], [1462, 12, 2, yes, yes])
+west = forest_view(Glance(80.0, 1.7, -12.0, 0.15, -0.18, FOREST_FOV, 1.6, FOREST_NEAR, FOREST_FAR))
+east = forest_view(Glance(3900.0, 1.7, -12.0, -0.15, -0.18, FOREST_FOV, 1.6, FOREST_NEAR, FOREST_FAR))
+check("the other end of the woods submits a different closest tree", [west.submitted, east.submitted, abs(west.sprites[#west.sprites - 1][0] - east.sprites[#east.sprites - 1][0]) > 1000], [2400, 2400, yes])
+inside = forest_view(Glance(2000.0, 1.7, 2000.0, 0.0, -0.2, FOREST_FOV, 1.6, FOREST_NEAR, FOREST_FAR))
+check("inside the woods the budget caps the draw", [inside.nearest, inside.submitted <= TREE_BUDGET, inside.submitted > 2000, inside.candidate > inside.submitted, inside.total], [0, yes, yes, yes, 1000000])
+
+refusal(f: () -> any): text := try { "${f()}" } catch e { "${e}" }
+check("refusals, rather than a guess", [refusal(() => tree_place(1000000)), refusal(() => tree_place(-1)), refusal(() => chunk_seen(40, 0, Glance(0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.25, 10.0))), refusal(() => forest_view(Glance(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.25, 10.0))), refusal(() => forest_view(Glance(0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25, 10.0))), refusal(() => forest_view(Glance(0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 1.0))), refusal(() => picture_focal(0))], ["forest: a tree index is 0 to 999999, not 1000000", "forest: a tree index is 0 to 999999, not -1", "forest: a chunk is 0 to 39, not 40 by 0", "forest: fov must be between 0 and pi, not 0", "forest: aspect must be positive, not 0", "forest: far must be past near, not 1 past 2", "forest: picture height must be positive, not 0"])
+
+small = forest_view(Glance(80.0, 21.7, -22.0, 0.15, -0.18, FOREST_FOV, 240.0 / 135.0, FOREST_NEAR, FOREST_FAR), 100)
+check("a smaller square of the same woods, a side off the chunk grid refused", [small.total, small.submitted <= TREE_BUDGET, small.candidate <= 10000, refusal(() => forest_view(Glance(0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.25, 10.0), 30))], [10000, yes, yes, "forest: a side is a positive multiple of 25 trees, not 30"])
+
+horizon = forest_horizon(Glance(500.0, 21.7, -22.0, 0.0, -0.18, FOREST_FOV, 1.6, FOREST_NEAR, 900.0), 250, 4000, 135.0)
+check("the horizon draw keeps a near tree and one past 700 m, inside its budget", [horizon.total, horizon.nearest, horizon.submitted > 0, horizon.submitted <= 4000, horizon.candidate > horizon.submitted, horizon.sprites.any(sprite => sprite_tree(sprite) and sprite[1] > 700.0)], [62500, 0, yes, yes, yes, yes])
+plain = Glance(0.0, 1.0, -10.0, 0.0, 0.0, 1.0, 1.0, 0.25, 20.0)
+check("a horizon budget and picture height are refused rather than guessed", [refusal(() => forest_horizon(plain, 25, -1, 135.0)), refusal(() => forest_horizon(plain, 25, 10, 0))], ["forest: a horizon budget must not be negative, not -1", "forest: picture height must be positive, not 0"])
+
+grove_glance = Glance(8.0, 1.7, -6.0, 0.0, -0.05, FOREST_FOV, 1.6, FOREST_NEAR, FOREST_FAR)
+woods = forest_view(grove_glance, 25)
+bare = TreeLevel(MeshLevel([], [], 0.0), [], [], -1, -1)
+unpacked = [TreeMesh([bare]), TreeMesh([bare]), TreeMesh([bare]), TreeMesh([bare])]
+check("a grove that is not four packed meshes is refused", [refusal(() => forest_grove(woods, grove_glance, [], 135.0, 100, 1)), refusal(() => forest_grove(woods, grove_glance, unpacked, 0, 100, 1)), refusal(() => forest_grove(woods, grove_glance, unpacked, 135.0, 100, 1))], ["forest: a grove needs 4 tree meshes, not []", "forest: picture height must be positive, not 0", "forest: pack the tree meshes before drawing a grove"])
+
+check("impostor tiles: a row a species, a colour tile then its normal", [impostor_rect(0, 0), impostor_rect(0, 0, 1), impostor_rect(1, 3, 1), impostor_rect(3, 7)], [[0, 0, 216, 256], [216, 0, 216, 256], [1512, 256, 216, 256], [3024, 768, 216, 256]])
+check("the impostor view faces the camera in the tree's own yaw", [impostor_view(0.0, 0.0, 10.0, 0.0, 0.0), impostor_view(0.0, 10.0, 0.0, 0.0, 0.0), impostor_view(pi / 2, 0.0, 10.0, 0.0, 0.0), impostor_view(0.0, sin(pi / 8) * 10.0, cos(pi / 8) * 10.0, 0.0, 0.0), impostor_view(0.0, 0.0, 0.0, 0.0, 0.0)].map(view => view.map(x => round(x, 9))), [[0.0, 1.0, 0.0], [2.0, 3.0, 0.0], [2.0, 3.0, 0.0], [0.0, 1.0, 0.5], [0.0, 1.0, 0.0]])
+check("an impostor species or view out of range is refused", [refusal(() => impostor_rect(4, 0)), refusal(() => impostor_rect(0, 8))], ["forest: an impostor species is 0 to 3, not 4", "forest: an impostor view is 0 to 7, not 8"])

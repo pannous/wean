@@ -1,0 +1,82 @@
+# subtypes through `wap verify`'s door (wap/prove/verify.wap): `T where p` is the type of the
+# values of T that meet p, a value of it is a value with its proof
+# Source: wiki/subtype.md
+use test.check
+use test.wap.scripted
+
+check("a definition's type may be one where a condition holds of its parameters", elaborated("sized", "sized(T: Type, n: nat): Type := list<T> where #it == n\ntype of sized(nat, 2)"), "Type")
+
+# conversions. Source: wiki/subtype.md (a value of a subtype is a value of its parent)
+check("a value of a subtype is a value of its parent where the parent is wanted", elaborated("subset_up", "type one_only = nat where it == 1\nx: one_only := 1\ntype of nat.successor(x)"), "nat")
+
+# going down: a value where a subtype is wanted, with the proof of its condition. Source: wiki/subtype.md (a value is
+# checked where the subtype is wanted, `if #line == 1 { e: char = line }`)
+ONLY_ONE := "only_one(n: nat where it == 1): nat := n\n"
+# what `wap verify --strict` says of a program: its first condition left to the run refused (wiki/cli.md)
+strictly(name: text, program: text): text := said([script.wap, "verify", "--strict", written(name, program)])
+check("a condition whose decision computes to yes proves itself", elaborated("down_computed", ONLY_ONE + "type of only_one(1)"), "nat")
+check("a condition whose decision computes to no is refused", refused_by(elaborated("down_false", ONLY_ONE + "type of only_one(2)")), "refused by condition")
+check("a binder whose type is the condition proves it", elaborated("down_binder", ONLY_ONE + "f(n: nat, h: n == 1): nat := only_one(n)"), "")
+check("the proof a subtype's value carries proves its condition again", elaborated("down_carried", ONLY_ONE + "same(n: nat): nat := n\ng(s: nat where it == 1): nat := only_one(same(s))"), "")
+check("a condition nothing proves is refused by wap verify --strict", refused_by(strictly("down_unproved", ONLY_ONE + "f(n: nat): nat := only_one(n)")), "refused by unproved condition")
+
+# testing a value. Source: wiki/subtype.md: `x is S` is the decision of the
+# condition at x, a bool
+ONE_ONLY := "type one_only = nat where it == 1\n"
+IS_COMPUTED := "law one_is: (1 is one_only) == yes\nlaw two_is_not: (2 is one_only) == no\n"
+check("a definition whose condition names it is a type", elaborated("where_definition", ONE_ONLY + "type of one_only"), "Type")
+check("a value tested against a subtype is a bool, yes where the condition holds and no where it fails", elaborated("is_value", ONE_ONLY + "type of (1 is one_only)"), "bool")
+check("a value tested against a subtype computes to its condition's truth there", verified("is_computed", ONE_ONLY + IS_COMPUTED), "one_is: Proved\ntwo_is_not: Proved")
+check("a binder giving a subtype's value is no fact about its argument: wap verify --strict refuses the call", refused_by(strictly("down_function_binder", ONLY_ONE + "h(make: nat -> (nat where it == 1), n: nat): nat := only_one(n)")), "refused by unproved condition")
+check("an overload whose condition computes to no does not fit", elaborated("overload_condition", "pick(n: nat where it == 1): bool := yes\npick(n: nat): nat := n\ntype of pick(2)"), "nat")
+
+# subtypes written with operators and named by `type`. Source: wiki/subtype.md (char, vector, index), plan 3.2 and 3.3
+check("a condition written with operators", elaborated("where_operators", "type of (nat where it == 1)"), "Type")
+check("a type with parameters", elaborated("vector", "type vector(T, n: nat) = list<T> where #it == n\ntype of vector(nat, 2)"), "Type")
+CHAR := "type char = text where #it == 1\n"
+check("a text of one character is a char", elaborated("char_one", CHAR + "c: char := \"a\"\ntype of c"), "char")
+check("a text of two characters is no char", refused_by(elaborated("char_two", CHAR + "d: char := \"ab\"")), "refused by condition")
+check("a char is a text where a text is wanted", elaborated("char_text", CHAR + "c: char := \"a\"\nshout(t: text): text := t + \"!\"\ntype of shout(c)"), "text")
+VECTOR := "type vector(T, n: nat) = list<T> where #it == n\n"
+check("a list of three is a vector of three", elaborated("vector_three", VECTOR + "three: vector(nat, 3) := [1, 2, 3]\ntype of three"), "vector(nat, 3)")
+check("a list of two is no vector of three", refused_by(elaborated("vector_two", VECTOR + "three: vector(nat, 3) := [1, 2]")), "refused by condition")
+POSITION := "type position(xs: list<T>) = nat where 1 <= it and it <= #xs\n"
+check("a place inside a list is a position of it", elaborated("index_in", POSITION + "i: position([5, 6]) := 2\ntype of i"), "position([5, 6])")
+check("a place past a list's end is no position of it", refused_by(elaborated("index_past", POSITION + "j: position([5, 6]) := 3")), "refused by condition")
+check("a value of the program's type is given where it is named, at the top of the program", elaborated("char_given", CHAR + "c: char = \"a\"\ntype of c"), "char")
+check("a name a function's body sets is no constant, a set inside a branch too", refused_by(elaborated("set_in_function", "total = 0\nadd(k: nat) := { if k == 0 { total = k } }\nnow: nat := total")), "refused by set again")
+check("a name only the language's own functions set as their variable is the program's constant", elaborated("set_by_language", "joined = 1 + 2\nm: nat := joined"), "")
+POSITIONED := "type position(xs: list<T>) = nat where 1 <= it and it <= #xs\nat(xs: list<nat>, p: position(xs)): nat := p\n"
+check("a position proved in range from the loop's bounds leaves no check", elaborated("loop_index", POSITIONED + "total(xs: list<nat>): nat := { s = 0; for i in 1 to #xs { s = s + at(xs, i) }; s }\nlaw total_is: total([5, 6]) == 3 := refl"), "")
+check("a position one past the loop's own is proved from its bounds", elaborated("loop_index_next", POSITIONED + "steps(xs: list<nat>): nat := { s = 0; for i in 1 to #xs - 1 { s = s + at(xs, i + 1) }; s }\nlaw steps_is: steps([5, 6, 7]) == 5 := refl"), "")
+# a fact known before a list changes in place proves nothing after: the check stays (wiki/type.md "Proved or checked")
+check("a position from a count taken before the list shrank is still checked when the program runs", lines_with(elaborated("stale_count", POSITIONED + "last_before(xs: list<nat>): nat := { n = #xs; xs.pop(); at(xs, n) }"), "is checked when the program runs"), 1)
+# a subtype that takes a value (wiki/subtype.md "A subtype that takes a value")
+check("a position of a list is a number that indexes it", ran("position_first", "first(xs: list, i: position(xs)) := xs#i\nprint(first([5, 6, 7], 2))"), "6")
+# a list's built-in place is a position (wiki/type.md "Proved or checked"): a for over the list's count proves it
+check("a list's item at a for's place up to its count is proved in range, no check left", lines_with(elaborated("item_in_loop", "total(xs: list<nat>): nat := { s = 0; for i in 1 to #xs { s = s + xs#i }; s }"), "is checked when the program runs"), 0)
+check("a list's item at an index below its count is proved in range, no check left", lines_with(elaborated("index_in_loop", "total(xs: list<nat>): nat := { s = 0; for i in 0 ..< #xs { s = s + xs[i] }; s }"), "is checked when the program runs"), 0)
+
+# a function over a subtype's values computes in a law, never assumed: its values are its parent's where the parent is
+# read. Source: wiki/subtype.md (a value of a subtype is a value of its parent)
+check("a subtype parameter read as its parent computes in a law", verified("strip_read", "f(n: nat): int := n + 1\nlaw r: f(2) == 3 := refl"), "r: Proved")
+check("a subtype parameter passed on to the same subtype computes", verified("strip_passed", "g(n: nat): int := n + 1\nf(n: nat): int := g(n)\nlaw r: f(2) == 3 := refl"), "r: Proved")
+check("a subtype parameter passed where its parent is wanted computes", verified("strip_up", "g(i: int): int := i + 1\nf(n: nat): int := g(n)\nlaw r: f(2) == 3 := refl"), "r: Proved")
+check("a subtype of a subtype passed where the middle one is wanted computes", verified("strip_chain", "type small = nat where it < 10\ng(n: nat): int := n\nf(s: small): int := g(s)\nlaw r: f(3) == 3 := refl"), "r: Proved")
+check("a subtype result read as its parent computes", verified("strip_result", "same(n: nat): nat := n\nf(k: int): int := same(4) + k\nlaw r: f(1) == 5 := refl"), "r: Proved")
+check("a law over a subtype parameter computes the function at it", verified("strip_symbolic", "f(n: nat): int := n + 1\nlaw r(n: nat): f(n) > n"), "r: Proved")
+check("a parameter whose condition reads an earlier one computes", verified("strip_dependent", "below(n: int, m: int where it < n): int := m + 1\nlaw r: below(5, 3) == 4 := refl"), "r: Proved")
+check("a list of a subtype's values computes", verified("strip_list", "count(xs: list<nat>): int := #xs\nlaw r: count([1, 2]) == 2 := refl"), "r: Proved")
+check("a field of a subtype computes", verified("strip_field", "class frac { top: int; bottom: int where it != 0 }\nf(q: frac): int := q.bottom + 1\nlaw r: f(frac(1, 2)) == 3 := refl"), "r: Proved")
+check("a constant of a subtype computes", verified("strip_constant", "two: nat := 2\nlaw r: two + 1 == 3 := refl"), "r: Proved")
+check("a match's arms each entering a subtype are proved under their own case", verified("arms_narrowed", "type positive = int where it > 0\nh(n: nat): positive := match n { zero => 1; successor(k) => n }\nlaw r: h(3) == 3 := refl"), "r: Proved")
+
+# an arm's condition is a premise of what the arm gives: a value entering a subtype there is proved under it, in either
+# arm and after a return. Source: wiki/subtype.md ("inside the if, the condition is known"), wiki/type.md "Proved or checked"
+POSITIVE := "type positive = int where it > 0\n"
+check("an arm entering a subtype is proved from its condition", refused_by(strictly("arm_premise", POSITIVE + "h(n: int): positive := if n >= 1 then n else 1")), "")
+check("the arm at no is proved from its condition's negation", refused_by(strictly("arm_premise_no", POSITIVE + "h(n: int): positive := if n <= 0 then 1 else n")), "")
+check("an arm's computed value is proved from its condition", refused_by(strictly("arm_premise_sum", "type small = int where it <= 5\nh(n: int): small := if n <= 4 then n + 1 else 0")), "")
+check("an arm's condition joins what a parameter's type knows", refused_by(strictly("arm_premise_nat", POSITIVE + "h(n: nat): positive := if n == 0 then 1 else n")), "")
+check("the rest after a return is proved from the return's condition's negation", refused_by(strictly("return_premise", POSITIVE + "h(n: int): positive := {\n\tif n <= 0 { return 1 }\n\tn\n}")), "")
+check("an arm's condition proves no more than it says", refused_by(strictly("arm_premise_short", POSITIVE + "h(n: int): positive := if n <= 4 then n else 1")), "refused by unproved condition")

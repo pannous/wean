@@ -1,0 +1,185 @@
+/* float is the fast variant of exact 'real' numbers, represented as fractions, decimals, quotient, or numbers like pi.
+   All numbers are exact by default. Floats need an explicit mark, e.g. a:float = 3.14f.
+   f32 and f64 are allowed technical terms / types, but user space should avoid them.
+   The types module builds floats from words that programs do not see: a float's bits, the truncated quotient and
+   remainder of ints (the prelude builds Euclidean ÷ and % on these; `quotient` is the type former, wiki/quotient.md,
+   so the truncated one has its own name), and a float's shortest text, using the warp runtime's algorithm
+   (core/runtime/floats.warp) */
+use types.big
+use kernel.magnitude
+
+truncated_quotient(a: int, b: int) as int := prim int.div(a, b)
+truncated_remainder(a: int, b: int) as int := prim int.rem(a, b)
+# The prelude's ^ raises a to the power b ≥ 0 by squaring, starting with one, the 1 or 1.0 of a's type.
+powered(a: T, b: int, one: T) as T := {
+	if b == 0 { return one }
+	half = powered(a, truncated_quotient(b, 2), one)
+	if truncated_remainder(b, 2) == 0 then half * half else half * half * a
+}
+
+/* The text of a float, its shortest digits that read back, positional from 1e-5 up to 1e15, else as 1.5e20 or 1e-7;
+   ∞, -∞ and NaN by name (the warp runtime's algorithm, core/runtime/floats.warp)
+   the largest float beyond the finite ones */
+infinity() as float := float_of_bits(word_shifted(EXPONENTS, FRACTION_BITS))
+# a float's bits: its fraction's, the exponent field's values and the bias that field's 0 stands for
+FRACTION_BITS := 52
+EXPONENTS := 2047
+EXPONENT_BIAS := 1023
+# 2^e, a float for each e a finite float's exponent field holds
+power_of_two(e: int) as float := float_of_bits(word_shifted(e + EXPONENT_BIAS, FRACTION_BITS))
+float_text(x: float) as text := {
+	if x != x { return "NaN" }
+	if x == infinity() { return "∞" }
+	if x == -infinity() { return "-∞" }
+	if x == 0.0 { return "0" }
+	if x < 0.0 { return "-" + positive_float_text(x * -1.0) }
+	positive_float_text(x)
+} # todo refactor as  polymorphic text(x: float): text   or   float as text {}  once wap allows it
+positive_float_text(x: float) as text := {
+	found = float_digits(x)
+	digits = found#1
+	count = digit_count(digits)
+	exponent = count - 1 - found#2
+	if exponent >= 15 or exponent < -5 {
+		return pointed(digits, count - 1) + "e" + text(exponent)
+	}
+	if exponent >= count - 1 { return text(digits) + zeros(exponent - count + 1) }
+	if exponent >= 0 { return pointed(digits, count - 1 - exponent) }
+	"0." + zeros(-1 - exponent) + text(digits)
+}
+# A point precedes the last `places` digits, or is omitted when there are none: 1234 and 2 give 12.34.
+pointed(digits: int, places: int) as text := {
+	if places == 0 { return text(digits) }
+	power = power_of_ten(places)
+	text(truncated_quotient(digits, power)) + "." + padded(truncated_remainder(digits, power), places)
+}
+/* [digits, shift] of a positive float: its shortest digits, digits · 10^-shift reads back as x. x · 10^shift has 17
+   digits, and the whole numbers between the halfways to its neighbours read back as x (the halfways too when x's last
+   bit is even, as a reader rounds half to even); the multiple of the largest power of ten among them, nearest x */
+float_digits(x: float) as list<int> := {
+	exponent = 0
+	mantissa = x
+	while mantissa >= 10.0 {
+		mantissa /= 10.0
+		exponent += 1
+	}
+	while mantissa < 1.0 {
+		mantissa *= 10.0
+		exponent -= 1
+	}
+	shift = 16 - exponent
+	scaled = float_scaled(x, 0.0, shift)
+	while has_17_digits(scaled, 1.0e17) or not has_17_digits(scaled, 1.0e16) {
+		shift += (if has_17_digits(scaled, 1.0e17) then -1 else 1)
+		scaled = float_scaled(x, 0.0, shift)
+	}
+	hi = scaled#1
+	lo = scaled#2
+	whole = trunc(hi) + trunc(floor(lo))
+	fraction = lo - floor(lo)
+	# The gaps reach the neighbours; the largest float's upper gap equals its lower gap.
+	below = x - float_of_bits(word_difference(bits_of(x), 1))
+	above = float_of_bits(word_sum(bits_of(x), 1)) - x
+	if above == infinity() { above = below }
+	# An odd last bit excludes a halfway that is whole.
+	odd = word_and(bits_of(x), 1) == 1
+	low = halfway_whole(x, below * -1.0, shift, odd, 1)
+	high = halfway_whole(x, above, shift, odd, -1)
+	# The largest power of ten has a multiple from low to high.
+	power = 10
+	while truncated_quotient(low + power - 1, power) * power <= high { power *= 10 }
+	power = truncated_quotient(power, 10)
+	# Its multiple nearest x · 10^shift is the one below or the next, chosen by twice the distance minus the power.
+	multiple = whole - truncated_remainder(whole, power)
+	twice = float((whole - multiple) * 2 - power) + fraction * 2.0
+	odd_tie = twice == 0.0 and truncated_remainder(truncated_quotient(multiple, power), 2) == 1
+	if twice > 0.0 or odd_tie { multiple += power }
+	if multiple < low { multiple += power }
+	if multiple > high { multiple -= power }
+	while truncated_remainder(multiple, 10) == 0 {
+		multiple = truncated_quotient(multiple, 10)
+		shift -= 1
+	}
+	[multiple, shift]
+} # todo:  ... :(digits:int, shift:int)  Once we allow multi return
+/* Nearest whole number to halfway (x + gap/2) · 10^shift on x's side; inward: 1 rounds up (the low bound), -1 rounds
+   down (the high bound); one step further inward when x is odd and the halfway is whole */
+halfway_whole(x: float, gap: float, shift: int, odd: bool, inward: int) as int := {
+	scaled = float_scaled(x, gap, shift)
+	rounded = if inward > 0 then ceil(scaled#2) else floor(scaled#2)
+	trunc(scaled#1) + trunc(rounded) + (if odd and scaled#2 == rounded then inward else 0)
+}
+# The double-double scaled reaches bound when hi exceeds it, or equals it with lo not below zero.
+has_17_digits(scaled: list<float>, bound: float) as bool := scaled#1 > bound or scaled#1 == bound and scaled#2 >= 0.0
+/* [hi, lo]: (x + gap/2) · 10^shift as double-double hi + lo, at most 10^22 per step (each power exact): a product's
+   error is Dekker's exact product, a quotient's the remainder of its exact product. Exact in one step, within 2^-104 in
+   more. A float beyond ±2^900 is moved by 2^∓128 first and back after, so no product overflows, no half underflows
+   the bounds 2^900 and 2^-900, the moves 2^-128 and 2^128, the largest power of ten a float holds exactly */
+large() as float := power_of_two(900)
+small() as float := power_of_two(-900)
+shrink() as float := power_of_two(-128)
+grow() as float := power_of_two(128)
+power_step() as int := 22
+float_scaled(x: float, gap: float, shift: int) as list<float> := {
+	scale = if x >= large() then grow() else if x < small() then shrink() else 1.0
+	hi = x / scale
+	lo = gap / scale / 2.0
+	left = shift
+	while left != 0 {
+		step = if left > power_step() then power_step() else if left < 0 - power_step() then 0 - power_step() else left
+		power = 10.0 ^ (if step < 0 then 0 - step else step)
+		if step > 0 {
+			product = hi * power
+			lo = product_error(hi, power, product) + lo * power
+			hi = product
+		} else {
+			ratio = hi / power
+			product = ratio * power
+			lo = (hi - product - product_error(ratio, power, product) + lo) / power
+			hi = ratio
+		}
+		# Renormalize so hi is the nearest float.
+		sum = hi + lo
+		lo -= sum - hi
+		hi = sum
+		left -= step
+	}
+	[hi * scale, lo * scale]
+}
+# The exact a · b - product uses a and b split in halves of 26 bits whose products are exact (Veltkamp, Dekker).
+product_error(a: float, b: float, product: float) as float := {
+	a_hi = upper_half(a)
+	a_lo = a - a_hi
+	b_hi = upper_half(b)
+	b_lo = b - b_hi
+	a_hi * b_hi - product + a_hi * b_lo + a_lo * b_hi + a_lo * b_lo
+}
+# The upper 26 bits of v are 2^27 + 1 times v, less its distance to v.
+upper_half(v: float) as float := {
+	t = v * 134217729.0
+	t - (t - v)
+}
+# Count the digits of a positive int; raise 10 to the power n.
+digit_count(n: int) as int := {
+	count = 1
+	left = n
+	while left >= 10 {
+		left = truncated_quotient(left, 10)
+		count += 1
+	}
+	count
+}
+power_of_ten(n: int) as int := 10 ^ n
+# Pad n's digits with zeros to reach width.
+padded(n: int, width: int) as text := zeros(width - digit_count(n)) + text(n)
+# Make a text of count zero digits.
+zeros(count: int) as text := "0" * count
+# where a float's whole part runs as a small int: kernel/magnitude.wap SMALL_LIMIT
+SMALL_FLOAT := power_of_two(SMALL_BITS)
+# the int a finite float at least 2^62 in size is: its fraction, the hidden bit set, times 2 to its exponent past the fraction's
+int_of_float(x: float) as int := {
+	bits = bits_of(x)
+	fraction = word_or(word_and(bits, (1 << FRACTION_BITS) - 1), 1 << FRACTION_BITS)
+	exponent = word_and(word_shifted_right(bits, FRACTION_BITS), EXPONENTS) - EXPONENT_BIAS - FRACTION_BITS
+	binary_int(x < 0.0, fraction, exponent)
+}

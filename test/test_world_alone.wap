@@ -1,0 +1,6 @@
+# a source module of wiki/world.md used alone: its feed's next is the word feeds and other standard modules define,
+# brought in by its argument's type (wiki/use.md)
+use test.check
+use wikipedia
+
+check("a wiki's next change comes without use feeds", changes("enwiki").next() is not empty, yes)

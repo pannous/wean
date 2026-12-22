@@ -1,0 +1,257 @@
+/* The types module's list words (AGENTS.md "Layers") use plain warp over lists and function values: a list goes in,
+   and a value or a new list comes out. `xs.map(f)` is map(xs, f) by the dot rule (sugar/calls.wap). A letter is a
+   type variable, bound by the call: map's U is f's result for an item. */
+
+# n * T is the type of lists of exactly n items of T (wiki/array.md): `xs: 3 * int`
+type *(n: nat, T) = list<T> where #it == n
+# A vector is a list of n items of T (wiki/type.md "Dependent Types"): `[1, 2, 3]` is a vector(int, 3).
+type vector(T, n: nat) = n * T
+
+# A list's count of items is never below zero.
+law count_natural(xs: list<T>): #xs >= 0 := unproven
+# whether every item of a list fits a test, any item does, a list holds an item: `xs.all(x => x > 0)`, `xs.contains(3)`
+@on_items(xs) all(xs: list<T>, fits: (T) -> bool) as bool := xs.index_where(x => not fits(x)) == 0
+@on_items(xs) any(xs: list<T>, fits: (T) -> bool) as bool := xs.index_where(fits) > 0
+contains(xs: list<T>, item: T) as bool := xs.any(x => x == item)
+# A list has an item as a map has a key: `[1, 2].has(2)` is yes.
+has(xs: list<T>, item: T) as bool := xs.contains(item)
+# This operator adds an item to the end of a list and returns the list, so appends chain: `[]<<1<<2` is [1, 2].
+<<(xs: list<T>, item: T) as list<T> := { xs.add(item); xs }
+# The `in` operator checks whether a list holds an item: `x in xs` is xs.contains(x).
+in(x: T, xs: list<T>) as bool := xs.contains(x)
+# A missing value is in no list: `ø in [1, 2]` is no, and an optional's value is looked for as itself.
+in(x: T?, xs: list<T>) as bool := not missing(x) and xs.contains(x!)
+# An int is in a range that spans it, one left open too: `70 in 65..` is yes; no other value is.
+in(x: any, r: Range) as bool := x is int and (x as int) >= r.from and (x as int) <= r.last
+contains(xs: list<T>, item: T?) as bool := item in xs
+
+# A list, text or range has as many items as # counts: `xs.count`, also written `xs.length` or `xs.size`.
+count(x: T) as int := #x
+# A list's count of an item is how often it occurs: `[2, 1, 2].count(2)` is 2.
+count(xs: list<T>, item: T) as int := xs.filter(x => x == item).count
+# Two lists are equal when their items are equal in order, with each pair compared by its own type's ==.
+==(xs: list<T>, ys: list<T>) as bool := {
+	if #xs != #ys { return no }
+	for at in 1 to #xs { if xs#at != ys#at { return no } }
+	yes
+}
+/* a new list of the same items, which grows apart from the first: `b = a` shares a list, `b = copy(a)` does not
+   (wiki/reference.md) */
+# a field of an instance's copy (wiki/reference.md): a value that holds nothing shared is its own copy, a list is
+# copied unless the copy is shallow
+copy(x: T, shallow: bool) as T := x
+copy(xs: list<T>, shallow: bool) as list<T> := if shallow then xs else copy(xs)
+copy(xs: list<T>) as list<T> := xs[0 ..]
+# A copy of a list of lists shares no inner list with the original.
+copy(xs: list<list<T>>) as list<list<T>> := xs.map(items => copy(items))
+# A `for` loop walks a value itself, taking its items by place; a map has its own (types/maps.wap).
+walked(xs: T) as T := xs
+# The keys `for key, value in` walks for a list are its places, from 1 (a map has its own, types/maps.wap).
+pairs(xs: list<T>) as Range := 1 to #xs
+# Adding two lists gives a new list of a's items, then b's: `[1, 2] + [3]` is [1, 2, 3].
++(a: list<T>, b: list<T>) as list<T> := {
+	out = copy(a)
+	for x in b { out.add(x) }
+	out
+}
+# Adding an item gives a new list with it at the end: `[1, 2] + 3` is [1, 2, 3]; a list on the right joins instead.
++(a: list<T>, item: T) as list<T> := a + [item]
+/* a list grown in place, its items shared (wiki/list.md): `xs += [5, 6]` adds 5 and 6 to the end of xs itself, so a
+   name sharing xs sees them; `+` makes a new list. */
++=(xs: list<T>, more: list<T>) as list<T> := { xs.extend(more); xs }
++=(xs: list<T>, item: T) as list<T> := { xs.add(item); xs }
+/* Element-wise arithmetic (wiki/Footguns.md "lists") combines two lists of one size item by item, `[1, 2] .* [3, 4]` is
+   [3, 8], or combines each item with one number, `[1, 2, 3] .+ 4` is [5, 6, 7]. */
+paired(xs: list<T>, ys: list<T>, f: (T, T) -> U) as list<U> := {
+	if #xs != #ys { raise "element-wise arithmetic needs lists of one size, not ${#xs} and ${#ys}" }
+	((0) .. #xs).map(i => f(xs[i], ys[i]))
+}
+# A spread repeats one value as many times as a list has items, so a number meets each item.
+spread(y: T, n: int) as list<T> := repeated(n, () => y)
+# a list of the values a function makes, one call for each of count items
+repeated(count: int, made: () -> T) as list<T> := ((0) .. count).map(i => made())
+# n defaults of a type: what `(3 * int)()` and a name declared `xs: 3 * int` start as (wiki/array.md)
+make(count: int, T: Type) as list<T> := repeated(count, () => T())
+.+(xs: list<T>, ys: list<T>) as list<T> := paired(xs, ys, (a, b) => a + b)
+.-(xs: list<T>, ys: list<T>) as list<T> := paired(xs, ys, (a, b) => a - b)
+.*(xs: list<T>, ys: list<T>) as list<T> := paired(xs, ys, (a, b) => a * b)
+./(xs: list<T>, ys: list<T>) as list<float> := paired(xs, ys, (a, b) => a / b)
+.^(xs: list<T>, ys: list<T>) as list<T> := paired(xs, ys, (a, b) => a ^ b)
+.+(xs: list<T>, y: T) as list<T> := xs .+ spread(y, #xs)
+.-(xs: list<T>, y: T) as list<T> := xs .- spread(y, #xs)
+.*(xs: list<T>, y: T) as list<T> := xs .* spread(y, #xs)
+./(xs: list<T>, y: T) as list<float> := xs ./ spread(y, #xs)
+.^(xs: list<T>, y: T) as list<T> := xs .^ spread(y, #xs)
+# Removing an item at a place counting from 0 moves the items after it down one, in their order.
+remove_at(xs: list<T>, at: int) as T := {
+	if at < 0 or at >= #xs { raise "this list has no item at this place" }
+	removed = xs[at]
+	for place in (at + 1) .. #xs { xs[place - 1] = xs[place] }
+	xs.pop()
+	removed
+}
+# Inserting an item at a place counting from 0 moves later items up one: `xs.insert(v, at: 0)` puts v first.
+insert(xs: list<T>, item: T, at: int) := {
+	if at < 0 or at > #xs { raise "this list has no place \(at) to insert at" }
+	xs.add(item)
+	place = #xs - 1
+	while place > at {
+		xs[place] = xs[place - 1]
+		place -= 1
+	}
+	xs[at] = item
+}
+
+# A list without repeats keeps each item where it first appears: `[1, 2, 1].unique` is [1, 2].
+unique(xs: list<T>) as list<T> := {
+	out: list<T> = []
+	for x in xs { if not out.contains(x) { out.add(x) } }
+	out
+}
+# each item's result, in order: `[1, 2].map(x => x * 10)` is [10, 20]
+@on_items(xs) @kernel(list.map) map(xs: list<T>, f: (T) -> U) as list<U> := {
+	out: list<U> = []
+	for x in xs { out.add(f(x)) }
+	out
+}
+# a function run on each item in turn, as a statement: `xs.each(x => acc.add(x))` (wiki/each.md)
+@on_items(xs) each(xs: list<T>, f: (T) -> any) := { for x in xs { f(x) } }
+# the items that fit a test, in order
+@on_items(xs) filter(xs: list<T>, fits: (T) -> bool) as list<T> := {
+	out: list<T> = []
+	for x in xs { if fits(x) { out.add(x) } }
+	out
+}
+# the items that meet a condition, `xs where it > 1` (sugar/data.wap)
+@on_items(xs) where(xs: list<T>, fits: (T) -> bool) as list<T> := filter(xs, fits)
+# Compacting a list of optionals keeps the values it holds: `[1, ø, 3].compact` is [1, 3].
+compact(xs: list<T?>) as list<T> := {
+	out: list<T> = []
+	for x in xs { if x != ø { out.add(x!) } }
+	out
+}
+# the first item that fits a test, ø when none does: `[1, 2, 3].find(x => x > 1)` is 2
+@on_items(xs) find(xs: list<T>, fits: (T) -> bool) as T? := {
+	at = xs.index_where(fits)
+	if at == 0 then ø else xs#at
+}
+# each item's list of results, joined: `[1, 2].flat_map(x => [x, x])` is [1, 1, 2, 2]
+@on_items(xs) flat_map(xs: list<T>, f: (T) -> list<U>) as list<U> := {
+	out: list<U> = []
+	for x in xs { for y in f(x) { out.add(y) } }
+	out
+}
+# the items combined into one value from a first one, left to right: `[1, 2, 3].fold(0, (sum, x) => sum + x)` is 6
+@kernel(list.fold) fold(xs: list<T>, first: U, combined: (U, T) -> U) as U := {
+	value = first
+	for x in xs { value = combined(value, x) }
+	value
+}
+/* These functions add or multiply the items: `[1, 2, 3].sum()` is 6, `[2, 3, 4].product()` 24.
+   DEBT: five lines of one shape; two once a numeric T can name its zero and one. */
+sum(xs: list<int>) as int := xs.fold(0, (total, x) => total + x)
+sum(xs: list<float>) as float := xs.fold(0.0, (total, x) => total + x)
+sum(xs: list<number>) as number := xs.fold(number(0), (total, x) => total + x)
+product(xs: list<int>) as int := xs.fold(1, (total, x) => total * x)
+product(xs: list<float>) as float := xs.fold(1.0, (total, x) => total * x)
+/* Joining puts the separator between the items' texts: `["a", "b"].join(", ")` is "a, b", `['a', 'b'].join("")`
+   is "ab", `[1, 2].join(" ")` is "1 2"; each text's bytes are copied once into a text of the joined length. */
+join(xs: list<T>, separator: text) as text := xs.map(x => text(x)).join(separator)
+join(xs: list<text>, separator: text) as text := {
+	if xs is empty { return "" }
+	count = byte_count(separator) * (#xs - 1)
+	for x in xs { count += byte_count(x) }
+	out = text_made(count)
+	at = copied_into(out, 0, xs#1)
+	for place in 2 to #xs { at = copied_into(out, copied_into(out, at, separator), xs#place) }
+	out
+}
+# This function copies a text's bytes into another from `at` and returns where they end.
+copied_into(target: text, at: int, t: text) as int := {
+	bytes_copied(t, 0, byte_count(t), target, at)
+	at + byte_count(t)
+}
+
+# These functions take the first n items or drop them: `[1, 2, 3].take(2)` is [1, 2], `[1, 2, 3].drop(2)` is [3].
+take(xs: list<T>, n: int) as list<T> := xs[(0) .. n]
+drop(xs: list<T>, n: int) as list<T> := xs[(min(n, #xs)) .. #xs]
+# the items in the order of their keys, equal keys in the list's order: `["bb", "a"].sorted(by: t => #t)` is ["a", "bb"]
+@on_items(xs) sorted(xs: list<T>, by: (T) -> K) as list<T> := xs.sorted(before: (a, b) => by(a) < by(b))
+/* Sorting uses a comparison, with `before(a, b)` yes when a goes first, and keeps equal items in the list's order:
+   `[3, 1, 2].sorted(before: (a, b) => a > b)` is [3, 2, 1]. */
+sorted(xs: list<T>, before: (T, T) -> bool) as list<T> := {
+	if #xs < 2 { return copy(xs) }
+	half = #xs ÷ 2
+	merged(xs.take(half).sorted(before: before), xs.drop(half).sorted(before: before), before)
+}
+/* Merging two sorted lists puts an item of the second before the first's only when it goes first, so equal items keep
+   their order. */
+merged(a: list<T>, b: list<T>, before: (T, T) -> bool) as list<T> := {
+	# Halves already in order, as in a sorted list, join as they are.
+	if not before(b#1, last of a) { return a + b }
+	out: list<T> = []
+	i = 1
+	j = 1
+	while i <= #a and j <= #b {
+		if before(b#j, a#i) {
+			out.add(b#j)
+			j += 1
+		}
+		else {
+			out.add(a#i)
+			i += 1
+		}
+	}
+	out + a.drop(i - 1) + b.drop(j - 1)
+}
+/* Sorting uses a comparator as JavaScript's does: a negative `compare(a, b)` puts a first:
+   `[3, 1, 2].sorted(compare: (a, b) => b - a)` is [3, 2, 1]. */
+sorted(xs: list<T>, compare: (T, T) -> int) as list<T> := xs.sorted(before: (a, b) => compare(a, b) < 0)
+# Sorting puts items in their own order and keeps equal items in the list's order: `["b", "a"].sorted()` is ["a", "b"].
+sorted(xs: list<T>): list<T> where T is Comparable := xs.sorted(by: x => x)
+
+# A list's last item raises an error if the list is empty: `[1, 2].last` is 2.
+last(xs: list<T>) as T := xs#(#xs)
+# A text's last character raises an error if the text is empty: `"ab".last` is "b".
+last(t: text) as text := t#(#t)
+# A list's least and greatest items raise an error if the list is empty: `[3, 1, 2].min` is 1, `[3, 1, 2].max` 3.
+min(xs: list<T>) as T := xs.fold(xs#1, (least, x) => if x < least then x else least)
+max(xs: list<T>) as T := xs.fold(xs#1, (most, x) => if x > most then x else most)
+# Reversing a list gives a new list of its items in the opposite order: `[1, 2, 3].reverse` is [3, 2, 1].
+reverse(xs: list<T>) as list<T> := (1 to #xs).map(at => xs#(#xs + 1 - at))
+# An item's position counts from 1, or is 0 if absent: `[10, 20].index_of(20)` is 2 (wiki/indexing.md).
+index_of(xs: list<T>, item: T) as int := {
+	for at in (1) .. #xs + 1 { if xs#at == item { return at } }
+	0
+}
+# the position of the first item that fits a test, 0 when none does
+@on_items(xs) index_where(xs: list<T>, fits: (T) -> bool) as int := {
+	at = 0
+	while at < #xs {
+		at += 1
+		if fits(xs#at) { return at }
+	}
+	0
+}
+
+# A list in warp notation shows each item with its own show: `show([1, 2])` is [1, 2].
+show(xs: list<T>) as text := "[" + xs.map(x => show(x)).join(", ") + "]"
+
+# An empty list has no items: `xs is empty`.
+empty(xs: list) as bool := #xs == 0
+
+/* Python's list words (wiki/list.md "Python's words") count each place from 0: `xs.pop(1)` takes out the item
+   at a place (wap's remove_at), `xs.clear()` takes out every item, `xs.extend(ys)` adds ys's items at the
+   end in place, and `xs.index(20)` finds an item, raising when the list holds none (wap's index_of counts from 1). */
+pop(xs: list<T>, at: int) as T := xs.remove_at(at)
+clear(xs: list<T>) := { while #xs > 0 { xs.pop() } }
+extend(xs: list<T>, more: list<T>) := { for x in more { xs.add(x) } }
+index(xs: list<T>, item: T) as int := {
+	at = xs.index_of(item)
+	if at == 0 { raise "this list holds no such item" }
+	at - 1
+}
+
+# A list of numbers' Euclidean length is the root of its squares' sum: `norm([3, 4])` is 5 (its count stays `length`).
+norm(v: list<float>) as float := sqrt(v.map(x => x * x).sum())
+norm(v: list<int>) as float := norm(v.map(x => float(x)))

@@ -1,0 +1,188 @@
+/* Shapes as types (wiki/pattern-matching.md "Named patterns as types"): a case of an enum, `List` of Node, or a declared
+   pattern, `Record` (wap/kernel/forms.wap), names the values of a type that have its shape. Written as a type, its
+   symbol carries the type it narrows as a fact, so every stage reads it without a lookup: a value of the shape is a
+   value of that type (core/analyze/fits.wap conversion, Same), the emitter lays it out as one; a value of that type
+   where the shape is wanted is narrowed (Narrowed), its shape tested where a match takes it apart; and a match that
+   names the shape fits every value of it (core/analyze/matching.wap missing). */
+
+/* DEBT: this file reaches rules/typed.wap through a `use`, because a subtype's condition is read with its type, before
+     the lower stage, so its check lowers it where it is written. Fix: the lower stage lowers a type's condition with the program. */
+use folder
+use core.stage
+use core.bindings
+use core.type_notation
+use core.errors
+use kernel.forms
+use kernel.terms
+use core.parse.operator_table
+use core.rules.typed
+
+# The error when a value has the wrong shape or does not meet its subtype's condition.
+OTHER_SHAPE := "this value is of another shape than the"
+REFUSED_BY_CONDITION := "refused by condition:"
+
+# A shape narrows this type; other types are refused.
+narrows_none(type: Term) as text := "${type_text(type)} narrows no type"
+shape_narrows(type: Term, s: TypingState) as Term := narrowed_type(type) ?? raise(narrows_none(type))
+/* A written type with its shape known: a declared pattern's name narrows Node, the name of a case with fields of one
+   enum that enum (`Define` is a pattern, though Op has a case of that name; a case without fields is a value, no type,
+   so LexemeKind's Key leaves `Key` Node's); a record's name its record's own word; any other type as written */
+shaped(type: Term, s: TypingState) as Term := {
+	# The parts of a compound type have known shapes too: the Triple of a map<text, Triple> narrows Node.
+	parts = type_parts(type)
+	if parts != ø { return type_built(parts#1, parts.drop(1).map(part => shaped(part, s))) }
+	if not is_word(type) or narrowed_type(type) != ø or is_letter(type) { return type }
+	# A record's name is its own word, as the typing state knows it where it appears without its declaration.
+	record = record_named(s.records, type)
+	if record != ø { return record_term(record!) }
+	word = word_of(type)!
+	# A subtype's name is the subtype, as for a record, when a library signature writes it before its binding.
+	subtype = TYPES.subtypes.values.find(each => type_text(each.word) == word)
+	if subtype != ø { return (subtype!).word }
+	# An undefined type word takes the type of its alias: `raw` is a text.
+	aliased = word_aliased(word)
+	if aliased != word { return shaped(word_term(aliased), s) }
+	# A block parameter takes a function of its own type, as a bare `function` does.
+	if word == BLOCK_WORD { return FUNCTION_TERM }
+	form = form_named(word, s)
+	if form != ø { return subset_word(word, "${word} ${declaration_place(define_of(form!, s))}", NODE_TERM) }
+	# core's own word is no case's shape: a case word of the program's own is read so where it binds (scope.wap NARROWS)
+	if constant_id(type) == core_place(word) { return type }
+	holders = s.records.items.filter(record => cases_of(record).any(case => text(case_name(case)) == word and case_fields(case) is not empty))
+	if #holders == 1 then case_term_of(word, holders#1) else type
+}
+/* A case's word names a shape of its enum, using the enum's declaration. Cases with the same name in two enums
+   each narrow their own enum. */
+case_term_of(name: text, enum: Record) as Term := case_shape(name, "${name} ${declaration_place(record_declared(enum))}", record_term(enum))
+# Each definition is shaped once with the shapes named by its written types.
+shaped_once(definition: Signature, s: TypingState) as Signature := {
+	if definition.shaped { return definition }
+	shaped = shaped_definition(reached_bound(define_of(definition, s), s.library_scopes), s)
+	s.defines[definition.key] = shaped
+	known = function_of(shaped)
+	known.shaped = yes
+	known
+}
+# A definition takes the shapes named by its parameters' and result's written types.
+shaped_definition(definition: Node, s: TypingState) as Define := match definition {
+	Define(name, parameters, body) => refitted(Define(shaped_key(name, s), with_items(parameters, items_of(parameters).map(parameter => shaped_key(parameter, s))), body), definition)
+	_ => definition
+}
+shaped_key(n: Node, s: TypingState) as Node := match n {
+	/* A statement in a type's place stays code; typing reads the truth it holds (calls.wap statement_held). A family
+	   applied to values also stays code, as does a type holding one that gives a value more than a word, `(e: Even(n))
+	   -> Even(n + 2)`; typing reads it under the parameters (terms.wap kernel_result), and so a subtype whose condition
+	   reads them, `int where it < n`. */
+	Key(name, Colon, type) => if is_statement_written(type) or is_family_call(type) or holds_unread_call(type) or written_reads(type) is not empty then n else refitted(Key(name, Colon, written_of(shaped(type_term(type), s))), n)
+	Call(called, arguments) => if is_default_given(n) then refitted(Call(called, [shaped_key(arguments#1, s), arguments#2]), n) else n
+	Set(place, value) => refitted(Set(shaped_key(default_typed(place, value, s), s), value), n)
+	_ => n
+}
+# A field given only its default, `at = 0`, has the default's type, as a parameter does (wiki/class.md).
+default_typed(name: Node, default: Node, s: TypingState) as Node := if declared_type(name) != ø then name else refitted(Key(name, Colon, written_of(value_of(typed_form(default, s, TypeFrame(), ø), "to give the field"))), name)
+
+/* The builder of a declared pattern of this name, which its taken shape and holes mark (core/rules/patterns.wap
+   pattern_builder); ø for any other name */
+form_named(type: text, s: TypingState) as Signature? := {
+	/* a pattern's builder is always a written Define, held before any type is shaped: a definition not held yet, an
+	   enum's generated text(), is never one (define_of refuses a lost definition on purpose) */
+	definitions_named(type, s).find(definition => s.defines.has(definition.key) and has_fact(defined_name(define_of(definition, s)), PATTERN_TAKEN))
+}
+# A declared pattern takes values apart by this shape, with holes `$name`.
+form_taken(form: Signature, s: TypingState) as Node := fact_of(defined_name(define_of(form, s)), PATTERN_TAKEN) ?? refused(define_of(form, s), "a pattern's builder carries its shape")
+# A declared pattern's hole types are its builder's parameter types, in order, with their shapes known.
+hole_types(form: Signature, s: TypingState) as list := form.parameters.map(type => shaped(type ?? NODE_TERM, s))
+# An arm's patterns at the holes of a form's shape, in order; ø if it does not have that shape.
+form_parts(taken: Node, pattern: Node) as list<Node>? := {
+	if taken is symbol and text(taken).starts_with(HOLE_SIGN) { return [pattern] }
+	match taken {
+		Get(subject, key) => if literal_text(taken) == literal_text(pattern) then [] else ø
+		Call(called, arguments) => match pattern {
+			Call(given, parts) => if text(given) == text(called) then zipped_parts(arguments, parts) else ø
+			_ => ø
+		}
+		List(items, bracket, separator) => match pattern {
+			List(parts, given_bracket, given_separator) => zipped_parts(items, parts)
+			_ => ø
+		}
+		_ => if literal_text(taken) == literal_text(pattern) then [] else ø
+	}
+}
+/* An arm writes a literal part of a shape as the bound case, `Round`, when the taken shape spells it as a case read
+   from its enum, `Round`. */
+literal_text(n: Node) as text := match n { Get(subject, key) => text(key); _ => text(n) }
+zipped_parts(shapes: list<Node>, patterns: list<Node>) as list<Node>? := {
+	if #shapes != #patterns { return ø }
+	parts: list<Node> = []
+	for at in 1 to #shapes { parts += (form_parts(shapes#at, patterns#at) ?? return ø) }
+	parts
+}
+
+/* A part of a shape's value by its hole's name, `r.a` of `r: Pair`, `d.size` of `d: Dot`: the match its shape writes,
+   `match r { Pair(a, _) => a }`, that hole a variable of its own; ø where the type is no shape or has no such hole */
+pattern_part(n: Node, typed: Node, key: Node, s: TypingState, case: Term? = ø) as Node? := {
+	type = case ?? value_type(typed) ?? return ø
+	taken = shape_taken(type, s) ?? return ø
+	if not (form_parts(taken, taken) ?? []).contains(symbol(HOLE_SIGN + text(key))) { return ø }
+	# The variable's id is the read's place: typing counts no definers.
+	definer = with_fact(placed_like(symbol(text(key)), n), DEFINER, Text("${file_number(file_of(n) ?? "")}@${line_of(n)}:${column_of(n)}"))
+	part = with_fact(with_binding(definer, DefinitionKind.Local), DEFINED_AT, definer)
+	# read on the case's enum, a value of another case has no such field
+	others = if case == ø then [] else [Arm(symbol(WILDCARD), field_missing(key, n, s))]
+	placed_like(Case(typed, [Arm(shape_marked(bound_shape(substituted(taken, HOLE_SIGN + text(key), part), shape_narrows(type, s), s), type, s), part)] + others), n)
+}
+/* the shape a shape's values are taken apart by, its holes `$name`: a declared pattern's, or a case's, each field a
+   hole of its name, `Dot($size)` (wiki/variant.md "A case as a type"); ø for a type that is no shape */
+shape_taken(type: Term, s: TypingState) as Node? := {
+	form = form_named(type_text(type), s)
+	if form != ø { return form_taken(form, s) }
+	if narrowed_type(type) == ø or subset_condition(type) != ø { return ø }
+	case = case_declaring(s.records, case_bound(symbol(type_text(type)), shape_narrows(type, s), s))
+	Call(symbol(type_text(type)), case_fields(case).map(field => symbol(HOLE_SIGN + text(declared_name(field)))))
+}
+# A shape's pattern is marked with the declared pattern it names, whose holes then hold an arm's names.
+shape_marked(pattern: Node, type: Term, s: TypingState) as Node := if form_named(type_text(type), s) == ø then pattern else with_fact(pattern, SHAPE_OF, symbol(type_text(type)))
+
+/* A shape as a pattern fitting each of its values, the cases it names bound to their enums: a case's name with `_` for
+   each field, `List(_, _, _)`; a declared pattern's taken shape with `_` at its holes */
+shape_pattern(type: Term, s: TypingState) as Node := shape_marked(bound_shape(shape_taken(type, s) ?? raise(narrows_none(type)), shape_narrows(type, s), s), type, s)
+bound_shape(taken: Node, enum: Term, s: TypingState) as Node := {
+	if taken is symbol and text(taken).starts_with(HOLE_SIGN) { return symbol(WILDCARD) }
+	match taken {
+		Get(subject, key) => case_bound(symbol(text(key)), type_term(subject), s)
+		# A rest hole, `...$arguments`, takes any rest into the variable a part read puts there.
+		Call(called, arguments) => Call(if rest_named(taken) != ø then called else case_bound(called, enum, s), arguments.map(argument => bound_shape(argument, enum, s)))
+		List(items, bracket, separator) => List(items.map(item => bound_shape(item, enum, s)), bracket, separator)
+		_ => taken
+	}
+}
+case_bound(name: Node, enum: Term, s: TypingState) as Node := with_binding(in_enum(name, enum, s), DefinitionKind.Case)
+/* A kind word after `is` on a value of an enum, `n is symbol` on a Node: the enum's case of that name in lower case,
+   as a shape (wiki/Footguns.md "Tiny surprises"); ø where the value is of no enum or no case is named so */
+kind_named(word: Node, type: Term?, s: TypingState) as Term? := {
+	enum = record_named(s.records, base_or_self(type)) ?? return ø
+	named = cases_of(enum).filter(case => lower(text(case_name(case))) == text(word))
+	if named is empty then ø else case_term_of(text(case_name(named#1)), enum)
+}
+/* Code tests whether a value belongs to a narrowing: `match x { List(_, _, _) => yes; _ => no }` for a shape,
+   or a call to the subtype's condition function with the value, tests a narrowing of its type. */
+narrowing_test(read: Node, type: Term, at: Node, s: TypingState, before: list<Node> = []) as Node := with_fact(placed_like(narrowing_tested(read, type, s, before), at), TESTED, type_fact(type))
+narrowing_tested(read: Node, type: Term, s: TypingState, before: list<Node> = []) as Node := {
+	/* a boxed value, an any's or a union's, is of the narrowing where it holds the type the narrowing narrows and passes
+	   the test as that type: `x is char` of an any holding 1 never counts the 1 */
+	parent = narrowed_type(type)
+	if parent != ø and held_boxed(value_type(read)) {
+		return If(boxed_tested(read, parent!, read), narrowing_tested(unboxed(read, parent!, read), type, s, before), False)
+	}
+	condition = subset_condition(type)
+	if condition != ø { return condition_called(type, before + [read], read, s) }
+	Case(read, [Arm(shape_pattern(type, s), True), Arm(symbol(WILDCARD), False)])
+}
+/* the raise where a value is not of the narrowing wanted, naming the place that wanted it: of a shape, or the condition
+   a subtype's value does not meet, led by the failure its type names */
+other_shape(type: Term, at: Node, s: TypingState) as text := {
+	place = "wanted at ${(file_of(at) ?? "").replace(program.folder + "/", "")}:${line_of(at)}:${column_of(at)}"
+	condition = subset_condition(type) ?? return "${OTHER_SHAPE} ${type_text(type)} ${place}"
+	failure = (subtype_of(type)!).failure
+	if failure == ø then "${REFUSED_BY_CONDITION} ${condition_shown(condition)}, ${place}" else "${failure!}: ${condition_shown(condition)} fails, ${place}"
+}

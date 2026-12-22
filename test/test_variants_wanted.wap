@@ -1,0 +1,7 @@
+# the forms wiki/variant.md and wiki/enum.md imply that wap does not build yet: each red line is a to-do, fixed by
+# building the form. A case with fields named by its enum follows from the general rule, as `Shape.Dot` does
+# (wap-interviewer 2026-11-24)
+use test.check
+
+enum Shape { Dot, Circle(radius: int) }
+check("a case with fields named by its enum", Shape.Circle(3).radius, 3)

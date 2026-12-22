@@ -1,0 +1,6 @@
+# the forms wiki/task.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+doubled_later(n: int) := n * 2
+job = go doubled_later(2)
+check("go runs a call as a task without braces", await job, 4)

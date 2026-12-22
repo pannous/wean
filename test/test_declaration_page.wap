@@ -1,0 +1,7 @@
+# the examples of wiki/declaration.md: code is declared with := or a keyword
+use test.check
+
+square := it*it
+check(":= declares code with it as its parameter", square(3), 9)
+def doubled(x) { x * 2 }
+check("def declares a function", doubled(3), 6)

@@ -1,0 +1,29 @@
+# the forms the theory's door does not read yet: each red line is a to-do. Source: wiki/type.md, wiki/optional.md
+# (`T?` is a type wherever a type is written, an argument included)
+use test.check
+use test.wap.scripted
+
+# the way from any to a type is a check when the program runs. Source: wiki/type.md "Lists, maps and other types with
+# arguments"
+check("a value is taken out of an any by a check when the program runs", elaborated("any_out", "x: any := [1, \"a\"]\nn: int := x#1"), "")
+
+NAT := "enum nat { zero, successor(n: nat) }\n"
+
+EVEN := "enum Even: nat -> Prop { zero: Even(nat.zero), step(e: Even(n)): Even(nat.successor(nat.successor(n))) }\n"
+ONE := "nat.successor(nat.zero)"
+FOUR := "nat.successor(nat.successor(nat.successor(nat.successor(nat.zero))))"
+ANYWHERE := "enum Anywhere: nat -> Prop { here: Anywhere(n) }\n"
+check("a case finds the letter its argument gives", elaborated("even_four", NAT + EVEN + "four: Even(${FOUR}) := Even.step(Even.step(Even.zero))"), "")
+check("a case finds a letter only its result writes from the type wanted", elaborated("anywhere_wanted", NAT + ANYWHERE + "r: Anywhere(nat.zero) := Anywhere.here"), "")
+check("a family over a program's function of a nat is read, Even(z(n))", ran("even_of_call", EVEN + "z(n: nat): nat := nat.zero\ntheorem z_even(n: nat): Even(z(n)) := Even.zero\nprint \"ok\""), "ok")
+# a letter a case uses at two places has one type (wiki/enum.md "Arguments and result types")
+check("a case that uses a letter at two types is refused naming it", elaborated("two_types", NAT + EVEN + "enum Twice: nat -> Prop { both(e: Even(n), f: n -> n): Twice(n) }\n").contains("both"), yes)
+# a use that tells no letter says which, over the numbers every program gets too (wiki/enum.md "Arguments and result types")
+check("a case that nothing tells the letter of says which, over the language's nat", elaborated("anywhere_plain", ANYWHERE + "s = Anywhere.here").contains("cannot tell which n it means"), yes)
+# a list's item at a position is a value a law computes (wiki/list.md: items reachable via index or position)
+check("a law computes a list's item at a position", elaborated("item_at", "head_of(xs: list<int>): int := xs#1\nlaw r: head_of([10]) == 10 := refl"), "")
+check("a law computes a comparison of a list's item", elaborated("item_compared", "over_nine(xs: list<int>): bool := xs#1 > 9\nlaw r: over_nine([10]) == yes := refl"), "")
+# a match splits a middle column and reads the last one, its arm's name bound (wiki/pattern-matching.md: an enum's case may
+# stand inside another's)
+EXPR := "enum Op { plus; minus }\nenum Expr { leaf(n: int); three(left: Expr, op: Op, right: Expr) }\n"
+check("a match that splits a middle column reads the last one", elaborated("middle_column", EXPR + "right_of(e: Expr) as Expr := match e { three(l, Op.plus, r) => r; three(l, o, r) => l; leaf(n) => e }\nlaw right_read: right_of(Expr.three(Expr.leaf(1), Op.plus, Expr.leaf(2))) == Expr.leaf(2) := refl"), "")

@@ -1,0 +1,11 @@
+# Example format style guide (“lint”) file, overriding wap/extensions/usage/canonical.wap
+
+# A project's own spelling preferences, for `wap fix rules style.wap <file|folder>`.
+# Each rule rewrites one spelling into the preferred one, in place; comments and layout stay.
+# Rules match what the compiler reads, so `list<Term?>` in a comment or a text is left alone.
+
+# list types in brackets: list<Term?> becomes [Term?], list<int> becomes [int]
+rule list<$item> => [$item]
+
+# flatten if blocks If they contain only one expression ( $body... would match multiline statements )
+rule if $condition { $body } => if $condition: $body

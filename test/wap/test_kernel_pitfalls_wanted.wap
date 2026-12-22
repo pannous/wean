@@ -1,0 +1,22 @@
+# the kernel's pitfalls wiki/proof.md "What a proof may not do" shows refused, each naming the rule that stops it
+# (notes/coc-plan.md 10.4; a theory rule's refusal is pinned by its rule's name, user 2026-11-24): the red lines are
+# the kernel's work list. The rows other files pin stay there: a universe in itself and the levels
+# (test_universe_refusals_wanted), data read out of a proof (test_proposition_refusals_wanted), a loop, a raise and a
+# tested law as proofs (test_proof_refusals_wanted), the nestings (test_theory_nested)
+use test.check
+use test.wap.scripted
+
+VECTOR = "enum Vector(T: Type): nat -> Type { empty: Vector(T, 0), item(head: T, tail: Vector(T, n)): Vector(T, n + 1) }\n"
+check("a function type over a Type(1) into data is a Type(2)", said_of("impredicative", "type of ((A: Type(1)) -> nat)"), "Type(2)")
+check("the witness of an exists is not projected", refused_by(said_of("witness", "w(p: exists n: nat where n > 0): nat := p.first")), "refused by elimination")
+check("a field larger than its type is refused", refused_by(said_of("box", "enum Box: Type { box(A: Type) }")), "refused by field universe")
+check("a two-case type in any sort gives no data", refused_by(said_of("two_cases", "enum Two: Sort(u) { one, two }\npick(t: Two): bool := match t { one => yes; two => no }")), "refused by elimination")
+check("a type made of its own negation is refused", refused_by(said_of("negated", "enum Bad { bad(f: Bad -> False) }")), "refused by strict positivity")
+check("a type in a merely positive place is refused too", refused_by(said_of("positive", "enum Bad { bad(f: (Bad -> Prop) -> Prop) }")), "refused by strict positivity")
+check("two proofs are equal, two bools are not", refused_by(said_of("yes_no", "law same: yes == no := refl")), "refused by value type")
+check("eta holds for structures only, never for a recursive type", refused_by(said_of("eta_nat", "predecessor(n: nat): nat := match n { zero => zero; successor(k) => k }\nlaw e(n: nat): n == successor(predecessor(n)) := refl")), "refused by value type")
+check("a term too large to compute gives up, and is no proof", refused_by(said_of("huge", "law big: 2 ^ (2 ^ 64) == 2 ^ (2 ^ 64) + 1 := refl")), "refused by gave up")
+check("a run-time check is no proof", refused_by(said_of("checked", "law five: 2 + 2 == 5 := assert(2 + 2 == 5)")), "refused by effect")
+check("a type depends on no reading of the world", refused_by(said_of("world", VECTOR + "v: Vector(int, read_number()) := Vector.empty")), "refused by effect")
+check("a host operation does not unfold in a proof", refused_by(said_of("host", "law printed: print(\"a\") == print(\"b\") := refl")), "refused by value type")
+check("a proof is not taken out of an any", refused_by(said_of("any_door", "enum Even: nat -> Prop { zero: Even(0), step(e: Even(n)): Even(n + 2) }\nf(a: any): Even(3) := a as Even(3)")), "refused by effect")

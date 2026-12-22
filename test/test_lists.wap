@@ -1,0 +1,226 @@
+# wap's list words (wap/types/lists.wap): plain warp over lists and function values, called as `xs.all(…)` or
+# all(xs, …). Source: the lead's census of wap's own source (scripts/wap-census.warp), wiki/list.md, the user's decision
+# of 2026-11-23 that a list's text quotes its texts as show does
+use test.check
+
+check("every item fits a test", [1, 2, 3].all(x => x > 0), yes)
+check("an item fits a test", [1, 2, 3].any(x => x > 2), yes)
+check("a list holds an item", [1, 2, 3].contains(4), no)
+check("texts joined by a separator", ["a", "b", "c"].join(", "), "a, b, c")
+check("an item's position, 0 for none: [10, 20].index_of(20)", [10, 20].index_of(20), 2)
+check("an item's position, 0 for none: [10, 20].index_of(5)", [10, 20].index_of(5), 0)
+check("the first item that fits a test", [3, 4, 5].index_where(x => x > 3), 2)
+joined = [1, 2] + [3]
+check("two lists joined: #joined", #joined, 3)
+check("two lists joined: joined#3", joined#3, 3)
+check("each item's result", [1, 2].map(x => x * 10)#2, 20)
+check("the items that fit a test", [1, 2, 3, 4].filter(x => x > 2), [3, 4])
+check("the items of optionals that hold a value", [1, ø, 3].compact, [1, 3])
+check("each item's list of results, joined", [1, 2].flat_map(x => [x, x]), [1, 1, 2, 2])
+check("an item in a list: 2 in [1, 2]", 2 in [1, 2], yes)
+check("an item in a list: 5 in [1, 2]", 5 in [1, 2], no)
+check("the items combined from a first value", "${[1, 2, 3].fold(0, (sum, x) => sum + x)} ${[1, 2].fold("", (t, x) => t + text(x))}", "6 12")
+rows = [1, 2
+3, 4]
+check("a row in brackets is a list: [1, 2 / 3, 4] holds two rows: #rows", #rows, 2)
+check("a row in brackets is a list: [1, 2 / 3, 4] holds two rows: rows#2#1", rows#2#1, 3)
+key_rows = {a: 1, b: 2
+c: 3}
+check("rows of keys in braces are one map", key_rows["c"], 3)
+sliced = slice([1, 2, 3, 4], Range(1, 9))
+check("a slice takes the items at a range's places, counting from 0, up to the list's end: #sliced", #sliced, 3)
+check("a slice takes the items at a range's places, counting from 0, up to the list's end: sliced#1", sliced#1, 2)
+# an empty list's item type is settled by the first use that adds to it
+doubles = []
+for i in 1 to 3 { doubles = doubles + [i * 2] }
+squares(n: int) := {
+	found = []
+	for i in 1 to n { found += [i * i] }
+	found
+}
+counted(ys: list<int>) := #ys
+check("an empty list takes its item type from what is added: doubles#3", doubles#3, 6)
+check("an empty list takes its item type from what is added: #squares(4)", #squares(4), 4)
+check("an empty list takes its item type from what is added: counted([])", counted([]), 0)
+nothing_added = []
+count_before = #nothing_added
+nothing_added += [4]
+check("an empty list nothing adds to counts no items: #[]", #[], 0)
+check("an empty list nothing adds to counts no items: count_before", count_before, 0)
+check("an empty list nothing adds to counts no items: #nothing_added", #nothing_added, 1)
+short_texts = ["ccc", "a", "bb"]
+check("a one-letter text beside texts is a text", short_texts#2 + "!", "a!")
+check("the first items of a list, and the rest after them", "${show([1, 2, 3].take(2))} ${show([1, 2, 3].drop(2))} ${show([1].take(5))} ${show([1].drop(5))}", "[1, 2] [3] [1] []")
+check("a list's items summed", "${[1, 2, 3].sum()} ${[0.5, 0.25].sum()}", "6 0.75")
+check("a list sorted by a key, equal keys in their order", ["ccc", "bb", "aa", "dddd"].sorted(t => #t), ["bb", "aa", "ccc", "dddd"])
+added_later = []
+added_later.add(2)
+never_added = []
+check("an empty list typed by its later use: added_later.sum()", added_later.sum(), 2)
+check("an empty list typed by its later use: #never_added", #never_added, 0)
+check("a list sorted by a key named by", ["ccc", "bb", "dddd"].sorted(by: t => #t), ["bb", "ccc", "dddd"])
+spread_from = [1, 2]
+spread = [0, ...spread_from, 4, ...spread_from]
+check("a list's items spread into another list: #spread", #spread, 6)
+check("a list's items spread into another list: spread#5", spread#5, 1)
+check("a list's last item", "wap/core/x.wap".split("/").last, "x.wap")
+check("a list of lists shown and searched, each word typed for its item type", "${show([[1, 2], [3]])} ${[["ab"], ["cd", "ef"]].any(row => row.contains("ef"))}", "[[1, 2], [3]] yes")
+with_empty = [[1], []]
+grown_empty = with_empty#2 + [5]
+check("an empty list beside lists of ints is one too", grown_empty#1 + with_empty#1#1, 6)
+check("a list's text is its items' texts in brackets: text([1, 2, 3])", text([1, 2, 3]), "[1, 2, 3]")
+check("a list's text is its items' texts in brackets: text([[1], [2, 3]])", text([[1], [2, 3]]), "[[1], [2, 3]]")
+counting = [4, 5, 6]
+check("a list's count, also written length or size: counting.count", counting.count, 3)
+check("a list's count, also written length or size: counting.length", counting.length, 3)
+check("a list's count, also written length or size: [1].size", [1].size, 1)
+check("two lists are equal when their items are, in order: [1, 2] == [1, 2]", [1, 2] == [1, 2], yes)
+check("two lists are equal when their items are, in order: [1, 2] == [2, 1]", [1, 2] == [2, 1], no)
+check("two lists are equal when their items are, in order: [\"a\"] != [\"a\", \"b\"]", ["a"] != ["a", "b"], yes)
+check("a list's items joined by their texts", [1, 2].join(" ") + "|" + "ab".codepoints.join("-") + "|" + ["x", "y"].join(", "), "1 2|a-b|x, y")
+original = [1]
+copied = copy(original)
+copied.add(2)
+same_list = original
+same_list.add(3)
+check("a copied list grows apart from the first: #original", #original, 2)
+check("a copied list grows apart from the first: #copied", #copied, 2)
+# `+=` grows a list in place, so a name sharing it sees the new items; `+` makes a new list (wiki/list.md)
+grown = [1, 2, 3]
+sharing = grown
+grown += [5, 6]
+grown += 7
+check("+= grows a list in place: grown += [5, 6] and grown += 7", sharing, [1, 2, 3, 5, 6, 7])
+appended = grown + [8]
+check("+ makes a new list: [#grown, #appended]", [#grown, #appended], [6, 7])
+started = []
+started += [5 6]
+check("+= on an empty list is + on it: started += [5 6]", started, [] + [5 6])
+anything: list<any> = []
+anything += [5 6]
+check("+= on a list of anything is + on it: anything += [5 6]", text(anything), text(([] as list<any>) + [5 6]))
+class Bag { items: list<int> = [] }
+first_bag = Bag()
+second_bag = Bag()
+first_bag.items += [1]
+check("a field's [] is each instance's own list: second_bag.items after first_bag.items += [1]", second_bag.items, [])
+check("a list's items without their repeats, each where it first appears", text([3, 1, 3, 2, 1].unique), "[3, 1, 2]")
+found(n: int) as int? := if n > 0 then n else ø
+check("an optional value is in a list when it is there, a missing one in none: found(2) in [1, 2]", found(2) in [1, 2], yes)
+check("an optional value is in a list when it is there, a missing one in none: found(3) in [1, 2]", found(3) in [1, 2], no)
+check("an optional value is in a list when it is there, a missing one in none: found(0) in [1, 2]", found(0) in [1, 2], no)
+check("an optional value is in a list when it is there, a missing one in none: [1, 2].contains(found(1))", [1, 2].contains(found(1)), yes)
+check("a missing value is in a list that holds a missing value: found(0) in [found(1), found(0)]", found(0) in [found(1), found(0)], yes)
+check("a missing value is in a list that holds a missing value: found(0) in [found(1)]", found(0) in [found(1)], no)
+finding = [1, 2, 3]
+check("a list finds its first item that fits a test, none when no item does", "${finding.find(x => x > 1) ?? 0} ${finding.find(x => x > 5) ?? 0} ${["a", "bc"].find(t => #t == 2) ?? "none"}", "2 0 bc")
+optionals = [ø, 2]
+optionals.add(3)
+check("a list of optional ints takes an int, which it holds as an int?: #optionals", #optionals, 3)
+check("a list of optional ints takes an int, which it holds as an int?: optionals#3 ?? 0", optionals#3 ?? 0, 3)
+picked(n: int) as list<int>? := {
+	if n < 0 { return ø }
+	if n == 0 { return [] }
+	[n]
+}
+check("an empty list where an optional list is the result is a list of the item type it holds", "${text(picked(0))} ${text(picked(2))} ${picked(-1) == ø}", "[] [2] yes")
+unsettled = []
+settled_texts = ["x"]
+emptiness_before = [empty(unsettled), empty(settled_texts)]
+unsettled += ["y"]
+check("a function of any list called on a list before its item type settles and on one of that type is one function: emptiness_before#1", emptiness_before#1, yes)
+check("a function of any list called on a list before its item type settles and on one of that type is one function: emptiness_before#2", emptiness_before#2, no)
+check("a function of any list called on a list before its item type settles and on one of that type is one function: empty(unsettled)", empty(unsettled), no)
+shape_nodes: list<Node> = [Symbol("b")]
+shape_joined = [Text("a")] + shape_nodes
+check("a list of a shape's values joins a list of the type it narrows", #shape_joined, 2)
+scaled(length: int, count: int): int := length * 10 + count
+own_names() as list<int> := {
+	length = 3
+	count = 4
+	[scaled(length, count), length, [1, 2].size]
+}
+check("a program's own length and count are two names; size still reads as count", own_names(), [34, 3, 2])
+keys: list<text> = ["b", "c", "a"]
+check("a list of items that have an order sorts by itself", "${text(keys.sorted())} ${text([3, 1, 2].sorted())}", "[\"a\", \"b\", \"c\"] [1, 2, 3]")
+# a list sorted by a comparison, `before(a, b)` yes when a goes first (lib's natural and semver orders)
+check("a list sorted by a comparison", [3, 1, 2].sorted(before: (a, b) => a > b), [3, 2, 1])
+# a slice by indexes as in Python (wiki/indexing.md)
+check("a slice by indexes, xs[1:3]", "${text([10, 20, 30, 40][1:3])} ${"abcdefghijkl"[0: 8]}", "[20, 30] abcdefgh")
+# a slice's bounds may be expressions: an operator never takes a key as its operand, so the colon keys the whole phrase
+# before it and its value takes the rest
+start = 2
+end = 5
+check("a slice by expressions, xs[start - 1: end - 1] and xs[0:end - 3]", "${"abcdef"[start - 1: end - 1]} ${text([1, 2, 3, 4][0:end - 3])}", "bcd [1, 2]")
+check("a key's value takes the rest of its phrase, glued or not", {a: 1 + 2, b:3 + 4}["b"] + {a: 1 + 2}["a"], 10)
+check("a slice open at its end, xs[1:] and xs[end - 2:]", "${"abcdef"[1:]} ${text([1, 2, 3, 4, 5][end - 2:])}", "bcdef [4, 5]")
+check("reverse gives the items in the other order, a new list", "${text([1, 2, 3].reverse)} ${text([].reverse)}", "[3, 2, 1] []")
+check("min and max of a list: its least and greatest item", "${[3, 1, 2].min} ${max([3, 1, 2])} ${min([2.5, -1.5])}", "1 3 -1.5")
+# the library's # for the calls typing writes too, as for a written call
+check("the library's # read through an item", [4, 5]#2 + [4, 5][0], 9)
+check("product of a list, of ints and of floats", "${product([2, 3, 4])} ${product([0.5, 4.0])}", "24 2")
+# a list of only ø is of an optional its uses settle, as a name given only ø (OK warp-interviewer 2026-11-21 wap-none-list)
+maybes: list<int?> = []
+maybes += [ø]
+check("ø added to a list of optionals", count(maybes), 1)
+check("a list's text quotes its texts, as show does", text(["hi", "London, UK"]), "[\"hi\", \"London, UK\"]")
+check("items chained after a call with a named block argument", [["b", "EUR"], ["aaa", "USD"]].sorted(by: pair => -#pair[0])[0][1], "USD")
+# a list started empty gets its item type from what is added, and a generic letter of a call finds it (wiki/list.md "Appending")
+first_of(xs: list<T>) as T := xs#1
+grown_from_empty = []
+grown_from_empty += "a"
+check("a list started empty is the list of what is added, for a generic too", first_of(grown_from_empty) + "b", "ab")
+# a signature writing list<any> takes any list, a list<int> held in a variable too
+counted_any(xs: list<any>): int := #xs
+held_ints: list<int> = [4, 5, 6]
+check("a list<any> parameter takes a list<int>", counted_any(held_ints), 3)
+# a slice of a list shares its items, never copied (wiki/list.md "Slices"): a write to the slice or to the list it is
+# cut from, a set, an add or a pop, shows in that one alone
+items = [1, 2, 3, 4, 5]
+middle = items[1 .. 4]
+check("a slice is the list of its items", middle, [2, 3, 4])
+check("a slice of a slice", middle[1 .. 3], [3, 4])
+middle#1 = 20
+check("an item set in a slice changes the slice", middle, [20, 3, 4])
+check("an item set in a slice leaves the list it is cut from", items, [1, 2, 3, 4, 5])
+middle.add(6)
+check("an item added to a slice ends the slice", middle, [20, 3, 4, 6])
+check("an item added to a slice leaves the list it is cut from", items, [1, 2, 3, 4, 5])
+items#3 = 30
+check("an item set in the list leaves a slice cut from it", items[1 .. 4], [2, 30, 4])
+head = items[0 .. 2]
+items.add(7)
+check("an item added to the list leaves a slice cut from it", head, [1, 2])
+check("a slice's item popped is its last", head.pop(), 2)
+check("an item popped from a slice leaves the list it is cut from", items, [1, 2, 30, 4, 5, 7])
+# a bare list's parameter given an empty list nothing settles, and one filled where its function's result is the body's
+vacant(xs: list) as bool := #xs == 0
+gathered(items: list) as list := {
+	kept = []
+	for item in items { kept.add(item) }
+	kept
+}
+check("a bare list parameter given an empty list nothing settles: vacant([])", vacant([]), yes)
+check("an empty list filled from a bare list parameter, its function's result the body's: #gathered([1, 2])", #gathered([1, 2]), 2)
+check("an if's arms join before a letter takes them: a list<Node> through an arm narrowed to a Symbol", { xs: list<Node> = [Symbol("a"), Text("b")]; #xs.flat_map(each => if each is symbol then [each] else [each]) }, 2)
+# a list grows in place past every slice cut from it, and copies before writing where a slice still sees its items
+grown: list<int> = []
+for n in 1 to 4 { grown.add(n) }
+front = grown[0 .. 2]
+grown.add(5)
+front.add(9)
+check("a slice and the list it is cut from each add after the list grew", [front, grown], [[1, 2, 9], [1, 2, 3, 4, 5]])
+pair = grown[0 .. 2]
+for n in 1 to 4 { grown.pop() }
+grown.add(8)
+check("an item added where a slice still sees the list leaves the slice", [pair, grown], [[1, 2], [1, 8]])
+# each runs a function on every item in turn (wiki/each.md)
+walked: list<int> = []
+[1, 2].each(x => walked.add(x * 10))
+check("each runs a function on every item", walked, [10, 20])
+class note { pitch: int }
+class file { name: text }
+played(xs: notes) := "${#xs} notes"
+played(xs: files) := "${#xs} files"
+summed(xs: ints) := sum(xs)
+check("a plural type word is a list of its singular", [played([note(60), note(64)]), played([file("a")]), "${summed([1, 2, 3])}"], ["2 notes", "1 files", "6"])

@@ -1,0 +1,108 @@
+# The standard module map (wiki/library-map-helpers.md, wiki/standard-library.md "map"): maps combined, filtered and
+# turned around, and paths into data of maps inside maps and lists. Every function gives a new map; only popitem
+# changes the map it is given. A path is a list of map keys and 0-based list positions:
+# get_path({a: [{b: 5}]}, ["a", 0, "b"]) is 5.
+# merge(a, b) or a.merge(b), map_values(m, f), invert(m) (the values become the keys: {a:1 b:2} → {1:"a" 2:"b"}),
+# pick(m, wanted) (only the entries of the given keys that m has), omit(m, unwanted) (the entries of m without the given
+# keys), from_pairs(pairs) ([["a", 1] ["b", 2]] → {a:1 b:2}), entries(m) (the opposite of from_pairs), filter_values(m, f)
+# (the entries whose value f holds for), get_or(m, key, fallback) (the value of key, or fallback when m has none),
+# find_key(m, f) (the first key whose value f holds for, ø when none). These are standard functions of every program, no
+# `use` needed; `use map` only for the qualified map.merge(a, b). Python's dict methods: items(m) are the entries,
+# setdefault(m, key, fallback) keeps the default for a missing key and gives the key's value, popitem(m) is the last entry as [key value], removed from m in place (Python's dict.popitem).
+
+# TODO `value is map` and `value is list` in place once the types module has words over the bare map and list kinds
+# (`keys(m: map)`, as `#(xs: list)` is; wap-lead): an any holding a map carries its own map type, so `is map` narrows to
+# a bare map that no map<K, V> or list<T> parameter takes
+is_map(value: any): bool := value is map
+is_list(value: any): bool := value is list
+
+# the map of each item's key and value, a later item winning a key two give: every map below is one
+map_of(items: list<T>, key_of: (T) -> K, value_of: (T) -> V): map<K, V> := {
+	out: map<K, V> = {}
+	for item in items { out[key_of(item)] = value_of(item) }
+	out
+}
+# a new map of the same entries, which grows apart from the first, as copy(xs) of a list
+copy(m: map<K, V>): map<K, V> := map_of(keys(m), key => key, key => m[key])
+# a's entries, then b's, b winning a key both have
+merge(a: map<K, V>, b: map<K, V>): map<K, V> := map_of(keys(a) + keys(b), key => key, key => b.get(key) ?? a[key])
+# the entries f(key, value) holds for
+filter_entries(m: map<K, V>, f: (K, V) -> bool): map<K, V> := map_of(keys(m).filter(key => f(key, m[key])), key => key, key => m[key])
+filter_values(m: map<K, V>, f: (V) -> bool): map<K, V> := filter_entries(m, (key, value) => f(value))
+pick(m: map<K, V>, wanted: list<K>): map<K, V> := filter_entries(m, (key, value) => wanted.contains(key))
+omit(m: map<K, V>, unwanted: list<K>): map<K, V> := filter_entries(m, (key, value) => not unwanted.contains(key))
+# the same values under the keys f gives; of two entries given one key the later wins
+transform_keys(m: map<K, V>, f: (K) -> K): map<K, V> := map_of(keys(m), f, key => m[key])
+map_values(m: map<K, V>, f: (V) -> V): map<K, V> := map_of(keys(m), key => key, key => f(m[key]))
+# the values become the keys (as texts), the keys the values: {a: 1, b: 2} gives {1: "a", 2: "b"}
+invert(m: map<K, V>): map<text, K> := map_of(keys(m), key => "${m[key]}", key => key)
+# {a: 1, b: 2} gives [["a", 1], ["b", 2]]; from_pairs turns them back
+entries(m: map<K, V>): list<list<any>> := keys(m).map(key => pair(key, m[key]))
+items(m: map<K, V>): list<list<any>> := entries(m)
+pair(key: any, value: any): list<any> := [key, value]
+from_pairs(pairs: list<list<any>>): map<text, any> := map_of(pairs, entry => "${entry[0]}", entry => entry[1])
+get_or(m: map<K, V>, key: K, fallback: V): V := m.get(key) ?? fallback
+# the first key whose value f holds for, ø for none
+find_key(m: map<K, V>, f: (V) -> bool): any := {
+	for key in keys(m) {
+		if f(m[key]) { return key }
+	}
+	ø
+}
+# the last entry as [key, value], taken out of m
+popitem(m: map<K, V>): list<any> := {
+	key = keys(m).last
+	entry = pair(key, m[key])
+	m.remove(key)
+	entry
+}
+
+# --- nested data
+
+# maps inside maps merged key by key; anywhere else (a list, a plain value) b's value replaces a's
+deep_merge(a: map<text, A>, b: map<text, B>): map<text, any> := map_of(keys(a) + keys(b), key => key, key => deep_entry(a, b, key))
+deep_entry(a: map<text, A>, b: map<text, B>, key: text): any := if not b.has(key) then a[key] else if a.has(key) then merged(a[key], b[key]) else b[key]
+merged(old: any, new: any): any := if is_map(old) and is_map(new) then deep_merge(any_valued(old), any_valued(new)) else new
+
+# the value at the path, ø where the path leaves the data: a missing key, a position past the end, a step into a
+# plain value
+get_path(data: any, path: list<T>): any := path.fold(data, (at, step) => step_into(at, step))
+step_into(at: any, step: any): any := if is_map(at) then entry_or_none(at, "${step}") else if is_list(at) and step is int then item_or_none(at, step) else ø
+entry_or_none(m: map<text, V>, key: text): any := m.get(key)
+item_or_none(xs: list<T>, at: int): any := if at >= 0 and at < #xs then xs[at] else ø
+
+# the data with value at the path, the data unchanged; a missing key on the way becomes a new map, a list's position
+# must be one it has
+set_path(data: any, path: list<T>, value: any): any := if path is empty then value else set_step(data, path[0], path.drop(1), value)
+set_step(data: any, step: any, rest: list<T>, value: any): any := {
+	if is_list(data) { return with_item(data, step, set_path(item_or_none(data, step), rest, value)) }
+	table: map<text, any> = {}
+	if is_map(data) { table = merge(table, any_valued(data)) }
+	key = "${step}"
+	inner = table.get(key)
+	table[key] = set_path(inner, rest, value)
+	table
+}
+any_valued(m: map<text, V>): map<text, any> := map_of(keys(m), key => key, key => any_of(m[key]))
+any_of(x: T): any := x
+with_item(xs: list<T>, at: int, value: any): list<any> := {
+	if at < 0 or at >= #xs { raise "set_path: no position ${at} in a list of ${#xs}" }
+	out: list<any> = []
+	for item in xs { out.add(item) }
+	out[at] = value
+	out
+}
+
+# --- data: maps with text keys and lists, of any values, as json_tools and cli read them
+
+# the value with every map and list in it a fresh map<text, any> and list<any>, a char a text
+plain_data(x: any): any := if is_map(x) then data_map(x) else if is_list(x) then data_list(x) else if x is char then "${x}" else x
+data_map(m: map<K, V>): map<text, any> := map_of(keys(m), key => "${key}", key => plain_data(m[key]))
+data_list(xs: list<T>): list<any> := {
+	out: list<any> = []
+	for x in xs { out.add(plain_data(x)) }
+	out
+}
+# a value plain_data made, as the map or list it is
+as_data_map(x: any): map<text, any> := x as map<text, any>
+as_data_list(x: any): list<any> := x as list<any>

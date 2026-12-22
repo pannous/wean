@@ -1,0 +1,6 @@
+# The standard module code: `parse "1 + 2 * x"` reads a text as code, the data `data (1 + 2 * x)` quotes
+# (wiki/reflection.md), and a node prints as the code it stands for (wiki/node.md), both by wap's own reader and
+# formatter, parse.wasm beside the compiler (wap/extensions/reading/parse.wap)
+parse(code: text) as Node := prim foreign("parse.wasm", "parse(code: text) → Node", code)
+written_code(n: Node) as text := prim foreign("parse.wasm", "written_code(n: Node) → text", n)
+CODE_WORDS.written = written_code

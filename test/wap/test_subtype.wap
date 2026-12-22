@@ -1,0 +1,42 @@
+# what wiki/subtype.md shows wap saying of a subtype, which a program cannot check of itself: its condition as written
+use test.check
+use test.wap.scripted
+
+check("a value a parameter's condition refuses is refused naming the condition as written", lines_with(ran("refused_bracketed", "f(x: int where (it > 0)): int := x\nprint f(0 - 2)"), "refused by condition: (it > 0)"), 1)
+check("a subtype's type reads as written, its brackets whole", lines_with(ran("subtype_listed", "h(x: int where it in [1, 2]): text := x"), "this gives int where it in [1, 2],"), 1)
+check("a subtype's type reads as written, its texts whole", lines_with(ran("subtype_quoted", "k(x: text where it != \"a)b\"): int := x"), "this gives text where it != \"a)b\","), 1)
+check("a subtype's type reads as written, no bracket added", lines_with(ran("subtype_plain", "f(x: int where it > 0): text := x"), "this gives int where it > 0,"), 1)
+
+
+check("a signature names a subtype by its alias", lines_with(ran("alias_signature", "type positive = int where it > 0\ngrown(a: positive): int := a + 1\nprint grown(\"a\")"), "grown(a: positive)"), 1)
+check("a type's condition reads the names where the type is declared, never a parameter's at its use", lines_with(ran("condition_scope", "LIMIT = 100\ntype Big = int where it > LIMIT\nf(LIMIT: int, x: Big): int := x\nprint f(1000, 500)"), "500"), 1)
+check("nat's words name nat in their signatures", lines_with(ran("nat_signature", "print successor(\"a\")"), "successor(k: nat)"), 1)
+check("a value a subtype's name refuses is refused naming the condition", lines_with(ran("made_refused", "k = 0 - 1\nprint nat(k)"), "refused by condition"), 1)
+# wiki/subtype.md "a parameter's condition reads the arguments before it"
+check("a parameter's condition reads the argument given before it", ran("below_met", "below(n: int, m: int where it < n): int := m\nprint below(10, 3)"), "3")
+check("a literal argument that breaks a condition reading an earlier one is refused", lines_with(ran("below_refused", "below(n: int, m: int where it < n): int := m\nprint below(1, 3)"), "refused by condition: it < n"), 1)
+check("a variable argument that breaks a condition reading an earlier one fails when run", lines_with(ran("below_run", "below(n: int, m: int where it < n): int := m\nk = 7\nprint below(k, 3)\nprint below(k, 9)"), "refused by condition: it < n"), 1)
+# wiki/subtype.md "Lists of a subtype": a list of a subtype is read where a list of its type is wanted, shared
+check("a list of a subtype is read and shared where a list of its type is wanted", ran("subtype_list_shared", "type positive = int where it > 0\ntotal(xs: list<int>): int := xs.sum\nps: list<positive> = [1, 2]\nprint(total(ps))\nys: list<int> = ps\nprint(ys)"), "3\n[1, 2]")
+check("a list of a subtype joins a list of its type as a list of that type", ran("subtype_list_joined", "size(x: text): int where it > 0 := #x + 1\nprint [1] + [\"ab\", \"c\"].map(size)\nprint [\"ab\"].map(size) + [0]"), "[1, 3, 2]\n[3, 0]")
+check("a value a library subtype's condition refuses is refused naming the condition as written", lines_with(ran("nat_refused", "g(n: nat): nat := n\nprint g(-1)"), "refused by condition: it >= 0"), 1)
+check("a condition a rule spells for its word is refused in the language's own text", lines_with(ran("subtype_aliased", "rule small => it < 10\nf(x: int where small): int := x\nprint f(50)"), "refused by condition: it < 10"), 1)
+check("a condition reads a library's constant, which its module computed", ran("library_constant_condition", "type small = int where it <= LAST_INT\nf(x: int): small := x\nprint f(7)"), "7")
+# wiki/subtype.md "Lists of a subtype": a list of a subtype is only read where a list of its type is wanted; a write into it, by the function given it, through a name given it, once stored away or handed to a function value, is refused, naming the copy
+POSITIVE_LIST = "type positive = int where it > 0\nps: list<positive> = [1, 2]\n"
+check("a function that changes the list it is given refuses a list of a subtype", lines_with(ran("shared_grown", POSITIVE_LIST + "grow(xs: list<int>) := xs.add(-1)\ngrow(ps)"), "write `ps as list<int>`"), 1)
+check("a name given a list of a subtype refuses a change", lines_with(ran("shared_named", POSITIVE_LIST + "g() := { qs: list<positive> = [1]; ys: list<int> = qs; ys.add(-1) }\ng()"), "write `qs as list<int>`"), 1)
+check("a list of a subtype stored in a field of a list of its type is refused", lines_with(ran("shared_stored", POSITIVE_LIST + "class Box { items: list<int> }\nb = Box(ps)"), "write `ps as list<int>`"), 1)
+check("a list of a subtype handed to a function value is refused", lines_with(ran("shared_handed", POSITIVE_LIST + "h(f: (list<int>) -> int, qs: list<positive>): int := f(qs)\nprint h(xs => #xs, [1])"), "write `qs as list<int>`"), 1)
+check("a function that changes the list takes its copy", ran("shared_copied", POSITIVE_LIST + "grow(xs: list<int>) := xs.add(-1)\ngrow(ps as list<int>)\nprint ps"), "[1, 2]")
+# wiki/subtype.md: a value entering a subtype is proved or checked, also inside an optional: an int? where a nat? is checks its value
+check("an int? given where a nat? is checks its value", lines_with(ran("optional_checked", "f(n: int) as nat? := if n > -5 then n - 1\nprint f(3)\nprint f(-2)"), "it >= 0"), 1)
+# a refusal shows a type's condition on one line, the values it was given put in
+check("a refused condition shows the value its type was given", lines_with(ran("vector_condition_shown", "type vector(T, n: nat) = list<T> where #it == n\ntwo: vector(nat, 3) := [1, 2]"), "refused by condition: #it == 3:"), 1)
+check("a list<int> given where a list subtype of nat items is wanted never passes unchecked", lines_with(ran("vector_unchecked", "type vector(T, n: nat) = list<T> where #it == n\nf(v: vector(nat, 3)) := v\nxs: list<int> = [1, -2, 3]\nprint f(xs)"), "[1, -2, 3]"), 0)
+# a result type is filled with the arguments as written (wiki/type.md "Dependent Types": append's `vector(T, m + n)`)
+check("an append of two vectors runs as a vector of the lengths' sum", ran("vector_append", "type vector(T, n: nat) = list<T> where #it == n\nappend(a: vector(T, m), b: vector(T, n)): vector(T, m + n) := a + b\nx: vector(int, 3) = append([1, 2], [3])\nprint x"), "[1, 2, 3]")
+# a result type reading a parameter reads at the argument given, so its value adds to a plain int
+check("a result reading its parameter adds to an int, at top level and in a function", ran("result_reads_parameter", "up(n: int): int where it < n := n - 1\nk = 5\nprint up(k) + 1\nshown(j: int) := print up(j) + 1\nshown(7)"), "5\n7")
+# wiki/type.md "Proved or checked": a condition the compiler computes to no is refused at once, one joined by and too
+check("a value a joined condition refuses is refused while compiling", refused_by(compiled("joined_refused", "type small = int where it > 0 and it < 10\nx: small = 50").out), "refused by condition")

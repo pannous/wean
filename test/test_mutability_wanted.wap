@@ -1,0 +1,7 @@
+# the forms wiki/mutability.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use text
+
+shout = "test"
+shout.upper!
+check("a call ending in ! changes its value in place: x.upper! is x = x.upper()", shout, "TEST")

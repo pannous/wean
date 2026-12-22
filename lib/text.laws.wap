@@ -1,0 +1,4 @@
+# The laws of the text module (text.wap), read by `wap verify`.
+use text
+
+law repeat_zero(t: text): repeat(t, 0) == ""

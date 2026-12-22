@@ -1,0 +1,5 @@
+# An event is sent by its name, which needs no quotes, with its data in braces (wiki/signal.md): `emit alarm`,
+# `emit stop the machine{ reason: "x" }`; its value is the last handler's (lib/events.wap emitted), ø where none handles it.
+rule emit $event... => emitted("$event...", ø)
+rule emit $event... $data: Braces => emitted("$event...", $data)
+rule emit $words... $last{$data...} => emit $words... $last {$data...}

@@ -1,0 +1,65 @@
+# Values kept under names, lib/storage.wap (wiki/standard-library.md "storage")
+use storage
+use test.check
+
+storage["score"] = 42
+check("a value kept in the database is read back by its name", storage["score"] == 42, yes)
+check("database and local are storage", database["score"] == 42 and local["score"] == 42, yes)
+session["page"] = "home"
+check("a session value is kept while the run lasts", session["page"] == "home", yes)
+check("keys lists the names kept", [keys(storage), keys(session)], [["score"], ["page"]])
+delete(storage, "score")
+check("a deleted value is gone", storage["score"] == ø, yes)
+check("stored_value keeps its default the first time", [stored_value("visits", 1), storage["visits"] == 1], [1, yes])
+storage["n"] = 1
+try { transaction { storage["n"] = 2; raise "stop" } } catch failure { }
+check("a failed transaction lands none of its writes", storage["n"] == 1, yes)
+transaction { storage["n"] = 3 }
+check("a transaction that finishes lands its writes", storage["n"] == 3, yes)
+# a table of a class's instances, its rows kept in the program's database (wiki/keyword.md)
+class Person { name: text, age: int }
+stored people: [Person]
+before = count(people)
+people.add(Person("Ann", 7))
+people.add(Person("Bo", 30))
+check("a stored table keeps each instance added", count(people), before + 2)
+check("a stored table reads as the list of its rows", (people where it.age > 18).all(p => p.name == "Bo"), yes)
+# a stored variable shows as its value, and the storage as the values it keeps
+stored laps default 4
+laps++
+check("a stored variable shows as its value", text(laps), "5")
+check("the storage shows the values it keeps", text(storage).contains("laps: 5"), yes)
+# a row's fields are its table's cells: a field written lands in the table, an undone transaction undoes it
+class Account { owner: text, balance: int }
+stored accounts: [Account]
+accounts.add(Account("Al", 100))
+al = (accounts where it.owner == "Al")#1
+al.balance -= 30
+check("a field written to a stored row lands in its table", (accounts where it.owner == "Al")#1.balance, 70)
+try { transaction { al.balance -= 500; raise "no" } } catch failure { }
+check("an undone transaction undoes a row's field", al.balance, 70)
+# remove deletes an instance's row from its table
+guest = Account("Guest", 1)
+accounts.add(guest)
+accounts.remove(guest)
+check("a removed instance's row is gone from its table", count(accounts where it.owner == "Guest"), 0)
+# a field typed with a stored class keeps that row, a field listing one gives the rows pointing back (wiki/keyword.md)
+class Crew { name: text, members: [Climber] }
+class Climber { name: text, crew: Crew? }
+stored crews: [Crew]
+stored climbers: [Climber]
+ropers = Crew("Ropers", [])
+crews.add(ropers)
+climbers.add(Climber("Cy", ropers))
+climbers.add(Climber("Di", ø))
+di = last(climbers where it.name == "Di")
+check("a stored field of no row reads as none", di.crew == ø, yes)
+di.crew = ropers
+check("a stored field reads back the row it keeps", di.crew!.name, "Ropers")
+check("a field listing a stored class gives the rows pointing back", ropers.members.map(c => c.name), ["Cy", "Di"])
+# a class of one field is stored too
+class Badge { label: text }
+stored badges: [Badge]
+before = count(badges)
+badges.add(Badge("gold"))
+check("a stored class of one field keeps its rows", count(badges), before + 1)

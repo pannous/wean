@@ -1,0 +1,502 @@
+# The road to self-build, measured (test/wap/ratchet_census.sh holds its numbers): the compiler's own stages (wap/core/pipeline.wap)
+# run on wap source files, statement by statement where a stage allows, every refusal printed as: stage <tab> message;
+# a total line at the end (test/wap/ratchet_census.sh). The counts come from two paths: "functions typed" from one
+# typing state shared by the whole run, each module's forms typed once, a refusal rolled back; "typed whole" from the
+# compiler's own typed_file path, once for each closure; a closure holding a smaller one that refuses is refused with it.
+#   compiled by wap and run (test/wap/ratchet_census.sh does): wap <wap.wasm> scripts/wap-census.warp census.wasm, then
+#   wap census.wasm $(git ls-files "wap/*.wap")
+# every module whose names the census reads, each used by name: a module sees the names of the modules it uses
+use "../wap/kernel/forms.wap"
+use "../wap/core/parse/cascade.wap"
+use "../wap/core/stage.wap"
+use "../wap/core/errors.wap"
+use "../wap/core/type_notation.wap"
+use "../wap/core/bindings.wap"
+use "../wap/core/language.wap"
+use "../wap/core/pipeline.wap"
+use "../wap/core/parse/lexemes.wap"
+use "../wap/core/parse/operators.wap"
+use "../wap/core/rules/lines.wap"
+use "../wap/core/rules/lowering.wap"
+use "../wap/core/rules/stages.wap"
+use "../wap/core/rules/typed.wap"
+use "../wap/core/analyze/calls.wap"
+use "../wap/core/analyze/declarations.wap"
+use "../wap/core/analyze/letters.wap"
+use "../wap/core/analyze/library.wap"
+use "../wap/core/analyze/modules.wap"
+use "../wap/core/analyze/names.wap"
+use "../wap/core/analyze/scope.wap"
+use "../wap/core/analyze/types.wap"
+use "../wap/core/analyze/terms.wap"
+use "../wap/core/analyze/effects.wap"
+use "../wap/types/effects.wap"
+use "../wap/core/analyze/inductives.wap"
+use "../wap/core/analyze/variables.wap"
+use "../wap/core/emit/emitter.wap"
+use "../wap/extensions/c/functions.wap"
+use "../wap/prove/bodies.wap"
+
+# wap's folder and its types module's, from the tree's root, where the census runs and as its files are given and their
+# places spell them (git ls-files), wherever the census itself lies or was compiled to
+WAP_FOLDER = "wap"
+TYPES_FOLDER = WAP_FOLDER + "/types/"
+SUGAR_FOLDER = WAP_FOLDER + "/sugar/"
+# the compiler whose files a use falls back to is the source counted, so each file has one path
+program.folder = WAP_FOLDER
+language = base_language()
+# built as the compiler is, its ints wrapping (scripts/lib/wap-beside.sh wap_stage_compiled)
+language.build.fast = yes
+# the kernel judges every function typed, so the census counts what it holds defined and what it refuses
+TYPES.judged_all = yes
+terms_made()
+# read as the compiler reads, its C functions' rules beside the language's (compiler.wap)
+rules_files_loaded(language, WAP_FOLDER)
+rules_files_loaded(language, WAP_FOLDER, BUILD_RULES)
+types = types_declared(language, WAP_FOLDER)
+library_code = library_code_of(language, types)
+library = statements_in(library_code.code)
+# the names every file given defines at its top, known before any is read, as the compiler knows its program's
+# (core/pipeline.wap words_known)
+# --defined: also list the key of every function instance the kernel holds as a definition, one `defined` line each, so
+# two trees' censuses can be diffed
+LIST_DEFINED = "--defined"
+files = args.filter(arg => arg != LIST_DEFINED)
+for file in files { words_known(language, read_notation(language, file)) }
+
+# Each module read, declared and prepared once a run, shared by every file and function probe that uses it: a file's
+# modules are the same values whichever file reaches them, as the compiler makes them (core/pipeline.wap
+# declared_modules, prepared, typed_file)
+# (each file is operated once a run by the pipeline itself, core/pipeline.wap operated_once)
+class Shared { declared: map<text, Node> = {}, prepared: map<text, list<Node>> = {} }
+shared = Shared()
+declared_once(module: Node) as Node := {
+	global shared
+	key = file_of(module) ?? ""
+	if not shared.declared.has(key) { shared.declared[key] = if key == "" then declared_operated(language, module) else declared_file(language, key) }
+	shared.declared[key]
+}
+# the files of modules, and the functions among statements as the typing stage holds them
+files_of(modules: list<Module>) as list<text> := modules.map(module => module.file)
+functions_in(statements: list) as list<Signature> := statements.filter(statement => statement is Define).map(function_of)
+# a file with the modules it uses, theirs first, as declared_modules gives them
+modules_of(file: text) as list<Module> := {
+	code = operated_file(language, file)
+	(modules_used(code, used => operated_file(language, used)) + [code]).map(declared_once).map(module_declared)
+}
+# a file with the modules it uses but those the types module uses, which are the library's (core/pipeline.wap typed_modules)
+library_held = used_modules(language, types.code).map(module => module.file)
+program_modules(file: text) as list<Module> := modules_of(file).filter(module => not module.file in library_held)
+prepared_once(module: Module, modules: list<Module>) as list := {
+	global shared
+	key = module.file
+	if not shared.prepared.has(key) { shared.prepared[key] = statements_in(prepared(language, module, modules, types)) }
+	shared.prepared[key]
+}
+# One typing state for the run, as the compiler types a program: the library's definitions and records, then each
+# module's joined once, its top-level values typed, then its functions typed alone, so a form is typed once and its
+# callees' types are there for the next. The modules of a closure join before any of their statements is typed, as the
+# compiler knows every record and definition before it types: modules that use each other (emit/lists.wap and
+# emitter.wap) see each other's records whichever comes first. A refusal leaves the state as it was before the form,
+# so it changes how no other form types; a top-level statement's refusal is kept with its module. A module that cannot
+# be bound whole joins with the statements that bind alone, so a refusal hides only its statement (probe reports it
+# with the file).
+class Run { state: TypingState, frame: TypeFrame, joined: map<text, list<Node>> = {}, refusals: map<text, list<text>> = {}, probed: map<text, Probed> = {} }
+run = Run(typing_state(library_code), TypeFrame())
+typing_joined(modules: list<Module>) := {
+	global run
+	keys = files_of(modules)
+	joining = keys.filter(key => not run.joined.has(key) and not key in library_held)
+	for module in modules.filter(module => module.file in joining) {
+		key = module.file
+		run.refusals[key] = []
+		statements = []
+		try statements = prepared_once(module, modules) catch e { statements = bound_alone(module, modules) }
+		run.joined[key] = statements
+		definitions_held(defines_in(statements), run.state)
+	}
+	# the records and the globals' written types of all of them added at once, as the compiler adds a program's, so each is shaped knowing the others
+	joined = joining.flat_map(key => run.joined[key])
+	records_added(joined, run.state)
+	globals_declared(joined, run.state)
+	run.state.changed_globals += joined.flat_map(statement => global_changes(statement, no)).map(change => change.name)
+	for key in joining {
+		for statement in run.joined[key].filter(statement => not (statement is Define) and not (statement is Record)) {
+			before = copied(run.state)
+			try typed_form(statement, run.state, run.frame, ø) catch e {
+				rolled_back(before)
+				run.refusals[key] += ["type\ta top-level statement: " + e.message]
+			}
+		}
+	}
+}
+# a module's statements bound one by one, as probe binds a file's (which reports their refusals)
+bound_alone(module: Module, modules: list<Module>) as list := {
+	bound_each(identified_program(lowered_program(language, module.code), library_around(module, types), modules_of_uses(module, modules)), no)
+}
+# a program's identified statements bound one by one, as the compiler binds them (a type's definition not), those that bind kept;
+# each refusal reported where it is `shown`
+bound_each(program: Identified, shown: bool) as list := {
+	kept = []
+	for statement in statements_computed(program.statements) {
+		try kept = kept + [bound(statement, program.scope, PROGRAM_DEPTH)] catch e { if shown { report("bind", e.message) } }
+	}
+	kept
+}
+# a module's refusals so far, typed in the run's state
+refusals_of(key: text) as list<text> := if run.refusals.has(key) then run.refusals[key] else []
+
+# How a file's program fared typed and emitted whole: the first refusal stops both, as in the compiler
+class Outcome { typed: bool = no, emitted: bool = no, refusal: text = "", file: text = "", modules: int = 0, ms: int = 0 }
+whole_typed(file: text) as Outcome := {
+	outcome = Outcome()
+	try {
+		code = typed_whole(file)
+		outcome.typed = yes
+		emitted(code, file, fast: language.build.fast)
+		outcome.emitted = yes
+	} catch e { outcome.refusal = e.message }
+	outcome
+}
+# A file typed whole as the compiler types it; the files of one closure, a cycle of modules that use each other, make
+# one program, typed once a run. A smaller closure inside it that refuses refuses it too, its refused form being
+# part of it (assumed: the bigger program's other definitions could add an overload that the refused call takes), so
+# the big closures are not typed again once a closure they hold refuses.
+closures: map<text, Outcome> = {}
+# each refused function's name, taken before a rollback drops the function value it may name
+refused_names: map<text, text> = {}
+whole_once(file: text) as Outcome := {
+	global closures
+	keys = files_of(program_modules(file))
+	key = keys.sorted().join(" ")
+	if closures.has(key) { return closures[key] }
+	for inner in keys {
+		inside = files_of(program_modules(inner))
+		if #inside < #keys and inside.all(each => each in keys) {
+			refused = whole_once(inner)
+			if not refused.typed {
+				closures[key] = Outcome(no, no, "as ${inner}, which it holds: " + refused.refusal)
+				return closures[key]
+			}
+		}
+	}
+	started = wall_clock_ms()
+	closures[key] = whole_typed(file)
+	closures[key].file = file
+	closures[key].modules = #keys
+	closures[key].ms = wall_clock_ms() - started
+	closures[key]
+}
+# the file typed whole with the modules it uses, as typed_file types it
+typed_whole(file: text) as Block := {
+	modules = modules_of(file)
+	own = program_modules(file)
+	whole = Block(own.flat_map(module => prepared_once(module, modules)))
+	typed_by_rules(language, whole, types.signatures, library_code, own.flat_map(module => module.signatures), modules.last.signatures, runs_statements(modules.last.code), files_used(own))
+}
+
+report(stage: text, message: text) := {
+	global front_refused
+	if stage in FRONT_STAGES { front_refused += 1 }
+	print "${stage}\t" + (message + use_missing(message)).replace("\n", " ")
+}
+# Wap's own source stays something wap reads: a spelling the front cannot read or lower, or a name it cannot bind (a
+# missing use), fails the census, so the source never drifts ahead of the compiler that has to read it; typing's
+# refusals are the road still ahead
+FRONT_STAGES = ["read", "lower", "declare", "bind"]
+front_refused = 0
+# A name nothing in scope defines, though a module the census read declares it: a missing `use`, which old warp's
+# transitive use hides from the suite; the refusal names the module (the name is what the refusal ends with)
+NOTHING_DEFINES = "nothing defines this name"
+use_missing(message: text) as text := {
+	if not message.contains(NOTHING_DEFINES) { return "" }
+	file = defining_file(message.split(": ").last)
+	if file == "" then "" else "; it is defined in ${file}, which this file does not use"
+}
+defining_file(name: text) as text := {
+	for key in shared.declared.keys {
+		if signatures_of(shared.declared[key]).any(signature => signature.name == name) { return key }
+	}
+	""
+}
+
+# the modules a file uses, as the compiler binds it in them
+used_around(file: text) as list<Module> := {
+	try {
+		modules = modules_of(file)
+		return modules_of_uses(modules#(#modules), modules)
+	} catch e { report("declare", e.message) }
+	[]
+}
+
+# a file's lines, and a line's statements: a rule's line stays whole, as rules_loaded reads `rule P => A; B` with B in
+# its template (core/rules/stages.wap sequence_rule)
+lines_of(code: Node) as list := match code { List(items, Bracket.None, Separator.Newline) => items; _ => [code] }
+statements_of_line(line: Node) as list := {
+	operated = operated_program(language, line)
+	if sequence_rule(operated) != operated then [line] else top_level_statements(line)
+}
+each_lowered(statements: list<Node>) as list<Node> := {
+	lowered_ok: list<Node> = []
+	for statement in statements {
+		try { lowered_ok = lowered_ok + statements_in(lowered_program(language, declared_code(language, statement))) } catch e { report("lower", e.message) }
+	}
+	lowered_ok
+}
+# a `use` or an `include` line: it brings in another file, no code of its own
+brings_a_file(statement: Node) as bool := [ModuleWord.Use, ModuleWord.Include].any(word => phrase_text(statement, text(word)) != ø)
+probe(file: text) as Tally := {
+	statements: list<Node> = []
+	try statements = lines_of(read_notation(language, file)).flat_map(statements_of_line).filter(statement => not brings_a_file(operated_program(language, statement))) catch e { report("read", e.message) }
+	used = used_around(file)
+	# each statement read in the file's own grammar, as the compiler reads it, so the rules it declares stay the file's
+	lowered_ok = read_in(language, file, () => each_lowered(statements))
+	program = identified_program(Block(lowered_ok), types.signatures, used)
+	# a types file's statements bind in the scope its library's do, all its files' definitions side by side
+	program.scope = library_code.scopes.get(file) ?? program.scope
+	bound_ok = bound_each(program, yes)
+	# typing: each function alone in the run's state (functions_probe), then the whole file as the compiler types it
+	# and emits it when no module of its closure refuses a form (whole_once); a types file is no program of its own
+	# but every program's library, typed function by function
+	counted = functions_probe(file)
+	outcome = if in_types(file) then Outcome() else whole_once(file)
+	if outcome.refusal != "" { report(if outcome.typed then "emit" else "type", outcome.refusal) }
+	whole = if in_types(file) then "typed: as every program's library, by function" else "typed: ${outcome.typed}, emitted: ${outcome.emitted}"
+	print "ok\t${#statements} statements, ${#lowered_ok} lowered, ${#bound_ok} bound, " + whole
+	for line in counted.lines { print line }
+	print "functions\ttyped ${counted.typed} of ${counted.functions} functions (${counted.by_calls} typed by their calls), ${counted.anys} places typed any"
+	Tally(1, if outcome.typed then 1 else 0, counted.functions, counted.typed, counted.anys)
+}
+
+# whether a file is the library every program is compiled with: in the types folder or sugar/, or a file the types
+# include from elsewhere (wap/nodes.wap)
+library_files = functions_in(library).map(function => function.module).unique
+in_types(file: text) as bool := file.starts_with(TYPES_FOLDER) or file.starts_with(SUGAR_FOLDER) or library_files.contains(file)
+# the files probed, those typed whole, the functions found, those typed alone, and the places in them typed any
+class Tally { files: int = 0, whole: int = 0, functions: int = 0, typed: int = 0, anys: int = 0 }
+added(a: Tally, b: Tally) as Tally := Tally(a.files + b.files, a.whole + b.whole, a.functions + b.functions, a.typed + b.typed, a.anys + b.anys)
+
+# The compiler's own source stays fully typed (any is for programs): the places of typed code whose type holds any
+anys_in(n: Node) as int := (if holds_any(fact_type(fact_of(n, TYPE))) then 1 else 0) + parts_of(n).map(anys_in).sum()
+holds_any(type: Term?) as bool := type == ANY_TERM or (type_parts(type) ?? []).any(holds_any)
+parts_of(n: Node) as list := match n { Key(left, op, right) => [left, right]; List(items, bracket, separator) => items; _ => [] }
+
+# Each function of a module whose parameters are typed, typed alone, as the compiler types it in its block
+# (core/analyze/types.wap block_typed), in the run's state, so a refusal names its function and hides no other; a
+# function of letters or untyped parameters is typed by its calls. What it finds is printed with the module's file.
+class Probed { functions: int = 0, typed: int = 0, by_calls: int = 0, anys: int = 0, lines: list<text> = [] }
+module_probed(key: text, own: list<Signature>) as Probed := {
+	global run
+	if run.probed.has(key) { return run.probed[key] }
+	p = Probed()
+	p.lines = refusals_of(key).map(refusal => refusal.replace("\n", " "))
+	for held in own {
+		name = held.name
+		if not all_typed(held, run.state.records) { p.by_calls += 1 } else {
+			p.functions += 1
+			before = copied(run.state)
+			try {
+				# naming no type, as a call names none, so it is the instance its callers use (core/analyze/types.wap alone_typed)
+				typed = function_typed(held, held.parameters, run.state, define_of(held, run.state), denoted: denoted_types(parameters_in(held, run.state)))
+				# counted before the unknowns left open default to any: typed alone, a global's empty `{}` is settled by
+				# the other functions that fill it, as the whole program types it
+				found = anys_in(typed.define)
+				all_settled(run.state)
+				p.typed += 1
+				if found > 0 { p.lines += ["any\t${name}: ${found} places typed any"] }
+				p.anys += found
+			} catch e {
+				rolled_back(before)
+				p.lines += ["type\t${name}: " + e.message.replace("\n", " ")]
+			}
+		}
+	}
+	run.probed[key] = p
+	p
+}
+# A file's functions probed, with those of every module of its closure, which decide whether it is typed whole; a
+# types file's functions are the library's, in the run's state from its start: none has a second copy
+functions_probe(file: text) as Probed := {
+	modules = []
+	try modules = modules_of(file) catch e { report("declare", e.message); return Probed() }
+	if in_types(file) { return module_probed(file, functions_in(library).filter(function => function.module == file)) }
+	typing_joined(modules)
+	for module in modules.filter(module => not module.file in library_held) {
+		key = module.file
+		module_probed(key, functions_in(run.joined[key]))
+	}
+	run.probed[modules.last.file]
+}
+# a typing state that knows the library's definitions and records
+typing_state(library: Library) as TypingState := {
+	s = TypingState()
+	definitions_held(defines_in(statements_in(library.code)), s)
+	records_added(statements_in(library.code), s)
+	globals_declared(statements_in(library.code), s)
+	s.changed_globals = statements_in(library.code).flat_map(statement => global_changes(statement, no)).map(change => change.name)
+	s.library_scopes = library.scopes
+	# the typed rules, as the compiler types with them: a subtype's condition is read through them
+	s.kind_rules = KindRules(language, scope_around(types.signatures, []))
+	# the library's values run before any program's statement
+	for value in library_values(statements_in(library.code)) { typed_form(value, s, top_frame(s), ø) }
+	s
+}
+# The state rolled back to one taken before a refused form: its lists are the prefixes they were, so their indexes,
+# shared with the state that refused, forget the places past them
+# a refused function named as its callers' refusals name it (core/analyze/calls.wap called_name), a function value
+# found among the state's lambdas
+named_in(refusal: Refusal, s: TypingState) as text := {
+	lambda = s.lambdas.get(refusal.key)
+	definition = definition_keyed(refusal.key, s) ?? (if lambda == ø then ø else function_of(lambda!))
+	if definition == ø then refusal.key else called_name(definition, s)
+}
+/* the run's state as it was before a refused form, the same state still: every Γ typing kept reads the state it was
+   made in (core/analyze/terms.wap Entering), so another one in its place would keep each refused one alive behind it */
+rolled_back(before: TypingState) := {
+	global refused_names
+	# what was refused stays known: a function refused once is refused to every caller after it, as the typing says
+	for refusal in run.state.refusals.filter(each => not refused_names.has(each.key)) { refused_names[refusal.key] = named_in(refusal, run.state) }
+	state_taken(before, run.state)
+	run.state.definition_names = NameIndex()
+	run.state.definition_keys = NameIndex()
+}
+copied(base: TypingState) as TypingState := {
+	s = TypingState()
+	state_taken(base, s)
+	s
+}
+# one state's fields given to another, each list and map its own, so what is typed in one adds nothing to the other;
+# what was refused is no part of it (rolled_back)
+state_taken(from: TypingState, to: TypingState) := {
+	to.instances = {}
+	for key in from.instances.keys { to.instances[key] = copy(from.instances[key]) }
+	to.definitions = copy(from.definitions)
+	to.entering = copy(from.entering)
+	to.typed_all = from.typed_all
+	to.waiting = from.waiting
+	to.waits_for_unknown = from.waits_for_unknown
+	to.holds_only = from.holds_only
+	to.defines = copy(from.defines)
+	to.records = from.records
+	to.conforming = copy(from.conforming)
+	to.lacked = from.lacked
+	to.reached = from.reached
+	to.functions = copy(from.functions)
+	to.finished = from.finished
+	to.within = from.within
+	to.global_values = copy(from.global_values)
+	to.kernel_words = copy(from.kernel_words)
+	to.globals = copy(from.globals)
+	to.unset = copy(from.unset)
+	to.declared = copy(from.declared)
+	to.lambdas = copy(from.lambdas)
+	to.conditions_made = copy(from.conditions_made)
+	to.holds_of = copy(from.holds_of)
+	to.dispatchers = copy(from.dispatchers)
+	to.joined = from.joined
+	to.final = from.final
+	to.captured = copy(from.captured)
+	to.found_in = copy(from.found_in)
+	to.letters_in = copy(from.letters_in)
+	to.around_of = copy(from.around_of)
+	to.lambdas_at = copy(from.lambdas_at)
+	to.gamma_at = copy(from.gamma_at)
+	to.late = copy(from.late)
+	to.open = copy(from.open)
+	to.at_entry = copy(from.at_entry)
+	to.resumed = copy(from.resumed)
+	to.unknowns = copy(from.unknowns)
+	to.el = from.el
+	to.deferred = copy(from.deferred)
+	to.settled_calls = copy(from.settled_calls)
+	to.ids = from.ids
+	to.kind_rules = from.kind_rules
+	to.library_scopes = copy(from.library_scopes)
+	to.reads = copy(from.reads)
+	to.ways = from.ways
+	to.reading = from.reading
+	to.boxed = copy(from.boxed)
+	to.dispatches = copy(from.dispatches)
+	to.members = copy(from.members)
+	to.retypings = copy(from.retypings)
+	to.fixed = copy(from.fixed)
+	to.rebound_globals = copy(from.rebound_globals)
+	to.changed_globals = copy(from.changed_globals)
+	to.global_terms = copy(from.global_terms)
+	to.function_globals = copy(from.function_globals)
+}
+
+total = Tally()
+for file in files {
+	print "== ${file}"
+	total = added(total, probe(file))
+}
+# The refusals that block the most functions, most first: a root, a refusal of a function's own, with the functions
+# refused for calling it, directly or through one another ("this calls …, which wap refuses", core/analyze/calls.wap)
+CALLS_REFUSED = ", which wap refuses"
+CALLS = "this calls "
+class Family { root: Refusal, name: text, size: int = 1 }
+refused_name(refusal: Refusal) as text := if refused_names.has(refusal.key) then refused_names[refusal.key] else named_in(refusal, run.state)
+called_refused(refusal: Refusal) as text := if refusal.message.contains(CALLS_REFUSED) then refusal.message.split(CALLS).last.split(CALLS_REFUSED)#1 else ""
+# the functions not yet blocked whose refusals name a blocked one as their callee
+callers_of(blocked: list<text>, refusals: list<Refusal>) as list<text> := refusals.filter(each => called_refused(each) in blocked and not (refused_name(each) in blocked)).map(refused_name).unique
+family_of(root: Refusal, refusals: list<Refusal>) as Family := {
+	family = Family(root, refused_name(root))
+	blocked = [family.name]
+	callers = callers_of(blocked, refusals)
+	while callers is not empty {
+		blocked = blocked + callers
+		callers = callers_of(blocked, refusals)
+	}
+	family.size = #blocked
+	family
+}
+families = run.state.refusals.filter(each => called_refused(each) == "").map(root => family_of(root, run.state.refusals)).sorted(by: family => -family.size)
+# who unblocks a family: the owner of its root's file, by the longest path of the Owners table (notes/agents/wap-owner.md "Owners")
+# that the file starts with; a root no row names says so, for warp-lead to give it one
+OWNERS_TABLE = "notes/agents/wap-owner.md"
+OWNERS_COLUMN = " | "
+NO_OWNER = "no owner in notes/agents/wap-owner.md"
+class Owned { path: text, owner: text }
+owned_in(row: text) as list<Owned> := {
+	cells = row.split(OWNERS_COLUMN)
+	if #cells != 3 { return [] }
+	cells#3.split("; ")#1.replace(" |", "").split(", ").map(path => Owned("wap/" + path, cells#2))
+}
+owners_table: text = read(OWNERS_TABLE)
+owned = owners_table.split("\n").filter(line => line.starts_with("| ")).flat_map(owned_in)
+owner_of(file: text) as text := {
+	rows = owned.filter(each => file.starts_with(each.path)).sorted(by: each => -#each.path)
+	if rows is empty then NO_OWNER else rows#1.owner
+}
+# the file a family's root is refused in, as its refusal names it first (core/errors.wap place_of)
+root_file(family: Family) as text := family.root.message.split(" line ")#1
+# each closure typed and emitted whole, the slowest first: where a faster compiler pays most
+for whole in closures.values.filter(each => each.file != "").sorted(by: each => -each.ms) {
+	print "closure\t${whole.ms} ms\t${whole.file} and the ${whole.modules - 1} modules it reaches, typed: ${whole.typed}"
+}
+for family in families { print "family\t${family.size} blocked by ${family.name}\t${owner_of(root_file(family))}\t" + family.root.message.replace("\n", " ") }
+print "total\t${total.whole} of ${total.files} files typed whole, ${total.typed} of ${total.functions} functions typed, ${total.anys} places typed any"
+print "assumed\t${TYPES.defined} function instances defined in the kernel, ${TYPES.assumed} assumed"
+print "effects\t" + CLAIM_WORDS.filter(word => TYPES.effects.has(word)).map(word => "${word} ${TYPES.effects[word]}").join(", ") + " function instances"
+if args.contains(LIST_DEFINED) {
+	for declaration in TYPES.environment.log.filter(each => each.kind is Defined) { print "defined\t${declaration.name}" }
+}
+# the term maker's meters over all it typed (wap/core/stage.wap): each 0 where every node read held its term
+print "meters\twalked ${stage_costs.walked}, rejected ${stage_costs.rejected}, empty roots ${stage_costs.empty_roots}, by effect ${stage_costs.by_effect}"
+# the outcomes of the enums entered so far (wap/core/analyze/inductives.wap), the assumed ones named
+enums_shown() as text := "${enums_were(ENUM_DEFINED)} enums defined in the kernel, ${enums_were(ENUM_OPEN) + enums_were(ENUM_REFUSED)} assumed: ${enums_were(ENUM_OPEN)} with a field of an open type, ${enums_were(ENUM_REFUSED)} refused${enums_named(ENUM_OPEN)}${enums_named(ENUM_REFUSED)}"
+enums_were(why: text) as int := #TYPES.enums.values().filter(each => each == why)
+enums_named(why: text) as text := TYPES.enums.keys().filter(id => TYPES.enums[id] == why).map(id => "; ${why}: ${word_key(id)}").join("")
+print "enums\t${enums_shown()}"
+# the file each function instance and each enum the kernel holds defined was written in, so the census gates the
+# theory's files alone (test/wap/ratchet_census.sh THEORY_FILES): a definer's id and an enum's key start with its
+# file's number; a declaration the kernel makes itself, `·add` or a `prim` row, is the kernel's
+KERNEL_FILE = "wap/kernel/"
+declared_file(name: text) as text := sources_read.keys.find(file => text(file_number(file)) == name.split("#")#1) ?? KERNEL_FILE
+for declaration in TYPES.environment.log.filter(each => each.kind is Defined) { print "defined_in\t${declared_file(declaration.name)}" }
+for id in TYPES.enums.keys().filter(id => TYPES.enums[id] == ENUM_DEFINED) { print "enum_in\t${declared_file(word_key(id))}" }
+if front_refused > 0 {
+	print "front\t${front_refused} refusals of reading, lowering or binding wap's own source"
+	raise "wap cannot compile what it is written in: ${front_refused} refusals of reading, lowering or binding its own source"
+}

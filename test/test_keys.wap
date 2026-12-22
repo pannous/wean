@@ -1,0 +1,19 @@
+# lib/keys.wap: the keys of a keyboard as an enum, named as the browser names them
+use keys
+use test.check
+
+check("a key is its browser name", Key.up == "ArrowUp", yes)
+check("ESC is the escape key", ESC == Key.escape, yes)
+check("RETURN is the enter key", RETURN == Key.enter, yes)
+check("a letter key shows as its letter", "${Key.a}", "a")
+check("no key is held without a window", held_key() == Key.none, yes)
+use events
+heard_key = Key.none
+on key { heard_key = key }
+emitted(KEY_EVENT, Key.q)
+check("on key runs its block naming the key that went down", heard_key, Key.q)
+escapes = 0
+on key Key.escape { escapes += 1 }
+emitted(KEY_EVENT, Key.q)
+emitted(KEY_EVENT, Key.escape)
+check("on key Key.escape runs for that key alone", escapes, 1)

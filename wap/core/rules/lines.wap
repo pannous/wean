@@ -1,0 +1,93 @@
+/* The program's lines as the rules read them (stage 1, core/rules/stages.wap): a line that starts with a word rules use
+   only inside their phrases continues the previous line, and a block the reader glues below a phrase belongs to it. */
+use core.rules.patterns
+use core.parse.operators
+use core.parse.operator_table
+use core.stage
+use kernel.forms
+use core.language
+
+# The items of a list, with the lines of a block continued.
+lines_of(language: Language, items: list, separator: Separator) as list := {
+	if STATEMENT_SEPARATORS.contains(separator) then lines_continued(language, items).map(line => own_line(language, line))
+	else items
+}
+
+/* A line starting with a word that rules use inside, but not at the start of, their phrases continues the previous
+   statement when it opened a phrase with that word: `if c {a}⏎else {b}` is one if, as is a `then` or `else` at a
+   line's start; a line ending in such a word of a phrase it opened takes only the next line:
+   `if c then⏎"a"⏎else⏎"b"` is one if. Words of unopened phrases belong to the program (core/parse/operators.wap). */
+lines_continued(language: Language, statements: list) as list := {
+	joined = []
+	for statement in statements {
+		before = if joined is empty then [] else phrase_items(joined.last)
+		if continued(language, before, statement) {
+			joined[#joined - 1] = replaced(joined.last, phrase_list(before + phrase_items(statement)))
+		} else {
+			joined.add(statement)
+		}
+	}
+	joined
+}
+/* A line starting with such a word that continues no phrase belongs to the program, as does the reader's assignment to
+   the phrase's last word: `text t = "a"`, with text inside the c extension's phrases, is (text t) = "a". */
+own_line(language: Language, statement: Node) as Node := match statement {
+	List(items, Bracket.None, Space) => match items.last {
+		Call(called, parts) => {
+			owned = continuation_word(language, spelling_written(items#1)) and Op.Assign == spelling_written(called)
+			place = phrase_list(items[.. #items - 1] + parts.take(1))
+			if owned then replaced(statement, Call(called, [place, parts#2])) else statement
+		}
+		_ => statement
+	}
+	_ => statement
+}
+continued(language: Language, before: list, statement: Node) as bool := {
+	before is not empty and (continues(language, statement, before) or continuation_item(language, before.last, before))
+}
+/* Lines indented below a phrase belong to the phrase; the reader glues them to its last word as a block. They
+   continue it with such a word: `x = if c then 1⏎	else 2` is `x = if c then 1 else 2`; otherwise the
+   block is the last part: `if c⏎	print "a"` is `if c {print "a"}`. A block glued on its line, `Point{x: 1}`,
+   stays with its word. The result is ø when no block is glued to a phrase. */
+unglued(language: Language, n: Node) as Node? := match n {
+	List(items, Bracket.None, Space) => {
+		split = block_split(items.last) ?? return ø
+		taken = block_taken(language, split#2, items) ?? return ø
+		replaced(n, phrase_list(items[.. #items - 1] + [split#1] + taken))
+	}
+	_ => ø
+}
+/* A phrase and the block glued on its line come apart when no rule fits them together: `class Point{x: int}` is
+   `class Point {x: int}`. The result is ø when no block ends the phrase. */
+apart(n: Node) as Node? := match n {
+	List(items, Bracket.None, Space) => {
+		split = block_split(items.last) ?? return ø
+		replaced(n, phrase_list(items[.. #items - 1] + split))
+	}
+	_ => ø
+}
+/* the code a block is glued to at its end, and that block: `1{else 2}`, `i in xs{…}` the operator's right side; ø when
+   no block ends it */
+block_split(n: Node) as list<Node>? := match n {
+	Key(word, Op.None, block) => if is_block(block) then [word, block] else ø
+	Call(called, arguments) => {
+		inner = if arguments is empty then ø else block_split(arguments.last)
+		if inner == ø then ø else [replaced(n, Call(called, arguments[.. #arguments - 1] + [inner#1])), inner#2]
+	}
+	_ => ø
+}
+# The parts a glued block gives the phrase it ends, or ø when it stays glued.
+block_taken(language: Language, block: Node, phrase: list) as list? := match block {
+	List(lines, Curly, separator) => {
+		statements = if STATEMENT_SEPARATORS.contains(separator) then lines else [List(lines, Bracket.None, separator)]
+		continued = lines_continued(language, statements)
+		if #continued == 1 and continues(language, continued#1, phrase) then phrase_items(continued#1)
+		else if has_fact(block, INDENTED) then [block]
+		else ø
+	}
+	_ => ø
+}
+continues(language: Language, statement: Node, opening: list) as bool := {
+	first = phrase_items(statement)#1
+	continuation_item(language, first, opening)
+}

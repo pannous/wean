@@ -1,0 +1,16 @@
+/* Other WebAssembly modules loaded into the program (lib/wasm.wap): a core module's exports called and listed. The
+   host's loading is not in the native wap yet. Each red line is a to-do, fixed by building the form */
+use wasm
+use file
+use test.check
+
+# (module (func (export "twice") (param i64) (result i64) local.get 0 i64.const 2 i64.mul))
+TWICE := [0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 126, 1, 126, 3, 2, 1, 0, 7, 9, 1, 5, 116, 119, 105, 99, 101, 0, 0, 10, 9, 1, 7, 0, 32, 0, 66, 2, 126, 11]
+path = temp_file()
+write_bytes(path, TWICE)
+m = load(path)
+check("an exported function is called", wasm_call(m, "twice", [21]), 42)
+check("a path stands for its module", wasm_call(path, "twice", [4]), 8)
+check("the exports are listed with their types", wasm_exports(m), { twice: "func(i64) -> i64" })
+delete_file(path)
+

@@ -1,0 +1,18 @@
+# programs `wap format` should print back as written (wiki/syntax.md): each red line is a to-do, fixed in wap/core/format.wap
+use test.check
+use test.wap.scripted
+
+check("wap format keeps a pattern's parts written as a group", formatted('pattern Pair = (Pair $first: Node $second: Node)'), 'pattern Pair = (Pair $first: Node $second: Node)')
+check("wap format keeps a raw text holding a hole opener raw", formatted('opener := «${»'), 'opener := «${»')
+check("wap format keeps the words between a rule's holes", formatted('rule $part of $whole => $whole.$part'), 'rule $part of $whole => $whole.$part')
+check("wap format keeps a return of a negative number one statement", formatted("f(x: int) as int := {\n\tif x < 0 { return -1 }\n\tx\n}"), "f(x: int) as int := {\n\tif x < 0 { return -1 }\n\tx\n}")
+check("wap format keeps a count of an unwrapped value's field a count of the field", formatted("class Box { items: list<int> }\ncount(b: Box?) as int := #b!.items"), "class Box { items: list<int> }\ncount(b: Box?) as int := #b!.items")
+check("wap format keeps a rule's pattern starting with ø", formatted('rule ø .. $end => Range(0, $end - 1)'), 'rule ø .. $end => Range(0, $end - 1)')
+check("wap format keeps the words of a phrase apart", formatted("x = 5\nprint type of x"), "x = 5\nprint type of x")
+check("wap format keeps the parentheses of a count used as a position", formatted("xs = [1, 2]\nprint xs#(#xs)"), "xs = [1, 2]\nprint xs#(#xs)")
+check("wap format keeps the indentation of a line inside a comment block", formatted("/* usage:\n     wap hello.wasm   run it\n   more */\nx = 1"), "/* usage:\n     wap hello.wasm   run it\n   more */\nx = 1")
+check("wap format writes a text holding a backslash raw", formatted('path := "a\\\\b"'), "path := «a\\b»")
+check("wap format keeps the backslash before a hole opener in a text holding »", formatted('t := "»\\\${x}"'), 't := "»\\\${x}"')
+check("wap format writes an invisible character of a text as its code", formatted('t := "a\\u{200b}b"'), 't := "a\\u{200b}b"')
+check("wap format writes a space other than the plain one as its code", formatted('t := "a\\u{2000}b"'), 't := "a\\u{2000}b"')
+check("wap format keeps a comment before a compound assignment once", formatted("f(xs: list<int>) := {\n\tys = xs\n\t# one more\n\tys += [1]\n\tys\n}"), "f(xs: list<int>) := {\n\tys = xs\n\t# one more\n\tys += [1]\n\tys\n}")

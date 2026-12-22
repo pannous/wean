@@ -1,0 +1,110 @@
+/* `wap verify program.wap` (wiki/law.md "Checking a law", wiki/proof.md "Checking proofs"), run as `verify.wasm
+   --seed <seed folder> [--module <file>] program.wap` by the native wap or with `--tree <root>` (options.wap): one verdict per law the
+   program states, in their order, the kernel's (laws.wap), after the answers to the questions it asks at its top.
+   Proved: its function computes to yes, or the provers proved it for every value of its binders and the kernel checked
+   the proof. FAILED: it computes to no. Untested: the kernel leaves it open, and the run's verdict stands in its place
+   (native/driver.wap). A refusal is printed in its law's place; the first refusal of the program ends the run. The run
+   fails when a law does. With --module, the program as it was typed for the verdicts is also written as a module whose
+   trial callers the run calls (native/run.wap laws_ran), so both judges judge one elaboration. */
+use prove.laws
+use prove.options
+use prove.verdicts
+use prove.lean
+use prove.certificates
+use extensions.wasm.modules
+use core.paths
+use core.type_notation
+use kernel.terms
+use kernel.environment
+use core.stage
+use core.analyze.declarations
+use core.analyze.modules
+use core.pipeline
+
+RESTS_ON := ", rests on "
+
+/* `use constructive` (wiki/proposition.md "Logic with excluded middle"): a proof resting on an axiom of the classical
+   module is refused, naming it */
+CONSTRUCTIVE := "constructive"
+CLASSICAL := "classical"
+# the axioms a program's proofs may not rest on: the classical module's, where the program uses constructive
+barred_axioms(modules: list<Module>) as list<text> := {
+	named = (module: Module, word: text) => file_module_name(module.file) == word
+	if not modules.any(module => named(module, CONSTRUCTIVE)) { return [] }
+	modules.filter(module => named(module, CLASSICAL)).flat_map(module => module.signatures.map(each => each.key))
+}
+/* A law's printed verdict or its refusal, and whether it fails the run: a broken law or a typing refusal fails it;
+   a proved law resting on an unproven one is Unproven, and one resting on axioms names them
+   (wiki/proof.md "What a proof rests on") */
+class Shown { said: text; fails: bool = no }
+verdict(law: TypedLaw, unproven: list<text>, names: map<text, text>, barred: list<text>) as Shown := {
+	if law.refused != ø { return Shown("${law.name}: ${law.refused!}", yes) }
+	typed = try typed_verdict(law) catch (refusal: text) {
+		refusal_only(refusal.message)
+		return Shown(refusal.message, yes)
+	}
+	axiom = if typed == Holds then resting_on(kernel_name(law)).find(each => barred.contains(each)) else ø
+	if axiom != ø { return Shown("${law.name}: ${REFUSED}${CONSTRUCTIVE} logic: it rests on ${axiom_named(axiom!, names)}, a classical axiom, which `use ${CONSTRUCTIVE}` refuses", yes) }
+	Shown("${law.name}: ${match typed { Holds => proved_said(law, unproven, names); Breaks => FAILED; Open => UNTESTED + (if law.assumed == ø then "" else ASSUMED_CALLED + law.assumed!); Unproven => UNPROVEN; Axiom => AXIOM }}", typed == Breaks)
+}
+/* the axioms a theorem of the kernel rests on, by their laws' names (a proof's theorem goes by its function's key); one
+   resting on a statement whose proof the compile refused is refused naming it: only what is proved proves (wiki/proof.md) */
+resting_named(kernel: text, names: map<text, text>, own: bool = yes) as list<text> := resting_on(kernel, own).map(key => axiom_named(key, names))
+# an axiom's kernel key shown by its law's name, else by its word
+axiom_named(key: text, names: map<text, text>) as text := names.get(key) ?? key_word(key)
+proved_said(law: TypedLaw, unproven: list<text>, names: map<text, text>) as text := {
+	if law.unproved != ø { return "refused by unproved law: it uses ${key_word(law.unproved!)}, which has no proof" }
+	resting = resting_named(kernel_name(law), names)
+	if resting_on(kernel_name(law)).any(axiom => unproven.contains(axiom)) then UNPROVEN else if resting is empty then PROVED else PROVED + RESTS_ON + resting.join(", ")
+}
+
+# The answer to `axioms of name` lists its axioms; a law that computes to yes rests on none.
+axioms_said(name: text, laws: list<TypedLaw>, names: map<text, text>) as text := {
+	law = laws.find(law => law.name == name)
+	if law == ø and declared_constant(name) == ø { return "axioms of ${name}: ${name} names no law, axiom or definition" }
+	"[${resting_named(if law == ø then name else kernel_name(law!), names, own: law != ø).join(", ")}]"
+}
+
+/* typing stopped by a refusal: what it refused before, a function the stopping line calls among them, is said first, so
+   the stop names its reason as a run does */
+try {
+	arguments = door_arguments(args)
+	stage_costs.on = arguments.costs
+	if arguments.certificates { certificates_taken(arguments.wap_folder, door_program(arguments), arguments.certify, arguments.signed, arguments.again) }
+	typed = laws_typed(arguments.wap_folder, door_program(arguments), tried: arguments.module != "")
+	laws = typed.laws
+	/* the modules of source the program uses, for `wap verify --all` to check in turn: the program's own is the last, the
+	   language's are left out, and the trial callers' library unless the program uses it itself */
+	trials_only = not read(door_program(arguments)).split("\n").contains(TRIALS_USE)
+	used = typed.front.modules.take(#typed.front.modules - 1).map(module => module.file).filter(file => not (trials_only and file_module_name(file) == TRIALS_MODULE))
+	if arguments.used != "" { write(arguments.used, used.filter(file => file.ends_with(SOURCE_ENDING) and not file.starts_with(in_folder(arguments.wap_folder, TYPES_FOLDER))).join("\n")) }
+	/* the library the module links written beside the compiler, as a compile writes it (extensions/wasm/modules.wap), what
+	   typing refused left out, so the other laws run; a program the emitter refuses (an axiom's proposition has no value)
+	   has no module: the run has nothing to judge, and why is said where a law waits for the run */
+	unran = ""
+	if arguments.module != "" {
+		try { write_bytes(arguments.module, program_module(typed)); held_written() } catch (e: text) { unran = e.message }
+	}
+	unproven = laws.filter(law => is_unproven(law.proof)).map(kernel_name)
+	names: map<text, text> = {}
+	for law in laws { names[kernel_name(law)] = law.name }
+	barred = barred_axioms(typed.front.modules)
+	verdicts = laws.map(law => verdict(law, unproven, names, barred))
+	for answer in typed.answers + typed.asked.map(name => axioms_said(name, laws, names)) { print answer }
+	for shown in verdicts { print shown.said }
+	if unran != "" and verdicts.any(shown => shown.said.contains(": ${UNTESTED}")) {
+		eprint "the laws did not run: ${unran}"
+	}
+	proved = (1 to #laws).list().filter(at => verdicts#at.said.starts_with("${laws#at.name}: ${PROVED}")).map(at => laws#at)
+	if arguments.lean != "" { write(arguments.lean, lean_written(TYPES.environment)) }
+	certificates_written()
+	lookups_said()
+	# the build carries the laws proved as theorems, which close the conditions they state in the programs using it
+	TYPES.theorems += proved.map(kernel_name)
+	if arguments.built != "" { write_bytes(arguments.built, program_module(typed, tried: no)) }
+	if arguments.costs { costs_said() }
+	if verdicts.any(shown => shown.fails) { exit(FAILED_EXIT) }
+} catch (refusal: text) {
+	for said in (TYPES.refused ?? {}).values { if not refusal.message.contains(said) { eprint said } }
+	stopped_by(refusal.message)
+}

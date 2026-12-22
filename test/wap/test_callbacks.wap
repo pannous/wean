@@ -1,0 +1,9 @@
+# lib/callbacks.wap (wiki/c.md): wap functions C calls back
+use test.check
+use test.wap.scripted
+
+# a C call made while another runs, from its callback, overwrites none of the outer call's copies: the list qsort sorts
+check("a callback's C calls leave the list its C sorts intact", ran("nested_c_calls", "use c\nuse callbacks\nqsort(base: list<int32>, count: i64, size: i64, compare: handle): void from 'c'\nxs: list<int32> = [int32(3), int32(1), int32(4), int32(2)]\nqsort(xs, 4, 4, c_callback((a, b) => int(field_i32(a, 0)) - int(field_i32(b, 0)) + strlen(\"a text of the inner call\") - 24, [\"handle\", \"handle\"]))\nprint(text([1, 2, 3, 4].map(i => int(xs#i))))"), "[1, 2, 3, 4]")
+# a function that gives nothing is a C callback too, answering 0 (wiki/c.md: an Objective-C delegate)
+c_library("notify", ["#include <stdint.h>", "void notify2(void (*f)(int64_t, int64_t)) { f(3, 4); f(0, 5); }"])
+check("a function that gives nothing is called back through c_callback", ran("resultless_callback", "use callbacks\nnotify2(f: handle): void from '${script.stage}/libnotify.dylib'\nhits: list<int> = []\nnoted(a: int, b: int) := { if a > 0 { hits.add(a + b) } }\nnotify2(c_callback(noted, [\"i64\", \"i64\"]))\nprint(text(hits))"), "[7]")

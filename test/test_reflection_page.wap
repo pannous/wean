@@ -1,0 +1,43 @@
+# the forms of wiki/reflection.md wap builds (the forms not built yet: test_reflection_wanted.wap)
+use test.check
+
+next(x: int) as int := x + 1
+step = 3
+held: list<any> = [next, (y) => y * step, 1, "next", {a: 1}]
+check("a function, a closure, a number, a text and a map in an any: only the function values are functions", held.map(value => value is function), [yes, yes, no, no, no])
+check("a function in an any is no map", held.map(value => value is map), [no, no, no, no, yes])
+class Spot { x: int; y: int; total() := x + y; scaled(k: int) as int := k * x }
+spot = Spot(3, 4)
+check("an instance's methods and dir", [spot.methods, dir(spot)], [["total", "scaled"], ["x", "y", "total", "scaled"]])
+# the area of a rectangle
+area(width: int, height: int) := width * height
+check("a function knows its name, parameters, signature and result type", [area.name, area.params, area.signature, area.return_type], ["area", ["width", "height"], "(width:int, height:int) -> int", "int"])
+check("a function's body and definition are its source as written", [area.body, area.dump, area.definition], ["width * height", "area(width: int, height: int) := width * height", "area(width: int, height: int) := width * height"])
+check("the comment right above a definition is its doc, which help shows below the signature", [area.doc, help(area)], ["the area of a rectangle", "area(width:int, height:int) -> int\nthe area of a rectangle"])
+def doubled(x: int) {
+	"doubles a number"
+	x*2
+}
+check("a text as the first statement of a body is the doc and is not run", [doubled.doc, "${doubled(4)}"], ["doubles a number", "8"])
+# after a blank line this is no doc
+
+greeting(name: text) := "hi ${name}!" # nor is this
+check("a function without a doc has the empty one", greeting.doc, "")
+check("a body written as a text with a hole is that text as written", greeting.body, "\"hi \${name}!\"")
+summed(n: int): int :=
+	total = 0
+	for i in 1 to n { total += i }
+	total
+check("a definition over several lines is kept whole", summed.dump, "summed(n: int): int :=\n\ttotal = 0\n\tfor i in 1 to n { total += i }\n\ttotal")
+class Mixer { params: list<text> }
+mixer = Mixer(["gain"])
+check("a real field wins over a reflection word", mixer.params, ["gain"])
+# a place on the plane
+class Place { x: int; y: int; length() := x * x + y * y }
+check("help of a class names its fields and methods, its doc below", help(Place), "class Place\nfields: x y\nmethods: length\na place on the plane")
+
+class Level { height: int }
+class Tower extends Level { floors: int }
+check("help of a class lists the fields it inherits, and no methods where it has none", help(Tower), "class Tower\nfields: height floors")
+check("dir of a function lists its words", dir(area), ["name", "params", "signature", "return_type", "doc", "body", "definition", "dump", "full", "help"])
+check("&area is the function area itself, never called", [dir(&area) == dir(area), type(&area) == type(area)], [yes, yes])

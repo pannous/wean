@@ -1,0 +1,67 @@
+# wap's commands and tools take these options, spelled as they are written on the command line.
+enum CommandOption {
+	# `--tree <root>` or `--seed <folder>`: the wap folder a tool reads the language from, a tree's wap/ or a seed's
+	Tree = "--tree", Seed = "--seed",
+	# `--module <file>`: wap verify writes the compiled program here, exporting each law's trial caller for the run.
+	Module = "--module",
+	/* `--built <file>`: wap verify writes the program here as a build: each condition it proved without its run check, each
+	   law it proved carried as a theorem for the programs using it */
+	Built = "--built",
+	# `--lean <file>`: wap verify writes what the kernel accepted as a Lean file here (prove/lean.wap).
+	Lean = "--lean",
+	/* `--certificates`: a build proves what it compiles, with the certificates that still hold, writing the certificates of
+	   all of it as wap verify does; `--signed <file>`: a certificate file in the wap folder the native wap found signed
+	   by wap's key; `--certify <file>`: the file the verify tool writes, in place of the program's own (scripts/certify.sh)
+	   (prove/certificates.wap) */
+	Certificates = "--certificates", Signed = "--signed", Certify = "--certify",
+	/* `--certified`: the program's own certificate (extensions/certified.wap): the check tool writes it, the compiler
+	   module says where a program with laws has none that holds */
+	Certified = "--certified",
+	/* `wap verify --again` trusts no certificate and writes them afresh; `--all` checks the laws of every module used too,
+	   each module the verify tool writes to the `--used <file>`, a line each */
+	Again = "--again", All = "--all", Used = "--used",
+	# `--strict` (wap verify) refuses an obligation left to the run (wiki/strict.md).
+	Strict = "--strict",
+	# The compiler module's `--sources` reads wap's sources instead of the warm state it holds (wap/compiler.wap).
+	Sources = "--sources",
+	# `wap format --comments <file>` formats only the comments and leaves the code as written.
+	Comments = "--comments",
+	# `-g` records which wap line each piece of the compiled module comes from (extensions/debug/dwarf.wap).
+	Debug = "-g",
+	# `--stage-costs` prints what each stage of the compile cost (core/stage.wap costed).
+	StageCosts = "--stage-costs",
+	# `--fast` builds every int as a wrapping i64, as `wap fast` does (wiki/fast.md)
+	Fast = "--fast",
+	# `wap format check --since <ref>` checks only the lines git diff shows changed since the ref.
+	Since = "--since",
+	# wap test's test runner waits for a free job slot.
+	Wait = "--wait",
+	# the native build script's: the native wap it builds with
+	Wap = "--wap",
+	# wap usage and wap rename's: the place of one definition, `--at <file:line:col>`, and the new name
+	At = "--at", Rename = "--rename",
+	# wap fix and wap apply's: the rule file, and listing what would change without writing it
+	Rules = "--rules", Check = "--check",
+	# wap build's: a wasm module instead of a native program, its trimming written `--trim=<level>`
+	Wasm = "--wasm", Trim = "--trim=",
+	# a run's caps, its GC heap, and a run without a window, sound or collector (`--muted` is another word for `--mute`)
+	MemoryGb = "--memory-gb", Seconds = "--seconds", HeapMb = "--heap-mb", NoWindow = "--no-window", Mute = "--mute",
+	Muted = "--muted", NoGc = "--no-gc",
+	# every command's own usage, and wap's version
+	Help = "--help", HelpShort = "-h", Version = "--version"
+}
+# An option's value and the arguments without the option and its value; "" if the option is not given.
+class Taken { value: text; rest: list<text> }
+option_taken(given: list<text>, options: list<CommandOption>) as Taken := {
+	at = (1 to #given).find(place => options.any(option => option == given#place)) ?? return Taken("", given)
+	if at == #given { raise "${given#at} takes a value" }
+	Taken(given#(at + 1), given.take(at - 1) + given.drop(at + 1))
+}
+# Every value of an option given once or more, and the arguments without them.
+class TakenAll { values: list<text>; rest: list<text> }
+options_taken(given: list<text>, option: CommandOption) as TakenAll := {
+	taken = option_taken(given, [option])
+	if taken.value == "" { return TakenAll([], given) }
+	more = options_taken(taken.rest, option)
+	TakenAll([taken.value] + more.values, more.rest)
+}

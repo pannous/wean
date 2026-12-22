@@ -1,0 +1,56 @@
+# a program's routes (wiki/html.md "Routes", lib/router.wap), served over HTTP by lib/web.wap and answering a WAGI
+# request by lib/wagi.wap: what wap does not build yet, each red line a to-do
+use file
+use process
+# TODO (card use-root-first) `use regex` once lib/ is searched before lib/crates/
+use lib.regex
+use test.check
+use test.wap.scripted
+
+# how long the server gets to say it is serving
+WAIT_STEPS := 40
+STEP_MS := 250
+
+# the routes of wiki/html.md and a few more, each answer a text
+routes = "use router\nget \"/teapot\" {\n\tstatus 418\n\theader \"X-Wap\" \"brewed\"\n\t\"short and stout\"\n}\nget \"/users/:id:int\" { \"user \" + (parameter(\"id\") ?? \"none\") + (request.query.get(\"tab\") ?? \"\") }\nget \"/files/:path*\" { parameter(\"path\") ?? \"\" }\npost \"/todos\" { \"got \" + (request.form.get(\"item\") ?? request.body) }\nget \"/data\" { {n: 1} }"
+
+# the server started once it says where it serves, what it said till then
+server_compiled = compiled("server", routes + "\nuse web\nserve(0)")
+said_serving(started: Child): text := {
+	said = ""
+	step = 0
+	while step < WAIT_STEPS and not said.contains("serving") and server_compiled.status == 0 {
+		sleep_ms(STEP_MS)
+		said = read(started.out)
+		step += 1
+	}
+	said
+}
+server = start([script.wap, module_of("server")], merged: yes)
+said_so_far = said_serving(server)
+port = first_match(said_so_far, "localhost:[0-9]+") ?? ""
+# what the server answers to curl's request, its status line and headers too with -i, line ends as \n
+asked(words: list<text>): text := if port == "" then [server_compiled.out, said_so_far].join("\n").split("\n").take(3).join("\n") else run(["curl", "-s"] + words).out.replace("\r", "")
+at(path: text): text := "http://${port}${path}"
+
+check("a route's status, headers and text", asked(["-i", at("/teapot")]), "HTTP/1.1 418 I'm a teapot\nContent-Type: text/plain; charset=utf-8\nX-Wap: brewed\nContent-Length: 15\nConnection: close\n\nshort and stout")
+check("a typed parameter and the query", asked([at("/users/7?tab=x")]), "user 7x")
+check("a typed parameter takes only its type", asked([at("/users/ann")]), "no route answers GET /users/ann")
+check("a repeated parameter takes the rest of the path", asked([at("/files/a/b.txt")]), "a/b.txt")
+check("a form's POST answers by sending the browser back", grepped(asked(["-i", "-d", "item=tea", "-H", "Referer: /list", at("/todos")]), "^(HTTP|Location)"), "HTTP/1.1 303 See Other\nLocation: /list")
+check("a POST's body", asked(["-d", "raw", "-H", "Content-Type: text/plain", at("/todos")]), "got raw")
+check("an answer that is no text is JSON", grepped(asked(["-i", at("/data")]), "^(Content-Type|\\{)"), "Content-Type: application/json\n{\"n\":1}")
+stop(server)
+waited(server)
+
+# a WAGI request: the routes compiled once, run with a request's CGI variables
+wagi_compiled = compiled("wagi_routes", routes + "\nuse wagi\nroutes_wagi()")
+wagi(variables: list<text>, input: text? = ø): text := then_ran(wagi_compiled, () => said(["env"] + variables + [script.wap, module_of("wagi_routes")], input: input))
+check("a WAGI request answered CGI-style", wagi(["REQUEST_METHOD=GET", "PATH_INFO=/users/7", "QUERY_STRING=tab=%21"]), "Status: 200\nContent-Type: text/plain; charset=utf-8\n\nuser 7!")
+check("a WAGI POST's body is read from standard input, a form's fields too", [wagi(["REQUEST_METHOD=POST", "PATH_INFO=/todos", "CONTENT_LENGTH=3", "CONTENT_TYPE=text/plain"], input: "raw"), wagi(["REQUEST_METHOD=POST", "PATH_INFO=/todos", "CONTENT_LENGTH=8", "CONTENT_TYPE=application/x-www-form-urlencoded"], input: "item=tea")].map(answer => answer.split("\n").last).join(" "), "got raw got tea")
+# a server started with --address listens on that address only and says so
+local_server = start([script.wap, module_of("server"), "--address", "127.0.0.1"], merged: yes)
+local_port = first_match(said_serving(local_server), "127.0.0.1:[0-9]+") ?? ""
+check("a server listens on the address it is given", if local_port == "" then "no port" else run(["curl", "-s", "http://${local_port}/users/7"]).out, "user 7")
+stop(local_server)
+waited(local_server)

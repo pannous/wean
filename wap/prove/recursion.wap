@@ -1,0 +1,380 @@
+/* A structural recursion enters the kernel (notes/theory.md "The run trust base"): a function matching a parameter of a program's enum
+   and calling itself on that value's fields is the enum's course, `Tree·course(motive, step, t)`. The motive gives the
+   other parameters' function type, so a call may change them; the step is the match on the value, the values below it
+   riding the match, and a call on a field of the case is the field's hypothesis in them (courses.wap). */
+
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use kernel.terms
+use kernel.environment
+use kernel.inductive
+use kernel.nested
+use kernel.typing
+use kernel.compute
+use kernel.equal
+use kernel.recursors
+use kernel.counting
+use kernel.logic
+use kernel.equality
+use core.analyze.types
+use core.analyze.terms
+use core.analyze.effects
+use core.analyze.sizes
+use prove.courses
+use prove.bodies
+
+# A choice may take values apart this many times before its condition decides.
+GUARD_DEPTH := 4
+# A choice's condition may compute this many more steps; one on a large number gives up and leaves no course.
+GUARD_STEPS := 100000
+
+/* A structural recursion compiled from the term typing wrote of its body (bodies.wap closed_define), its calls of itself
+   applications of the instance's promised constant: the course of the parameter the body takes apart, or that a choice
+   in it waits on, its step the body at the step's value, each call of itself on a value below that value's hypothesis
+   given the other arguments; ø for a body that calls itself on a value below none (x: the reading under the
+   function's parameters, the variables of the body's term its Define holds) */
+course_compiled(typed: TypedFunction, x: Entering) as Term? := {
+	if not calls_itself(typed) { return ø }
+	body = beta(closed_term(typed, x) ?? return ø, x.variables)
+	by_equations = equating(x.c)
+	taken = taken_value(body, by_equations) ?? return ø
+	place = x.variables.index_where(variable => same(variable, taken))
+	if place <= 0 { return ø }
+	coursed(typed, place, taken, (value: Term) => value, body, x, by_equations)
+}
+/* the course of a value the body takes apart, its parameter at place `wrap` of that value: the course of the value's
+   type where it holds itself, else the value taken apart into its cases and the course of what each case's body takes
+   apart, so `if n <= 0 then 1 else n * f(n - 1)` on an int is the count's course of c where n is natural(c), n - 1
+   there natural of the count below c */
+coursed(typed: TypedFunction, place: int, taken: Term, wrap: (Term) -> Term, body: Term, x: Entering, by_equations: Checker) as Term? := {
+	domain = type_of(x.c, taken)
+	if not taken_apart(domain) { return ø }
+	if recursive_enum(domain) {
+		return match course_of(TYPES.environment, enum_key(domain)) {
+			Through(name) => course_made(typed, place, taken, wrap, domain, body, x, by_equations)
+			Without(reason) => ø
+		}
+	}
+	result = kernel_result(typed, x.by_key, x.s) ?? return ø
+	parameter = variable_id(x.variables#place)
+	y = entered(x.c, "y", domain)
+	# a case where the body takes nothing apart holds no call of itself once its choices compute
+	plain = Course(instance_key(typed), place, (value: Term) => value, by_equations, wrap)
+	taken_apart_into(domain, lambdas([y], replaced_by(result, parameter, wrap(y.variable))), (id, r) => minor_of(id, ø, r, value => ø, x, (inside, value, fields) => {
+		cased = replaced_by(body, variable_id(taken), value)
+		next = taken_value(cased, by_equations)
+		if next == ø or not holds_variable(value, next!) { return compiled(cased, Compiling(plain, [], [], GUARD_DEPTH), inside) }
+		coursed(typed, place, next!, (v: Term) => wrap(replaced_by(value, variable_id(next!), v)), cased, inside, by_equations)
+	}), taken, x)
+}
+/* the value a term takes apart where it is made: its recursor's major premise, or the free variable a choice's
+   condition waits on */
+taken_value(t: Term, c: Checker) as Term? := {
+	major = major_of(t, c) ?? return ø
+	if not same(type_of(c, major), BOOL_TERM) { return major }
+	waiting_on(c, decided(major, c))
+}
+# a choice's condition computed as far as the guard's steps go
+decided(condition: Term, c: Checker) as Term := within_steps(c, GUARD_STEPS, () => computed(c, condition))
+# the facts of the recursor a term applies, ø for a term of another head
+applied_facts(c: Checker, t: Term) as RecursorFacts? := match (declared_at(c.environment, constant_id(head(t))) ?? return ø).kind {
+	Recursor(facts) => facts
+	_ => ø
+}
+# the value a recursor applied takes apart, ø for a term of another head
+major_of(t: Term, c: Checker) as Term? := {
+	major = before_major(applied_facts(c, t) ?? return ø) + 1
+	if #arguments(t) >= major then arguments(t)#major else ø
+}
+/* the course of the parameter's type, its step the body at the step's value with the other parameters the step's own
+   binders, the values below it the step's second binder */
+course_made(typed: TypedFunction, place: int, recursed: Term, wrap: (Term) -> Term, domain: Term, body: Term, x: Entering, by_equations: Checker) as Term? := {
+	s = x.s
+	result = kernel_result(typed, x.by_key, s) ?? return ø
+	others = (1 to #typed.arguments).list().filter(at => at != place)
+	# GUESS (item 4): the motive and the step's binders read the others' types with the recursed parameter taken for the step's own
+	locals = parameters_locals(typed, s, x.by_key)
+	recursed_id = variable_id(locals#place.variable)
+	motive_value = entered(x.c, "x", domain)
+	taking = (term: Term) => replaced_by(term, recursed_id, wrap(motive_value.variable))
+	motive = lambdas([motive_value], pis(others.map(at => Local(locals#at.binder, taking(locals#at.domain), locals#at.variable)), taking(result)))
+	level = motive_level(motive, recursed, x.c)
+	# below and course take the type's parameters first, `nat` of `Stack<nat>` (courses.wap)
+	given = parameters_given(domain, member_facts(domain))
+	below_of = (value: Term) => apply_all(constant_of(TYPES.environment, enum_key(domain) + BELOW_SUFFIX, [level]), given + [motive, value])
+	step_value = entered(x.c, "x", domain)
+	step_below = entered(x.c, "below", below_of(step_value.variable))
+	step_others = others.map(at => entered(x.c, "_", replaced_by(locals#at.domain, recursed_id, wrap(step_value.variable))))
+	step_locals = [step_value, step_below] + step_others
+	# the body at the step's value, the other parameters the step's own
+	at_step = (1 to #others).list().fold(replaced_by(body, variable_id(recursed), step_value.variable), (t, at) => replaced_by(t, variable_id(x.variables#(others#at)), step_others#at.variable))
+	inside = x.under(step_locals, [x.binders#place, NO_BINDER] + others.map(at => x.binders#at))
+	course = Course(instance_key(typed), place, below_of, by_equations, wrap)
+	step = compiled(at_step, Compiling(course, [Known(step_value.variable, step_below.variable)], [], 0), inside) ?? return ø
+	apply_all(constant_of(TYPES.environment, enum_key(domain) + COURSE, [level]), given + [motive, lambdas(step_locals, step), recursed] + others.map(at => x.variables#at))
+}
+/* a recursion being compiled: its function's key, the place of the parameter a course takes apart, the type of the
+   values below a value, the checker that computes by the count's equations too (kernel equating), so `n - 1` meets the
+   count below n, the parameter as the value taken apart gives it (natural(c) of an int's count c), and for one that
+   ends by a measure its recursion below the bound */
+class Course { key: text; place: int; below_of: (Term) -> Term; by_equations: Checker; wrap: (Term) -> Term = (t: Term) => t; measured: Measured? = ø }
+# a value known where a step is compiled, and a term of it: the values below it, or its hypothesis
+class Known { value: Term; term: Term }
+/* a step's term being compiled: the values whose values below are known, the values whose hypotheses are, and how
+   many times a choice took a value apart */
+class Compiling { course: Course; belows: list<Known>; hypotheses: list<Known>; depth: int }
+/* a term of a course's step, compiled: a call of the function itself on a value below, that value's hypothesis; a
+   choice whose condition computes, the arm it chooses; a choice waiting on a value whose values below are known, or
+   on one of an enum that holds no value of itself, that value taken apart with the choice in each case; a recursor on
+   a value whose values below are known, those riding it into each case; ø where a call of the function itself is on
+   no value below */
+compiled(t: Term, k: Compiling, x: Entering) as Term? := {
+	if not names_constant(t, k.course.key) { return t }
+	if constant_name(head(t)) == k.course.key { return if k.course.measured == ø then own_called(arguments(t), k, x) else measured_called(arguments(t), k.course.measured!, k, x) }
+	major = major_of(t, x.c)
+	if major != ø and same(type_of(x.c, major!), BOOL_TERM) {
+		condition = decided(major!, k.course.by_equations)
+		truths = TYPES.environment.literals!
+		if same(condition, truths.yes_case) or same(condition, truths.no_case) {
+			chosen = eliminated(k.course.by_equations, head(t), arguments(t)) ?? return ø
+			return compiled(beta(head(chosen), arguments(chosen)), k, x)
+		}
+		# a measured recursion's choice proves its calls' fall under its premise, as the condition is written
+		if k.course.measured != ø { return premised_compiled(t, major!, k, x) }
+		waiting = waiting_on(k.course.by_equations, condition)
+		if waiting != ø and k.depth < GUARD_DEPTH {
+			split = taken_apart_at(waiting!, value => replaced_by(type_of(x.c, t), variable_id(waiting!), value), (case, value, bound, inside, below) => compiled(replaced_by(t, variable_id(waiting!), value), below, inside), Compiling(k.course, k.belows, k.hypotheses, k.depth + 1), x)
+			if split != ø { return split }
+		}
+	} else if major != ø and ridden(major!, k, x) != ø {
+		split = minors_riding(t, major!, k, x)
+		if split != ø { return split }
+	}
+	if k.course.measured != ø { return items_compiled(t, k.course.measured!, k, x) ?? descended(t, k, x) }
+	descended(t, k, x)
+}
+/* a choice no split decides, in a recursion that ends by a measure: each arm compiled under the premise of its case, so
+   a call there proves its measure falls by it, `n - 1` below n where `n <= 0` is no */
+premised_compiled(t: Term, condition: Term, k: Compiling, x: Entering) as Term? := {
+	given = arguments(t)
+	if #given != 4 { return ø }
+	truths = TYPES.environment.literals!
+	arm = (case: Term, minor: Term) => premised_read(condition, case, x, (inside, holds) => compiled(minor, k, inside))
+	premised_choice(beta(given#1, [condition]), PremisedArms(condition, arm(truths.no_case, given#2) ?? return ø, arm(truths.yes_case, given#3) ?? return ø, x.c))
+}
+/* what rides a value taken apart: the values below it, or in a recursion that ends by a measure the premise that the
+   measure is below the bound, where its statement reads the value */
+ridden(value: Term, k: Compiling, x: Entering) as Term? := {
+	if k.course.measured == ø { return known_term(k.belows, value, k) }
+	premise = k.belows#1.term
+	if holds_variable(type_of(x.c, premise), value) then premise else ø
+}
+# a call of the function itself on a value below: the value's hypothesis, given the other arguments
+own_called(given: list<Term>, k: Compiling, x: Entering) as Term? := {
+	place = k.course.place
+	if #given < place { return ø }
+	hypothesis = known_term(k.hypotheses, given#place, k) ?? return ø
+	apply_all(hypothesis, compiled_all(given.take(place - 1) + given.drop(place), k, x) ?? return ø)
+}
+compiled_all(terms: list<Term>, k: Compiling, x: Entering) as list<Term>? := {
+	read = terms.map(t => compiled(t, k, x))
+	if read.any(t => t == ø) then ø else read.map(t => t!)
+}
+# the term known of a value, the innermost first, the values compared by the count's equations too
+known_term(known: list<Known>, value: Term, k: Compiling) as Term? := (known.reverse.find(each => equal(k.course.by_equations, value, each.value)) ?? return ø).term
+# a term's parts compiled, each binder's body under a variable of its domain
+descended(t: Term, k: Compiling, x: Entering) as Term? := match t.shape {
+	Apply(function, argument) => {
+		parts = compiled_all([head(t)] + arguments(t), k, x) ?? return ø
+		apply_all(parts#1, parts.drop(1))
+	}
+	Lambda(binder, domain, body) => bound_compiled(binder, domain, body, k, x, (local, inner) => lambdas([local], inner))
+	Pi(binder, domain, body) => bound_compiled(binder, domain, body, k, x, (local, inner) => pis([local], inner))
+	LetIn(binder, type, held, body) => {
+		value = compiled(held, k, x) ?? return ø
+		bound_compiled(binder, type, body, k, x, (local, inner) => let_in(binder, local.domain, value, abstracted(inner, variable_id(local.variable))))
+	}
+	Projection(structure, field, of) => projection(structure, field, compiled(of, k, x) ?? return ø)
+	_ => t
+}
+bound_compiled(binder: text, domain: Term, body: Term, k: Compiling, x: Entering, closed: (Local, Term) -> Term) as Term? := {
+	local = entered(x.c, binder, compiled(domain, k, x) ?? return ø)
+	closed(local, compiled(instantiated(body, local.variable), k, x.under([local], [NO_BINDER])) ?? return ø)
+}
+/* a recursor on a value whose values below are known: the values below riding it, its motive over them, each case's
+   minor premise taking the values below the case's value after its own binders; ø for a minor that reads its
+   hypotheses, which a match typing reads never does */
+minors_riding(t: Term, major: Term, k: Compiling, x: Entering) as Term? := {
+	facts = applied_facts(x.c, t) ?? return ø
+	# the major's own type's recursor, its first motive the major's: not one of a nested block's for a container in it
+	if facts.indices != 0 or constant_name(head(t)) != recursor_name(word_key(constant_id(head(type_of(x.c, major))))) { return ø }
+	given = arguments(t)
+	motive = given#(facts.parameters + 1)
+	minors = given.drop(facts.parameters + facts.motives).take(facts.minors)
+	split = taken_apart_at(major, value => beta(motive, [value]), (case, value, bound, inside, below) => {
+		read = beta(minors#case, bound)
+		if bound.any(variable => not holds_variable(value, variable) and holds_variable(read, variable)) { return ø }
+		compiled(read, below, inside)
+	}, k, x) ?? return ø
+	apply_all(split, compiled_all(given.drop(before_major(facts) + 1), k, x) ?? return ø)
+}
+holds_variable(t: Term, variable: Term) as bool := not same(abstracted(t, variable_id(variable)), t)
+/* a value taken apart into its cases, the result at each the motive gives over it: the values below it riding into
+   each case where they are known, its recursive fields' values below and hypotheses known there; plainly by its
+   recursor where they are not and its type holds no value of itself; each case read by `read` (its place among the
+   cases, its value, the minor's binders of its fields and hypotheses, the reading under them and what is known there) */
+taken_apart_at(value: Term, motive_over: (Term) -> Term, read: (int, Term, list<Term>, Entering, Compiling) -> Term?, k: Compiling, x: Entering) as Term? := {
+	domain = type_of(x.c, value)
+	if not taken_apart(domain) { return ø }
+	below = ridden(value, k, x)
+	if below == ø and recursive_enum(domain) and k.course.measured == ø { return ø }
+	# the type riding at a value y: the values below y, or the measure's premise read at y
+	riding_at = (y: Term) => if k.course.measured == ø then k.course.below_of(y) else replaced_by(type_of(x.c, below!), variable_id(value), y)
+	y = entered(x.c, "y", domain)
+	motive = lambdas([y], if below == ø then motive_over(y.variable) else pis([entered(x.c, BELOW_BINDER, riding_at(y.variable))], motive_over(y.variable)))
+	riding = (case_value: Term) => if below == ø then ø else riding_at(case_value)
+	cases = block_of(TYPES.environment, head(domain), text(Keyword.Match)).block.types#1.cases
+	pair = (TYPES.environment.products!).pair
+	taken = taken_apart_into(domain, motive, (id, r) => minor_of(id, ø, r, riding, x, (inside, case_value, fields) => {
+		at = (term: Term) => replaced_by(term, variable_id(value), case_value)
+		recursive = case_fields(case_value, #fields).filter(field => equal(inside.c, type_of(inside.c, field), domain))
+		# the minor's fields and hypotheses, one for each field of a type of the block, a nested container's too
+		bound = inside.variables.drop(#x.variables).take(#inside.variables - #x.variables - (if below == ø then 0 else 1))
+		# the values below a case's value: for each recursive field in turn a pair of its hypothesis and the values below it
+		carried = if below == ø or k.course.measured != ø then [] else (1 to #recursive).list().map(place => projection(pair, 1, (2 to place).list().fold(last(inside.variables), (path, step) => projection(pair, 2, path))))
+		belows = (1 to #carried).list().map(place => Known(recursive#place, projection(pair, 2, carried#place)))
+		# a call of itself names its parameter, `wrap` of the value below
+		hypotheses = (1 to #carried).list().map(place => Known(k.course.wrap(recursive#place), projection(pair, 1, carried#place)))
+		# what rode into the case is known there by the case's own binder
+		moved = (known: list<Known>) => known.map(each => Known(at(each.value), if below != ø and same(each.term, below!) then last(inside.variables) else each.term))
+		read(cases.index_where(case => named_id(TYPES.environment, case.name) == id), case_value, bound, inside, Compiling(k.course, moved(k.belows) + belows, moved(k.hypotheses) + hypotheses, k.depth))
+	}), value, x) ?? return ø
+	if below == ø then taken else apply(taken, below!)
+}
+# whether a type is one enum of one type that may be taken apart into any universe, and whether a case holds itself,
+# at any of its parameters: `Stack<nat>`'s item holds a `Stack<T>`
+taken_apart(domain: Term) as bool := match (declaration(TYPES.environment, enum_key(domain)) ?? return no).kind {
+	Inductive(facts) => facts.any_motive and #facts.block.types == 1
+	_ => no
+}
+recursive_enum(domain: Term) as bool := block_of(TYPES.environment, head(domain), text(Keyword.Match)).block.types#1.cases.any(case => domains_of((declared_at(TYPES.environment, named_id(TYPES.environment, case.name)!)!).type).any(field => same(head(field), head(domain))))
+# The environment declares a type by its key, which may differ from the word a program writes.
+enum_key(domain: Term) as text := word_key(constant_id(head(domain)))
+/* The free variable a term's computing waits on: the value its recursor takes apart, or what that value waits on; ø
+   for a term that waits on none */
+waiting_on(c: Checker, t: Term) as Term? := {
+	stuck = computed(c, t)
+	match head(stuck).shape {
+		Free(id) => if arguments(stuck) is empty then stuck else ø
+		_ => waiting_on(c, major_of(stuck, c) ?? return ø)
+	}
+}
+
+/* A recursion that ends by a measure (notes/coc-t5c-measures.md): a function whose every call of itself has a smaller
+   measure than its own, the sum of its parameters' sizes, is the count's recursor on a bound above its measure. At
+   zero no measure is below the bound; at a successor its body's term is compiled with each call of itself the
+   recursion one below, given that the call's measure is below the bound, from the provers' proof that it is below the
+   function's. The premise that the function's measure is below the bound rides each value taken apart that it reads,
+   so a call in a case proves its measure below the case's: interleave(a, b) on `s(m)` of a */
+class Measured { measure: Term; below: Term; bound: Term; result: Term }
+measured_compiled(typed: TypedFunction, x: Entering) as Term? := {
+	if not calls_itself(typed) { return ø }
+	result = kernel_result(typed, x.by_key, x.s) ?? return ø
+	locals = typed.locals
+	sizes = sizes_known(TYPES.environment, locals)
+	if sizes is empty { return ø }
+	measure = lambdas(locals, summed(TYPES.environment, sizes))
+	start = successor_of(TYPES.environment, summed(TYPES.environment, sizes))
+	# The function takes every value whose measure is below k, given proof that it is.
+	bounded = (k: Term) => pis(locals + [entered(x.c, MEASURE_PREMISE, at_most_yes(start, k))], result)
+	count = named_constant(COUNT)
+	k = entered(x.c, "k", count)
+	zero_premise = entered(x.c, MEASURE_PREMISE, at_most_yes(start, named_constant(COUNT_ZERO)))
+	at_zero = lambdas(locals + [zero_premise], apply_all(named_constant(FALSE_ELIM, [level_of(x.c, result)]), [result, apply(named_constant(NO_IS_NOT_YES), zero_premise.variable)]))
+	bound = entered(x.c, "k", count)
+	below = entered(x.c, "below", bounded(bound.variable))
+	premise = entered(x.c, MEASURE_PREMISE, at_most_yes(start, successor_of(TYPES.environment, bound.variable)))
+	course = Course(instance_key(typed), 0, value => value, equating(x.c), measured: Measured(measure, below.variable, bound.variable, result))
+	known = locals.map(local => Known(local.variable, premise.variable))
+	body = compiled(beta(closed_term(typed, x) ?? return ø, variables(locals)), Compiling(course, known, [], 0), x.under([bound, below, premise], [NO_BINDER, NO_BINDER, NO_BINDER])) ?? return ø
+	at_step = lambdas([bound, below] + locals + [premise], body)
+	# the levels the result and the recursion's motive live at, so a proof or a function of types is read too
+	recursion = apply_all(named_constant(recursor_name(COUNT), [level_of(x.c, bounded(k.variable))]), [lambdas([k], bounded(k.variable)), at_zero, at_step, start])
+	apply_all(recursion, variables(locals) + [apply(named_constant(AT_MOST_SAME), start)])
+}
+# This binds the premise that a measure is below a bound.
+MEASURE_PREMISE := "·measured"
+# `at_most(m, n) == yes`
+at_most_yes(m: Term, n: Term) as Term := truths_equal(TYPES.environment, apply_all(named_constant(AT_MOST), [m, n]), (TYPES.environment.literals!).yes_case)
+/* a call of the function itself in its measured recursion: the recursion below the bound at the call's arguments,
+   given that the call's measure is below the bound, chained from the provers' proof that it is below the function's
+   at the values the parameters are known as there (`s(m)` for a in the case `s(m)`) and the premise riding there; a
+   call on an item whose fall its choice premised (itemwise) takes that premise */
+measured_called(given: list<Term>, m: Measured, k: Compiling, x: Entering) as Term? := {
+	if #given != #k.belows { return ø }
+	read = compiled_all(given, k, x) ?? return ø
+	smaller = successor_of(TYPES.environment, beta(m.measure, read))
+	whole = beta(m.measure, k.belows.map(known => known.value))
+	falls = (if #read == 1 then known_term(k.hypotheses, read#1, k) else ø) ?? measure_proved(at_most_yes(smaller, whole), x) ?? return ø
+	apply_all(m.below, read + [apply_all(named_constant(AT_MOST_TRANS), [smaller, whole, m.bound, falls, k.belows#1.term])])
+}
+/* A call of a word annotated `@on_items(xs)` (core/stage.wap Annotation.OnItems), which calls the functions it is given
+   only on the items of its list xs, in a measured recursion of one parameter: each function given that names the
+   recursion, itself or a function value calling it, is at each item y `if size(y) + 1 <= the measure then its value at
+   y else a value of its result`, its value compiled where that premise holds. The other arm is never taken where xs is
+   a field of the value taken apart, as its items count in the size of the value holding them; ø for any other call */
+items_compiled(t: Term, m: Measured, k: Compiling, x: Entering) as Term? := {
+	typed = word_of(constant_name(head(t)), x) ?? return ø
+	given = arguments(t)
+	# a generic word's type parameters come first
+	at = #given - #typed.arguments + parameter_names(typed).index_of(text(annotated(typed.define!, OnItems) ?? return ø))
+	if #k.belows != 1 or at <= #given - #typed.arguments { return ø }
+	item = item_type(computed(x.c, type_of(x.c, given#at))) ?? return ø
+	read = given.map(argument => if names_constant(argument, k.course.key) then itemwise(argument, item, m, k, x) else compiled(argument, k, x))
+	if read.any(term => term == ø) then ø else apply_all(head(t), read.map(term => term!))
+}
+# the word a constant is: a typed function's own, or the word written `@kernel(list.map)` for that kernel constant
+word_of(name: text, x: Entering) as TypedFunction? := x.by_key.get(name) ?? instances_of(x.s.kernel_words.get(name) ?? return ø, x.s).find(typed => typed.define is Define)
+# the function given at each item: its value where the item's measure is below the function's, else a value of its result
+itemwise(given: Term, item: Term, m: Measured, k: Compiling, x: Entering) as Term? := {
+	truths = TYPES.environment.literals!
+	y = entered(x.c, "y", item)
+	at_y = x.under([y], [NO_BINDER])
+	condition = apply_all(named_constant(AT_MOST), [successor_of(TYPES.environment, beta(m.measure, [y.variable])), beta(m.measure, k.belows.map(known => known.value))])
+	at_no = premised_read(condition, truths.no_case, at_y, (inside, holds) => some_value(m.result, x.c, VALUE_DEPTH)) ?? return ø
+	at_yes = premised_read(condition, truths.yes_case, at_y, (inside, holds) => compiled(beta(given, [y.variable]), Compiling(k.course, k.belows, k.hypotheses + [Known(y.variable, holds)], k.depth), inside)) ?? return ø
+	lambdas([y], premised_choice(m.result, PremisedArms(condition, at_no, at_yes, x.c)))
+}
+# The search for a value of a type goes this many cases deep.
+VALUE_DEPTH := 4
+/* a value of a type the kernel can name: a function's result at any argument, an enum's first case whose fields each
+   have one; ø for a type of none, a proposition or one the kernel only assumes */
+some_value(type: Term, c: Checker, depth: int) as Term? := {
+	if depth == 0 { return ø }
+	at = computed(c, type)
+	match at.shape {
+		Pi(binder, domain, body) => {
+			inside = entered(c, binder, domain)
+			return lambdas([inside], some_value(instantiated(body, inside.variable), c, depth) ?? return ø)
+		}
+		_ => ø
+	}
+	facts = inductive_facts(c.environment, head(at)) ?? return ø
+	written = type_place(facts, head(at))
+	if written == 0 { return ø }
+	for place in 1 to #facts.block.types#written.cases {
+		made = fields_filled(apply_all(block_case(facts, head(at), place), arguments(at)), c, depth - 1)
+		if made != ø { return made }
+	}
+	ø
+}
+# The case is applied to a value of each of its fields' types, or ø if one has none.
+fields_filled(applied: Term, c: Checker, depth: int) as Term? := match computed(c, type_of(c, applied)).shape {
+	Pi(binder, domain, body) => fields_filled(apply(applied, some_value(domain, c, depth) ?? return ø), c, depth)
+	_ => applied
+}
+/* the level of the universe a motive gives, the same at every value of its domain; a recursor reads it at its major
+   premise, the last of its arguments */
+motive_level(motive: Term, value: Term, c: Checker) as Level := level_of(c, beta(motive, [value]))

@@ -1,0 +1,30 @@
+/* Data written with a tag no class names, `cat{x: 1, "t"}` (wiki/data.md): the tag's name, its entries by key and its
+   other items in order. A tag written inside is an item, read by its name too: `a{ b: 2, c{ d: 3 } }.c.d` is 3. */
+class Tag { name: text, entries: map<text, any> = {}, items: list<any> = [] }
+
+# a tag's entry by its key, else its one item tagged so: `cat.x`, `cat["x"]`
+#(t: Tag, key: text) as any := if t.entries.has(key) then t.entries#key else item_tagged(t, key)
+item_tagged(t: Tag, name: text) as Tag := {
+	tagged = items_tagged(t, name)
+	if #tagged == 1 { return tagged#1 }
+	raise(if tagged is empty then "${t.name} has no ${name}" else "${t.name} holds ${#tagged} items tagged ${name}: write ${name}#1 … ${name}#${#tagged}")
+}
+items_tagged(t: Tag, name: text) as list<Tag> := {
+	tagged: list<Tag> = []
+	for item in t.items { if item is Tag and item.name == name { tagged += [item] } }
+	tagged
+}
+# A tag's text is the tag as written: `a{b: 2, c{d: 3}, "t"}`.
+text(t: Tag) as text := tag_text(t, [])
+# a tag as written, one it stands in by its name, so data holding a cycle shows as written: `a{c{parent: a}}`
+tag_text(t: Tag, above: list<Tag>) as text := {
+	within = above + [t]
+	shown = (value: any) => if value is Tag then (if within.any(tag => same_object(tag, value)) then value.name else tag_text(value, within)) else show(value)
+	t.name + "{" + (keys(t.entries).map(key => key + ": " + shown(t.entries#key)) + t.items.map(shown)).join(", ") + "}"
+}
+# a tag made empty given its entries and items, so data can name its own nodes: `a{ b: 2, c{ parent: a } }`
+filled(t: Tag, entries: map<text, any>, items: list<any>) as Tag := {
+	t.entries = entries
+	t.items = items
+	t
+}

@@ -1,0 +1,93 @@
+# wap verify runs each law as the program runs: a closed law, laws with written binders and their `for` lines, each
+# with its own verdict, Tested or FAILED with every binder's value, a law the theory refuses beside the others.
+# Source: wiki/law.md "Checking a law", wiki/proof.md "Checking proofs", wiki/proposition.md
+use test.check
+use test.wap.scripted
+use process
+
+# what the tree's wap verify prints of a program, its verdicts (a refusal it says goes to standard error)
+verdicts(name: text, program: text): text := verdicts_said(run([script.wap, "verify", written(name, program)], folder: script.tree).out).trim()
+POSITIVE := "law positive(x: int): x > 0\n"
+check("a law without binders that holds is Proved by computing it", verdicts("closed", "law both: 1 < 2 and 2 < 3"), "both: Proved")
+check("a law without binders that breaks is FAILED", verdicts("closed_broken", "law two: 2 + 2 == 5"), "two: FAILED")
+check("a law over whole numbers is tried on them", verdicts("squares", "law squares:\n  for x: int\n  x * x % 4 != 2"), "squares: Tested")
+# a law the kernel proves of ints holds when run: a run computes exact ints as the kernel does (wiki/law.md "Checking a law")
+check("a law the kernel proves of ints holds when run past 64 bits", verdicts("square_positive", "law square_positive(x: int): x * x + 1 > 0"), "square_positive: Proved")
+check("a law over whole numbers shows the number that breaks it", verdicts("positive", POSITIVE), "positive: FAILED, counterexample x = 0")
+check("a law over truths shows the truth that breaks it by its word", verdicts("truth_broken", "law affirmed(b: bool): b == yes"), "affirmed: FAILED, counterexample b = no")
+check("a law the theory refuses leaves the other laws their verdicts", verdicts("beside_float", "law tested(x: float): x * 1.0 == x\n" + POSITIVE), "tested: Tested\npositive: FAILED, counterexample x = 0")
+# a module compiled for others carries its laws' verdicts, checked once when it was built, never again where it is
+# used (the user's law stamps, wap-supervisor 2026-11-27): wap build --wasm stamps them, a plain compile stamps none
+DOUBLE := "double(n: int): int := n + n\nlaw doubled(n: int): double(n) == 2 * n\n"
+# what wap verify prints of a program using the module of that name
+user_verdicts(module: text): text := verdicts("${module}_user", "use \"${module}.wasm\"\nprint double(2)")
+run([script.wap, "build", "--wasm", written("stamped", DOUBLE)], folder: script.stage)
+check("a module wap build --wasm made shows its laws' verdicts in a program that uses it", user_verdicts("stamped"), "doubled: Proved")
+compiled("unstamped", DOUBLE)
+check("a module compiled without its laws checked shows them Untested", user_verdicts("unstamped"), "unstamped.wasm: Untested")
+# a module's proved law carries its statement in the stamp beside its verdict, for a program using it to take as a
+# theorem; what wap verify shows of the user stays the verdict
+run([script.wap, "build", "--wasm", written("proved_stamped", "double(n: int): int := n + n\nlaw zero_added(n: int): n + 0 == n\n")], folder: script.stage)
+check("a module's proved law shows its verdict alone in a program that uses it", user_verdicts("proved_stamped"), "zero_added: Proved")
+# a module wap build --wasm made carries its functions as the kernel accepted them, so a program using it computes with
+# their bodies, which its wasm erases, and proves a law over them by computing (wiki/law.md "Checking a law")
+check("a law over a compiled module's function is proved by computing its body", verdicts("stamped_law", "use \"stamped.wasm\"\nlaw four: double(2) == 4"), "four: Proved\ndoubled: Proved")
+# a law of a recursive function of a program's enum is proved by computing (wiki/law.md "Checking a law", wiki/proof.md "Ways to prove")
+TREE := "enum Tree { leaf, node(left: Tree, right: Tree) }\nleaves(t: Tree): int := match t { leaf => 1; node(l, r) => leaves(l) + leaves(r) }\n"
+check("a law of a recursive function of an enum is proved by computing", verdicts("four_leaves", TREE + "law four_leaves: leaves(node(node(leaf, leaf), node(leaf, leaf))) == 4\n"), "four_leaves: Proved")
+# a law of a function matching an enum's cases is proved by computing (wiki/enum.md)
+COIN := "enum Coin { Penny, Nickel, Dime }\ncents(c: Coin): int := match c { Penny => 1; Nickel => 5; Dime => 10 }\n"
+check("a law of a function matching an enum's cases is proved by computing", verdicts("dime", COIN + "law dime: cents(Dime) == 10\n"), "dime: Proved")
+# a law with a hypothesis is tried where the hypothesis holds, and shows the value that breaks it there (wiki/proof.md
+# "A parameter whose type is a statement is a hypothesis")
+check("a law with a hypothesis is tried where it holds", verdicts("hypothesis", "law low(a: int, h: a <= 1): a < 1\n"), "low: FAILED, counterexample a = 1")
+# a hypothesis guards its statement: a trial where it fails never runs the statement, so b / b never divides by zero
+check("a hypothesis guards the statement it is given for", verdicts("guarded", "law guarded(b: int, h: b != 0): b / b == 1\n"), "guarded: Tested")
+check("wap verify exits 1 when a law fails", run([script.wap, "verify", written("exits_broken", "law two: 2 + 2 == 5")], folder: script.tree).status, 1)
+# wiki/proof.md: a law over natural numbers is tried on them; one over a function the kernel only assumes, float's ==, is tested
+check("a law over natural numbers shows the natural number that breaks it", verdicts("nat_broken", "law broken(n: nat): n * n > n"), "broken: FAILED, counterexample n = 0")
+check("a law over floats is tested, its == only assumed by the kernel", verdicts("float_tested", "law tested(x: float): x * 1.0 == x"), "tested: Tested")
+# wiki/proof.md "What a proof rests on": `axioms of` on a plain build names the axioms a law or a function rests on
+check("axioms of names the axiom a law rests on, and an axiom itself", ran("axioms_named", "axiom given: 1 == 1\nlaw uses_given: 1 == 1 := given\nprint axioms of uses_given\nprint axioms of given"), "[given]\n[given]")
+check("a function resting on no axiom has none", ran("axioms_none", "double(n: int) := n + n\nprint axioms of double"), "[]")
+# a law with a proof names the law it proves, never the word law: the laws written after it keep their verdicts (wiki/law.md, wiki/proof.md)
+check("a law without a proof beside a proved one keeps its verdict", verdicts("beside_proof", "law four: 2 + 2 == 4 := refl\n" + POSITIVE).contains("positive: FAILED, counterexample x = 0"), yes)
+check("a law over an interpolated text constant is Proved by computing the join", verdicts("text_joined", "MARK := \"·\"\nlaw marked: \"\${MARK}False\" == \"·False\""), "marked: Proved")
+# a law that raises and one that never ends are each their own FAILED beside a law that holds: every law keeps its verdict and verify ends
+STOPPING := "stop(n: int) as int := { raise \"no\" }\nspin(n: int) as int := { while yes { } \n n }\n"
+alone = run([script.wap, "--seconds", "1", "verify", written("alone", STOPPING + "law boom: stop(1) == 1\nlaw fine: 1 < 2\nlaw forever: spin(1) == 1\n")], folder: script.tree).out
+check("a law that raises is FAILED beside a law that holds", alone.contains("fine: Proved") and alone.contains("boom: FAILED"), yes)
+check("a law that never ends is FAILED within the time cap", alone.contains("forever: FAILED"), yes)
+check("a law after a law that raised keeps its one verdict", lines_with(alone, "fine: "), 1)
+# a recursion deeper than the stack is a trap of its law, FAILED, never a crash of wap verify: the laws beside it keep their verdicts
+DEEP := "deep(n: int): int := if n <= 0 then 0 else 1 + deep(n - 1)\n"
+check("a law whose recursion runs out of stack is FAILED, and wap verify ends", verdicts("deep_recursion", DEEP + "law deep_holds: deep(100000000) == 100000000\nlaw beside: 1 < 2\n").contains("beside: Proved"), yes)
+check("a law typing refuses leaves the other laws to run", lines_with(verdicts("refused_beside", "f(n: int): int := n + \"a\"\nlaw t1(a: int): 1 <= a * a + 1 := by nothing_here\nlaw t4(x: float): x * 1.0 == x"), "t4: Tested"), 1)
+check("a law past 2^63 is Proved by computing it: numbers and powers have any size", verdicts("past_words", "law power: 2 ^ 63 == 9223372036854775807 + 1\nlaw bottom: smallest(64) == -9223372036854775808"), "power: Proved\nbottom: Proved")
+# a plain run gives no verdict (wiki/law.md "Checking a law")
+check("a plain run prints no verdict, even for a law that breaks", ran("plain_broken", "law two: 2 + 2 == 5\nprint 1"), "1")
+# wiki/proof.md "A proof computes and ends": a law that computes past a raise holds; one that reaches the raise is never Proved
+RAISING := "g(n: int): int := if n < 0 then raise \"negative\" else n\n"
+check("a law computing past a raise is Proved", verdicts("raise_past", RAISING + "law two: g(2) == 2 := refl\n"), "two: Proved")
+check("a law reaching a raise is not Proved", verdicts("raise_reached", RAISING + "law below: g(-1) == -1\n").starts_with("below: Proved"), no)
+check("a raise proves nothing", verdicts("raise_false", "law bad: False := raise \"x\"\n").starts_with("bad: Proved"), no)
+# wiki/proof.md "Checking proofs": a law over a type that gives no values to try is Untested, saying why
+check("a law over a record no values are tried of is Untested", verdicts("record_untried", "record Disk { radius: int }\nlaw grows(c: Disk): c.radius + 1 == c.radius"), "grows: Untested, no values of its binders' types to try")
+# wiki/law.md "Checking a law": a subtype is tried on its parent's values that meet its condition
+check("a law over a subtype of whole numbers shows the value that breaks it", verdicts("subtype_broken", "type small = int where it < 2\nlaw low(n: small): n < 1"), "low: FAILED, counterexample n = 1")
+# a proof the kernel refuses is its law's verdict; the laws beside it keep theirs and wap verify ends
+check("a proof the kernel refuses leaves the other laws their verdicts", verdicts("refused_proof", "record Disk { radius: int }\nlaw kept(c: Disk): c.radius + 0 == c.radius := refl\nlaw plain(n: int): n + 0 == n").contains("plain: Proved"), yes)
+# a global some function gives another value is no constant of the kernel: its reads give different values, so a law
+# over them is never proved from their sameness: the run finds it broken
+COUNTER := "count = 0\nnext() as int := {\n\tglobal count\n\tcount = count + 1\n\tcount\n}\nlaw always_same: next() == next()\n"
+check("a law over a function changing a global is never proved", verdicts("counter", COUNTER), "always_same: FAILED")
+# a global of a plain value no code changes is the kernel's constant for its value, so a law over a function reading it is
+# proved by computing; a list, which calls change in place, stays a constant of no value, its law only tried
+check("a law over a function reading a global number is proved by computing", verdicts("limit", "LIMIT = 10\ncapped(x: int) as int := if x > LIMIT then LIMIT else x\nlaw capped_twenty: capped(20) == 10\n"), "capped_twenty: Proved")
+check("a law over a function reading a global list is not proved", verdicts("global_list", "XS = [1, 2]\nsize() as int := #XS\nlaw two_items: size() == 2\n"), "two_items: Tested")
+# a proof knows a name's value only when the program sets it once. Source: wiki/law.md
+check("a law about a name the program sets a second time is tested, never proved", verdicts("set_again", "n = 1\nn = 2\nlaw last: n == 2"), "last: Tested")
+check("a law about a name set twice on one line is tested, never proved", verdicts("set_twice_on_a_line", "n = 1; n = 2\nlaw last: n == 2"), "last: Tested")
+# a law states its equality with ==, or with = as Lean does (wiki/law.md)
+check("a law written with = fails as the one written with == does", verdicts("law_assigns", "law r: 2 + 2 = 5"), "r: FAILED")
+check("a law and a theorem written with = hold as with ==", verdicts("equal_laws", "law k: 2 + 2 = 4\ntheorem four: 2 + 2 = 4 := refl\nlaw zero_right(n: int): n + 0 = n"), "k: Proved\nfour: Proved\nzero_right: Proved")

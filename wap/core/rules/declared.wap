@@ -1,0 +1,30 @@
+/* Declaration rules (stage 2) rewrite the declared surface into the declared surface (wiki/rule.md
+   "Holes"). A rule with a hole that asks for declarations, `$f: function` or `$p: predicate`, runs after declare and
+   before lowering, on the code shaped by stage 1 (core/rules/patterns.wap hole_stage).
+
+     rule $x is $p: predicate => $p($x)     `xs is empty` is empty(xs), empty declared a test of one value */
+use folder
+use core.analyze.declarations
+use core.stage
+use kernel.forms
+use core.language
+use core.bindings
+
+/* The declaration rules (stage 2) rewrite a declared module using the declarations in force: the module's
+   own, then the library's, those of the modules it uses and the types module's. They do not see a name without a
+   top-level declaration as a function, so binding must refuse a local that hides one (core/analyze/scope.wap). */
+declared_rewritten(language: Language, module: Module, library: list<Signature>) as Node := costed(Stage.DeclaredRules, () => {
+	language.declarations.by_name = declarations_by_name(module.signatures + library)
+	/* A class the rules write is available to them again, `class C extends B` where B extends A: their output is
+	   declared and rewritten once more. The returned code is the rules' rewrite of a declared program. */
+	code = with_facts_of(rewritten_by(language, language.grammar.declared_rules, module.code), module.code)
+	rewritten = module_declared(declared_program(code))
+	if #rewritten.signatures > #module.signatures then declared_rewritten(language, rewritten, library) else code
+})
+declarations_by_name(signatures: list<Signature>) as map<text, list<Signature>> := {
+	by_name: map<text, list<Signature>> = {}
+	for signature in signatures {
+		continued(by_name, signature.name, [signature])
+	}
+	by_name
+}

@@ -1,0 +1,7 @@
+# lib/PHP.wap's words for programs ported from PHP
+use PHP
+use test.check
+
+check("array_map maps a function over a list", array_map(x => x * 2, [1, 2, 3]), [2, 4, 6])
+check("array_filter keeps the items a function takes", array_filter([1, 2, 3, 4], x => x % 2 == 0), [2, 4])
+check("array_sum adds a list's numbers", array_sum([1, 2, 3]), 6)

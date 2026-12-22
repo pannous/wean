@@ -1,0 +1,273 @@
+/* Packed notation represents a Node as compact bytes and back, so a compiler loads its rule tables and signatures
+   without reading source (wap#42, notes/OLD/compile_inputs.md). A node has a tag byte followed by its parts in order. Each
+   subtree is written once; later copies refer back to the node completed at that place. Numbers use LEB128, and a float
+   uses its bits as one; each text (a Text's value, a Symbol's name, a case's spelling) is written once and later
+   referenced by its place. Data holds a runtime value that bytes cannot represent, so packing it is refused. */
+use core.emit.wasm
+use extensions.wasm.sections
+use core.stage
+
+EMPTY_TAG := 0
+TRUE_TAG := 1
+FALSE_TAG := 2
+INT_TAG := 3
+FLOAT_TAG := 4
+TEXT_TAG := 5
+SYMBOL_TAG := 6
+ERROR_TAG := 7
+KEY_TAG := 8
+LIST_TAG := 9
+META_TAG := 10
+COPY_TAG := 12
+# the bytes of a leaf text's start and of its end its hash reads
+SAMPLED_BYTES := 4
+# A subtree that has not been written.
+NOT_DONE := -1
+
+# ── packing ──
+
+/* The packer records each node in written order, its subtree id (shared by equal subtrees), and the number of nodes
+   it holds. It also records the bytes, each text's place, and each subtree's place among the completed ones. */
+class Packer {
+	subtree: list<int>
+	size: list<int>
+	# each subtree id's outline, and the ids of the outlines of each hash
+	outlines: list<Outline>
+	ids: map<int, list<int>>
+	# of each place's hash, the last Meta outlined there and its subtree id
+	met: map<int, Node>
+	met_ids: map<int, int>
+	bytes: list<int>
+	texts: map<text, int>
+	done: list<int>
+	completed: int
+	at: int
+	written: (text) -> text
+}
+
+# `pack(n)` packs a node as bytes; `written` supplies each Text's value (a path made relative, say).
+pack(n: Node) as text := pack(n, value => value)
+pack(n: Node, written: (text) -> text) as text := {
+	p = Packer{ subtree: [], size: [], outlines: [], ids: {}, met: {}, met_ids: {}, bytes: [], texts: {}, done: [], completed: 0, at: 0, written: written }
+	identified(p, n)
+	p.done = ((0) .. #p.outlines).map(id => NOT_DONE)
+	node_packed(p, n)
+	bytes_text(p.bytes)
+}
+
+/* A node's outline: its tag, the text and the number that distinguish it besides them, and its parts' subtree ids;
+   equal subtrees have equal outlines. */
+class Outline { tag: int; leaf: text; number: int; parts: list<int> }
+outline_hash(outline: Outline) as int := {
+	hash = hashed(hashed(outline.tag * 31 + outline.number, HASH_RANGE) * 31 + leaf_hash(outline.leaf), HASH_RANGE)
+	for part in outline.parts { hash = hashed(hash * 31 + part, HASH_RANGE) }
+	hash
+}
+/* a leaf text's hash from its length and its first and last few bytes, not all of them: the outlines of one hash are
+   compared whole, so a text the bytes sampled miss costs a comparison, never a wrong id */
+leaf_hash(leaf: text) as int := {
+	count = byte_count(leaf)
+	hash = count
+	for at in (0) .. min(count, SAMPLED_BYTES) { hash = (hash * 31 + byte_at(leaf, at)) * 31 + byte_at(leaf, count - 1 - at) }
+	hashed(hash, HASH_RANGE)
+}
+
+/* A node's subtree id follows its children's ids; equal subtrees share an id, found among the outlines of its hash. A
+   Meta's data list (parts_of) is outlined from its line, column and facts without building it. */
+identified(p: Packer, n: Node) as int := match n {
+	Meta(node, data) => met_or_outlined(p, n)
+	_ => outlined(p, n)
+}
+outlined(p: Packer, n: Node) as int := slot_closed(p, slot_opened(p), match n {
+	Meta(node, data) => Outline(META_TAG, "", 0, [identified(p, node), meta_data_identified(p, n)])
+	_ => Outline(tag_of(n), leaf_text(n), leaf_number(n), parts_of(n).map(part => identified(p, part)))
+})
+/* A Meta met again, the very one outlined last at its place, takes the id it got as one slot, so packing writes it as a
+   copy; any other is outlined and becomes the last of its place. A node without a place is outlined at once: its
+   copies share no place to find them by, and walking a few is cheaper than finding them. */
+met_or_outlined(p: Packer, n: Node) as int := {
+	place = hashed(meta_positions(n), HASH_RANGE)
+	last = p.met.get(place)
+	if last != ø and same_object(last!, n) { return slot_met(p, slot_opened(p), p.met_ids[place]) }
+	id = outlined(p, n)
+	p.met[place] = n
+	p.met_ids[place] = id
+	id
+}
+slot_met(p: Packer, slot: int, id: int) as int := {
+	p.subtree[slot] = id
+	p.size[slot] = 1
+	id
+}
+meta_data_identified(p: Packer, n: Node) as int := {
+	slot_closed(p, slot_opened(p), Outline(LIST_TAG, list_leaf(Square, Comma), 0, meta_positions(n).map(position => slot_closed(p, slot_opened(p), Outline(INT_TAG, "", position, []))) + attributes_of(n).map(fact => identified(p, fact))))
+}
+# the next node's slot, its id and size given when its parts are outlined
+slot_opened(p: Packer) as int := {
+	p.subtree.add(0)
+	p.size.add(0)
+	p.subtree.length - 1
+}
+slot_closed(p: Packer, slot: int, outline: Outline) as int := {
+	hash = outline_hash(outline)
+	alike = p.ids.setdefault(hash, [])
+	id = alike.find(known => p.outlines[known] == outline) ?? #p.outlines
+	if id == #p.outlines {
+		p.outlines.add(outline)
+		alike.add(id)
+	}
+	p.subtree[slot] = id
+	p.size[slot] = p.subtree.length - slot
+	id
+}
+
+# A packed node contains its tag and parts, or a reference to an earlier completed copy.
+node_packed(p: Packer, n: Node) := {
+	id = p.subtree[p.at]
+	if p.done[id] != NOT_DONE {
+		p.bytes.add(COPY_TAG)
+		number_packed(p, p.done[id])
+		p.at += p.size[p.at]
+		return
+	}
+	p.at += 1
+	p.bytes.add(tag_of(n))
+	match n {
+		Meta(node, data) => ø
+		Number(value) => bytes_added(p, signed(number_bits(value)))
+		Text(value) => text_packed(p, p.written(value))
+		Symbol(name) => text_packed(p, name)
+		Key(left, op, right) => text_packed(p, op as text)
+		List(items, bracket, separator) => {
+			number_packed(p, items.length)
+			text_packed(p, text(bracket))
+			text_packed(p, text(separator))
+		}
+		_ => ø
+	}
+	for part in parts_of(n) { node_packed(p, part) }
+	p.done[id] = p.completed
+	p.completed += 1
+}
+
+number_packed(p: Packer, n: int) := bytes_added(p, unsigned(n))
+bytes_added(p: Packer, more: list<int>) := { for b in more { p.bytes.add(b) } }
+
+# A text is written by its place; a new text also has its length and bytes written after its place.
+text_packed(p: Packer, t: text) := {
+	if p.texts.has(t) { return number_packed(p, p.texts[t]) }
+	p.texts[t] = #p.texts
+	number_packed(p, p.texts[t])
+	number_packed(p, byte_count(t))
+	bytes_added(p, bytes(t))
+}
+
+tag_of(n: Node) as int := match n {
+	Meta(node, data) => META_TAG
+	Empty => EMPTY_TAG
+	True => TRUE_TAG
+	False => FALSE_TAG
+	Number(value) => if value is int then INT_TAG else FLOAT_TAG
+	Text(value) => TEXT_TAG
+	Symbol(name) => SYMBOL_TAG
+	Error(node) => ERROR_TAG
+	Key(left, op, right) => KEY_TAG
+	List(items, bracket, separator) => LIST_TAG
+	# a Data node
+	_ => raise "packed: a Data node holds a runtime value, which bytes cannot say"
+}
+
+# A node holds these nodes in written order (a pattern sees through Meta, so Meta comes first in each match here).
+parts_of(n: Node) as list<Node> := match n {
+	Meta(node, data) => [node, data_list(meta_positions(n).map(position => Number(position)) + attributes_of(n))]
+	Error(node) => [node]
+	Key(left, op, right) => [left, right]
+	List(items, bracket, separator) => items
+	_ => []
+}
+
+# This text distinguishes a node besides its tag and parts.
+leaf_text(n: Node) as text := match n {
+	Meta(node, data) => ""
+	Text(value) => value
+	Symbol(name) => name
+	Key(left, op, right) => op as text
+	List(items, bracket, separator) => list_leaf(bracket, separator)
+	_ => ""
+}
+list_leaf(bracket: Bracket, separator: Separator) as text := "${bracket} ${separator}"
+# a Meta's line and column, the first items of its data list
+meta_positions(n: Node) as list<int> := [line_of(n) ?? NO_LINE, column_of(n) ?? NO_LINE]
+
+# The number that distinguishes a node besides its tag and parts: a number's own, a float's by its bits.
+leaf_number(n: Node) as int := match n {
+	Number(value) => number_bits(value)
+	_ => 0
+}
+number_bits(value: number) as int := if value is int then machine_word(value) else float_bits(value)
+
+# ── unpacking ──
+
+# The unpacker records the bytes read, the texts, and the completed nodes.
+class Unpacker { read: BytesRead; texts: list<text>; done: list<Node>; restored: (text) -> text }
+
+# `unpack(pack(n)) == n`; `restored` supplies each Text's value when unpacking.
+unpack(blob: text) as Node := unpack(blob, value => value)
+unpack(blob: text, restored: (text) -> text) as Node := node_unpacked(Unpacker{
+	read: BytesRead(blob)
+	texts: []
+	done: []
+	restored: restored
+})
+
+node_unpacked(u: Unpacker) as Node := {
+	tag = byte_read(u.read)
+	if tag == COPY_TAG { return u.done[leb_read(u.read)] }
+	n = node_of(u, tag)
+	u.done.add(n)
+	n
+}
+
+node_of(u: Unpacker, tag: int) as Node := {
+	if tag == EMPTY_TAG { return Empty }
+	if tag == TRUE_TAG { return True }
+	if tag == FALSE_TAG { return False }
+	if tag == INT_TAG { return Number(leb_read(u.read, yes)) }
+	if tag == FLOAT_TAG { return Number(bits_float(leb_read(u.read, yes))) }
+	if tag == TEXT_TAG { return Text(u.restored(text_unpacked(u))) }
+	if tag == SYMBOL_TAG { return Symbol(text_unpacked(u)) }
+	if tag == ERROR_TAG { return Error(node_unpacked(u)) }
+	if tag == KEY_TAG { op = text_unpacked(u) as Op; left = node_unpacked(u); return Key(left, op, node_unpacked(u)) }
+	if tag == LIST_TAG {
+		count = leb_read(u.read)
+		bracket = text_unpacked(u) as Bracket
+		separator = text_unpacked(u) as Separator
+		return List(((0) .. count).map(i => node_unpacked(u)), bracket, separator)
+	}
+	if tag == META_TAG { node = node_unpacked(u); return meta_unpacked(node, items_of(node_unpacked(u))) }
+	raise "packed: no node has the tag ${tag} at byte ${u.read.at - 1}"
+}
+
+# a Meta packed as its node and the list [line, column, facts…], whatever a Meta holds them in
+meta_unpacked(node: Node, data: list<Node>) as Node := {
+	n = positioned(node, int_in(data#1)!, int_in(data#2)!)
+	for fact in data.drop(2) { n = with_attribute(n, fact) }
+	n
+}
+text_unpacked(u: Unpacker) as text := {
+	place = leb_read(u.read)
+	if place < u.texts.length { return u.texts[place] }
+	t = name_read(u.read)
+	u.texts.add(t)
+	t
+}
+
+# ── a shaped node ──
+
+/* A word and its parts as a node that packs, `[row, op]` (extensions/wasm/modules.wap carries a row so). Kernel terms
+   pack as bytes of their own (extensions/term_bytes.wap).
+   DONE (card enum-values-as-lists) packing reads any enum value by its case and fields, so this pair goes */
+shaped_node(word: text, parts: list<Node>) as Node := List([Symbol(word)] + parts, Square, Comma)
+# A shaped node's word is a list's first item, or a lone word itself.
+node_word(n: Node) as text := match n { List(items, bracket, separator) => text(items#1); _ => text(n) }
+

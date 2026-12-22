@@ -1,0 +1,13 @@
+# Numbers written other ways (wiki/Footguns.md: `.5+1 → 1.5`; wiki/significant-whitespace.md: `2x` multiplies).
+# Its own program: a refusal stops only these checks
+use test.check
+
+check("a decimal without its leading zero", .5 + 1, 1.5)
+x = 3
+check("a number glued to a name multiplies it", 2x, 6)
+check("a number glued to a square multiplies the square", 2x², 18)
+check("a negated number glued to a square stays negated", -2x², -18)
+check("a number glued before a power multiplies the power", 2x^2, 18)
+y = 4
+check("a number glued after division multiplies the divisor", 1/2y, 0.125)
+check("a number glued after a power multiplies the exponent", 2^2x, 64)

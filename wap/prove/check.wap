@@ -1,0 +1,54 @@
+/* `wap verify [--strict] program.wap`, its conditions left to the run (wiki/type.md "Proved or checked", wiki/cli.md), run as `check.wasm --seed <seed
+   folder> program.wap` by the native wap or with `--tree <root>` (options.wap): the obligations the program's types
+   leave, a warning each, once the laws it proves are facts. An obligation the provers prove, as a law of its function
+   under the laws proved before it, is not listed (notes/theory.md "The door"); `--strict` refuses the first one left. */
+use prove.laws
+use prove.options
+use prove.certificates
+use core.analyze.dispatch
+use core.analyze.terms
+use core.emit.erasure
+use kernel.forms
+use core.stage
+use core.errors
+use core.type_notation
+use kernel.environment
+
+UNPROVED_CONDITION := "refused by ${UNPROVED_CONDITION_RULE}: "
+# An obligation's statement is declared under this name followed by its place in the list.
+OBLIGATION_LAW := "obligation "
+
+/* The provers check an obligation's statement for every value of its function's parameters. An obligation with no
+   kernel term is left to the run. */
+obligation_proved(obligation: Obligation, at: int) as bool := {
+	type = obligation.function_type ?? return no
+	value = obligation.value ?? return no
+	statement_proved(TYPES.environment, "${OBLIGATION_LAW}${at}", law_statement(TYPES.environment, type, value, []))
+}
+
+/* A proof whose code may fail, `assert(c)`, proves c only by running: the call, as written, is a condition left to
+   the run (wiki/decidability.md "Data from a proof"). */
+proofs_run(program: Block) as list<text> := {
+	failing = failing_keys(program)
+	nodes_in(program).filter(n => n is Call and proves(n) and acts(n, failing)).map(n => warning_of(n, "${written_span(n) ?? code_shown(n)} ${OBLIGATION_LEFT}"))
+}
+
+try {
+	arguments = door_arguments(args)
+	typed = laws_typed(arguments.wap_folder, door_program(arguments))
+	laws = typed.laws
+	# wap verify asks for the program's certificate where it found no law refused or FAILED
+	if arguments.certified { program_certified(door_program(arguments), arguments.wap_folder) }
+	# Each law's verdict declares the proved laws as theorems, the facts used to prove the obligations.
+	for law in laws {
+		if law.refused != ø {
+			eprint "law ${law.name}: ${law.refused!}"
+		} else {
+			try typed_verdict(law) catch (refusal: text) { refusal_only(refusal.message) }
+		}
+	}
+	proved = (1 to #obligations).map(at => obligations#at.settled or obligation_proved(obligations#at, at))
+	left = ((1 to #obligations).filter(at => not proved#at).map(at => obligations#at.line) + proofs_run(typed.front.typed)).unique
+	if arguments.strict and left is not empty { raise UNPROVED_CONDITION + left#1 }
+	for line in left { print line }
+} catch (refusal: text) { stopped_by(refusal.message) }

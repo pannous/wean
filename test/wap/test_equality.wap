@@ -1,0 +1,9 @@
+# the comparisons wiki/equality.md refuses where they are written: a value never equals a type, nor a
+# text a type; `is` asks for a value's type and the type word compares with a type
+use test.check
+use test.wap.scripted
+
+check("a value compared with a type is refused while compiling", compiled("value_type", "print(3 == int)").status != 0, yes)
+check("a text compared with a type is refused while compiling", compiled("text_type", "print(\"int\" == int)").status != 0, yes)
+check("an any compared with an enum's case is equal where it holds that case", ran("any_case_equal", "enum Light { red, green }\nshade(n: any): int := if n == Light.red then 1 else 2\nprint shade(Light.red)\nprint shade(Light.green)"), "1\n2")
+check("an any holding another type's value is not equal to an enum's case", ran("any_other_equal", "enum Light { red, green }\nshade(n: any): int := if n == Light.red then 1 else 2\nprint shade(3)"), "2")

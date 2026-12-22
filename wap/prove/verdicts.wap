@@ -1,0 +1,9 @@
+/* `wap verify` prints these verdicts after a law's name (verify.wap). The native driver reads them and joins them with
+   the run's verdicts (native/driver.wap). */
+PROVED := "Proved"
+TESTED := "Tested"
+UNTESTED := "Untested"
+UNPROVEN := "Unproven"
+AXIOM := "Axiom"
+FAILED := "FAILED"
+VERDICT_WORDS := [PROVED, TESTED, FAILED, UNTESTED, UNPROVEN, AXIOM]

@@ -1,0 +1,18 @@
+/* wap's language server (lib/lsp/lsp.wap): go to definition, hover and diagnostics of an open file. They stand on
+   the compiler's parser as a word of programs (`parse` of a text gives its Node) and on a compile-only command, which
+   the native wap does not have yet. Each red line is a to-do, fixed by building the form */
+use lib.lsp.lsp
+use json
+use os
+use test.check
+
+command("mkdir -p data/lsp-check")
+uri = uri_of(cwd() + "/data/lsp-check/a.wap")
+documents[uri] = "square(x) := x * x\nprint(square(3))\n"
+at_call = parse_json("{\"method\": \"textDocument/definition\", \"params\": {\"textDocument\": {\"uri\": \"${uri}\"}, \"position\": {\"line\": 1, \"character\": 8}}}") as map<text, any>
+found = to_json(answer(at_call))
+check("go to definition finds where a name is defined", found.contains("\"range\":{\"start\":{\"line\":0,\"character\":0}"), yes)
+at_hover = parse_json("{\"method\": \"textDocument/hover\", \"params\": {\"textDocument\": {\"uri\": \"${uri}\"}, \"position\": {\"line\": 1, \"character\": 8}}}") as map<text, any>
+check("hover shows the definition's line", to_json(answer(at_hover)).contains("square(x) := x * x"), yes)
+check("a file that does not compile has a diagnostic", #diagnostics_of(uri, "x = (1 +\n"), 1)
+

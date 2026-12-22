@@ -1,0 +1,473 @@
+/* The count core declares (notes/OLD/unify-provers.md "count_declared and int_declared"): the natural numbers int's cases
+   carry, `enum ·count { zero; successor(c: ·count) }`, the functions on them int's meanings are made of, and their
+   shortcuts, so a function on two literals computes at once. Each shortcut is fixed by theorems the kernel checks:
+   those computing proves are made from the statements the shortcut needs, the rest proved by the count's recursor.
+   Every name carries the mark `·`, so no program writes or meets it. */
+
+use folder
+
+COUNT := "·count"
+COUNT_ZERO := "·count.zero"
+COUNT_SUCCESSOR := "·count.successor"
+PREDECESSOR := "·predecessor"
+IS_ZERO := "·is_zero"
+ADD := "·add"
+SUBTRACT := "·subtract"
+MULTIPLY := "·multiply"
+POWER := "·power"
+COMPARED := "·compared"
+EQUALS := "·equals"
+AT_MOST := "·at_most"
+DIVIDE := "·divide"
+REMAINDER := "·remainder"
+# These two laws support recursion that ends by a measure (prove/recursion.wap).
+AT_MOST_SAME := "·at_most_same"
+AT_MOST_TRANS := "·at_most_trans"
+/* the suffix of a type's size, the count a measured recursion falls in (core/analyze/sizes.wap makes an enum's): a
+   count's is itself and an int's the sum of its two counts, so a size of a number is the number the provers compare */
+SIZE := "·size"
+UPS := "·ups"
+DOWNS := "·downs"
+DIFFERENCE := "·difference"
+COUNTS_SUBTRACTED := "·counts_subtracted"
+MINUS := "·minus"
+SUM := "·sum"
+TIMES := "·times"
+INT_POWER := "int.power"
+EQUAL_INTEGERS := "·equal_integers"
+NOT_ABOVE := "·not_above"
+BELOW := "·below"
+ABOVE := "·above"
+NOT_BELOW := "·not_below"
+SUBTRACTED := "·subtracted"
+UNEQUAL := "·unequal"
+TRUNCATED_QUOTIENT := "·truncated_quotient"
+TRUNCATED_REMAINDER := "·truncated_remainder"
+# Each machine operation on two ints means the function in its row (core/analyze/terms.wap).
+MACHINE_MEANINGS := {
+	"i64.add": SUM
+	"i64.sub": SUBTRACTED
+	"i64.mul": TIMES
+	text(EqualRow.Ints): EQUAL_INTEGERS
+	"i64.ne": UNEQUAL
+	"i64.le_s": NOT_ABOVE
+	"i64.lt_s": BELOW
+	"i64.gt_s": ABOVE
+	"i64.ge_s": NOT_BELOW
+	"i64.div_s": TRUNCATED_QUOTIENT
+	"i64.rem_s": TRUNCATED_REMAINDER
+}
+/* the machine's rows exact on any int, as an int is one word, a big one kept once (types/big.wap); the others compute on
+   the words, which a big int's handle is no value of */
+EXACT_MACHINE_ROWS := [text(EqualRow.Ints), "i64.ne"]
+# what an operation on ints means: an exact machine row its own, int's rows their machine rows' (kernel/primitives.wap INT_ROWS)
+INT_MEANINGS = int_meanings()
+int_meanings() as map<text, text> := {
+	meanings: map<text, text> = {}
+	for name in EXACT_MACHINE_ROWS { meanings[name] = MACHINE_MEANINGS[name] }
+	for name in INT_ROWS.keys.filter(name => MACHINE_MEANINGS.has(INT_ROWS[name].machine)) { meanings[name] = MACHINE_MEANINGS[INT_ROWS[name].machine] }
+	meanings
+}
+# A shortcut's fixing theorem is named by its function and its place among the theorems.
+FIXED := " fixed "
+/* the fixing theorems the count's recursor proves, the others computing does: `subtract(zero, n) == zero` and
+   `subtract(successor(m), successor(n)) == subtract(m, n)` */
+ZERO_SUBTRACT := fixing_name(SUBTRACT, 2)
+SUCCESSORS_SUBTRACT := fixing_name(SUBTRACT, 3)
+
+# This theorem belongs to the building's environment and has no level parameters; its proof is built where no certificate gives it.
+theorem(b: Building, name: text, binders: list<Local>, statement: Term, proof: () -> Term) := {
+	if not (b.e.given)(name, pis(binders, statement)) { theorem_declared(b.e, name, [], binders, statement, proof()) }
+}
+truth_of(b: Building) as Term := (b.e.literals!).truth
+
+successor(b: Building, t: Term) as Term := apply(named(b, COUNT_SUCCESSOR), t)
+/* the count's recursor at a level: into the motive's type of each count, from the base at zero and the step from each
+   count and the motive at it */
+counted(b: Building, level: Level, motive: (Term) -> Term, base: Term, step: (Term, Term) -> Term, major: Term) as Term := {
+	count = named(b, COUNT)
+	motive_function = function_of(b, "t", count, motive)
+	step_function = function_of(b, "k", count, k => function_of(b, "r", motive(k), r => step(k, r)))
+	arms = [motive_function, base, step_function]
+	apply_all(constant_of(b.e, recursor_name(COUNT), [level]), arms + [major])
+}
+# This definition binds names of one type and builds its value from their variables.
+defined_over(b: Building, name: text, domain: Term, binders: list<text>, result: Term, value: (list<Term>) -> Term) := {
+	locals = binders.map(binder => entered(b.c, binder, domain))
+	definition_declared(b.e, name, [], locals, result, value(variables(locals)))
+}
+
+/* a list's count of its items (core's list block, its one parameter the items' type): its recursor into the count,
+   natural as an int. The types library's # of a list is it (`@kernel(list.count)`) */
+LIST_COUNT := "list.count"
+list_count_declared(e: Environment, list: text) := {
+	b = building(e)
+	count = named(b, COUNT)
+	t = entered(b.c, "T", universe(TYPE_LEVEL))
+	held = apply(named(b, list), t.variable)
+	xs = entered(b.c, "xs", held)
+	items = listed(b, list, t.variable, count, named(b, COUNT_ZERO), (first, r) => successor(b, r), xs.variable)
+	definition_declared(e, LIST_COUNT, [], [t, xs], named(b, INT_WORD), valued(b, 1, items))
+}
+/* a list's items each given to a function, in order, and its items combined left to right from a first value: its
+   recursor into the list of the results, and into the function from the value so far to the value at the end. The
+   types library's map and fold are they (`@kernel(list.map)`, `@kernel(list.fold)`), so a law computes them */
+LIST_MAP := "list.map"
+LIST_FOLD := "list.fold"
+list_words_declared(e: Environment, list: text, empty: text, item: text) := {
+	b = building(e)
+	t = entered(b.c, "T", universe(TYPE_LEVEL))
+	u = entered(b.c, "U", universe(TYPE_LEVEL))
+	held = apply(named(b, list), t.variable)
+	results = apply(named(b, list), u.variable)
+	xs = entered(b.c, "xs", held)
+	f = entered(b.c, "f", pi("_", t.variable, u.variable))
+	empty_results = apply(named(b, empty), u.variable)
+	prepended = (first: Term, r: Term) => apply_all(named(b, item), [u.variable, apply(f.variable, first), r])
+	mapped = listed(b, list, t.variable, results, empty_results, prepended, xs.variable)
+	definition_declared(e, LIST_MAP, [], [t, u, xs, f], results, mapped)
+	first = entered(b.c, "first", u.variable)
+	combined = entered(b.c, "combined", pi("_", u.variable, pi("_", t.variable, u.variable)))
+	onward = pi("_", u.variable, u.variable)
+	kept_value = function_of(b, "value", u.variable, value => value)
+	combined_with = (value: Term, at: Term) => apply_all(combined.variable, [value, at])
+	folded = (at: Term, r: Term) => function_of(b, "value", u.variable, value => apply(r, combined_with(value, at)))
+	from = listed(b, list, t.variable, onward, kept_value, folded, xs.variable)
+	definition_declared(e, LIST_FOLD, [], [t, u, xs, first, combined], u.variable, apply(from, first.variable))
+}
+/* a list's recursor into a type the same for every list: the empty list's value, and an item's from its first and the
+   value of the rest */
+listed(b: Building, list: text, item: Term, into: Term, at_empty: Term, at_item: (Term, Term) -> Term, major: Term) as Term := {
+	held = apply(named(b, list), item)
+	with_first = (first: Term) => function_of(b, "rest", held, rest => function_of(b, "r", into, r => at_item(first, r)))
+	step = function_of(b, "first", item, with_first)
+	motive = function_of(b, "items", held, whole => into)
+	apply_all(constant_of(b.e, recursor_name(list), [TYPE_LEVEL]), [item, motive, at_empty, step, major])
+}
+count_declared(e: Environment) := {
+	header = universe(TYPE_LEVEL)
+	zero_case = WrittenCase(COUNT_ZERO, pi(COUNT, header, bound(0)))
+	successor_case = WrittenCase(COUNT_SUCCESSOR, pi(COUNT, header, pi("c", bound(0), bound(1))))
+	inductive_declared(e, InductiveBlock([], 0, [BlockType(COUNT, header, [zero_case, successor_case])]))
+	b = building(e)
+	count = named(b, COUNT)
+	truths = e.literals!
+	e.numbers = Numbers(count, named(b, COUNT_ZERO), named(b, COUNT_SUCCESSOR), truths.truth, truths.yes_case, truths.no_case, named(b, EQUAL))
+	to_count = (t: Term) => count
+	zero = named(b, COUNT_ZERO)
+	defined_over(b, PREDECESSOR, count, ["n"], count, x => counted(b, TYPE_LEVEL, to_count, zero, (k, r) => k, x#1))
+	defined_over(b, IS_ZERO, count, ["n"], truths.truth, x => counted(b, TYPE_LEVEL, t => truths.truth, truths.yes_case, (k, r) => truths.no_case, x#1))
+	defined_over(b, ADD, count, ["m", "n"], count, x => counted(b, TYPE_LEVEL, to_count, x#1, (k, r) => successor(b, r), x#2))
+	defined_over(b, SUBTRACT, count, ["m", "n"], count, x => counted(b, TYPE_LEVEL, to_count, x#1, (k, r) => called(b, PREDECESSOR, [r]), x#2))
+	defined_over(b, MULTIPLY, count, ["m", "n"], count, x => counted(b, TYPE_LEVEL, to_count, zero, (k, r) => called(b, ADD, [r, x#1]), x#2))
+	# m compared with every count: at zero the answer for each n, and zero is never a successor
+	comparison = pi("_", count, truths.truth)
+	at_zero = entered(b.c, "at_zero", comparison)
+	m = entered(b.c, "m", count)
+	compared_type = pis([at_zero, m], comparison)
+	comparing = paired(b, TYPE_LEVEL, (i, j) => truths.truth, at_zero.variable, j => truths.no_case, (j, k, before) => before, m.variable)
+	declared(e, Declaration(COMPARED, [], compared_type, Defined(lambdas([at_zero, m], comparing))))
+	compared_by = (test: Term, x: list<Term>) => apply(called(b, COMPARED, [test, x#1]), x#2)
+	defined_over(b, EQUALS, count, ["m", "n"], truths.truth, x => compared_by(named(b, IS_ZERO), x))
+	defined_over(b, AT_MOST, count, ["m", "n"], truths.truth, x => compared_by(function_of(b, "k", count, k => truths.yes_case), x))
+	shortcut_fixed(b, Shortcut.Add, ADD)
+	shortcut_fixed(b, Subtract, SUBTRACT)
+	shortcut_fixed(b, Multiply, MULTIPLY)
+	# Lean's Nat.pow gives m ^ 0 as 1 and m ^ (n + 1) as m ^ n * m.
+	powering = (x: list<Term>) => {
+		times_base = (k: Term, r: Term) => called(b, MULTIPLY, [r, x#1])
+		counted(b, TYPE_LEVEL, to_count, successor(b, zero), times_base, x#2)
+	}
+	defined_over(b, POWER, count, ["m", "n"], count, powering)
+	shortcut_fixed(b, Power, POWER)
+	shortcut_fixed(b, Shortcut.Equal, EQUALS)
+	shortcut_fixed(b, AtMost, AT_MOST)
+	/* m % n counts up with m, back to zero where it reaches n, and m ÷ n counts those returns (Lean's Nat.div and
+	   Nat.mod by their recursion equations); by zero the quotient is 0 and the remainder m */
+	remainder_of = (x: list<Term>) => {
+		next_remainder = (k: Term, r: Term) => remainder_after(b, called(b, EQUALS, [successor(b, r), x#2]), r)
+		counted(b, TYPE_LEVEL, to_count, zero, next_remainder, x#1)
+	}
+	defined_over(b, REMAINDER, count, ["m", "n"], count, remainder_of)
+	quotient_of = (x: list<Term>) => {
+		next_quotient = (k: Term, d: Term) => branched(b, count, returns_at(b, k, x#2), successor(b, d), d)
+		counted(b, TYPE_LEVEL, to_count, zero, next_quotient, x#1)
+	}
+	defined_over(b, DIVIDE, count, ["m", "n"], count, quotient_of)
+	shortcut_fixed(b, Divide, DIVIDE, [REMAINDER])
+	measure_laws_declared(b)
+	defined_over(b, COUNT + SIZE, count, ["n"], count, x => x#1)
+}
+/* `at_most_same(n): at_most(n, n) == yes` and `at_most_trans(a, b, c): at_most(a, b) == yes -> at_most(b, c) == yes ->
+   at_most(a, c) == yes`, by the count's recursor: at_most of two successors computes to at_most of the counts before,
+   of zero to yes, and of a successor and zero to no, which refutes the premise saying yes */
+measure_laws_declared(b: Building) := {
+	count = named(b, COUNT)
+	n = entered(b.c, "n", count)
+	same_holds = at_most_holds(b, n.variable, n.variable)
+	same_proof = counted(b, Zero, k => at_most_holds(b, k, k), yes_holds(b), (k, h) => h, n.variable)
+	theorem(b, AT_MOST_SAME, [n], same_holds, () => same_proof)
+	a = entered(b.c, "a", count)
+	zero_chain = (j: Term, k: Term) => chained_by(b, named(b, COUNT_ZERO), j, k, (first, second) => yes_holds(b))
+	from_zero = function_of(b, "j", count, j => function_of(b, "k", count, k => zero_chain(j, k)))
+	transitive = chained_from(b, a.variable)
+	from_successor = (i: Term, before: Term) => chained_above(b, successor(b, i), before)
+	transitive_proof = counted(b, Zero, i => chained_from(b, i), from_zero, from_successor, a.variable)
+	theorem(b, AT_MOST_TRANS, [a], transitive, () => transitive_proof)
+}
+at_most_holds(b: Building, m: Term, n: Term) as Term := {
+	truths_equal(b.e, called(b, AT_MOST, [m, n]), (b.e.literals!).yes_case)
+}
+yes_holds(b: Building) as Term := reflexive(b.e, TYPE_LEVEL, truth_of(b), (b.e.literals!).yes_case)
+# A premise saying no is yes proves any goal.
+refuted(b: Building, goal: Term, h: Term) as Term := {
+	apply_all(constant_of(b.e, FALSE_ELIM, [Zero]), [goal, apply(named(b, NO_IS_NOT_YES), h)])
+}
+/* `at_most(i, j) == yes -> at_most(j, k) == yes -> at_most(i, k) == yes`, for every j and k, and a proof of it from
+   its two premises */
+chained(b: Building, i: Term, j: Term, k: Term) as Term := {
+	for_every(b, at_most_holds(b, i, j), first => for_every(b, at_most_holds(b, j, k), second => at_most_holds(b, i, k)))
+}
+chained_from(b: Building, i: Term) as Term := {
+	for_every(b, named(b, COUNT), j => for_every(b, named(b, COUNT), k => chained(b, i, j, k)))
+}
+chained_by(b: Building, i: Term, j: Term, k: Term, proof: (Term, Term) -> Term) as Term := {
+	then_second = (first: Term) => function_of(b, "second", at_most_holds(b, j, k), second => proof(first, second))
+	function_of(b, "first", at_most_holds(b, i, j), then_second)
+}
+/* the chain from a successor `above`, given it from the count before (`before`): j taken apart, zero refuting the first
+   premise, then k, zero refuting the second, two successors the chain one below */
+chained_above(b: Building, above: Term, before: Term) as Term := {
+	count = named(b, COUNT)
+	zero = named(b, COUNT_ZERO)
+	refuting_first = (k: Term) => {
+		refuting = (first: Term, second: Term) => refuted(b, at_most_holds(b, above, k), first)
+		chained_by(b, above, zero, k, refuting)
+	}
+	at_zero = function_of(b, "k", count, refuting_first)
+	chains = (at: Term) => for_every(b, count, k => chained(b, above, at, k))
+	below_successor = (j: Term, ignored: Term) => function_of(b, "k", count, given_k => {
+		middle = successor(b, j)
+		refuting_second = (first: Term, second: Term) => refuted(b, at_most_holds(b, above, zero), second)
+		at_last_zero = chained_by(b, above, middle, zero, refuting_second)
+		one_below = (k: Term, ignored: Term) => {
+			to_before = (first: Term, second: Term) => apply_all(before, [j, k, first, second])
+			chained_by(b, above, middle, successor(b, k), to_before)
+		}
+		counted(b, Zero, at => chained(b, above, middle, at), at_last_zero, one_below, given_k)
+	})
+	function_of(b, "j", count, given => counted(b, Zero, chains, at_zero, below_successor, given))
+}
+# The truth selects a value of the type: at_yes for yes, at_no for no.
+branched(b: Building, type: Term, condition: Term, at_yes: Term, at_no: Term) as Term := {
+	truth_split(b.e, TYPE_LEVEL, function_of(b, "t", truth_of(b), t => type), at_no, at_yes, condition)
+}
+# This tests whether m % k returns to zero at m's successor.
+returns_at(b: Building, m: Term, k: Term) as Term := called(b, EQUALS, [successor(b, called(b, REMAINDER, [m, k])), k])
+# The remainder after r returns to zero where it returns; otherwise it is r's successor.
+remainder_after(b: Building, returns: Term, r: Term) as Term := {
+	branched(b, named(b, COUNT), returns, named(b, COUNT_ZERO), successor(b, r))
+}
+
+/* m's function of every n into `motive(m, n)`, by both counts at once, a definition or a proof alike: at zero the
+   function `at_zero`, at a successor and zero `at_first(j)` of the count j before it, at two successors
+   `at_both(j, k, before)` of the counts before and the function's value `before` at them */
+paired(b: Building, level: Level, motive: (Term, Term) -> Term, at_zero: Term, at_first: (Term) -> Term, at_both: (Term, Term, Term) -> Term, m: Term) as Term := {
+	count = named(b, COUNT)
+	every = (i: Term) => for_every(b, count, j => motive(i, j))
+	at_successor = (j: Term, before: Term) => function_of(b, "n", count, n => {
+		at_next = (k: Term) => motive(successor(b, j), k)
+		counted(b, level, at_next, at_first(j), (k, r) => at_both(j, k, apply(before, k)), n)
+	})
+	counted(b, level, every, at_zero, at_successor, m)
+}
+
+/* A shortcut bound to a function and those it binds beside it (divide's remainder), each statement fixing them
+   declared a theorem named by the function: proved by computing where both sides compute to one count, else by the
+   count's recursor (subtract's two, counting down to zero) */
+shortcut_fixed(b: Building, kind: Shortcut, function: text, beside: list<text> = []) := {
+	functions = ([function] + beside).map(name => named(b, name))
+	statements = shortcut_statements(b.e, kind, functions)
+	names = (1 to #statements).map(at => fixing_name(function, at))
+	for at in 1 to #statements {
+		declared(b.e, Declaration(names#at, [], statements#at, Theorem(fixing_proof(b, names#at, statements#at))))
+	}
+	kinds = bound_kinds(kind)
+	for at in 1 to #kinds { (b.e.numbers!).shortcuts += [BoundFunction(functions#at, kinds#at, statements)] }
+}
+fixing_name(function: text, at: int) as text := "${function}${FIXED}${at}"
+fixing_proof(b: Building, name: text, statement: Term) as Term := {
+	if name == ZERO_SUBTRACT { return zero_subtract_proof(b) }
+	if name == SUCCESSORS_SUBTRACT { return successors_subtract_proof(b) }
+	computed_proof(b, statement)
+}
+# A proof by computing of `Π binders. Equal(T, left, right)` is refl of the right side under the same binders.
+computed_proof(b: Building, statement: Term) as Term := match statement.shape {
+	Pi(binder, domain, body) => lambda(binder, domain, computed_proof(b, body))
+	_ => {
+		sides = arguments(statement)
+		reflexive(b.e, TYPE_LEVEL, sides#1, sides#3)
+	}
+}
+# The count's recursor proves `subtract(zero, n) == zero`: each step takes the count before both sides.
+zero_subtract_proof(b: Building) as Term := {
+	zero = named(b, COUNT_ZERO)
+	count = named(b, COUNT)
+	zero_minus = (k: Term) => called(b, SUBTRACT, [zero, k])
+	function_of(b, "n", count, n => by_predecessors(b, zero_minus, k => zero, reflexive(b.e, TYPE_LEVEL, count, zero), n))
+}
+# The count's recursor on n proves `subtract(successor(m), successor(n)) == subtract(m, n)`.
+successors_subtract_proof(b: Building) as Term := {
+	count = named(b, COUNT)
+	function_of(b, "m", count, m => {
+		left = (k: Term) => called(b, SUBTRACT, [successor(b, m), successor(b, k)])
+		right = (k: Term) => called(b, SUBTRACT, [m, k])
+		function_of(b, "n", count, n => by_predecessors(b, left, right, reflexive(b.e, TYPE_LEVEL, count, m), n))
+	})
+}
+# `left(k) == right(k)` for every count n, from the base at zero and each step taking the count before both sides
+by_predecessors(b: Building, left: (Term) -> Term, right: (Term) -> Term, base: Term, n: Term) as Term := {
+	counted(b, Zero, k => counts_equal(b, left(k), right(k)), base, (k, h) => before_both(b, left(k), right(k), h), n)
+}
+counts_equal(b: Building, left: Term, right: Term) as Term := equated(b.e, TYPE_LEVEL, named(b, COUNT), left, right)
+# `left == right` implies `predecessor(left) == predecessor(right)`.
+before_both(b: Building, left: Term, right: Term, h: Term) as Term := {
+	congruent = constant_of(b.e, EQUAL_CONGRUENT, [TYPE_LEVEL, TYPE_LEVEL])
+	count = named(b, COUNT)
+	apply_all(congruent, [count, count, named(b, PREDECESSOR), left, right, h])
+}
+
+/* `enum int { natural(n: ·count); negative(n: ·count) }`, filling core's int: natural(n) is
+   n and negative(n) is -(n + 1), so each int has one form. Its sum, product and order are Lean's Int.add, Int.mul
+   and Int.le, by its cases, so Lean's theorems of them bind with no bridge; its equality and the proofs go by its two
+   counts, an int x being difference(ups(x), downs(x)) (prove/integers/bridges.wap ·sum_crossed, ·natural_difference) */
+int_declared(e: Environment) := {
+	header = universe(TYPE_LEVEL)
+	count = constant_of(e, COUNT, [])
+	cases = INT_CASES.map(case => WrittenCase("${INT_WORD}.${case}", pi(INT_WORD, header, pi("n", count, bound(1)))))
+	inductive_declared(e, InductiveBlock([], 0, [BlockType(INT_WORD, header, cases)]))
+	b = building(e)
+	int = named(b, INT_WORD)
+	truth = (e.literals!).truth
+	zero = named(b, COUNT_ZERO)
+	ups = (t: Term) => called(b, UPS, [t])
+	downs = (t: Term) => called(b, DOWNS, [t])
+	add = (l: Term, r: Term) => called(b, ADD, [l, r])
+	subtract = (l: Term, r: Term) => called(b, SUBTRACT, [l, r])
+	to_count = (t: Term) => count
+	to_int = (t: Term) => int
+	defined_over(b, UPS, int, ["x"], count, x => int_split(b, TYPE_LEVEL, to_count, (at, n) => if at == 1 then n else zero, x#1))
+	defined_over(b, DOWNS, int, ["x"], count, x => int_split(b, TYPE_LEVEL, to_count, (at, n) => if at == 2 then successor(b, n) else zero, x#1))
+	defined_over(b, INT_WORD + SIZE, int, ["x"], count, x => add(ups(x#1), downs(x#1)))
+	# -n of a count has one form: zero, then the negative of the count before.
+	from_zero = function_of(b, "n", count, n => counted(b, TYPE_LEVEL, to_int, valued(b, 1, zero), (k, r) => valued(b, 2, k), n))
+	natural_successor = (n: Term) => valued(b, 1, successor(b, n))
+	defined_over(b, MINUS, int, ["x"], int, x => int_split(b, TYPE_LEVEL, to_int, (at, n) => if at == 1 then apply(from_zero, n) else natural_successor(n), x#1))
+	/* m - n of two counts in its one form, by both counts at once, so the difference of two successors is the
+	   difference of the counts before them */
+	kept_before = (j: Term, k: Term, before: Term) => before
+	by_both = (x: list<Term>) => paired(b, TYPE_LEVEL, (i, j) => int, from_zero, natural_successor, kept_before, x#1)
+	defined_over(b, DIFFERENCE, count, ["m", "n"], int, x => apply(by_both(x), x#2))
+	# Two ints' counts cross as ups(a) + downs(b) against ups(b) + downs(a).
+	crossed = (name: text, a: Term, c: Term) => called(b, name, [add(ups(a), downs(c)), add(ups(c), downs(a))])
+	# Lean's Int.subNatNat uses n - m for m - n of two counts: zero gives natural(m - n), a successor a negative.
+	defined_over(b, COUNTS_SUBTRACTED, count, ["m", "n"], int, x => subtracted_over(b, subtract(x#1, x#2), subtract(x#2, x#1)))
+	/* Lean's Int.add and Int.mul, by both ints' cases (natural is the first case, negative the second); a negative's
+	   count one short of its size, so a product of sizes is made a natural, or a negative through from_zero (negOfNat) */
+	ints_defined(b, SUM, (i, m, j, n) => {
+		if i == 1 and j == 1 {
+			valued(b, 1, add(m, n))
+		} else if i == 1 {
+			subtracted(b, m, successor(b, n))
+		} else if j == 1 {
+			subtracted(b, n, successor(b, m))
+		} else {
+			valued(b, 2, successor(b, add(m, n)))
+		}
+	})
+	of_sizes = (name: text, i: int, m: Term, j: int, n: Term) => called(b, name, [sized(b, i, m), sized(b, j, n)])
+	ints_defined(b, TIMES, (i, m, j, n) => {
+		sizes_product = of_sizes(MULTIPLY, i, m, j, n)
+		if i == j then valued(b, 1, sizes_product) else apply(from_zero, sizes_product)
+	})
+	/* a whole number to a power, by the count of its exponent: a ^ 0 is 1 and a ^ (k + 1) is a ^ k * a; the types library's
+	   ^ of ints is it (`@kernel(int.power)`), which the run computes by squaring and refuses at a negative exponent */
+	natural_one = natural_successor(zero)
+	to_power = (x: list<Term>) => {
+		times_base = (k: Term, r: Term) => called(b, TIMES, [r, x#1])
+		counted(b, TYPE_LEVEL, to_int, natural_one, times_base, ups(x#2))
+	}
+	defined_over(b, INT_POWER, int, ["a", "b"], int, to_power)
+	defined_over(b, EQUAL_INTEGERS, int, ["a", "b"], truth, x => crossed(EQUALS, x#1, x#2))
+	defined_over(b, SUBTRACTED, int, ["a", "b"], int, x => called(b, SUM, [x#1, called(b, MINUS, [x#2])]))
+	# Lean's Int.le holds when b - a is not negative.
+	defined_over(b, NOT_ABOVE, int, ["a", "b"], truth, x => natural_tested(b, called(b, SUBTRACTED, [x#2, x#1])))
+	defined_over(b, BELOW, int, ["a", "b"], truth, x => called(b, NOT_ABOVE, [called(b, SUM, [x#1, natural_one]), x#2]))
+	defined_over(b, ABOVE, int, ["a", "b"], truth, x => called(b, BELOW, [x#2, x#1]))
+	defined_over(b, NOT_BELOW, int, ["a", "b"], truth, x => called(b, NOT_ABOVE, [x#2, x#1]))
+	defined_over(b, UNEQUAL, int, ["a", "b"], truth, x => called(b, NEGATED, [called(b, EQUAL_INTEGERS, [x#1, x#2])]))
+	e.bridges += [Bridge(int, named(b, EQUAL_INTEGERS))]
+	e.integers = Integers(int, case_of(b, 1), case_of(b, 2), named(b, SUM), named(b, MINUS), named(b, NOT_ABOVE))
+	shortcut_fixed(b, Difference, DIFFERENCE)
+	/* int's ÷ and % truncated, as the host's div_s and rem_s (Lean's Int.tdiv and Int.tmod): the sizes' quotient,
+	   negative where the cases differ, and the sizes' remainder with the dividend's sign */
+	ints_defined(b, TRUNCATED_QUOTIENT, (i, m, j, n) => with_sign(b, i == j, of_sizes(DIVIDE, i, m, j, n)))
+	ints_defined(b, TRUNCATED_REMAINDER, (i, m, j, n) => with_sign(b, i == 1, of_sizes(REMAINDER, i, m, j, n)))
+}
+# This function of two ints uses both ints' cases, with each arm made from their indices and counts.
+ints_defined(b: Building, name: text, arm: (int, Term, int, Term) -> Term) := {
+	int = named(b, INT_WORD)
+	to_int = (t: Term) => int
+	by_second = (i: int, m: Term, y: Term) => int_split(b, TYPE_LEVEL, to_int, (j, n) => arm(i, m, j, n), y)
+	defined_over(b, name, int, ["a", "b"], int, x => int_split(b, TYPE_LEVEL, to_int, (i, m) => by_second(i, m, x#2), x#1))
+}
+# An int's size comes from its case and count: a negative's count is one short of its size.
+sized(b: Building, at: int, c: Term) as Term := if at == 1 then c else successor(b, c)
+# A count becomes an int, either natural or negated.
+with_sign(b: Building, positive: bool, c: Term) as Term := {
+	natural = valued(b, 1, c)
+	if positive then natural else called(b, MINUS, [natural])
+}
+# the two counts of the product of `up1 - down1` and `up2 - down2`: up1·up2 + down1·down2 and up1·down2 + down1·up2
+product_counts(b: Building, up1: Term, down1: Term, up2: Term, down2: Term) as list<Term> := {
+	product = (l: Term, r: Term) => called(b, MULTIPLY, [l, r])
+	same_signs = called(b, ADD, [product(up1, up2), product(down1, down2)])
+	mixed_signs = called(b, ADD, [product(up1, down2), product(down1, up2)])
+	[same_signs, mixed_signs]
+}
+/* the int a count's recursor gives at `major`: natural(base) at zero, negative(k) at k's successor (COUNTS_SUBTRACTED's
+   body at `major` n - m and `base` m - n) */
+subtracted_over(b: Building, base: Term, major: Term) as Term := {
+	counted(b, TYPE_LEVEL, t => named(b, INT_WORD), valued(b, 1, base), (k, r) => valued(b, 2, k), major)
+}
+subtracted(b: Building, m: Term, n: Term) as Term := called(b, COUNTS_SUBTRACTED, [m, n])
+# An int is natural at its first case and not at its second.
+natural_tested(b: Building, x: Term) as Term := {
+	natural_truth = (at: int, n: Term) => if at == 1 then (b.e.literals!).yes_case else (b.e.literals!).no_case
+	int_split(b, TYPE_LEVEL, t => truth_of(b), natural_truth, x)
+}
+# This is int's case at an index of INT_CASES.
+case_of(b: Building, at: int) as Term := named(b, int_case(at))
+# This is an int's case at an index, with count n.
+valued(b: Building, at: int, n: Term) as Term := apply(case_of(b, at), n)
+ints_equal(b: Building, left: Term, right: Term) as Term := equated(b.e, TYPE_LEVEL, named(b, INT_WORD), left, right)
+# `(left == right) == yes` of two ints
+told(b: Building, left: Term, right: Term) as Term := told_equal(b, EQUAL_INTEGERS, left, right)
+# int's recursor at a level enters the motive's type of each int, with each case's arm made from its index and count.
+int_split(b: Building, level: Level, motive: (Term) -> Term, arm: (int, Term) -> Term, x: Term) as Term := {
+	int = named(b, INT_WORD)
+	arms = (1 to #INT_CASES).map(at => function_of(b, "n", named(b, COUNT), n => arm(at, n)))
+	apply_all(constant_of(b.e, recursor_name(INT_WORD), [level]), [function_of(b, "t", int, motive)] + arms + [x])
+}
+# A host operation on two ints means this function; any other operation gives ø.
+int_meaning(e: Environment, operation: text) as Term? := {
+	if INT_MEANINGS.has(operation) then constant_of(e, INT_MEANINGS[operation], []) else ø
+}
+
+# `(m == n) == yes`, of two counts by the count's equals
+told_equal(b: Building, function: text, m: Term, n: Term) as Term := truth_stated(b.e, called(b, function, [m, n]))
+# `Π k: type. statement(k)`
+for_every(b: Building, type: Term, statement: (Term) -> Term) as Term := {
+	k = entered(b.c, "k", type)
+	pis([k], statement(k.variable))
+}

@@ -1,0 +1,77 @@
+/* The big ints (wiki/int.md): an int runs exact. An int smaller than SMALL_LIMIT in size (kernel/magnitude.wap) runs
+   as its own i64; a larger one is kept here once, as its sign and its size, and runs as its handle, SMALL_LIMIT past its
+   place among the kept ones, so two equal ints are one i64. int's rows call the prelude's carried words where an
+   operand or the result is no small int (kernel/primitives.wap INT_ROWS); those compute on these. */
+use kernel.magnitude
+
+class Big { negative: bool; magnitude: Magnitude }
+# SMALL_LIMIT as a machine word, read only by the words below: the int literal past the small ints would itself be a big int
+SMALL_WORD := word_shifted(1, SMALL_BITS)
+# how many lists the kept ints' places are spread over by their hash
+HASHES := 4096
+HASH_FACTOR := 31
+# the kept big ints by their place, and their places by their hash
+kept_bigs: list<Big> = []
+kept_places: list<list<int>> = []
+
+/* the machine's own rows on 64-bit words, which make and read a handle and a small int's limbs, and the words a hash
+   or a float's bits are: a word they give past the small ints is no int until word_int reads it (types/words.wap) */
+word_sum(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.add(a, b))
+word_difference(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.sub(a, b))
+word_product(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.mul(a, b))
+word_shifted(a: int, count: int) as int := prim int.reinterpret_i64(prim i64.shl(a, count))
+word_shifted_right(a: int, count: int) as int := prim int.reinterpret_i64(prim i64.shr_s(a, count))
+word_unsigned_shifted(a: int, count: int) as int := prim int.reinterpret_i64(prim i64.shr_u(a, count))
+word_unsigned_remainder(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.rem_u(a, b))
+word_and(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.and(a, b))
+word_or(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.or(a, b))
+word_xor(a: int, b: int) as int := prim int.reinterpret_i64(prim i64.xor(a, b))
+# whether an int runs as its own i64
+small(x: int) as bool := prim int.small(x)
+# the size of the smallest int past the small ones
+SMALL_SIZE := sum(magnitude(word_difference(SMALL_WORD, 1)), ONE)
+
+# an int's sign and size
+big(x: int) as Big := if small(x) then Big(x < 0, magnitude(x)) else kept_bigs[word_difference(x, SMALL_WORD)]
+/* the int of a sign and a size: its own i64 where it is small, -SMALL_LIMIT included, else the handle of the one kept
+   big int equal to it */
+int_of(b: Big) as int := {
+	reach = compared(b.magnitude, SMALL_SIZE)
+	if reach < 0 or reach == 0 and b.negative { return b.magnitude.limbs.reverse().fold(0, (value, limb) => word_sum(word_product(value, LIMB), if b.negative then -limb else limb)) }
+	if kept_places is empty { for at in (0) .. HASHES { kept_places.add([]) } }
+	places = kept_places[b.magnitude.limbs.fold(if b.negative then 1 else 0, (hash, limb) => (hash * HASH_FACTOR + limb) % HASHES)]
+	kept = places.find(place => kept_bigs[place].negative == b.negative and compared(kept_bigs[place].magnitude, b.magnitude) == 0)
+	if kept != ø { return word_sum(SMALL_WORD, kept!) }
+	places.add(#kept_bigs)
+	kept_bigs.add(b)
+	word_sum(SMALL_WORD, #kept_bigs - 1)
+}
+negated(b: Big) as Big := Big(not b.negative, b.magnitude)
+added(a: Big, b: Big) as Big := {
+	if a.negative == b.negative then Big(a.negative, sum(a.magnitude, b.magnitude))
+	else if compared(a.magnitude, b.magnitude) >= 0 then Big(a.negative, difference(a.magnitude, b.magnitude))
+	else Big(b.negative, difference(b.magnitude, a.magnitude))
+}
+multiplied(a: Big, b: Big) as Big := Big(a.negative != b.negative, product(a.magnitude, b.magnitude))
+# the quotient and remainder of a division toward zero: the quotient's sign the operands' product's, the remainder's the dividend's
+truncated(a: Big, b: Big) as list<Big> := {
+	division = divided(a.magnitude, b.magnitude)
+	[Big(a.negative != b.negative, division.quotient), Big(a.negative, division.rest)]
+}
+# -1, 0 or 1, as a is below, at or above b; a zero's sign is never negative
+order(a: Big, b: Big) as int := {
+	if a.negative != b.negative { return if a.negative then -1 else 1 }
+	if a.negative then compared(b.magnitude, a.magnitude) else compared(a.magnitude, b.magnitude)
+}
+# the int ±m · 2^e, of a sign, an m ≥ 0 and an e ≥ 0
+binary_int(negative: bool, m: int, e: int) as int := int_of(Big(negative, product(magnitude(m), raised(magnitude(2), e))))
+# an int's decimal digits, `-` before a negative one's
+big_text(x: int) as text := {
+	b = big(x)
+	(if b.negative then "-" else "") + digits(b.magnitude)
+}
+# the int its decimal digits spell, `-` before a negative one's
+int_of_text(written: text) as int := {
+	negative = written.starts_with("-")
+	int_of(Big(negative, magnitude_of_digits(if negative then written[1 ..] else written)))
+}

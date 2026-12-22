@@ -1,0 +1,23 @@
+# every enum gets its recursor, and a recursor on a case computes, through `wap verify`'s door.
+# Source: wiki/enum.md, wiki/proposition.md
+use test.check
+use test.wap.scripted
+
+NAT := "enum nat { zero, successor(n: nat) }\n"
+EQUAL := "enum Equal(a: T): T -> Prop { refl: Equal(a, a) }\n"
+ADD := NAT + EQUAL + "add(m: nat, n: nat): nat := nat.recursor[1]((t: nat) => nat, m, (k: nat) => (sum: nat) => nat.successor(sum), n)\n"
+LIST := "enum Stack<T> { empty, item(first: T, rest: Stack<T>) }\n"
+VECTOR := NAT + "enum vector(T: Type): nat -> Type { empty: vector(T, nat.zero), push(n: nat, head: T, tail: vector(T, n)): vector(T, nat.successor(n)) }\n"
+EVEN_ODD := NAT + "enum Even: nat -> Prop { zero: Even(nat.zero), step(n: nat, h: Odd(n)): Even(nat.successor(n)) }\nenum Odd: nat -> Prop { step(n: nat, h: Even(n)): Odd(nat.successor(n)) }\n"
+
+check("nat is accepted with its recursor", said_of("nat", NAT + "type of nat.recursor[1]"), "(motive: nat -> Type) -> motive(nat.zero) -> ((n: nat) -> motive(n) -> motive(nat.successor(n))) -> (t: nat) -> motive(t)")
+check("a recursor on a case computes: two and two make four by refl", said_of("add", ADD + "law four: Equal[1](nat, add(nat.successor(nat.successor(nat.zero)), nat.successor(nat.successor(nat.zero))), nat.successor(nat.successor(nat.successor(nat.successor(nat.zero))))) := Equal.refl[1](nat, nat.successor(nat.successor(nat.successor(nat.successor(nat.zero)))))"), "")
+check("list's recursor takes the parameter first", said_of("list", LIST + "type of Stack.recursor[1]"), "(T: Type) -> (motive: Stack(T) -> Type) -> motive(Stack.empty(T)) -> ((first: T) -> (rest: Stack(T)) -> motive(rest) -> motive(Stack.item(T, first, rest))) -> (t: Stack(T)) -> motive(t)")
+check("vector is accepted: its recursor takes the index before the value", said_of("vector", VECTOR), "")
+check("Even and Odd name each other: one block, each recursor taking both motives", said_of("even_odd", EVEN_ODD), "")
+check("False, And, Or and Exists are accepted with their recursors", said_of("logic", "enum False: Prop {}\nenum And(a: Prop, b: Prop): Prop { intro(left: a, right: b): And(a, b) }\nenum Or(a: Prop, b: Prop): Prop { left(h: a): Or(a, b), right(h: b): Or(a, b) }\nenum Exists(T: Sort(u), p: T -> Prop): Prop { intro(w: T, h: p(w)): Exists(T, p) }\n"), "")
+check("a proof of Equal computes by K", said_of("k", ADD + "zero_again(h: Equal[1](nat, nat.zero, nat.zero)): nat := Equal.recursor[1, 1](nat, nat.zero, (b: nat) => (e: Equal[1](nat, nat.zero, b)) => nat, nat.zero, nat.zero, h)\nlaw k(h: Equal[1](nat, nat.zero, nat.zero)): Equal[1](nat, zero_again(h), nat.zero) := Equal.refl[1](nat, nat.zero)"), "")
+# Source: wiki/law.md (wap proves a law by computing it), wiki/enum.md (a match is the recursor's case split)
+check("a law over a match on a program's enum computes to Proved", verified("enum_match", "enum figure { circle(r: int), dot }\nradius(s: figure): int := match s { circle(r) => r; dot => 0 }\nlaw circle_radius: radius(circle(3)) == 3"), "circle_radius: Proved")
+check("a law over a class with a list field computes to Proved", verified("list_field", "class listed {marks: list<int>; n: int}\nlaw counted: listed([1, 2], 1).n == 1"), "counted: Proved")
+check("a law over a class with a function field computes to Proved", verified("function_field", "class rule {apply: (int) -> int; weight: int}\nlaw weighed: rule((n: int) => n, 2).weight == 2"), "weighed: Proved")

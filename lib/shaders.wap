@@ -1,0 +1,64 @@
+/* The standard module shaders (wiki/graphics.md "Pixels and shaders", wiki/dsl.md "Raw block"): `glow = shader { … }`
+   makes a Shader of a braced block of WGSL, kept as written. A block that defines no `fn` of its own is the body of a
+   fragment shader, `at` its pixel. `paint(glow)` renders it at the window's size and shows it, `paint(glow, width,
+   height)` at that size, each call a frame. Inside the block `$name` is a hole: `$time`, `$frame`, `$size`, `$width`,
+   `$height`, `$mouse`, `$mouse_down`, `$mouse_wheel`, `$key` and `$previous(at)` are always there; any other name reads
+   the value of that name from the map given to paint, `paint(glow, width, height, {speed: 2})`, or kept with the
+   shader, `fast = glow.with({speed: 2})`. A picture among the values is a texture the shader samples.
+   Fields: `paint({ink: stroke, blur: spread}, show)` draws each field with its shader in the order written, then shows
+   the last shader; a shader reads a field as `$ink(at)`, the latest drawn this frame, else last frame's.
+   `hash(cell)` in any shader is a number from 0 to below 1 that stays the same for a cell, unless the block defines its own.
+   `computed(kernel, arrays, workgroups)` runs a compute shader over lists of numbers and gives them back. */
+use color
+use gpu_passes
+use lib.host.native.gpu
+use lib.host.native.window
+use lib.host.native.paint
+
+# a shader: its WGSL with the holes read from `values`, and the values kept with it
+class Shader { code: text, values: map<text, any> = {} }
+
+HOLE := "$"
+# what tells a block with entry points of its own from the body of a fragment shader
+ENTRY_WORD := "fn "
+BODY := "BODY"
+FRAGMENT_OF_BODY := "@fragment fn main(@builtin(position) at: vec4f) -> @location(0) vec4f {\nBODY\n}"
+
+# the function a shader may call without defining it; the cell taken modulo 289 keeps the sine's argument small enough for f32
+HASH_CALL := "hash("
+HASH_FUNCTION := "\nfn hash(cell: vec2f) -> f32 {\n\tlet wrapped = cell - 289.0 * floor(cell / 289.0);\n\treturn fract(sin(dot(wrapped, vec2f(127.1, 311.7))) * 43758.5453);\n}\n"
+
+shader(wgsl: raw) as Shader := Shader(hash_known(holes_read(if wgsl.contains(ENTRY_WORD) then wgsl else FRAGMENT_OF_BODY.replace(BODY, wgsl))))
+# the shader with `hash` defined after it where it calls one it lacks, so its own lines keep their numbers
+hash_known(wgsl: text) as text := if wgsl.contains(HASH_CALL) and not wgsl.contains(ENTRY_WORD + HASH_CALL) then wgsl + HASH_FUNCTION else wgsl
+# each `$name` as the read of the value of that name
+holes_read(wgsl: text) as text := wgsl.replace(HOLE, VALUES_NAME + ".")
+
+# the first map's values with the second's, which win
+joined(kept: map<text, any>, given: map<text, any>) as map<text, any> := {
+	all: map<text, any> = {}
+	for name in kept.keys { all[name] = kept[name] }
+	for name in given.keys { all[name] = given[name] }
+	all
+}
+# the shader with these values kept: `poisson.with({which: 1})`
+with(pass: Shader, values: map<text, any>) as Shader := Shader(pass.code, joined(pass.values, values))
+
+paint(shown: Shader, width: int, height: int, values: map<text, any> = {}) := paint(shown.code, width, height, joined(shown.values, values))
+paint(shown: Shader, values: map<text, any> = {}) := paint(shown, window_width(), window_height(), values)
+
+# each field drawn by its shader in the order written, then the last shader shown
+paint(fields: map<text, Shader>, shown: Shader, width: int, height: int) := paint(fields.keys.map(name => pass_of(name, fields[name])) + [pass_of("", shown)], width, height)
+paint(fields: map<text, Shader>, shown: Shader) := paint(fields, shown, window_width(), window_height())
+pass_of(name: text, drawn: Shader) as Pass := Pass(name, drawn.code, drawn.values)
+
+# the pixels a shader renders, 0xAARRGGBB row by row, without showing them
+rendered(shown: Shader, width: int, height: int, values: map<text, any> = {}) as list<int> := host_gpu_render(shown.code, width, height, joined(shown.values, values))
+
+/* a compute shader (its entry point `main`) run over a list of numbers or a map of named lists, bound as its storage
+   arrays in the order declared, `workgroups` times its workgroup size; the lists as it left them */
+computed(kernel: Shader, arrays: any, workgroups: int) as any := host_gpu_computed(kernel.code, arrays, workgroups)
+
+# whether a graphics card can paint here
+gpu_paints() as bool := device_ready()
+

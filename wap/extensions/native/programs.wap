@@ -1,0 +1,95 @@
+/* The native wap keeps a program's machine code beside wap.wasm (compiler.wap) for driver.wap to run.
+   program-<hash>.cwasm uses the hash of the compiler, the program's source and each file it uses or includes beside it.
+   An unchanged program runs at once without compilation; a library module the compiler finds by name
+   changes only with an install, which removes all machine code (scripts/refresh-seed.sh). */
+use foreign
+use extensions.native.c
+use extensions.native.run
+use extensions.native.linking
+use extensions.native.compiler
+
+USE_MARK := "use "
+INCLUDE_MARK := "include "
+QUOTE := 34
+NEWLINE := 10
+MODULE_ENDING := ".wap"
+PROGRAM_CACHE := "program"
+# The real paths of the files hashed so far.
+hashed_files: list<text> = []
+
+/* the program's module, its machine code read from beside the compiler, else compiled by it (wap.wasm of this hash) to
+   the run's module file and its machine code kept; 0 where it was not, said */
+program_module(program: text, compiler_hash: int, code: text = "") as int := {
+	global module_file
+	cache = cache_named(seed_part(PROGRAM_CACHE), program_hashed(compiler_hash, program, code))
+	# a compile given options runs anew, so it says what they ask for
+	cached = if compile_options is empty then deserialized(cache) else 0
+	if cached != 0 { return cached }
+	if not compiled_collecting(program, code) { return 0 }
+	module = module_compiled(module_file)
+	# an uncertified program's machine code is not kept, so each run says so until wap verify certifies it
+	if module != 0 and uncertified_note(module_file) == "" { cache_written(module, cache) }
+	module
+}
+/* the program compiled to the run's module file by the compiler on an engine with wasmtime's own collector: `--no-gc`
+   is the program's, and the compiler compiling it collects, its machine code that of every run */
+compiled_collecting(program: text, code: text) as bool := {
+	global module_file
+	global collector
+	global engine
+	program_collector = collector
+	program_engine = engine
+	if collector != AUTO_COLLECTOR {
+		collector = AUTO_COLLECTOR
+		engine_started()
+	}
+	done = compiled(module_loaded(compiler_path), program, module_file, code)
+	collector = program_collector
+	engine = program_engine
+	done
+}
+# The hash covers the program's source, whether given as code or in a file, and the files it uses.
+program_hashed(hash: int, program: text, code: text) as int := {
+	global hashed_files
+	hashed_files = []
+	if code is empty then sources_hashed(hash, program_path(program)) else bytes_hashed(hash, STANDARD_INPUT_PATH, host_of(c_text(code)), byte_count(code))
+}
+/* The hash covers the file's real path and bytes because its module names that path in errors. It also covers each
+   file named after a use or an include, once per real path: files that use each other are hashed once,
+   however many paths reach them. */
+sources_hashed(hash: int, path: text) as int := {
+	global hashed_files
+	file = realpath(path, 0)
+	if file is empty or hashed_files.contains(file) { return hash }
+	hashed_files += [file]
+	size_at = host_block(8)
+	bytes = file_read(file, size_at)
+	if bytes == 0 { return hash }
+	gone_on = bytes_hashed(hash_of(hash, host_of(c_text(file)), byte_count(file)), file, bytes, long_at(size_at))
+	free(bytes)
+	gone_on
+}
+# The hash covers source bytes read from the path and each file they name after a use or an include.
+bytes_hashed(hash: int, path: text, bytes: int, size: int) as int := {
+	used = named_hashed(hash_of(hash, bytes, size), path, bytes, size, USE_MARK)
+	named_hashed(used, path, bytes, size, INCLUDE_MARK)
+}
+/* The hash covers each file the bytes name after the mark, beside the file's path: a quoted path, `use "a.wap"`,
+   or a module's name, `use helper`, `use shapes.round`, as the path of its file. */
+named_hashed(hash: int, path: text, bytes: int, size: int, mark: text) as int := {
+	gone_on = hash
+	found = memmem(bytes, size, c_text(mark), byte_count(mark))
+	while found != 0 {
+		name = found + byte_count(mark)
+		quoted = host_byte(name) == QUOTE
+		start = if quoted then name + 1 else name
+		ends = memchr(start, if quoted then QUOTE else NEWLINE, bytes + size - start)
+		end = if ends == 0 then bytes + size else ends
+		written = c_copied(start, end - start)
+		gone_on = sources_hashed(gone_on, beside(path, if quoted then written else module_path(written)))
+		found = memmem(end, bytes + size - end, c_text(mark), byte_count(mark))
+	}
+	gone_on
+}
+# A module name gives its file's path, with dots for folders: "shapes.round" is "shapes/round.wap".
+module_path(name: text) as text := name.trim().split(" ")#1.replace(".", "/") + MODULE_ENDING

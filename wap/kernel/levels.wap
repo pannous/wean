@@ -1,0 +1,118 @@
+/* Universe levels are equal when they agree for every value of their parameters (notes/coc-plan.md 6.2),
+   and `a <= b` is checked for every value too. Both checks are exact: a parameter that decides an Imax
+   is split into the cases zero and successor. The remaining level is a maximum of parameters and
+   numbers, each with a number added, and is compared part by part. */
+
+use kernel.terms
+
+# A plain number's part uses this name in place of a parameter's name.
+NO_PARAMETER := ""
+
+# These functions check whether a level is always zero or never zero, regardless of its parameters.
+is_zero(level: Level) as bool := match level {
+	Zero => yes
+	Successor(of) => no
+	Max(left, right) => is_zero(left) and is_zero(right)
+	Imax(left, right) => is_zero(right)
+	Parameter(name) => no
+}
+never_zero(level: Level) as bool := match level {
+	Zero => no
+	Successor(of) => yes
+	Max(left, right) => never_zero(left) or never_zero(right)
+	Imax(left, right) => never_zero(right)
+	Parameter(name) => no
+}
+
+/* This simplifies every Imax whose right side is always or never zero: `imax(u, 0)` is 0, `imax(u, v + 1)` is
+   `max(u, v + 1)`. */
+simplified(level: Level) as Level := match level {
+	Zero => level
+	Successor(of) => Successor(simplified(of))
+	Max(left, right) => Max(simplified(left), simplified(right))
+	Imax(left, right) => imax_decided(simplified(left), simplified(right))
+	Parameter(name) => level
+}
+imax_decided(left: Level, right: Level) as Level := {
+	if is_zero(right) { return Zero }
+	if never_zero(right) then Max(left, right) else Imax(left, right)
+}
+/* The level of a function type depends on the levels of its domain and result (6.3): a function type that ends in
+   a proposition is a proposition. */
+imax_level(domain: Level, result: Level) as Level := imax_decided(simplified(domain), simplified(result))
+
+# This finds a parameter whose value decides whether a simplified level is zero, or ø if none does.
+deciding(level: Level) as text? := match level {
+	Parameter(name) => name
+	Max(left, right) => deciding(left) ?? deciding(right)
+	Imax(left, right) => deciding(right)
+	_ => ø
+}
+# This finds a parameter that decides an Imax in a simplified level, or ø when no Imax is left.
+undecided(level: Level) as text? := match level {
+	Successor(of) => undecided(of)
+	Max(left, right) => undecided(left) ?? undecided(right)
+	Imax(left, right) => deciding(right) ?? undecided(left) ?? undecided(right)
+	_ => ø
+}
+
+/* A level without Imax is the largest of its parts. Each part is a parameter or a plain number with a
+   number added. */
+class LevelPart { parameter: text; added: int }
+level_parts(level: Level, added: int) as list<LevelPart> := match level {
+	Zero => [LevelPart(NO_PARAMETER, added)]
+	Successor(of) => level_parts(of, added + 1)
+	Max(left, right) => level_parts(left, added) + level_parts(right, added)
+	Imax(left, right) => level_parts(left, added) + level_parts(right, added)
+	Parameter(name) => [LevelPart(name, added)]
+}
+/* A part never exceeds the largest of others if a parameter's part has a part of the same parameter with at
+   least its number, since that parameter may grow while the others stay 0; a plain number needs any part with at
+   least its number, since every part is at least its number. */
+part_covered(part: LevelPart, others: list<LevelPart>) as bool := {
+	parameter_matched = (other: LevelPart) => part.parameter == NO_PARAMETER or other.parameter == part.parameter
+	others.any(other => other.added >= part.added and parameter_matched(other))
+}
+plain_at_most(a: Level, b: Level) as bool := {
+	others = level_parts(b, 0)
+	level_parts(a, 0).all(part => part_covered(part, others))
+}
+
+# This checks whether a <= b for every value of the parameters.
+level_at_most(a: Level, b: Level) as bool := {
+	left = simplified(a)
+	right = simplified(b)
+	split = undecided(left) ?? undecided(right) ?? return plain_at_most(left, right)
+	names = [split]
+	zero = [Zero]
+	more = [Successor(Parameter(split))]
+	if not level_at_most(level_with(left, names, zero), level_with(right, names, zero)) { return no }
+	level_at_most(level_with(left, names, more), level_with(right, names, more))
+}
+# This checks whether two levels are equal for every value of the parameters.
+levels_equal(a: Level, b: Level) as bool := level_same(a, b) or level_at_most(a, b) and level_at_most(b, a)
+
+# This lists each parameter named by a level once.
+level_parameters(level: Level) as list<text> := match level {
+	Zero => []
+	Successor(of) => level_parameters(of)
+	Max(left, right) => (level_parameters(left) + level_parameters(right)).unique()
+	Imax(left, right) => (level_parameters(left) + level_parameters(right)).unique()
+	Parameter(name) => [name]
+}
+# This returns the number of a level without parameters, or ø for a level with a parameter.
+level_number(level: Level) as int? := match level {
+	Zero => 0
+	Successor(of) => { below = level_number(of) ?? return ø; below + 1 }
+	Max(left, right) => {
+		first = level_number(left) ?? return ø
+		second = level_number(right) ?? return ø
+		max(first, second)
+	}
+	Imax(left, right) => {
+		first = level_number(left) ?? return ø
+		second = level_number(right) ?? return ø
+		if second == 0 then 0 else max(first, second)
+	}
+	Parameter(name) => ø
+}

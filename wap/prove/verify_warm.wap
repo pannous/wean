@@ -1,0 +1,64 @@
+/* wap verify's own warm state: the files it reads from source before the program (the types module, typed from its
+   sources in verify's rules, laws.wap), operated and declared, their numbers and the library lowered, packed as the
+   compiler's warm state is (extensions/warm.wap) and kept by a run where its door keeps what it builds (beside the seed, or
+   in a tree's data folder: prove/options.wap DOOR_KEPT). The next run brings it in while every
+   source it holds hashes as it did, so the types module is read, shaped and lowered once, not on every run; a source
+   changed since makes the run read them all again and keep its own. A state is written whole under a passing name and
+   then renamed, so runs sharing the seed never read one half-written. */
+use extensions.warm
+use extensions.packed
+use core.stage
+use core.pipeline
+use core.language
+use core.errors
+use extensions.wasm.sections
+use prove.options
+
+VERIFY_WARM := "verify.warm"
+# the name a run writes its state under before it renames it, with bytes of its own drawn at random
+WRITING_SUFFIX := ".writing-"
+NAME_BYTES := 6
+SOURCES_ENTRY := "<sources>"
+
+/* where the state is kept, whether this run brought it in, and the files the run read from source before the program
+   and the numbers of the files then, in order */
+class VerifyWarm { file: text = ""; brought: bool = no; sources: list<text> = []; numbers: list<text> = [] }
+VERIFY_WARM_STATE: VerifyWarm = VerifyWarm()
+
+# a source's hash, as a held module's (wasm/modules.wap held_file)
+source_hash(source: text) as int := hashed(source, HASH_RANGE)
+
+# The state kept beside the seed brought in, where every source it holds hashes as it did.
+verify_warm_brought(language: Language, wap_folder: text) := {
+	VERIFY_WARM_STATE.file = in_folder(DOOR_KEPT.folder, VERIFY_WARM)
+	if not exists(VERIFY_WARM_STATE.file) { return }
+	restored = path => unmarked(wap_folder, path)
+	entries = items_of(unpack(read(VERIFY_WARM_STATE.file), restored))
+	sources = match entries#1 {
+		Key(Text(SOURCES_ENTRY), op, List(sources, bracket, separator)) => sources.map(items_of)
+		_ => return
+	}
+	if not sources.all(source => exists(text(source#1))) { return }
+	texts = sources.map(source => read(text(source#1)))
+	if not ((0) .. #sources).all(at => source_hash(texts[at]) == int_in(sources[at]#2)) { return }
+	entries_brought(language, List(entries[1 ..], Square, Comma), restored)
+	# the sources kept for messages to quote, as a run reading them keeps them (core/errors.wap written_span)
+	for at in (0) .. #sources { sources_read[text(sources[at]#1)] = texts[at] }
+	VERIFY_WARM_STATE.brought = yes
+}
+# The files this run read from source so far and the numbers of every file then, kept where it brought no state.
+verify_warm_read() := if not VERIFY_WARM_STATE.brought {
+	VERIFY_WARM_STATE.sources = sources_read.keys.filter(file => sources_read[file] != "")
+	VERIFY_WARM_STATE.numbers = sources_read.keys
+}
+/* The state of what verify_warm_read found written beside the seed, with the types module lowered, where this run
+   brought none and read some source. */
+verify_warm_kept(language: Language, wap_folder: text, types: Module) := if not VERIFY_WARM_STATE.brought and VERIFY_WARM_STATE.sources is not empty and exists(DOOR_KEPT.folder) {
+	operated = VERIFY_WARM_STATE.sources.filter(file => language.operated.has(file))
+	sources = List(operated.map(file => List([Text(file), Number(source_hash(sources_read[file]))], Square, Comma)), Square, Comma)
+	numbers = List(VERIFY_WARM_STATE.numbers.map(file => Text(file)), Square, Comma)
+	entries = [Key(Text(SOURCES_ENTRY), Op.Colon, sources)] + operated.map(file => file_entry(file, language.operated[file])) + [Key(Text(NUMBERS_ENTRY), Op.Colon, numbers), lowered_entry(language, types)]
+	writing = VERIFY_WARM_STATE.file + WRITING_SUFFIX + random_bytes(NAME_BYTES).map(byte => "${byte}").join("-")
+	write(writing, pack(List(entries, Square, Comma), path => marked(wap_folder, path)))
+	rename(writing, VERIFY_WARM_STATE.file)
+}

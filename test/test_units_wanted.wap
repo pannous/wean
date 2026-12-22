@@ -1,0 +1,5 @@
+# the forms wiki/unit.md shows that units do not give yet: each red line is a to-do, fixed by building the form
+use units
+use test.check
+
+check("a quantity's name is its type", 3cm is length, yes)

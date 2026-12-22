@@ -1,0 +1,178 @@
+/* A term computed to its head (notes/coc-plan.md 6.4; this folder's files: notes/theory.md): beta (a function
+   applied to an argument), zeta (a let put into its body) and delta (a definition or theorem replaced by its value).
+   Only the head is computed: the arguments stay as they are, equality and typing compute them when they need them.
+   Eta is no step of computing; equality applies both sides instead (6.5). */
+
+use folder
+
+# Return whether a closed bool term computes to yes or no, or ø when it computes to neither.
+decided(e: Environment, t: Term, budget: int = STEP_BUDGET) as bool? := {
+	c = checker(e, [])
+	c.budget = budget
+	value = computed(c, t)
+	if is_constant(value, (e.literals!).yes_case) { return yes }
+	if is_constant(value, (e.literals!).no_case) then no else ø
+}
+# Compute t until its head has no beta, zeta or delta step.
+computed(c: Checker, t: Term) as Term := {
+	kept = not t.holds_free
+	if kept {
+		earlier = remembered(c.heads, t)
+		if earlier is not ø { return earlier }
+	}
+	result = computed_folded(c, t)
+	while yes {
+		next_value = unfolded(c, result) ?? break
+		result = computed_folded(c, next_value)
+	}
+	if kept { remember(c.heads, t, result) }
+	result
+}
+
+/* t computed by beta and zeta alone, so the caller chooses what unfolds, and by the steps of an elimination (a
+   recursor, a quotient's way out, a projection) whose value is computed whole to find the case it was made by. The
+   chain of applications is taken apart once per step: a function applied to k arguments eats k binders at once */
+computed_folded(c: Checker, t: Term) as Term := {
+	result = t
+	while yes {
+		leading = head(result)
+		given = arguments(result)
+		match leading.shape {
+			LetIn(binder, type, value, body) => { result = apply_all(instantiated(body, value), given) }
+			Lambda(binder, domain, body) => {
+				if given is empty { break }
+				result = beta(leading, given)
+			}
+			Constant(name, levels, _) => { result = eliminated(c, leading, given) ?? break }
+			Projection(structure, field, of) => { result = apply_all(field_of(c, structure, field, of) ?? break, given) }
+			_ => break
+		}
+		stepped(c)
+	}
+	result
+}
+# a recursor or a quotient's way out applied to a made value, computed one step; ø for any other head
+eliminated(c: Checker, constant: Term, given: list<Term>) as Term? := {
+	d = declared_at(c.environment, constant_id(constant)) ?? return ø
+	if c.named != ø { set(yes, c.named!, constant_id(constant)) }
+	match d.kind {
+		Recursor(facts) => iota(c, facts, rule => with_levels(rule, d.levels, constant_levels(constant)), given)
+		Quotient(part) => quotient_step(c, part, given)
+		Row(operation) => row_step(c, operation, given)
+		_ => ø
+	}
+}
+/* a text row applied to two literal texts, computed: joined, or a truth of the literals' binding; ø while an argument
+   computes to no literal text, and for every other row */
+row_step(c: Checker, operation: text, given: list<Term>) as Term? := {
+	if #given != 2 or not TEXT_ROWS.has(operation) { return ø }
+	texts_folded(c, operation, computed(c, given#1), computed(c, given#2))
+}
+# Return yes or no from the literals' binding.
+truth(c: Checker, holds: bool) as Term? := {
+	truths = c.environment.literals ?? return ø
+	if holds then truths.yes_case else truths.no_case
+}
+# Join or compare two literal texts; return ø when either does not compute to a literal text.
+texts_folded(c: Checker, operation: text, a: Term, b: Term) as Term? := match a.shape {
+	Quoted(first) => match b.shape {
+		Quoted(second) => if TEXT_ROWS[operation] == TEXT_JOINING then quoted(first + second) else truth(c, first == second)
+		_ => ø
+	}
+	_ => ø
+}
+/* A recursor applied to a case (iota, notes/coc-plan.md 7): the case's computation rule at the recursor's levels,
+   applied to the recursor's parameters, motives and minor premises, to the case's fields and to the arguments left
+   over; ø for a major premise that computes to no case of its type and stands for none */
+iota(c: Checker, facts: RecursorFacts, at_levels: Term -> Term, given: list<Term>) as Term? := {
+	shared = shared_by(facts)
+	taken = before_major(facts)
+	if #given <= taken { return ø }
+	major = case_computed(c, given#(taken + 1))
+	place = case_place(facts, major)
+	if place == 0 {
+		major = case_standing(c, facts, major) ?? return ø
+		place = 1
+	}
+	case_rule = at_levels(facts.rules#place)
+	major_fields = case_fields(major, facts.fields#place)
+	apply_all(case_rule, given.take(shared) + major_fields + given.drop(taken + 1))
+}
+/* a term computed to its head, one level deeper, and a count opened to its case: what a recursor or an equation's
+   constructor takes apart */
+case_computed(c: Checker, t: Term) as Term := as_case(c, deeper(c, () => computed(c, t)))
+# A recursor gives each of its rules its parameters, motives and minor premises.
+shared_by(facts: RecursorFacts) as int := facts.parameters + facts.motives + facts.minors
+# A recursor takes its shared arguments and indices before its major premise.
+before_major(facts: RecursorFacts) as int := shared_by(facts) + facts.indices
+# A case's fields are its last arguments, after its type's parameters.
+case_fields(value: Term, count: int) as list<Term> := arguments(value).drop(#arguments(value) - count)
+# Return the place of a term's head among the recursor's cases, or 0 if it is not a case of its type.
+case_place(facts: RecursorFacts, t: Term) as int := facts.cases.index_where(case => is_constant(head(t), case))
+/* The case a value of a type with one case stands for when it is no case application (6.4), built at the parameters
+   of the value's type; ø for a value that stands for none. K: a proof of a proposition whose case has no fields is
+   that case when their types are equal. A structure's value that is no proof is its case given the value's
+   projections; a proof is never taken apart, since its fields may be data */
+case_standing(c: Checker, facts: RecursorFacts, value: Term) as Term? := {
+	if not facts.k and structure_facts(c.environment, facts.of) is ø { return ø }
+	type = computed(c, type_of(c, value))
+	if not is_constant(head(type), facts.of) { return ø }
+	case_former = at_levels(facts.cases#1, constant_levels(head(type)))
+	case = apply_all(case_former, arguments(type).take(#arguments(type) - facts.indices))
+	if facts.k { return if equal(c, type_of(c, case), type) then case else ø }
+	if is_proposition(c, type) { return ø }
+	apply_all(case, ((1) .. facts.fields#1 + 1).map(at => projection(facts.of, at, value)))
+}
+/* A field of a value of a type of one case, made by that case (6.4): the case's argument at the field's place after
+   the type's parameters; ø for a value that computes to no case application */
+field_of(c: Checker, structure: Term, field: int, of: Term) as Term? := {
+	facts = one_case_facts(c.environment, structure) ?? return ø
+	shared = facts.block.parameters
+	made = as_case(c, computed(c, of))
+	if not made_by(made, block_case(facts, structure, 1), shared + facts.fields#type_place(facts, structure)#1) { return ø }
+	arguments(made)#(shared + field)
+}
+/* A quotient's lift or induct applied to a value made by quotient.of (6.4): its function applied to the value the
+   made one was made from and to the arguments left over; ø for the parts that never compute, or a value not made by
+   quotient.of */
+quotient_step(c: Checker, part: QuotientPart, given: list<Term>) as Term? := {
+	major = quotient_major(part)
+	if major == 0 or #given < major { return ø }
+	made = computed(c, given#major)
+	if not made_by(made, (c.environment.quotients!).made, 3) { return ø }
+	apply_all(given#QUOTIENT_FUNCTION, [arguments(made)#3] + given.drop(major))
+}
+# Check whether a term is this constant applied to exactly this many arguments.
+made_by(t: Term, constant: Term, count: int) as bool := #arguments(t) == count and is_constant(head(t), constant)
+/* Apply arguments to a function of nested binders: consume as many binders as there are arguments at once, and apply
+   any remaining arguments to the result. */
+beta(function: Term, given: list<Term>) as Term := {
+	body = function
+	eaten = 0
+	while eaten < #given {
+		match body.shape {
+			Lambda(binder, domain, inner) => { body = inner; eaten += 1 }
+			_ => break
+		}
+	}
+	apply_all(instantiated_all(body, given.take(eaten)), given.drop(eaten))
+}
+
+/* t with its head constant replaced by its value at the levels it is used at, ø when the head unfolds to nothing:
+   an axiom, an opaque constant, a variable, a sort, a number. A shortcut on two numbers fires before its function
+   unfolds */
+unfolded(c: Checker, t: Term) as Term? := {
+	leading = head(t)
+	match leading.shape {
+		Constant(name, levels, _) => {
+			if c.named != ø { set(yes, c.named!, constant_id(leading)) }
+			fired = shortcut_fired(c, t) ?? (if c.by_equations then equation_fired(c, t) else ø)
+			if fired is not ø { return fired }
+			d = declaration_of(c.environment, leading)
+			value = unfolding(d) ?? return ø
+			stepped(c)
+			apply_all(with_levels(value, d.levels, levels), arguments(t))
+		}
+		_ => ø
+	}
+}

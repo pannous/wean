@@ -1,0 +1,368 @@
+/* A compiled module used as its code (wiki/wasm-representation.md "Format"): `use "m.wasm"` brings in m's wap section,
+   its files as the compiler read them, packed (extensions/packed.wap) as the warm state packs the compiler's own
+   (extensions/warm.wap): what wasm erases (rules, classes, the bodies that travel along) and a definition of each
+   function and value m exports under its header line, `add(a: int, b: int = 1) → int`, a foreign primitive the host
+   links by m's path (core/emit/host.wap foreign_imported). No source is read, so m needs none beside it. */
+use kernel.forms
+use kernel.terms
+use kernel.environment
+use core.type_notation
+use core.parse.cascade
+use core.bindings
+use core.analyze.calls
+use core.analyze.declarations
+use core.analyze.effects
+use core.analyze.types
+use core.emit.functions
+use kernel.opcodes
+use core.emit.wasm
+use extensions.wasm.sections
+use extensions.term_bytes
+use core.stage
+use core.paths
+use core.errors
+use core.parse.reader
+use core.parse.operators
+use core.language
+use core.pipeline
+use extensions.packed
+use extensions.warm
+use extensions.typed_cache
+
+# A header line writes this before its result type.
+RESULT_ARROW := " → "
+/* what a module's wap section writes for its own path, a file inside it after it (`<module>/host.wap`), and for the
+   name a host links it by (linked_name) */
+MODULE_MARK := "<module>"
+LINKED_MARK := "<linked>"
+/* the entry of a module's wap section beside its files' that holds its kernel's declarations of the functions it
+   compiles once and of the laws it proved: [key: [[level, …], type, value], …] (kernel_entry) */
+KERNEL_ENTRY := "<kernel>"
+ID_MARK := "#"
+FILE_MARK := "<file>"
+
+/* the modules the compiler holds in its own bytes (the library, library.wap) by the path each stands for; each is
+   written once beside that path, named by its hash, where a host links it */
+held_modules: map<text, text> = {}
+# A module's bytes come from held modules, or from its path if it is not held.
+module_read(path: text) as text := if held_modules.has(path) then held_modules[path] else read(path)
+# A held module is written beside the path it stands for, in a file named by its hash.
+held_file(path: text) as text := path.replace(".wasm", "-${hashed(held_modules[path], HASH_RANGE)}.wasm")
+/* the name a module importing the one at the path links it by, resolved now: a held module's file name, which the host
+   finds in the folder the importing module records (library_section), else the path */
+linked_name(path: text) as text := if held_modules.has(path) then file_name(held_file(path)) else short_path(path)
+# Each held module is written to its file if the file does not exist.
+held_written() := for path in held_modules.keys {
+	file = held_file(path)
+	if not exists(file) { write_bytes(file, held_modules[path].bytes) }
+}
+
+# The language brings in each compiled module a program uses by its ending, using module_brought.
+modules_bringable(language: Language) := { language.build.bringers[MODULE_ENDING] = module_brought }
+/* a compiled module brought in as its wap section holds it, each of its files operated already, those it carries
+   inside it (`m.wasm/host.wap`); a section of no packed code is refused, as a module built before packing */
+module_brought(language: Language, path: text) as bool := {
+	section = custom_text(module_read(path), WAP_SECTION)
+	if section == "" { return plain_brought(language, path) }
+	match unpack(section, written => in_module(written, path)) {
+		List(files, bracket, separator) => for file in files {
+			match file {
+				Key(Text(at), op, List(kept, square, comma)) => if at == KERNEL_ENTRY then carried_brought(kept, path) else file_brought(language, at, kept)
+				_ => raise "${path}: its wap section holds no file: compile it again"
+			}
+		}
+		_ => raise "${path}: its wap section holds no files: compile it again"
+	}
+	yes
+}
+/* The kernel's declarations a module carries, each made where the program's kernel first asks for its key
+   (core/analyze/terms.wap instance_entered), its constants then found by their names: the program's own, else entered
+   as the callee `entered` gives */
+/* A carried theorem is trusted testimony from its producer. Its marker registers it for proof use; declared checks
+   the decoded declaration, not the omitted proof. This follows the benevolent trust model of wiki/proof.md. */
+carried_brought(declarations: list<Node>, path: text) := for declaration in declarations { match declaration {
+	Key(Text(key), op, List(parts, square, comma)) => {
+		TYPES.carried[key] = carried_made(key, parts, path)
+		if is_theorem(parts) { TYPES.theorems += [key] }
+	}
+	_ => raise "a compiled module's kernel entry holds no declaration: compile it again"
+} }
+# its terms name constants as the section writes them, each read as the module at the path stands for it (in_module)
+carried_made(key: text, parts: list<Node>, path: text) as (((text) -> Term?) -> Declaration) := entered => {
+	resolved = (name: text) => constant_named(entered)(in_module(name, path))
+	declaration_read(key, parts, resolved)
+}
+constant_named(entered: (text) -> Term?) as ((text) -> Term) := name => {
+	id = named_id(TYPES.environment, name)
+	if id != ø { return constant(id!, name, []) }
+	entered(name) ?? {
+		# the program numbers a library's definitions its own way (core/stage.wap unplaced)
+		own = numbered_in(name, TYPES.environment.ids.keys) ?? raise "a compiled module's definition names ${name}, which no program using it defines: compile it again"
+		constant(named_id(TYPES.environment, own)!, own, [])
+	}
+}
+/* a path the section writes, as the module at the path stands for it; an id, `<module>#3 double`, by its file's number,
+   as the program numbers the definitions it reads there */
+in_module(written: text, path: text) as text := {
+	if written == LINKED_MARK { return linked_name(path) }
+	if written.starts_with(FILE_MARK) { return numbered(written[#FILE_MARK ..], source_named) }
+	if not written.starts_with(MODULE_MARK) { return written }
+	numbered(path + written[#MODULE_MARK ..], file => file)
+}
+# An id, `m.wasm#3 double`, uses the number the program gives the file it names.
+numbered(written: text, file: (text) -> text) as text := {
+	parts = written.split(ID_MARK)
+	if #parts == 2 then "${file_number(file(parts#1))}${ID_MARK}${parts#2}" else written
+}
+# A library file the program reads is found by the name the section writes, `types.wasm/prelude.wap`.
+source_named(name: text) as text := sources_read.keys.find(read => read == name or read.ends_with("/" + name)) ?? name
+# a file's name inside the compiled module that carries it, `types.wasm/prelude.wap`, as each program reading it has it
+library_name(path: text) as text := {
+	parts = path.split("/")
+	inside = (1 to #parts).list().filter(at => parts#at.ends_with(MODULE_ENDING))
+	if inside is empty then path else parts.drop(inside.last - 1).join("/")
+}
+# `x: int = prim foreign("m.wasm", "x: int")`: m's global, the one x every module using m shares
+foreign_value(path: text, header: text) as text := "${header} = prim foreign(\"${path}\", \"${header}\")"
+
+/* The functions a module compiles once and exports, those its files write with every parameter typed and a body of
+   their own, not a primitive, each the only statement of its phrase, and its values, each a global the modules using it
+   share; the rest of its code travels as packed code in its wap section, every statement of a phrase (a class, its
+   constructor, its show) together. The library's functions run on the one memory every program calling it imports (core/emit/wasm.wap), so a
+   text placed for a C call is where that call reads it */
+compiled_once(module: Module, records: Records) as list<Signature> := {
+	statements = top_level_statements(module.code)
+	typed = module.signatures.filter(signature => is_function(signature) and all_typed(signature, records) and compiled_body(defining_statement(module.code, signature)!))
+	ids = typed.map(signature => definer_id(signature.definer))
+	kept = statements.filter(statement => not defined_by(statement, ids)).map(statement => line_place(statement_place(statement)))
+	typed.filter(signature => not kept.contains(line_place(defining_statement(module.code, signature)!))) + module.signatures.filter(is_value)
+}
+/* the functions the modules a program uses write with `export`, which the program exports too under their plain names;
+   a name the program defines itself is refused */
+library_exports(modules: list<Module>) as list<Signature> := {
+	own = modules.last.signatures.map(signature => signature.name)
+	exported = modules.take(#modules - 1).flat_map(module => module.signatures.filter(signature => fact_items(module.code, EXPORTS).map(name => text(name)).contains(signature.name)))
+	for signature in exported.filter(signature => own.contains(signature.name)) {
+		refused(signature.definer, "the program and a module it uses both export ${signature.name}: rename one")
+	}
+	exported
+}
+compiled_body(statement: Node) as bool := match statement {
+	Call(called, arguments) => not arguments#2 is Prim
+	_ => no
+}
+defined_by(statement: Node, ids: list<text>) as bool := declaration_of(statement) != ø and ids.contains(definer_id(declaration_name(declaration_of(statement)!)))
+/* the wap section: the module's file as read, each definition compiled once replaced in its place by its export's
+   header line, so the statements keep their order and their ids; then each file it carries, and the kernel's
+   declarations of the functions compiled once. Each path in them, a place's or a use's, and each id is written
+   inside the module, so a use reads no file beside it and keys each definition as the module did */
+module_section(language: Language, file: text, module: Module, exports: list<ModuleExport>, carried: list<text>, typed: list) as text := {
+	claims = claims_by_header(typed)
+	placed = (statement: Node) => line_place(statement_place(statement))
+	values = exports.filter(item => item.kind == GLOBAL_KIND)
+	defines = typed.filter(statement => statement is Define)
+	items = exports.filter(item => item.kind != GLOBAL_KIND)
+	compiled = items.map(item => defines.find(define => header_line(define) == item.header) ?? raise "${item.header}: a module exports no typed function of this header")
+	reads = reads_by_header(typed)
+	function_lines = items.map(item => (reads.get(item.header) ?? "") + foreign_definition(LINKED_MARK, item.header, claims.get(item.header) ?? raise "an export's effects are not found: ${item.header}"))
+	places = values.map(item => placed(value_defined(module.code, item.header))) + compiled.map(define => line_place(defined_name(define)))
+	stubs = operated_lines(language, file, values.map(item => foreign_value(LINKED_MARK, item.header)) + function_lines)
+	# the module computes its values: an assignment of one after the first is its own, the stub stands for them all
+	value_names = values.map(item => value_name(item.header))
+	stub_at = (statement: Node) => (1 to #places).list().find(at => places#at == placed(statement))
+	stubbed = (path: text) => {
+		operated = language.operated[path]
+		Operated(with_facts_of(List(top_level_statements(operated.code).filter(statement => stub_at(statement) != ø or not assigns(statement, value_names)).map(statement => {
+			at = stub_at(statement)
+			if at != ø then stubs#(at!) else carried_used(language, file, statement, carried)
+		}), Bracket.None, Newline), operated.code), operated.words)
+	}
+	files = written_files(file) + carried
+	pack(List([file_entry(file, stubbed(file))] + carried.map(path => file_entry(path, stubbed(path))) + [kernel_entry(compiled, files)], Square, Comma), written => module_written(written, files))
+}
+# The first assignment defines the value of a header line, `x: int`.
+value_defined(program: Node, header: text) as Node := top_level_statements(program).find(statement => assigns(statement, [value_name(header)]))!
+value_name(header: text) as text := header.split(": ")#1
+assigns(statement: Node, names: list<text>) as bool := declaration_of(statement) != ø and names.contains(text(declaration_name(declaration_of(statement)!)))
+/* the kernel's declarations of the functions compiled once, the bodies their wasm erases, and of each constant they
+   rest on that is not the kernel's own, so a program using the module computes with them, whatever it typed itself
+   (notes/coc-t5.md row 18); an assumed one carries its type */
+kernel_entry(compiled: list<Node>, files: list<text>) as Node := {
+	named = (name: text, id: int) => module_written(name, files)
+	# a library's definition, the kernel's own and one a used module carries are named, never carried: every program using the module has them
+	own = (d: Declaration) => not named(d.name, 0).starts_with(FILE_MARK) and not TYPES.environment.core.has(d.name) and not TYPES.carried.has(d.name)
+	Key(Text(KERNEL_ENTRY), Colon, List(rested_on((compiled.map(function_key) + TYPES.theorems.filter(key => not TYPES.carried.has(key))).map(key => declaration(TYPES.environment, key)).compact(), own).map(d => declaration_written(d, named, [])).compact(), Square, Comma))
+}
+rested_on(declarations: list<Declaration>, carried: (Declaration) -> bool) as list<Declaration> := {
+	found: map<text, Declaration> = {}
+	more = declarations
+	while more {
+		for d in more { found[d.name] = d }
+		more = more.flat_map(named_declarations).filter(d => not found.has(d.name) and carried(d))
+	}
+	found.values()
+}
+named_declarations(d: Declaration) as list<Declaration> := (constants_in(d.type) + match d.kind {
+	Defined(value) => constants_in(value)
+	_ => []
+}).map(c => declared_at(TYPES.environment, constant_id(c))).compact()
+# The lines of wap are read as the file's code.
+operated_lines(language: Language, file: text, lines: list<text>) as list<Node> := if lines is empty then [] else top_level_statements(read_in(language, file, () => operated_program(language, notation(lines.join("\n"), file))))
+/* a use of a file the module carries, by its path or its dotted name, written by the file's whole path, which the
+   section writes inside the module */
+carried_used(language: Language, file: text, statement: Node, carried: list<text>) as Node := {
+	paths = files_named(statement, ModuleWord.Use)
+	if #paths == 1 and carried.contains(paths#1) then with_facts_of(operated_lines(language, file, ["${ModuleWord.Use} \"${paths#1}\""])#1, statement) else statement
+}
+/* a path as the section writes it: the module's file its mark, a file it includes or carries inside it by its name,
+   `<module>/host.wap`; and a place in one, `m.wap@3:4`, or an id or a key of a definition in one, `5#3 double` (core/
+   stage.wap identified), by that file's mark, `<module>#3 double`, one of a library by the library's name,
+   `<file>types.wasm#34 +`, so a program using the module keys it as the module did */
+module_written(written: text, files: list<text>) as text := {
+	for file in files {
+		mark = if file == files#1 then MODULE_MARK else MODULE_MARK + "/" + file_name(file)
+		if written == file { return mark }
+		for start in ["${file}@", "${file_number(file)}${ID_MARK}"] {
+			if written.starts_with(start) { return mark + written[byte_count(start) - 1 ..] }
+		}
+	}
+	if not is_digits(written.split(ID_MARK)#1) { return written }
+	for read in sources_read.keys {
+		start = "${file_number(read)}${ID_MARK}"
+		if written.starts_with(start) { return FILE_MARK + library_name(read) + written[byte_count(start) - 1 ..] }
+	}
+	written
+}
+# A module exports its functions and values under their header lines.
+module_exports(m: WasmModule) as list<ModuleExport> := m.exports.flat_map(entry => item_export(BytesRead(bytes_text(entry))))
+line_place(statement: Node) as text := "${file_of(statement)}:${line_of(statement)}"
+# A file precedes the files it includes, in their order.
+written_files(file: text) as list<text> := [file] + files_named(notation(read(file), file), Include).flat_map(written_files)
+/* A compiled module may carry the files it uses and those they use, as packed code, each an entry of its wap section by
+   its name, its own code then using them inside it, `use "types.wasm/host.wap"`, where a carried file's own use finds the one
+   beside it, so reading it reads no file beside it (the library, library.wap) */
+carried_files(file: text) as list<text> := {
+	carried: list<text> = []
+	more = sources_used(written_files(file))
+	while more {
+		carried += more
+		more = sources_used(more).filter(used => not carried.contains(used))
+	}
+	names = carried.map(file_name)
+	for name in names {
+		if names.count(name) > 1 {
+			raise "a module carries the files it uses by name, and two are named ${name}"
+		}
+	}
+	carried
+}
+# The source files the files use appear once each.
+sources_used(files: list<text>) as list<text> := files.flat_map(file => files_named(notation(read(file), file), ModuleWord.Use)).filter(used => used.ends_with(SOURCE_ENDING)).unique
+file_name(path: text) as text := path.split("/").last
+library_section(folder: text) as list<int> := custom_section(LIBRARY_SECTION, folder.bytes)
+# A top-level statement uses its own place; a class uses the place of its name.
+statement_place(statement: Node) as Node := if line_of(statement) == ø and declaration_of(statement) != ø then declaration_name(declaration_of(statement)!) else statement
+
+# Each typed definition has a value under its header line; definitions without a value are left out.
+by_header(typed: list, value: (Node) -> text?) as map<text, text> := {
+	found: map<text, text> = {}
+	for statement in typed {
+		given = if statement is Define then value(statement) else ø
+		if given != ø { found[header_line(statement)] = given! }
+	}
+	found
+}
+/* the @read a compiled definition declares: its line in the section declares it too, so a program using the module
+   reads its type as the module does (core/stage.wap read_declared) */
+reads_by_header(typed: list) as map<text, text> := by_header(typed, statement => if annotation(statement, Annotation.Reading) != ø then "@${Annotation.Reading} " else ø)
+/* each typed function's effects by its header line, as `effects of` names them: the claim of its foreign definition; a
+   value, `zero: nat := 0`, claims none */
+claims_by_header(typed: list) as map<text, text> := by_header(typed, statement => if is_value_defined(statement) then "" else text_of(fact_of(statement, EFFECTS)))
+/* `add(a: int, b: int = 1) as int := prim foreign("m.wasm", "add(a: int, b: int = 1) → int", a, b) ! Pure`, the
+   claim its effects */
+foreign_definition(path: text, header: text, claim: text) as text := {
+	parts = header.split(RESULT_ARROW)
+	head = parts#1
+	result = if #parts == 2 then " as " + parts#2 else ""
+	given = head.split("(").drop(1).join("(")
+	names = given.split(", ").filter(part => part.contains(": ")).map(part => part.split(": ")#1)
+	"${head}${result} := ${foreign_called(path, header, names)}${if claim == "" then "" else " ! " + claim}"
+}
+# `prim foreign("m.wasm", "add", a, b)`: the export of the module at the path called with the parameters named
+foreign_called(path: text, name: text, names: list<text>) as text := "prim foreign(${([show(path), show(name)] + names).join(", ")})"
+
+# A function or value a module exports has a header line and a kind.
+class ModuleExport { header: text; kind: int }
+/* one export: its name, its kind and its index; kept when its name is a function's header line (main's is none) or a
+   value's */
+item_export(r: BytesRead) as list<ModuleExport> := {
+	name = name_read(r)
+	kind = byte_read(r)
+	leb_read(r)
+	if kind == FUNCTION_KIND and (name.contains("(") or name.contains(": ")) or kind == GLOBAL_KIND then [ModuleExport(name, kind)] else []
+}
+
+# a plain module's value types by their byte, and as wap names them
+PLAIN_BYTES := [I32#1, I64#1, F32#1, F64#1]
+PLAIN_TYPES := ["i32", "i64", "float32", "float"]
+/* a plain module, wasm no wap compiled (`rust_demo.wasm`): each function it exports brought as a foreign definition of
+   its wasm types, `fib(a1: i32) as i64 := prim foreign("rust_demo.wasm", "fib", a1)` */
+plain_brought(language: Language, path: text) as bool := {
+	lines = plain_definitions(module_read(path), linked_name(path))
+	code = read_in(language, path, () => operated_program(language, notation(lines.join("\n"), path)))
+	language.operated[path] = Operated(code, lines.map(line => line.split("(")#1), ø, ø)
+	yes
+}
+# A plain module's exported functions are written as foreign definitions, read off its type, import, function and export sections.
+plain_definitions(bytes: text, path: text) as list<text> := {
+	r = BytesRead(bytes, WASM_HEADER_BYTES)
+	types: list<PlainType> = []
+	functions: list<int> = []
+	lines: list<text> = []
+	while r.at < byte_count(bytes) {
+		id = byte_read(r)
+		size = leb_read(r)
+		end = r.at + size
+		if id == TYPE_SECTION { for at in 1 to leb_read(r) { types.add(function_type_read(r, path)) } }
+		else if id == IMPORT_SECTION { for at in 1 to leb_read(r) { functions.add(function_import_read(r, path)) } }
+		else if id == FUNCTION_SECTION { for at in 1 to leb_read(r) { functions.add(leb_read(r)) } }
+		else if id == EXPORT_SECTION {
+			for at in 1 to leb_read(r) {
+				name = name_read(r)
+				kind = byte_read(r)
+				index = leb_read(r)
+				if kind == FUNCTION_KIND { lines.add(plain_definition(path, name, types[functions[index]])) }
+			}
+		}
+		r.at = end
+	}
+	lines
+}
+# a plain module's function type: its parameters' value types and its result's, "" when it gives nothing
+class PlainType { parameters: list<text>, result: text }
+function_type_read(r: BytesRead, path: text) as PlainType := {
+	if byte_read(r) != FUNCTION_TYPE { raise "${path} declares a type that is no function's, which wap does not read" }
+	parameters = (1 to leb_read(r)).map(at => value_type_read(r, path))
+	results = (1 to leb_read(r)).map(at => value_type_read(r, path))
+	if #results > 1 { raise "${path}: a function giving ${#results} values, which wap does not read" }
+	PlainType(parameters, results.join(""))
+}
+value_type_read(r: BytesRead, path: text) as text := {
+	at = PLAIN_BYTES.index_of(byte_read(r))
+	if at == 0 { raise "${path}: a function takes or gives a reference, which wap does not read" }
+	PLAIN_TYPES#at
+}
+# An import of a plain module is a function's, whose type index it gives.
+function_import_read(r: BytesRead, path: text) as int := {
+	from = name_read(r)
+	name = name_read(r)
+	if byte_read(r) != FUNCTION_KIND { raise "${path} imports ${from}.${name}, which is no function: wap reads only function imports" }
+	leb_read(r)
+}
+# `fib(a1: i32) as i64 := prim foreign("m.wasm", "fib", a1)`, of its type (i32) → i64
+plain_definition(path: text, name: text, type: PlainType) as text := {
+	names = (1 to #type.parameters).map(at => "a${at}")
+	given = (1 to #type.parameters).map(at => "${names#at}: ${type.parameters#at}")
+	result = if type.result == "" then "" else " as " + type.result
+	"${name}(${given.join(", ")})${result} := ${foreign_called(path, name, names)}"
+}

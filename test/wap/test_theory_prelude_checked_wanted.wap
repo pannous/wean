@@ -1,0 +1,14 @@
+# the prelude's checked types past what the kernel computes: its numbers are
+# i64 (notes/coc-plan.md 6.7), so a law that computes 2^64 waits for the proof extension's big numbers
+# (or for storage by context, T8). Source: notes/coc-plan.md "L, the prelude in the theory" (L5)
+use test.check
+use test.wap.scripted
+use test.wap.quotients_made
+
+SMALLEST := "int.negative_successor(9223372036854775807)"
+ABOVE_LARGEST := "sum(int.of_nat(9223372036854775807), int.of_nat(1))"
+check("the largest i64 plus one is the smallest", one_made("wrapping", "1", "int", "wrapped_alike", SMALLEST, ABOVE_LARGEST,
+	"Exists.intro[1](int, (k: int) => Equal[1](int, sum(${SMALLEST}, minus(${ABOVE_LARGEST})), times(wrap, k)), minus(int.of_nat(1)), Equal.refl[1](int, times(wrap, minus(int.of_nat(1)))))"), "")
+# values a quotient's relation joins are equal, proved by the kernel. Source: wiki/quotient.md "half == fraction(2, 4)", "set([1, 2, 2]) == set([2, 1])"
+check("half is two quarters: 1/2 == 2/4", verified("half_quarters", "class fraction { top: int; bottom: int where it != 0 }\nsame_value(a: fraction, b: fraction) := a.top * b.bottom == b.top * a.bottom\ntype rational = quotient(fraction, same_value)\nhalf: rational = fraction(1, 2)\nlaw halves: half == fraction(2, 4)"), "halves: Proved")
+check("a set equal to itself in another order", verified("set_order", "law reordered: set([1, 2, 2]) == set([2, 1])"), "reordered: Proved")

@@ -1,0 +1,5 @@
+# the examples of wiki/constant.md: const names
+use test.check
+
+const kept = [1 2]
+check("a const name reads its value", kept#2, 2)

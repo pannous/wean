@@ -1,0 +1,532 @@
+/* Declared code → kernel forms (wap/compiler.wap, the stages; the forms:
+   wap/kernel/forms.wap).
+
+   The rules have written the kernel forms of words (sugar/: yes, break, global, if, while …); this stage
+   writes the general ones, which no word names: calls, definitions, data and blocks, one arm per form. A phrase
+   becomes a call of its head; typing refuses one whose head holds no function.
+     print "Hello"            a phrase, a word then its arguments → Call(print, ["Hello"])
+     f(1, 2)                  a head glued to its arguments, Key(f, Op.None, (1, 2)) → Call(f, [1, 2])
+     make(1)(2)               any head glued to them, a call of its value: Call(Call(make, [1]), [2])
+     Point{x: 1, y: 2}        an instance, data as the reader reads it, its fields' values lowered
+     x: int                   a typed name, a record's field or a parameter, as written
+     a + b                    an operator call, (Call + a b) → Call(+, [a, b])
+     x = 1                    (Call = x 1) → Set(x, 1)
+     let x = 1, global x = 1  (Call = (Variable x local) 1), the sugar's → Set(x, 1) with the fact which variable it
+                              assigns: a new one here, the program's
+     f(x) := body             (Call := f(x) body) → Define(f, [x], body); `n := 1` → Define(n, [], 1)
+     x => x + 1               (Call => x (x + 1)) → Fn([x], x + 1); `(a, b) -> a + b` likewise, -> and => both
+                              write a function value
+     { a; b }                 a block of code → Block([a, b]); a program's statements likewise
+     (x + 1)  (a; b)          a group: its one statement, several a Block
+     [a, b]                   a list, data as the reader reads it, its items lowered
+     a, b                     a row is a list wherever it stands as a value: `[1, 2⏎3]` is [[1, 2], 3]; in braces
+                              rows of keys are the keys, `{a: 1, b: 2⏎c: 3}` one map of three
+     global x, let x          (Variable x global), the sugar's, named without a value: no statement, the fact on its
+                              Block which x it means
+     use "path"               a module brought in: no statement, read by the declare stage (core/analyze/declarations.wap)
+     (Case c (Arm True a) …)  a kernel form a rule built (sugar: `if c then a else b`, `c ? a : b`, `a if c`,
+                              `unless c { a }`, `while c { b }`, `return x`, `prim print_text(t)`), its parts lowered
+   A form not lowered yet is refused, naming it: never passed on to the emitter unlowered. */
+
+use core.analyze.declarations
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use kernel.surface
+use core.parse.cascade
+use core.parse.operator_table
+use core.parse.operators
+use core.rules.patterns
+use core.rules.matcher
+use core.rules.termination
+use core.rules.heads
+use core.rules.templates
+use core.language
+use core.paths
+
+FRESH_MARK := "·"
+# the name a value is held under before the call that wants it, as `a ?? b` holds a (sugar/conditions.wap)
+HELD := "held"
+# a call's values taken apart are counted where they run, against the names taking them
+COUNT_WORD := "count"
+UNEQUAL_SIGN := "!="
+JOIN_SIGN := "+"
+CHOICE_FORM := "If"
+# data whose nodes name each other is built empty first, then filled (wap/types/tags.wap)
+FILLED_WORD := "filled"
+# a variable a function shares with the blocks it gives (wap/types/cells.wap)
+CELL_WORD := "Cell"
+CELL_FIELD := "value"
+fresh_count = [0]
+
+# The program becomes one Block containing its statements.
+lowered_program(language: Language, program: Node) as Block := costed(Stage.Lower, () => {
+	block = lowered_block(language, statements_of(program))
+	replaced(program, block)
+})
+
+/* Statements become one Block. A Variable alone, `global x`, names the variable x throughout the block without code.
+   The Block records it in the VARIABLES fact, [x: global] (core/analyze/scope.wap). */
+lowered_block(language: Language, statements: list) as Node := {
+	named = statements.filter(statement => statement is Variable)
+	code = statements.filter(statement => not statement is Variable and not is_use(statement)).flat_map(statement => taken_apart(language, statement) ?? [statement])
+	block = Block(all_lowered(language, code))
+	if named is empty then block else with_fact(block, VARIABLES, data_list(named.map(variable_named)))
+}
+/* a row of names taking values apart, `x, y = y, x` and `q, r = divmod(17, 5)` (wiki/multi-value.md): the values held
+   first under a fresh name, then each name given its own by its position, so the row swaps; ø for any other statement */
+taken_apart(language: Language, statement: Node) as list<Node>? := match statement {
+	List(items, Bracket.None, Comma) => {
+		at = (2 to #items).find(at => defines(language, items#at)) ?? return ø
+		if defines(language, items#1) { return ø }
+		match items#at { Call(called, parts) => {
+			names = items.take(at - 1) + [parts#1]
+			values = [parts#2] + items.drop(at)
+			if #values > 1 and #values != #names { refused(statement, "${#names} names take ${#values} values apart: write as many names as values") }
+			held = fresh_symbol(HELD)
+			checked = if #values == 1 then [placed_like(counted_as(language, held, #names, values#1), statement)] else []
+			[placed_like(Set(held, if #values == 1 then values#1 else data_list(values)), statement)] + checked + (1 to #names).map(place => placed_like(Call(called, [names#place, Get(held, Number(place))]), names#place))
+		}; _ => ø }
+	}
+	_ => ø
+}
+# `q, r, s = divmod(17, 5)` raises "divmod(17, 5) gives 2 values, not 3" where it runs
+counted_as(language: Language, held: Node, names: int, given: Node) as Node := {
+	counted = Call(symbol(COUNT_WORD), [held])
+	raised = Call(symbol(RAISE_WORD), [Call(symbol(JOIN_SIGN), [Call(symbol(JOIN_SIGN), [Text("${given} gives "), counted]), Text(" values, not ${names}")])])
+	forms_built(language, Call(symbol(CHOICE_FORM), [Call(symbol(UNEQUAL_SIGN), [counted, Number(names)]), raised, Empty]))
+}
+variable_named(statement: Node) as Node := match statement {
+	Variable(name, kind) => Key(name, Colon, kind)
+	_ => refused(statement, "this statement names no variable")
+}
+
+# Code becomes a kernel form placed where the code was written (core/stage.wap).
+lowered(language: Language, n: Node) as Node := replaced(n, exits_held(lowered_form(language, n)))
+/* a call whose argument gives a value but may return runs that argument first, held under a fresh name, and before it each argument
+   before that may act, so they run in their order and the return leaves the function, not the call:
+   `twice(a ?? return 0)` is `{ held·1 = a ?? return 0; twice(held·1) }` (wiki/optional.md); a name, a literal or a bare return stays */
+exits_held(n: Node) as Node := match n {
+	Call(called, arguments) => {
+		returning = (1 to #arguments).filter(at => may_return(arguments#at) and unwrapped(arguments#at) is not Return)
+		if returning is empty { return n }
+		# the last argument that may return is held, and each one before it that can act
+		holds = (at: int) => at == returning.last or at < returning.last and direct_parts(unwrapped(arguments#at)) is not empty
+		held = (1 to #arguments).list().map(at => if holds(at) then fresh_symbol(HELD) else arguments#at)
+		Block((1 to #arguments).filter(at => not same_object(held#at, arguments#at)).map(at => placed_like(Set(held#at, arguments#at), arguments#at)) + [Call(called, held)])
+	}
+	_ => n
+}
+# whether code may leave its function, a return in it outside a function value of its own
+may_return(n: Node) as bool := match unwrapped(n) { Return(value) => yes; Fn(parameters, body) => no; _ => direct_parts(unwrapped(n)).any(may_return) }
+# a name no program writes, `held·3`, the next a rewrite makes
+fresh_symbol(name: text) as Node := {
+	fresh_count[0] = fresh_count[0] + 1
+	with_fact(symbol(name + FRESH_MARK + fresh_count[0]), FRESH, symbol(name))
+}
+all_lowered(language: Language, items: list) as list<Node> := items.map(item => lowered(language, item))
+lowered_form(language: Language, n: Node) as Node := match n {
+	Text(value) => n
+	Number(value) => n
+	True => n
+	False => n
+	Empty => n
+	Symbol(name) => n
+	Call(called, arguments) => operator_lowered(language, n, text(called), arguments)
+	Key(head, Op.None, List(items, Curly, separator)) => {
+		if head is symbol then linked(language, n) ?? Key(head, Op.None, fields_lowered(language, items, separator, n))
+		else block_given(language, head, List(items, Curly, separator), n)
+	}
+	# A type written with its parts, `list<Node>`, stays as written in a named argument or a case's field.
+	Key(head, Op.None, List(items, Less, separator)) => n
+	Key(head, Op.None, group) => {
+		called = if head is symbol then head else lowered(language, head)
+		if is_embedded(head) then embedded_text(n, group)
+		else Call(called, call_arguments_lowered(language, head, arguments_of(group)))
+	}
+	Key(name, Colon, type) => if name is symbol then n else not_lowered(n)
+	List(items, Square, separator) => List(all_lowered(language, items), Square, separator)
+	List(items, Curly, separator) => {
+		if items.all(is_fields) then fields_lowered(language, items, separator, n)
+		else lowered_block(language, statements_of(List(items, Bracket.None, separator)))
+	}
+	List(items, Bracket.None, Comma) => {
+		# a row of definitions, `a = 1, b = 2`, is each definition; one led by a bare item is a statement taking values apart (taken_apart), refused anywhere else
+		if not defines(language, items#1) and items.any(item => defines(language, item)) { return refused(n, "a row with an = inside reads as a list holding one assignment, not as names taking values apart: write one assignment a line") }
+		data_list(all_lowered(language, items))
+	}
+	/* an enum's cases are declarations (analyze/declarations.wap cases_lowered), each field's type and its result as
+	   written, with its reading as code as a parameter's type has it: a family's index is a value, `Even(n + 2)` */
+	Record(name, fields, variants) => {
+		fields_given = lowered(language, fields)
+		Record(name, fields_given, case_types_lowered(language, cases_lowered(variants)))
+	}
+	# A Variable is a statement of its own (lowered_block): `global a, b` is `(global a), b`.
+	Variable(name, kind) => refused(n, "global and let name one variable, a statement of its own: write each `global x` on a line of its own")
+	# A rule's kernel form, `(Case c (Arm True a) (Arm False b))` or `(Break)`, has its parts lowered; another group has
+	# its statements lowered.
+	List(items, Round, separator) => {
+		kernel_form = (separator == Space or #items == 1) and names_pattern(language, items#1)
+		if kernel_form then List([items#1] + all_lowered(language, items[1 ..]), Round, separator)
+		else group_lowered(language, statements_of(List(items, Bracket.None, separator)))
+	}
+	# Values separated by blanks form a list, `(1 2)`, `v = 1 2 3` or `5 m`; a phrase headed by a word calls it.
+	List(items, Bracket.None, Space) => {
+		if parted_map(items) then parted(language, items, n)
+		else if is_value(items#1) then List(all_lowered(language, items), Square, Space)
+		else with_fact(phrase_lowered(language, items, n), Fact.Phrased, True)
+	}
+	# A word written against what follows it, `...rest`, forms a phrase; an optional type, `nat?`, stays as one.
+	List(items, Bracket.None, Separator.None) => if written_parts(n) != ø then n else phrase_lowered(language, items, n)
+	_ => not_lowered(n)
+}
+
+/* `embedded("file")`: the file's bytes as a text, read when the program is compiled, the path taken from the folder of
+   the file that writes it (wiki/text.md "Embedded files") */
+is_embedded(head: Node) as bool := head is symbol and Embedded == text(head)
+embedded_text(n: Node, group: Node) as Node := Text(read(beside(file_of(n) ?? "", text(arguments_of(group)#1))))
+
+# Defining operators become kernel forms; other operators become calls to their functions.
+operator_lowered(language: Language, n: Node, spelling: text, arguments: list) as Node := match spelling {
+	"=" => {
+		right = arguments#2
+		value = if is_code_block(right) and names_it(right) then it_function(language, right) else lowered(language, right)
+		assigned(language, n, arguments#1, value)
+	}
+	":=" => defined(language, n, arguments#1, body_lowered(language, arguments#2))
+	_ => {
+		if FUNCTION_ARROWS.contains(spelling) then Fn(parameter_list(language, arguments#1), lowered(language, arguments#2))
+		else Call(symbol(spelling), all_lowered(language, arguments))
+	}
+}
+
+/* a phrase headed by a word, a call of the word; a number glued to what follows multiplies it, `2x` is 2 * x
+   (wiki/significant-whitespace.md); spaced, `5 m`, they are a list */
+phrase_lowered(language: Language, items: list, n: Node) as Node := {
+	first = items#1
+	if first is symbol then Call(first, call_arguments_lowered(language, first, items[1 ..]))
+	else if items.all(item => tag_items(item) != ø) then data_list(all_lowered(language, items))
+	else if first is number and #items == 2 then Call(symbol("*"), all_lowered(language, items))
+	else if #items == 2 then block_given(language, first, items#2, n)
+	else not_lowered(n)
+}
+
+# a call given a block after its arguments, `g(2) { … }`: the block is its last argument (wiki/block.md)
+block_given(language: Language, call: Node, block: Node, n: Node) as Node := match call {
+	Key(head, Op.None, List(items, Round, separator)) => if head is symbol then Call(head, call_arguments_lowered(language, head, arguments_of(List(items, Round, separator)) + [block])) else not_lowered(n)
+	_ => not_lowered(n)
+}
+# A value is neither a word nor a call that a phrase could continue: `g(2) { … }` gives its call a block.
+is_value(n: Node) as bool := match n {
+	Symbol(name) => no
+	Key(head, Op.None, group) => no
+	_ => yes
+}
+/* whether a word is parted by a blank from the map after it, `style {a: 1}`: two items, the list [style, {a: 1}]
+   (wiki/significant-whitespace.md) */
+parted_map(items: list) as bool := #items == 2 and items#1 is symbol and match items#2 {
+	List(fields, Curly, separator) => fields.all(is_fields)
+	_ => no
+}
+# a word and the map a blank parts from it: the two items, said with the glued call (decision spaced-is-two)
+parted(language: Language, items: list, n: Node) as Node := {
+	hint(warning_of(n, "a blank parts ${items#1} from the map after it, so these are two items: write ${items#1}{…} for the call"))
+	data_list(all_lowered(language, items))
+}
+
+/* `x = 1` gives x a value, `3 = 4` or `unknown = 0` (ø, which has no place of its own) none, refused where written; a
+   Variable place, `let x = 1` or `global x = 1`, also says which variable x is (core/analyze/scope.wap) */
+assigned(language: Language, n: Node, place: Node, value: Node) as Node := match place {
+	Variable(name, kind) => with_fact(Set(name, value), Fact.Assigns, kind)
+	Key(head, Op.None, List(items, Round, separator)) => refused(n, "a call is no place to assign: a function is defined with :=, `${head}(…) := …`")
+	_ => {
+		# a typed name keeps its type as written, read as code where it is a statement, as a parameter's is
+		if is_place(language, place) then Set(if place is Key then parameter_lowered(language, place) else lowered(language, place), value)
+		else if is_reserved(language, place) then reserved_named(n, place)
+		else refused(n, "no place to assign: a name, a variable, a part or an item")
+	}
+}
+# A place is a name, typed or not, a part or an item; a reserved word is not a place.
+is_place(language: Language, place: Node) as bool := {
+	placed = place is symbol or place is Key or place is Get or place is Item
+	placed and not is_reserved(language, place)
+}
+# A rule reserves a word it takes standing alone: `ø` (also written nothing), `yes`, `break`.
+is_reserved(language: Language, place: Node) as bool := {
+	named = place is symbol or place is Key
+	named and rules_on(language.grammar.shape_rules, [WORD_HEAD + canonical_word("${declared_name(place)}")]) is not empty
+}
+reserved_named(n: Node, place: Node) as Node := {
+	refused(n, "${declared_name(place)} is a reserved word of the language and names nothing: choose another name")
+}
+
+# a definition's body, one that only returns a value that value: `f(a) := { return twice(a) }` is `f(a) := twice(a)`
+body_lowered(language: Language, code: Node) as Node := {
+	body = celled(lowered(language, code))
+	match body { Return(value) => value; _ => body }
+}
+/* a function's variable that a block it gives writes, `f() := { n = 0; twice { n += 1 }; n }`, is held in a Cell both
+   share, so the block writes the function's own (wiki/variable.md) */
+celled(body: Node) as Node := {
+	own = sets_in(body, no)
+	shared = sets_in(body, yes).filter(name => own.contains(name))
+	if shared is empty then body else in_cells(body, shared.unique(), [])
+}
+# the names a function's code assigns at its own level, or, written, those the blocks it gives assign
+sets_in(n: Node, written: bool) as list<text> := match n {
+	Set(place, value) => (if place is symbol and has_fact(n, Fact.CallerWritten) == written then [text(place)] else []) + sets_in(value, written)
+	Fn(parameters, body) => if written then sets_in(body, written) else []
+	Define(name, parameters, body) => []
+	_ => direct_parts(n).flat_map(part => sets_in(part, written))
+}
+cell_value(name: Node) as Node := placed_like(Get(name, Text(CELL_FIELD)), name)
+# the shared names as their cells' values, the first assignment making the cell
+in_cells(n: Node, shared: list<text>, made: list<text>) as Node := match n {
+	Set(place, value) => {
+		held = in_cells(value, shared, made)
+		if not (place is symbol and shared.contains(text(place))) { return refitted(Set(in_cells(place, shared, made), held), n) }
+		if made.contains(text(place)) { return refitted(Set(cell_value(place), held), n) }
+		made.add(text(place))
+		refitted(Set(place, placed_like(Call(symbol(CELL_WORD), [held]), value)), n)
+	}
+	Get(subject, key) => refitted(Get(in_cells(subject, shared, made), key), n)
+	Symbol(name) => if shared.contains(name) then cell_value(n) else n
+	_ => rebuilt(n, part => in_cells(part, shared, made))
+}
+# `f(x) := body` defines a function, `n := 1` a constant, its parameter list unwritten (Bracket.None); `f(x): int := body` names its result type with the name
+defined(language: Language, n: Node, head: Node, body: Node) as Node := match head {
+	Key(signature, Colon, result) => {
+		definition = defined(language, n, signature, body)
+		with_result(definition, written_lowered(language, result))
+	}
+	Key(name, Op.None, group) => {
+		if is_reserved(language, name) then reserved_named(n, name)
+		else if name is symbol then Define(name, parameter_list(language, group), body)
+		else not_lowered(n)
+	}
+	Symbol(name) => {
+		if is_reserved(language, head) { return reserved_named(n, head) }
+		# the parameters of a definition written without a list: `it` where its body names it, else none
+		no_parameters = List([], Bracket.None, Comma)
+		Define(head, if names_it(body) then parameter_list(language, symbol(IT_WORD)) else no_parameters, body)
+	}
+	# `square x := x * x` is square(x) := x * x; a word naming a type before the name declared it (sugar/types.wap)
+	List(items, Bracket.None, Space) => if items.all(item => item is symbol) then Define(items#1, parameter_list(language, List(items[1 ..], Round, Comma)), body) else refused(n, "${items#1} ${items#2} := … reads as the function ${items#1} of ${items#2} or as ${items#2} of the type ${items#1}: write ${items#1}(${items#2}) := … for the function, or ${items#2}: ${items#1} := … for the value")
+	_ => not_lowered(n)
+}
+with_result(definition: Define, result: Node) as Node := match definition {
+	Define(name, parameters, body) => Define(Key(name, Colon, result), parameters, body)
+}
+# A written type stays as written; if shaped as a call, it also keeps its reading as code for scope to resolve.
+written_lowered(language: Language, type: Node) as Node := {
+	if call_written(type) == ø then type
+	else with_fact(type, AS_CODE, lowered(language, type))
+}
+
+/* what a head's brackets hold: `()` nothing, `(a, b)` its items, `(a)` or `(a b)` one argument
+   a map's or an instance's fields, `{a: 1, b: 2}`, each value lowered: data, not a block */
+fields_lowered(language: Language, items: list, separator: Separator, n: Node) as Node := {
+	fields = items.flat_map(written_fields).map(field => field_lowered(language, field, n))
+	List(fields, Curly, separator)
+}
+# A field is a key or a row of keys.
+is_fields(item: Node) as bool := match item {
+	Key(name, Colon, value) => yes
+	List(row, Bracket.None, separator) => separator in FIELD_ROWS and row.all(is_fields)
+	_ => no
+}
+# Fields appear in rows with commas or with keys written tight without commas, `{x:1 y:2}` (wiki/map.md).
+FIELD_ROWS := [Comma, Semicolon, Space]
+written_fields(item: Node) as list<Node> := match item {
+	List(row, Bracket.None, separator) => if separator in FIELD_ROWS then row.flat_map(written_fields) else [item]
+	_ => [item]
+}
+/* an instance's field, `x: 1`, its value lowered
+   a call's argument lowered: a named one, `by: f`, its value
+   a call's arguments, a block where every definition of the word takes code there a function of no parameters, run by
+   its call: `twice { 4 }` of twice(body: block) (wiki/block.md "A block runs by a call"); code naming `it` where every
+   definition takes a function of one parameter there, a function of it: `filter(xs, it > 1)` */
+call_arguments_lowered(language: Language, head: Node, arguments: list) as list<Node> := (1 to #arguments).map(at => {
+	argument = arguments#at
+	count = #arguments
+	run_later = is_deferred(argument) and takes_code(language, head, at, count, 0, is_code_block(argument))
+	named = if is_code_block(argument) then named_in(language, head, at, count, argument) else []
+	if named is not empty or run_later then Fn(parameter_list(language, List(named.map(symbol), Round, Comma)), caller_written(lowered(language, argument)))
+	else if names_it(argument) and takes_code(language, head, at, count, 1, no) then it_function(language, argument)
+	else argument_lowered(language, argument)
+})
+/* the names a declaration's function type gives its parameters at this place, `on(press: Press, body: (key: Key) ->
+   any)`, where the block names one: it is a function of them, as code naming `it` is of it (wiki/block.md) */
+named_in(language: Language, head: Node, at: int, count: int, block: Node) as list<text> := declared_taking(language, head, count).map(signature => parameters_named(signature.parameters#at)).find(names => names_used(block).any(name => names.contains(name))) ?? []
+parameters_named(type: Term?) as list<text> := (function_parts(type) ?? return []).names.filter(name => name != UNNAMED_PARAMETER)
+# a block given as an argument writes the caller's names (wiki/variable.md): its assignments say so, a function's in it not
+caller_written(n: Node) as Node := match n {
+	Set(place, value) => with_fact(rebuilt(n, caller_written), Fact.CallerWritten, True)
+	Fn(parameters, body) => n
+	Define(name, parameters, body) => n
+	_ => rebuilt(n, caller_written)
+}
+is_code_block(n: Node) as bool := match n { List(items, Curly, separator) => not items.all(is_fields); _ => no }
+/* what a code place runs later: a block or any other code, `go f(3)`; a name, a named argument or a function value is
+   passed as it is */
+is_deferred(n: Node) as bool := is_code_block(n) or not (n is symbol or match n {
+	Call(called, parts) => FUNCTION_ARROWS.contains(text(called))
+	Key(name, Colon, value) => yes
+	_ => no
+})
+/* whether every declaration of a word taking at least this many arguments takes code at this place: a block, or a
+   function of that many parameters; for code written in braces one such declaration is enough, typing then chooses it */
+takes_code(language: Language, head: Node, at: int, count: int, taking: int, braced: bool) as bool := {
+	declared = declared_taking(language, head, count)
+	wanting = declared.filter(signature => wants_code(signature.parameters#at, taking))
+	wanting is not empty and (braced or #wanting == #declared)
+}
+declared_taking(language: Language, head: Node, count: int) as list<Signature> := (if head is symbol then language.declarations.by_name.get(text(head)) ?? [] else []).filter(signature => #signature.parameters >= count)
+wants_code(type: Term?, taking: int) as bool := {
+	block_wanted = taking == 0 and type == BLOCK_TERM
+	block_wanted or #((function_parts(type) ?? return no).parameters) == taking
+}
+
+/* `it`, the parameter code names without declaring it (wiki/function.md): `square := it * it` is square(it),
+   `square = {it * it}` a function of it, `filter(xs, it > 1)` filters by one */
+FUNCTION_ARROWS := ["=>"]
+names_it(n: Node) as bool := match n {
+	Symbol(name) => name == IT_WORD
+	# A function value has its own `it`.
+	Call(called, arguments) => not FUNCTION_ARROWS.contains(text(called)) and arguments.any(names_it)
+	Fn(parameters, body) => no
+	_ => direct_parts(n).any(names_it)
+}
+it_function(language: Language, code: Node) as Node := {
+	parameters = parameter_list(language, symbol(IT_WORD))
+	Fn(parameters, lowered(language, code))
+}
+argument_lowered(language: Language, argument: Node) as Node := match argument {
+	Key(name, Colon, value) => {
+		if name is symbol then field_lowered(language, argument, argument)
+		else lowered(language, argument)
+	}
+	# In a call's arguments, `b = 1` names the parameter as `b: 1` does and assigns nothing (wiki/argument.md).
+	Call(called, parts) => {
+		named = Op.Assign == text(called) and parts#1 is symbol
+		if named then field_lowered(language, refitted(Key(parts#1, Colon, parts#2), argument), argument)
+		else lowered(language, argument)
+	}
+	_ => lowered(language, argument)
+}
+field_lowered(language: Language, field: Node, n: Node) as Node := match field {
+	Key(name, Colon, value) => {
+		key = if name is symbol then name else lowered(language, name)
+		refitted(Key(key, Colon, lowered(language, value)), field)
+	}
+	# a tag's other items, `cat{x: 1, "t", c{d: 3}}`, are values (wiki/data.md)
+	_ => lowered(language, field)
+}
+/* data whose values name one of its own nodes (wiki/data.md), `a{ b: 2, c{ parent: a } }`: each node is made empty,
+   then filled, the names its nodes have standing for them, so the data holds the same node there: a graph, here a cycle */
+linked(language: Language, n: Node) as Node? := {
+	chains = tag_chains(n, [])
+	tags = chains.map(chain => chain.last)
+	named = (name: text) => (1 to #tags).filter(at => text(tag_head(tags#at)) == name)
+	leaves = data_leaves(n)
+	used = leaves.flat_map(names_used).filter(name => named(name) is not empty).unique()
+	if used is empty { return ø }
+	# a name of several nodes is the list of them, `li#2`, `li where it.n == 2`; alone it reads as any of them
+	for name in leaves.filter(leaf => leaf is symbol).map(leaf => text(leaf)) {
+		twins = named(name)
+		if #twins > 1 { refused(n, "${name} names ${#twins} nodes of this data, ${twins.map(at => chains#at.map(tag => text(tag_head(tag))).join(".")).join(" and ")}: write ${name}#1 … ${name}#${#twins}, or pick one by a field, ${name} where it.name == …") }
+	}
+	fresh = tags.map(tag => placed_like(fresh_symbol(text(tag_head(tag))), tag))
+	names: map<text, Node> = {}
+	for name in used {
+		twins = named(name).map(at => fresh#at)
+		names[name] = if #twins == 1 then twins#1 else List(twins, Square, Comma)
+	}
+	wired = (part: Node) => tag_wired(part, tags, fresh, names)
+	made = (1 to #tags).map(at => {
+		head = tag_head(tags#at)
+		making = placed_like(Set(fresh#at, Key(head, Op.None, List([], Curly, Comma))), n)
+		if used.contains(text(head)) then with_fact(making, DATA_NODE, head) else making
+	})
+	filled = (1 to #tags).map(at => {
+		items = tag_items(tags#at)!
+		entries = fields_lowered(language, items.filter(is_fields).map(wired), Comma, n)
+		others = List(all_lowered(language, items.filter(item => not is_fields(item)).map(wired)), Square, Comma)
+		placed_like(Call(symbol(FILLED_WORD), [fresh#at, entries, others]), n)
+	})
+	Block(made + filled + [fresh#1])
+}
+# the nodes written in data, each with the nodes it stands in, the outermost first
+tag_chains(n: Node, above: list<Node>) as list<list<Node>> := match n {
+	Key(name, Colon, value) => tag_chains(value, above)
+	_ => {
+		items = tag_items(n) ?? return []
+		here = above + [n]
+		[here] + items.flat_map(item => tag_chains(item, here))
+	}
+}
+# data's values, its nodes and keys left out
+data_leaves(n: Node) as list<Node> := match n {
+	Key(name, Colon, value) => data_leaves(value)
+	_ => (tag_items(n) ?? return [n]).flat_map(data_leaves)
+}
+# a value of data with its nodes standing as their fresh names, and the names of nodes too
+tag_wired(n: Node, tags: list<Node>, fresh: list<Node>, names: map<text, Node>) as Node := match n {
+	Key(name, Colon, value) => refitted(Key(name, Colon, tag_wired(value, tags, fresh, names)), n)
+	_ => if tag_items(n) != ø then fresh#((1 to #tags).find(at => same_object(tags#at, n))!) else substituted(n, names)
+}
+# the items of a node written with a name, `c{d: 3}`, else ø
+tag_items(n: Node) as list? := match n { Key(head, Op.None, List(items, Curly, separator)) => if head is symbol then items.flat_map(written_fields) else ø; _ => ø }
+tag_head(n: Node) as Node := match n { Key(head, op, value) => head; _ => n }
+arguments_of(group: Node) as list := match group {
+	Empty => []
+	List(items, Round, Space) => [group]
+	# a row of keys is each key, `f(a:1 b:2)`
+	List(items, Round, separator) => items.flat_map(item => if is_fields(item) then written_fields(item) else [item])
+	_ => [group]
+}
+
+# A definition's or function value's parameters form the single list that Define and Fn take.
+parameter_list(language: Language, written: Node) as Node := {
+	parameters = arguments_of(written).map(item => parameter_lowered(language, item))
+	List(parameters, Round, Comma)
+}
+case_types_lowered(language: Language, variants: Node) as Node := {
+	cases = items_of(variants).map(case => case_typed_lowered(language, case))
+	with_items(variants, cases)
+}
+case_typed_lowered(language: Language, case: Node) as Node := match case {
+	Call(name, fields) => refitted(Call(name, fields.map(field => parameter_lowered(language, field))), case)
+	Key(shape, Colon, result) => {
+		typed = Key(case_typed_lowered(language, shape), Colon, written_lowered(language, result))
+		refitted(typed, case)
+	}
+	_ => case
+}
+# A parameter stays as written; one with a default, `y: int = 2`, keeps the default in its DEFAULT fact.
+parameter_lowered(language: Language, parameter: Node) as Node := match parameter {
+	Call(called, arguments) => {
+		if not is_default_given(parameter) then parameter
+		else with_fact(parameter_lowered(language, arguments#1), DEFAULT, lowered(language, arguments#2))
+	}
+	Key(name, Colon, type) => refitted(Key(name, Colon, written_lowered(language, type)), parameter)
+	_ => if block_named(parameter) != ø then refitted(Key(parameter, Colon, block_named(parameter)!), parameter) else parameter
+}
+
+# Round brackets group statements: one remains itself, `(x + 1)`; several form a Block, `(a; b)`.
+group_lowered(language: Language, statements: list) as Node := {
+	if #statements == 1 then lowered(language, statements#1)
+	else lowered_block(language, statements)
+}
+
+/* a sequence of statements gives each (core/analyze/declarations.wap), a group of one its item, any other node is the
+   one statement */
+statements_of(n: Node) as list<Node> := match n {
+	Block(statements) => statements
+	List(items, Bracket.None, separator) => if #items == 1 then statements_of(items#1) else top_level_statements(n)
+	_ => [n]
+}
+
+not_lowered(n: Node) := refused(n, "wap does not lower this form")

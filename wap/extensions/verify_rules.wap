@@ -1,0 +1,5 @@
+/* `wap verify` compiles a program with these rules in place of extensions/rules.wap's: the foreign lines as a build
+   has them, each law as a function of its binders, and the trials its caller runs. */
+use extensions.c.foreign
+use extensions.law_statements
+use extensions.law_runs

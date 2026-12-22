@@ -1,0 +1,9 @@
+# the forms wiki/warning.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use test.wap.scripted
+
+careful = written("careful", "warn \"careful\"; 1")
+check("warn prints a warning and the program runs on", wap_said([careful]), "warning: careful\n1")
+check("--warnings=severe shows only severe warnings", wap_said(["--warnings=severe", careful]), "1")
+check("--no-hints shows warnings from weak up", wap_said(["--no-hints", written("hinted", "one plus two")]), "3")
+check("a getter whose body has effects gets a got-it warning at its definition (wiki/charged.md)", lines_with(ran("effectful_getter", "count = 0\nnext_id() := { count += 1; count }\nid := next_id()\nprint id"), "id runs next_id() at every read; write id = … for one value"), 1)

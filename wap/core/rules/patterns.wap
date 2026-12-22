@@ -1,0 +1,350 @@
+/* Patterns: code with holes, declared and compiled to a Matcher (warp's notes/first_principles.md "Holes", wiki/pattern.md).
+   Reads a pattern as the operator stage wrote it, in the very language it matches, and compiles it once to the Matcher
+   that rules/matcher.wap matches Nodes with, binding each hole.
+
+     unless $c $body                 a phrase: the word unless, then two holes
+     $a ÷ $b                         (Call ÷ $a $b), as the operator stage reads it
+     (If $condition: Node $then …)   a hole typed by a shape: Symbol, List, Key, Text, Number, Node or a declared pattern
+     (Block $statements...: Node)    a rest hole takes the remaining items, each of the type
+
+   A hole's type picks the stage its rule runs in: a shape is checked here (stage 1); `function` or `predicate` asks the
+   declarations in force, `$p: predicate` a name declared as a test of one value (stage 2, after declare); a value type
+   (`$k: int`, `$xs: list<int>`) is checked by typing (stage 3, core/analyze/fits.wap fits_type). */
+use core.analyze.calls
+use core.analyze.types
+use core.analyze.declarations
+use core.parse.operators
+use core.format
+use core.errors
+use core.stage
+use core.type_notation
+use kernel.forms
+use core.parse.atoms
+use core.parse.cascade
+use core.parse.operator_table
+use types.operators
+use folder
+use core.analyze.fits
+use core.language
+use core.bindings
+
+# what a pattern's builder writes: the Node cases it builds with, the enums of a group's parts, a case's dot; its line
+TRUE_CASE := "True"
+FALSE_CASE := "False"
+LIST_CASE := "List"
+BRACKET_TYPE := "Bracket"
+SEPARATOR_TYPE := "Separator"
+CASE_DOT := "."
+BUILDER_LINE := 1
+# An empty round group in a rule matches an Empty group, `()`.
+EMPTY_GROUPS := [Round]
+/* the separators that end a statement, one for matching: a block's statements fit a pattern whether `;` or line ends
+   part them, and a pattern that parts them by spaces, `{ $a... $b... }`, fits either */
+STATEMENT_SEPARATORS := [Semicolon, Newline]
+# A rule runs at the stage its holes require: shape, declarations, or inferred types.
+SHAPE_STAGE := 1
+DECLARED_STAGE := 2
+TYPED_STAGE := 3
+RULE_STAGES := [SHAPE_STAGE, DECLARED_STAGE, TYPED_STAGE]
+/* the hole types that ask the declarations: a name declared as a function, `$f: function`, as a test of one value,
+   its result bool, `$p: predicate`, or as a class, `$c: class`, which takes the class's declaration; a type word or a
+   class, `$t: type`, taken as written */
+FUNCTION_HOLE := "function"
+PREDICATE_HOLE := "predicate"
+CLASS_HOLE := "class"
+TYPE_HOLE := "type"
+DECLARED_HOLES := [FUNCTION_HOLE, PREDICATE_HOLE, CLASS_HOLE, TYPE_HOLE]
+# the hole type that asks for code giving a value of any type, none and a jump excepted: `$last: value` (stage 3)
+VALUE_HOLE := "value"
+
+/* a pattern declared by `pattern Name = shape` (kernel/forms.wap, a rule file, a program): its shape, its holes in order
+   its shape as the Node pattern that takes a value apart, `taken` */
+class Declared { name: text, shape: Node, holes: list<text>, matcher: Matcher, taken: Node = Empty }
+
+# Each test describes what a part of a pattern requires of the code at its place.
+enum Test { Hole, Literal, Sequence, Pair, Repeat }
+/* the declarations stage 2 reads, by name: those of the module it rewrites, of the modules it uses and of the types
+   module */
+class Declarations { by_name: map<text, list<Signature>> }
+/* a hole's matcher knows, from when it was compiled, the stage its type asks for, which declared pattern it names and
+   the declarations it reads; a literal's, how the literal is spelled; any matcher, the annotations its code must carry,
+   `@protocol Record($n, $f, $c)` */
+class Matcher {
+	test: Test
+	name: text = ""
+	type: Node = Empty
+	stage: int = SHAPE_STAGE
+	pattern: Declared? = ø
+	declarations: Declarations = Declarations({})
+	rest: bool = no
+	literal: Node = Empty
+	bracket: Bracket = Bracket.None
+	separator: Separator = Separator.None
+	op: Op = Op.None
+	parts: list<Matcher> = []
+	spelled: text = ""
+	annotations: list<Node> = []
+}
+
+# ---- holes
+
+is_hole(n: Node) as bool := is_hole_word(n)
+# A rule's literal word or declaration hole matches a word that is not a hole.
+is_name(n: Node) as bool := n is symbol and not is_hole(n)
+is_rest_hole(n: Node) as bool := is_hole(n) and spelling_written(n).ends_with(REST_MARK)
+# A hole is bound under its written spelling: `$c`, `$items...`.
+hole_key(n: Node) as text := spelling_written(n)
+# A hole's type is Empty when the hole has no written type.
+hole_type(n: Node) as Node := fact_of(n, HOLE_TYPE) ?? Empty
+
+# A shape is none, Node, a case of Node, or a declared pattern; any other type is a value type.
+is_shape(language: Language, type: Node) as bool := match type {
+	Empty => yes
+	Symbol(name) => name == NODE_TYPE or SHAPES_SAID.has(name) or language.grammar.patterns.has(name)
+	_ => no
+}
+
+# A hole's type determines its stage.
+hole_stage(language: Language, hole: Node) as int := {
+	type = hole_type(hole)
+	declared_hole = type is symbol and DECLARED_HOLES.contains(spelling_written(type))
+	if is_shape(language, type) then SHAPE_STAGE
+	else if declared_hole then DECLARED_STAGE
+	else if is_known_type(language, type) then TYPED_STAGE
+	else refused(type, "${hole_key(hole)}'s type ${type} is not a type: write a declared type or a kind (Prop, Type …)")
+}
+# whether a hole's value type is a type word, the value hole, a kind or a declared name; a type written with arguments is checked by typing
+is_known_type(language: Language, type: Node) as bool := {
+	word = spelling_written(type)
+	type_word = word == VALUE_HOLE or TYPE_WORDS.contains(word) or universe_written(type) != ø
+	not type is symbol or type_word or language.declarations.by_name.has(word)
+}
+
+/* A typed hole `$c: Symbol` reads as a colon key (the reader gives a hole's `:` one type): the hole, its type a fact.
+   A type holds no hole, so code with a hole after the colon makes a key: `$field: $type`, as in
+   `class $name { ($field: $type)... }`, and `class $name: $protocol { $members... }`; the part keeps what the reader
+   wrote on it, `@protocol Record(…)` its annotations */
+normalized(n: Node) as Node := positioned_like(with_facts_of(normalized_shape(n), n), n)
+normalized_shape(n: Node) as Node := match n {
+	/* brackets group in a pattern as they do in code: a round group of one key or call is that item, `global ($n = $v)`;
+	   around a phrase or a list they keep their meaning */
+	List(items, Round, separator) => {
+		if grouped_item(n) != ø or #items == 1 and items#1 is Call then normalized(items#1)
+		else bracketed_normalized(n)
+	}
+	List(items, bracket, separator) => bracketed_normalized(n)
+	Key(left, Colon, right) => {
+		if is_hole(left) and holes_in(right) is empty then typed_hole(left, right)
+		else Key(normalized(left), Colon, normalized(right))
+	}
+	# A case name call, `False()`, is the literal a template writes (templates.wap literal_named).
+	Key(Symbol(name), Op.None, Empty) => { literal = literal_named(name, []); if literal is empty then n else literal#1 }
+	Key(left, op, right) => {
+		normal_left = normalized(left)
+		Key(normal_left, op, if op == Op.None then bracketed_normalized(right) else normalized(right))
+	}
+	_ => n
+}
+
+/* brackets that are part of the form keep their meaning, its parts normalized: a glued call's arguments, `shout($x)`, a
+   declared pattern's shape, `(Return $value)` */
+bracketed_normalized(n: Node) as Node := match n {
+	List(items, bracket, separator) => List(items.map(normalized), bracket, separator)
+	_ => normalized(n)
+}
+
+typed_hole(hole: Node, type: Node) as Node := with_fact(hole, HOLE_TYPE, type)
+# the type a hole is written with, `$x: int`: notation, read into a term where a typed value is matched
+HOLE_TYPE := "hole type"
+
+# ---- compiling
+
+# a normalized pattern compiled to its matcher; a declared pattern written as a call, `If($c, $a, $b)`, is its shape
+compiled_pattern(language: Language, n: Node) as Matcher := {
+	/* Repetition, as in macros by example: `($p => $r)...` in a pattern takes items that each fit `$p => $r`, binding $p
+	   and $r to the sequences of their matches (as a rest hole binds, under `$p...`); in a template `Arm($p, $r)...`
+	   writes one Arm per match. The part repeated, ø when the node is no repetition. */
+	repeated = rest_named(n)
+	part = if repeated == ø then ø else compiled_pattern(language, ungrouped(repeated))
+	matcher = if part == ø then shape_matcher(language, n) else Matcher(Test.Repeat, rest: yes, parts: [part!])
+	matcher.annotations = annotations_of(n)
+	matcher
+}
+# A literal's matcher records its spelling, using the canonical spelling for a word.
+literal_matcher(n: Node) as Matcher := Matcher(Test.Literal, literal: n, spelled: match n {
+	Symbol(name) => canonical_word(name)
+	_ => "${n}"
+})
+shape_matcher(language: Language, n: Node) as Matcher := match n {
+	Symbol(name) => {
+		if not is_hole(n) { return literal_matcher(n) }
+		key = hole_key(n)
+		type = hole_type(n)
+		stage = hole_stage(language, n)
+		declarations = language.declarations
+		pattern = pattern_called(language, type)
+		rest = is_rest_hole(n)
+		Matcher(Test.Hole, name: key, type: type, stage: stage, declarations: declarations, pattern: pattern, rest: rest)
+	}
+	Key(head, Op.None, List(arguments, Round, separator)) => {
+		if not names_pattern(language, head) then pair_matcher(language, head, Op.None, List(arguments, Round, separator))
+		else compiled_pattern(language, instance(language, pattern_called(language, head)!, arguments))
+	}
+	Key(left, op, right) => pair_matcher(language, left, op, right)
+	List(items, bracket, separator) => {
+		if grouped_item(n) != ø and not is_hole(items#1) then compiled_pattern(language, items#1)
+		else sequence_matcher(language, items, bracket, separator)
+	}
+	_ => literal_matcher(n)
+}
+sequence_matcher(language: Language, items: list, bracket: Bracket, separator: Separator) as Matcher := {
+	parts = items.map(item => compiled_pattern(language, item))
+	Matcher(Test.Sequence, bracket: bracket, separator: separator, parts: parts)
+}
+
+pair_matcher(language: Language, left: Node, op: Op, right: Node) as Matcher := {
+	parts = [compiled_pattern(language, left), compiled_pattern(language, right)]
+	Matcher(Pair, op: op, parts: parts)
+}
+
+# This returns the declared pattern a name calls, or ø if the name calls none.
+pattern_called(language: Language, head: Node) as Declared? := {
+	if names_pattern(language, head) then language.grammar.patterns[text(head)]
+	else ø
+}
+# A name calls a declared pattern if the grammar contains it.
+names_pattern(language: Language, head: Node) as bool := match head {
+	Symbol(name) => language.grammar.patterns.has(name)
+	_ => no
+}
+
+# a declared pattern's shape with the given parts at its holes, in order; a rest hole takes the remaining parts
+instance(language: Language, pattern: Declared, parts: list) as Node := {
+	bindings = bound_in_order(pattern.holes, parts)
+	built(language, pattern.shape, bindings)
+}
+
+bound_in_order(holes: list<text>, parts: list<Node>) as map<text, Node> := {
+	bindings: map<text, Node> = {}
+	for i in 1 to #holes {
+		hole = holes#i
+		if hole.ends_with(REST_MARK) {
+			bindings[hole] = phrase_list(parts[i - 1 ..])
+		} else {
+			bindings[hole] = parts#i
+		}
+	}
+	bindings
+}
+
+# A normalized pattern's holes appear in the order they are written.
+holes_in(n: Node) as list<text> := hole_nodes(n).map(hole_key)
+# Each hole carries its type as a fact.
+hole_nodes(n: Node) as list<Node> := match n {
+	Symbol(name) => if is_hole(n) then [n] else []
+	_ => direct_parts(n).flat_map(hole_nodes)
+}
+
+# `pattern Name = shape`: the pattern joins the declared ones, so holes and templates can name it
+declare_pattern(language: Language, name: Node, shape: Node) as Declared := {
+	normal = bracketed_normalized(shape)
+	# The pattern is known before its matcher is compiled, so it may name itself.
+	declared = Declared(spelling_written(name), normal, holes_in(normal), Matcher(Test.Literal))
+	language.grammar.patterns[declared.name] = declared
+	language.grammar.declares = yes
+	declared.matcher = compiled_pattern(language, normal)
+	declared.taken = shape_taken(language, declared)
+	declared
+}
+
+/* A declared pattern's builder, a function of its name taking its holes in order, each of its type, a rest hole as a
+   list, that gives its shape with them at their places, a value of the pattern's type (wiki/pattern-matching.md "Named
+   patterns as types"): `pattern Call = (Call $called: Node $arguments...: Node)` declares
+   Call(called: Node, arguments: list<Node>): Call := List([Symbol("Call"), called, ...arguments], Round,
+   Space), so Call(f, [x]) is (Call f x), built as the operator stage reads it, at a line of its own */
+pattern_builder(pattern: Declared) as Node := {
+	head = called_with(pattern.name, hole_nodes(pattern.shape).map(hole_parameter))
+	typed = match pattern.shape { List(items, Square, separator) => head; _ => Key(head, Colon, symbol(pattern.name)) }
+	variable = hole => symbol(hole_variable(hole))
+	definition = Call(symbol(text(Op.Define)), [typed, body_code(pattern.shape, variable)])
+	builder = positioned(definition, BUILDER_LINE, BUILDER_LINE)
+	holes = data_list(pattern.holes.map(variable))
+	leftmost_marked(leftmost_marked(builder, PATTERN_HOLES, holes), PATTERN_TAKEN, pattern.taken)
+}
+/* n with a fact on its leftmost word, the name a definition `f(x): T := body` defines; an operator's leftmost word is
+   in its first operand */
+leftmost_marked(n: Node, name: text, value: Node) as Node := match n {
+	Symbol(word) => with_fact(n, name, value)
+	Call(called, operands) => replaced(n, Call(called, [leftmost_marked(operands#1, name, value)] + operands[1 ..]))
+	Key(left, op, right) => replaced(n, Key(leftmost_marked(left, name, value), op, right))
+	_ => n
+}
+# a hole as its builder's parameter: of its type, Node when it has none, a rest hole a list<Node>
+hole_parameter(hole: Node) as Node := {
+	type = hole_type(hole)
+	nodes = Key(symbol(LIST_TYPE), Op.None, List([symbol(NODE_TYPE)], Less, Separator.None))
+	taken_type = if is_rest_hole(hole) then nodes else if type is Empty then symbol(NODE_TYPE) else type
+	Key(symbol(hole_variable(hole_key(hole))), Colon, taken_type)
+}
+hole_variable(hole: text) as text := if hole.ends_with(REST_MARK) then hole[(1) .. #hole - #REST_MARK] else hole[1 ..]
+/* A declared pattern's shape as the Node pattern that takes it apart, its holes those its call's parts fill:
+   `Call(f, args)` in an arm is List([Symbol("Call"), f, ...args], Round, Space) */
+shape_taken(language: Language, pattern: Declared) as Node := {
+	code = body_code(pattern.shape, hole => symbol(HOLE_SIGN + hole_variable(hole)))
+	lowered(language, top_level_statements(shaped_program(language, code))#1)
+}
+# A declared pattern's call in an arm, its parts at its holes in order, by the facts its builder's name carries
+pattern_taken(called: Node, parts: list, builder: Node) as Node := {
+	holes = fact_items(builder, PATTERN_HOLES)
+	if #parts != #holes { refused(called, "${text(called)} takes ${#holes} parts, not ${#parts}") }
+	bindings = bound_in_order(holes.map(hole => HOLE_SIGN + text(hole)), parts)
+	taken = fact_of(builder, PATTERN_TAKEN) ?? refused(called, "${text(called)} names a pattern whose shape was not taken")
+	substituted(taken, bindings)
+}
+/* A pattern's body as code, as the operator stage reads it: a list in square brackets a list value, `[$a: int, $b: int]`
+   builds [a, b] and takes a list apart; any other body the node of its shape (wiki/pattern-matching.md "Named patterns
+   as types") */
+body_code(shape: Node, hole_written: (text) -> Node) as Node := match shape {
+	List(items, Square, separator) => items_code(items, hole_written)
+	_ => shape_code(shape, hole_written)
+}
+# A group's items form a list value, `[a, b]`.
+items_code(items: list, hole_written: (text) -> Node) as Node := {
+	written = items.map(item => shape_code(item, hole_written))
+	List(written, Square, if #items > 1 then Comma else Separator.None)
+}
+/* The code of a shape: a name its symbol, `Symbol("Call")`, a group its list, `List([…], Round,
+   Space)`, a hole as `hole_written` writes it, a rest hole's items spread into the group, `...arguments` */
+shape_code(shape: Node, hole_written: (text) -> Node) as Node := match shape {
+	Symbol(name) => {
+		key = hole_key(shape)
+		if not is_hole(shape) then called_with(SYMBOL_CASE, [Text(spelling_written(shape))])
+		else if is_rest_hole(shape) then List([symbol(REST_MARK), hole_written(key)], Bracket.None, Separator.None)
+		else hole_written(key)
+	}
+	List(items, bracket, separator) => {
+		items_written = items_code(items, hole_written)
+		bracket_case = case_code(BRACKET_TYPE, text(bracket))
+		called_with(LIST_CASE, [items_written, bracket_case, case_code(SEPARATOR_TYPE, text(separator))])
+	}
+	# A truth, `False()`, is built by its case's name.
+	True => symbol(TRUE_CASE)
+	False => symbol(FALSE_CASE)
+	_ => refused(shape, "a pattern's builder writes names, holes, groups and truths, not this part")
+}
+# `f(a, b)` (`f()` with an Empty group, as the reader gives it) and `Type.Case` as the operator stage reads them
+called_with(name: text, arguments: list<Node>) as Node := {
+	separator = if #arguments > 1 then Comma else Separator.None
+	group = if arguments is empty then Empty else List(arguments, Round, separator)
+	Key(symbol(name), Op.None, group)
+}
+case_code(type: text, case: text) as Node := Call(symbol(CASE_DOT), [symbol(type), symbol(case)])
+
+# A group of one item, `($f: $t)`, is matched and compiled as that item (rules/matcher.wap).
+grouped_item(n: Node) as Node? := match n {
+	List(items, Round, separator) => {
+		if #items == 1 and not items#1 is List and rest_named(items#1) == ø then items#1
+		else ø
+	}
+	_ => ø
+}

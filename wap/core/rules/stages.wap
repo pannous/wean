@@ -1,0 +1,500 @@
+/* Shape rules (stage 1): operated → surface (wap/compiler.wap, the stages). Rules and patterns are data, read
+   by wap's own reader and operator stage from kernel/forms.wap, sugar/ and the program itself, and compiled to
+   matchers when they are loaded:
+
+     pattern If = (If $condition: Node $then: Node $else: Node)      a pattern every rule may name
+     rule unless $c $body => If(not $c, $body, ø)                     a spelling written as other code
+
+   Rules are indexed by the head of their pattern. A node is rewritten top-down: by the most specific rule that fits,
+   again until none fits, then its parts. Each node a rule builds is placed where the rewritten code was and carries
+   the rule (fact RULE, core/stage.wap). Rules terminate by construction, checked when they are loaded. */
+use folder
+use core.parse.reader
+use core.parse.operators
+use core.format
+use core.errors
+use core.stage
+use kernel.forms
+use kernel.terms
+use core.parse.atoms
+use core.parse.cascade
+use core.analyze.declarations
+use core.language
+use core.bindings
+
+SUBTYPE_MARK := "<"
+# the parameter of a subtype's word, the base's value it makes the subtype's: Color(value: int)
+MADE_WORD := "value"
+RULE_ARROW := "=>"
+/* what a rule writes that writes nothing, `=> ()`: the empty statement sequence, whose no statements its list takes in
+   its place; not ø, a value a rule may write, `rule ø => Empty()` */
+NOTHING_WRITTEN = List([], Bracket.None, Newline)
+# The walk's note (rewritten_by) records whether a rule or regrouping changed the current node.
+CHANGED := 0
+# Rules may fire on their own output this many times before the program is refused.
+ROUNDS_LIMIT := 100
+
+/* ---- loading
+
+   A side of a rule may stand in brackets to keep its keys and operators inside: `rule ($h as $t := $b) => ($h: $t := $b)`.
+   Only a pattern's holes take a type (`$c: Node`); in a template `$h: $t` is the key it writes. */
+
+# Load the code's rules and patterns, and return the code with each pattern's builder in its place.
+rules_loaded(language: Language, code: Node) as Node := costed(Stage.Shape, () => match code {
+	List(items, Bracket.None, Newline) => {
+		statements = items.flat_map(item => left_by(language, sequence_rule(item)) ?? [item])
+		List(statements, Bracket.None, Newline)
+	}
+	_ => {
+		left = left_by(language, sequence_rule(code))
+		if left == ø then code else if left is empty then Empty else List(left, Bracket.None, Newline)
+	}
+})
+
+/* `rule P => A; B` writes both statements: the `;` binds looser than `=>`, so the line is a sequence whose first
+   statement is the rule; the rule takes the rest as its template's further statements */
+sequence_rule(statement: Node) as Node := match statement {
+	List(items, Bracket.None, separator) => {
+		sequenced = separator == Semicolon or separator == Comma
+		if not sequenced then statement else match items#1 {
+			Call(called, arguments) => {
+				if not is_rule_arrow(called, arguments) then statement
+				else Call(called, [arguments#1, List([arguments#2] + items[1 ..], Bracket.None, separator)])
+			}
+			_ => comma_headed(items, separator) ?? statement
+		}
+	}
+	_ => statement
+}
+is_rule_arrow(called: Node, arguments: list) as bool := spelling_written(called) == RULE_ARROW and #arguments == 2
+/* `rule for $k, $v in $m $body => …`: the row starts with the rule's word and ends with its `=>`, so the row before the
+   arrow is the rule's pattern (wiki/inventions.md `for key, value in map`) */
+comma_headed(items: list, separator: Separator) as Node? := match items.last {
+	Call(called, arguments) => {
+		words = phrase_items(items#1)
+		rule_row = is_rule_arrow(called, arguments) and declares(words)
+		if not rule_row { return ø }
+		# the pattern: the rule's word, then the row, its first item without that word
+		first = phrase_list(words[1 ..])
+		row = List([first] + items[(1) .. #items - 1] + [arguments#1], Bracket.None, separator)
+		Call(called, [phrase_list([words#1, row]), arguments#2])
+	}
+	_ => ø
+}
+
+/* Load a rule or pattern statement and return what it leaves in the code: a pattern leaves its builder, a rule nothing;
+   return ø for any other statement. */
+left_by(language: Language, statement: Node) as list? := {
+	declared = declared_by(language, statement) ?? return ø
+	declared.map(left => if line_of(left) == ø then positioned_like(left, statement) else left)
+}
+# what a declaration statement leaves, as it builds it; left at the statement's line, its file still the one it is read in
+declared_by(language: Language, statement: Node) as list? := match statement {
+	Call(called, arguments) => declaration_taken(language, spelling_written(called), arguments)
+	# a phrase ending in an operator's call, `type Color < int`, declares as that operator of its words and the right side
+	List(items, Bracket.None, Space) => match items.last {
+		Call(called, arguments) => {
+			left_side = phrase_list(items[.. #items - 1] + arguments.take(1))
+			declaration_taken(language, spelling_written(called), [left_side] + arguments.drop(1))
+		}
+		_ => ø
+	}
+	_ => ø
+}
+
+declaration_taken(language: Language, called: text, arguments: list) as list<Node>? := {
+	if #arguments != 2 { return ø }
+	words = phrase_items(arguments#1)
+	if #words < 2 or not words#1 is symbol { return ø }
+	keyword = spelling_written(words#1)
+	one_name = #words == 2
+	if Op.Assign == called and Keyword.Pattern == keyword and one_name {
+		return [pattern_builder(declare_pattern(language, words#2, arguments#2))]
+	}
+	/* a type named for another, a condition on it or not (wiki/alias.md): `type nat = int where it >= 0` is the definition
+	   nat: Type := int where it >= 0, `type vector(T, n: nat) = list<T> where #it == n` one with parameters */
+	if Op.Assign == called and TypeDeclaration == keyword and one_name {
+		types_word = placed_like(symbol(text(UniverseWord.Types)), words#2)
+		typed_name = placed_like(Key(words#2, Colon, types_word), words#2)
+		return [placed_like(Call(symbol(text(Op.Define)), [typed_name, arguments#2]), words#1)]
+	}
+	if called == SUBTYPE_MARK and TypeDeclaration == keyword and one_name {
+		extends = Key(symbol(text(Annotation.Extends)), Op.None, data_list([arguments#2]))
+		# its word makes a subtype's value of the base's, checking its condition, as int(x) reads: `Color(5)`, `5 as Color` (wiki/subtype.md)
+		made = Call(symbol(text(Op.Define)), [Key(called_with(text(words#2), [Key(symbol(MADE_WORD), Colon, arguments#2)]), Colon, words#2), symbol(MADE_WORD)])
+		return [placed_like(Record(with_fact(words#2, ANNOTATIONS, extends), data_list([]), data_list([])), words#1), placed_like(made, words#1)]
+	}
+	if called == RULE_ARROW and Keyword.Rule == keyword {
+		guarded = #words > 3 and Keyword.Where == spelling_written(words#(#words - 1)) and not is_hole(words.last)
+		if guarded and spelling_written(words.last) == "" {
+			refused(arguments#1, "a rule's guard is one word after `where`, `where unbound`: this one has more, and a rule never drops a guard it cannot read")
+		}
+		pattern = if guarded then words[(1) .. #words - 2] else words[1 ..]
+		phrase = if #pattern == 1 then pattern#1 else phrase_list(pattern)
+		guard = if guarded then spelling_written(words.last) else ""
+		rule_added(language, arguments#1, phrase, arguments#2, guard)
+		return []
+	}
+	if Keyword.Rule == keyword or Keyword.Pattern == keyword {
+		refused(arguments#1, "this ${keyword} reads as `${called}` with the ${keyword} on its left: put its pattern in brackets, `rule ($a = $b) => …`")
+	}
+	ø
+}
+
+rule_added(language: Language, written: Node, pattern: Node, template: Node, fact: text) := {
+	normal = normalized(ungrouped(pattern))
+	writes_nothing = ungrouped(template) is Empty
+	output = if writes_nothing then NOTHING_WRITTEN else ungrouped(template)
+	holes = holes_in(normal)
+	unheld = holes_in(output).filter(hole => not holes.contains(hole) and not holes.contains(hole + REST_MARK))
+	for hole in unheld { refused(written, "the rule writes " + hole + ", which its pattern has no hole for") }
+	stage = matcher_stage(compiled_pattern(language, normal))
+	/* a typed rule meets typed kernel: its pattern and template are lowered as the program is, `twice $x: int`, and
+	   built as a template is, `If($a: Prop, $b, False())` the If of a false else; a refusal stays as written */
+	if stage == TYPED_STAGE {
+		normal = lowered_built(language, normal)
+		output = if writes_nothing or refusal_of(output) != ø then output else lowered_built(language, output)
+	}
+	matcher = compiled_pattern(language, normal)
+	head = heads_of(language, normal)#1
+	bound_names = names_bound_in(language, output)
+	bound_parameters = parameters_bound_in(language, output)
+	ranked = specificity(matcher) + (if fact == "" then 0 else 2)
+	shown = "${written}" + matcher.annotations.map(said => " ${said}").join("")
+	rule = Rule(head, matcher, output, bound_names, bound_parameters, written, ranked, fact, shown)
+	rules = rules_of_stage(language, stage)
+	if not rule_added(rules, rule) { return }
+	language.grammar.declares = yes
+	match normal {
+		List(items, Bracket.None, Space) => words_told(language, items, matcher.parts.any(takes_block))
+		_ => ø
+	}
+}
+# code lowered and built as the program's typed code is
+lowered_built(language: Language, code: Node) as Node := forms_built(language, lowered(language, code))
+/* a phrase pattern's words told the operator stage: the first ones lead it, the words after the first are inner words,
+   each with the words whose phrases it continues */
+words_told(language: Language, items: list, block: bool) := {
+	heads = list_heads(language, items)
+	for word in heads {
+		if block or not language.grammar.phrase_words.leading.has(word) {
+			language.grammar.phrase_words.leading[word] = block
+		}
+	}
+	inner_words = items[1 ..].filter(item => item is symbol and not is_hole(item))
+	for word in inner_words { continued(language.grammar.phrase_words.inner, spelling_written(word), heads) }
+}
+# a pattern part that takes a block: a braced sequence, `{ ($pattern => $result)... }`, or a hole of a shape a block has
+takes_block(m: Matcher) as bool := {
+	braced = m.test == Test.Sequence and m.bracket == Curly
+	braced or m.test == Test.Hole and m.type != Empty and matches(m, SAMPLE_BLOCK, {})
+}
+SAMPLE_BLOCK = List([symbol("x")], Curly, Newline)
+
+/* A rule may refuse a spelling with a fix-it, `rule … => refuse "put the inner if in braces"`: the message, ø for a
+   template that writes code */
+refusal_of(template: Node) as text? := phrase_text(template, text(Refuse))
+
+# ---- the stage
+
+# Load the program's own rules and patterns, then shape it with the shape rules of its grammar.
+shaped_program(language: Language, program: Node) as Node := {
+	rest = rules_loaded(language, program)
+	shaped_rest(language, program, rest)
+}
+# Shape code whose rules are already loaded, preserving the facts of the original program.
+shaped_rest(language: Language, program: Node, rest: Node) as Node := costed(Stage.Shape, () => {
+	for stage in RULE_STAGES { terminating(language, rules_of_stage(language, stage)) }
+	/* the rewritten program stands for the program: it keeps its facts, the file it was read from among them; a
+	   program of rules only is an empty block, as Empty carries no facts */
+	shaped = rewritten_by(language, language.grammar.shape_rules, language.build.shapers.fold(proofs_attached(language, rest), (code, shaper) => shaper(code)))
+	with_facts_of(if shaped is Empty then Block([]) else shaped, program)
+})
+/* A proof apart from its law (wiki/law.md), `proof k: refl`, in the program or in a module it uses, is the proof of the
+   law the program states under that name: the law takes it as its value, `law k: … := refl`, before any rule reads
+   either, so it is that law's proof in every build. A proof naming no law of the program or of its own module, or a
+   law's second proof, is refused; a module's own proofs wait for the program using it */
+REFUSED_PROOF := "refused by proof"
+proofs_attached(language: Language, program: Node) as Node := {
+	statements = top_level_statements(program)
+	operated_files = used_files(program).filter(file => language.operated.has(file))
+	used = operated_files.map(file => top_level_statements(language.operated[file].rest ?? Empty))
+	proofs: map<text, Node> = {}
+	for proof in (statements + used.flat_map(module => module)).filter(statement => proved_name(statement) != ø) {
+		name = proved_name(proof)!
+		if proofs.has(name) { refused(proof, "${REFUSED_PROOF}: ${name} has a proof already; a law has one proof") }
+		proofs[name] = proof
+	}
+	if proofs is empty { return program }
+	stated = stated_names(statements + used.flat_map(module => module))
+	unstated_used = used.flat_map(module => unproved(module, stated))
+	unstated = unstated_used + (if language.grammar.module then [] else unproved(statements, stated))
+	for proof in unstated {
+		refused(proof, "${REFUSED_PROOF}: no law ${proved_name(proof)!} in the program, which this proof names")
+	}
+	statements_kept = statements.filter(statement => proved_name(statement) == ø)
+	rebuilt_statements(program, statements_kept.map(statement => law_proved(statement, proofs)))
+}
+stated_names(statements: list<Node>) as list<text> := compact(statements.map(stated_name))
+# Find the proofs among the statements that name none of these laws.
+unproved(statements: list<Node>, stated: list<text>) as list<Node> := {
+	proofs = statements.filter(statement => proved_name(statement) != ø)
+	proofs.filter(proof => not stated.contains(proved_name(proof)!))
+}
+# Give a law its separately written proof, `law k: … := refl`; leave any other statement as it is.
+law_proved(statement: Node, proofs: map<text, Node>) as Node := {
+	proof = proofs.get(stated_name(statement) ?? return statement) ?? return statement
+	refitted(Call(symbol(text(Op.Define)), [statement, proof_body(proof)]), statement)
+}
+# the law a statement proves, `k` of `proof k: refl`, and its proof; ø for any other statement
+proved_name(statement: Node) as text? := match phrase_after(statement, text(ProofApart)) {
+	Key(name, Colon, body) => text(name)
+	_ => ø
+}
+proof_body(statement: Node) as Node := match phrase_after(statement, text(ProofApart)) {
+	Key(name, Colon, body) => alone(body)
+	_ => statement
+}
+# A proof written on its own lines, `proof j:⏎ refl`, is the statement inside the block.
+alone(body: Node) as Node := match body {
+	List(items, Curly, separator) => if #items == 1 then items#1 else body
+	_ => body
+}
+# the law a statement states without a proof, `k` of `law k: 2 + 2 == 4` and of `law k(n: nat): n + 0 == n`
+stated_name(statement: Node) as text? := match phrase_after(statement, text(Law)) {
+	Key(head, Colon, claim) => match head {
+		Key(name, applied, parameters) => text(name)
+		_ => text(head)
+	}
+	_ => ø
+}
+# what follows a statement's first word, `k: refl` of `proof k: refl`; ø where the statement starts with another
+phrase_after(statement: Node, word: text) as Node := match statement {
+	List(items, Bracket.None, Space) => if #items == 2 and items#1 == symbol(word) then items#2 else Empty
+	_ => Empty
+}
+
+/* Code with a stage's rules applied top-down: a node rewritten by the most specific rule that fits, again until none
+   does, then its parts. A node no rule changed and no regrouping reshaped, itself or below, is kept as it is, never
+   rebuilt */
+rewritten_by(language: Language, rules: Rules, code: Node) as Node := rules_applied(language, rules, code, [no])
+
+rules_applied(language: Language, rules: Rules, n: Node, fired: list) as Node := {
+	outer = fired[CHANGED]
+	fired[CHANGED] = no
+	whole = rewritten(language, rules, noted(fired, unglued(language, n)) ?? n, fired)
+	built = parts_applied(language, rules, whole, fired)
+	if not fired[CHANGED] { fired[CHANGED] = outer; return n }
+	refitted(built, whole)
+}
+# Record a regrouped node as a change; ø records no change.
+noted(fired: list, regrouped: Node?) as Node? := {
+	if regrouped != ø { fired[CHANGED] = yes }
+	regrouped
+}
+
+/* A block or group of one phrase, `{ if c { a } }`, `(if c then a else b)`, holds the phrase's words: its one statement
+   is that phrase, rewritten as one. A list whose words start with a rule's word, `[if c then a else b]`, holds
+   that phrase as its one item; `[a b c]` holds three. A kernel form, `(If c a b)`, is its parts; square brackets hold items. */
+parts_applied(language: Language, rules: Rules, whole: Node, fired: list) as Node := {
+	applied = part => rules_applied(language, rules, part, fired)
+	match whole {
+		List(items, Bracket.None, Space) => {
+			grouped = noted(fired, inner_rewritten(language, rules, items, whole)) ?? whole
+			with_parts(grouped, applied)
+		}
+		List(items, bracket, Space) => {
+			phrase = phrase_placed(items, Bracket.None, whole)
+			leading = language.grammar.phrase_words.leading
+			square_phrase = bracket == Square and items#1 is symbol and leading.has(spelling_written(items#1))
+			if one_phrase(language, items, bracket) then noted(fired, group_kept(applied(phrase), bracket))!
+			else if square_phrase then noted(fired, List([applied(phrase)], bracket, Separator.None))!
+			else with_parts(whole, applied)
+		}
+		/* a group stage 1 kept round one phrase is opened as stage 1 opens one, for what a later stage writes in it; a block
+		   of one phrase stays a block, as rules read it (`klass P { … }` of test_rules), a list its items */
+		List(items, bracket, separator) => {
+			if bracket == Round and #items == 1 and is_phrase(items#1) then group_kept(applied(items#1), bracket)
+			else with_facts_of(List(statements_applied(language, items, separator, applied, fired), bracket, separator), whole)
+		}
+		# a key's word names, a field, a parameter or a map's key, `{yes: 1}`: no rule of one word takes it, its value is code
+		Key(left, Colon, right) => {
+			if left is symbol then with_facts_of(Key(left, Colon, applied(right)), whole)
+			else with_parts(whole, applied)
+		}
+		_ => with_parts(whole, applied)
+	}
+}
+/* A phrase no rule fits whole, whose later word heads a rule that fits from there on, `print match x {…}`: that part
+   is the earlier words' last argument, as in `print -x`: it groups in round brackets, `print (match x {…})`, a group of
+   one phrase the walk rewrites as one, and the grouping `wap format` prints */
+inner_rewritten(language: Language, rules: Rules, items: list, whole: Node) as Node? := {
+	for at in 2 to #items {
+		part = items[at - 1 ..]
+		heads_rule = items#at is symbol and rules.by_head.has(spelling_written(items#at))
+		if heads_rule and #rule_applied(language, rules, phrase_placed(part, Bracket.None, whole)) > 0 {
+			return phrase_list(items[.. at - 1] + [phrase_placed(part, Round, whole)])
+		}
+	}
+	ø
+}
+
+# Place the words in one phrase with those brackets, at the position of the original phrase.
+phrase_placed(words: list, bracket: Bracket, origin: Node) as Node := {
+	phrase = List(words, bracket, Space)
+	with_facts_of(phrase, origin)
+}
+
+/* code with every grouping a rule head inside a phrase makes written out, nothing rewritten: what `wap format` prints;
+   a rule or pattern line is printed as written */
+groupings_written(language: Language, n: Node) as Node := match n {
+	List(items, Bracket.None, Space) => {
+		if declares(items) then n
+		else phrase_written(language, unglued(language, n) ?? n)
+	}
+	List(items, bracket, separator) => {
+		written_at = at => statement_written(language, items, at)
+		if STATEMENT_SEPARATORS.contains(separator) then refitted(List((1 to #items).map(written_at), bracket, separator), n)
+		else parts_written(language, n)
+	}
+	_ => parts_written(language, n)
+}
+parts_written(language: Language, n: Node) as Node := rebuilt(n, part => groupings_written(language, part))
+# A line that continues the previous line is part of its phrase, which the rules read whole: `else if b {…}`.
+statement_written(language: Language, statements: list, at: int) as Node := {
+	statement = statements#at
+	if at > 1 and continued(language, phrase_items(statements#(at - 1)), statement) then parts_written(language, statement)
+	else groupings_written(language, statement)
+}
+phrase_written(language: Language, phrase: Node) as Node := match phrase {
+	List(items, Bracket.None, Space) => {
+		grouped = regrouped(language, language.grammar.shape_rules, items, phrase)
+		with_facts_of(with_parts(grouped, part => groupings_written(language, part)), phrase)
+	}
+	_ => refused(phrase, "only a spaced phrase is written by its rules")
+}
+# grouped as the walk groups it: a phrase a rule fits whole stays as written, `if a {…} else if b {…}`
+regrouped(language: Language, rules: Rules, items: list, phrase: Node) as Node := {
+	if #rule_applied(language, rules, phrase) > 0 then phrase
+	else inner_rewritten(language, rules, items, phrase) ?? phrase
+}
+declares(items: list) as bool := items#1 == symbol(text(Keyword.Rule)) or items#1 == symbol(text(Keyword.Pattern))
+
+/* A rule's result as the items it stands for in its list or block: a statement sequence, `A; B`, its statements; a row a
+   rule wrote, `$a, $rest...`, its items; none for a rule that wrote nothing, `()`. Each item keeps the rule that wrote it. */
+spread(result: Node, fired: list) as list := {
+	items = spread_items(result) ?? return [result]
+	fired[CHANGED] = yes
+	items
+}
+# Join each list statement with any lines that continue it, record the change, and apply the rules to each statement.
+statements_applied(language: Language, items: list, separator: Separator, applied: (Node) -> Node, fired: list) as list := {
+	lines = lines_of(language, items, separator)
+	if #lines != #items { fired[CHANGED] = yes }
+	lines.flat_map(line => spread(applied(line), fired))
+}
+# Return the items a rule's sequence or row represents, or ø for any other result.
+spread_items(result: Node) as list? := match result {
+	List(items, Bracket.None, separator) => {
+		spreads = STATEMENT_SEPARATORS.contains(separator) or separator == Comma and has_fact(result, RULE)
+		if spreads then items.map(item => with_rule_of(item, result)) else ø
+	}
+	_ => ø
+}
+/* a group of one phrase keeps its brackets only around a phrase it became, whose words they hold together; any other
+   result, a key, a call, a row or nothing, takes the group's place: `[(both a), c]`, `{(sub $x)...}` */
+group_kept(result: Node, bracket: Bracket) as Node := {
+	if is_phrase(result) and spread_items(result) == ø or bracket == Curly and form_parts(result) != ø then List([result], bracket, Separator.None)
+	else result
+}
+is_phrase(n: Node) as bool := match n { List(items, Bracket.None, Space) => yes; _ => no }
+# A spliced item keeps the rule that wrote its sequence, so a later stage knows a rule wrote it.
+with_rule_of(item: Node, sequence: Node) as Node := {
+	rule = fact_of(sequence, RULE)
+	if rule == ø or item is Empty then item else with_fact(item, RULE, rule)
+}
+# a square list is one phrase only when its first word leads a rule: `xs = [1 2 3]` stays a list
+one_phrase(language: Language, items: list, bracket: Bracket) as bool := {
+	round_phrase = bracket == Round and not names_pattern(language, items#1)
+	bracket == Curly or round_phrase
+}
+
+rewritten(language: Language, rules: Rules, n: Node, fired: list, rounds: int = 0) as Node := {
+	steps = rule_applied(language, rules, n)
+	if steps is empty { return n }
+	fired[CHANGED] = yes
+	if steps#1 is Empty then steps#1 else rewritten(language, rules, replaced(n, steps#1), fired, refired(n, rounds))
+}
+
+# Count each round of rules firing on their own output, and refuse past ROUNDS_LIMIT: `rule go $f => $f go` on `go go`.
+refired(n: Node, rounds: int) as int := {
+	if rounds < ROUNDS_LIMIT then rounds + 1
+	else refused(n, "the rules still fire after ${ROUNDS_LIMIT} rewrites: a rule writes code it fires on again")
+}
+
+# a typed rule's holes, each the code it took marked typed already, a sequence's items each (core/bindings.wap Fact.TypedHole)
+typed_holes(bindings: map<text, Node>) as map<text, Node> := {
+	marked: map<text, Node> = {}
+	for hole in bindings.keys {
+		code = bindings[hole]
+		marked[hole] = if hole.ends_with(REST_MARK) then with_parts(code, marked_typed) else marked_typed(code)
+	}
+	marked
+}
+# Mark code as already typed; leave ø bare so a later stage types it as ø.
+marked_typed(code: Node) as Node := if code is Empty or typed_already(code) then code else with_fact(code, Fact.TypedHole, True)
+/* a call of a function the program defines, `f(x)`, is the program's own: no rule of that glued head rewrites it, the
+   program's word wins (phrase rules, `print x`, still fire) */
+programs_own(language: Language, n: Node, head: text) as bool := match n {
+	Key(left, Op.None, group) => {
+		word = spelling_written(left)
+		left is symbol and language.grammar.words.has(word) and head.starts_with(word + " ")
+	}
+	_ => no
+}
+# a typed call of a function another file than the rule's defines is that function's, unless the program wrote the rule
+defined_elsewhere(language: Language, n: Node, rule: Rule) as bool := n is Call and definer_of(n.called) != ø and not file_of(rule.written) in [file_of(definer_of(n.called)!), language.grammar.file]
+/* what of a phrase the program wrote, where a refusal of it points: the phrase where it has a place, else its first part
+   that has one (a phrase an earlier rule built, `c_type int`, holds the program's own `int` or the place it came from) */
+written_of(n: Node) as Node? := {
+	if line_of(n) != ø then n
+	else direct_parts(n).map(written_of).find(found => found != ø)
+}
+/* the code the most specific fitting rule builds from it, as a list of that one code, empty when none fits; of two
+   equally specific ones the one under the more specific head, else they are refused; a block glued to the phrase's
+   end tried apart when no rule fits it glued (lines.wap apart) */
+rule_applied(language: Language, rules: Rules, n: Node) as list<Node> := {
+	# The most specific fitting rule found so far.
+	best: Rule? = ø
+	best_bindings: map<text, Node> = {}
+	for head in heads_of(language, n) {
+		if rules.by_head.has(head) and not programs_own(language, n, head) {
+			for rule in rules.by_head[head] {
+				bindings: map<text, Node> = {}
+				if (rule.fact == "" or fact_of(n, rule.fact) == True) and matches(rule.matcher, n, bindings) and not defined_elsewhere(language, n, rule) {
+					alike = best != ø and (best!).specificity == rule.specificity and (best!).head == rule.head
+					earlier = if alike then item_place((best!).matcher, best_bindings) - item_place(rule.matcher, bindings) else 0
+					if alike and earlier == 0 { refused(n, "two rules fit equally: ${best!.written} and ${rule.written}") }
+					if best == ø or rule.specificity > (best!).specificity or earlier > 0 { best = rule; best_bindings = bindings }
+				}
+			}
+		}
+	}
+	chosen = best ?? return rule_applied(language, rules, apart(n) ?? return [])
+	refusal = refusal_of(chosen.template)
+	if refusal != ø { refused(placed_like(n, written_of(n) ?? n), refusal) }
+	stage = matcher_stage(chosen.matcher)
+	taken_holes = if stage == TYPED_STAGE then typed_holes(best_bindings) else best_bindings
+	made = built(language, chosen.template, with_bound_names(taken_holes, chosen))
+	# A declaration rule writes surface code, which the shape rules shape like the program's code (stage 1).
+	result = if stage == DECLARED_STAGE then rewritten_by(language, language.grammar.shape_rules, made) else made
+	taken = if chosen.fact == "" or result is Empty then result else with_fact(result, chosen.fact, False)
+	# The rule spends its requested annotations: its output keeps the others, so the rule cannot fire on it again.
+	if taken is Empty { return [taken] }
+	asked = chosen.matcher.annotations
+	# the annotations kept: the output's own, and those of the phrase the rule did not ask for
+	others = annotations_of(n).filter(said => not asked.any(wanted => "${wanted}" == "${said}"))
+	kept_annotations = phrase_list(annotations_of(taken) + others)
+	spent = if asked is empty then taken else with_fact(taken, ANNOTATIONS, kept_annotations)
+	[with_fact(spent, RULE, chosen.written)]
+}

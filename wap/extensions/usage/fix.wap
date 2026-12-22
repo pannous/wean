@@ -1,0 +1,282 @@
+/* `wap fix [rules <file>] <file|folder>` and `wap fix check …` (wiki/cli.md "Fixes"), run as
+   `fix.wasm --seed <seed folder> --rules <rule file> [--check] <file>…` by the native wap (its driver lists a folder's
+   files) or with `--tree <root>` (options.wap): each file read by the compiler's own reader, the rule file's rules
+   (plain `rule <old spelling> => <preferred spelling>`) applied as the shape stage applies a program's rules, top-down,
+   and each node a rule rewrote replaced in the file by the formatted spelling of what the rules made of it, the code's
+   own extent only: comments and layout stay. `--check` lists the changes, `file:line: fix: <the line fixed>`, and exits
+   1 if any, as `wap format check` does */
+use prove.options
+use prove.laws
+use extensions.usage.edits
+use kernel.forms
+use core.stage
+use core.bindings
+use core.pipeline
+use core.format
+use core.rules.stages
+use core.rules.patterns
+use core.analyze.declarations
+use core.paths
+use core.parse.operator_table
+use core.language
+use types.operators
+use core.parse.operators
+use core.parse.cascade
+use extensions.options
+
+USAGE := "fix.wasm ${CommandOption.Seed} <seed folder> [${CommandOption.Rules} <rule file>] [${CommandOption.Check}] <file>…"
+# The kernel forms that a template writes are in the wap folder.
+FORMS_FILE := "kernel/forms.wap"
+# The default rules for wap fix are in the wap folder.
+DEFAULT_RULES := "extensions/usage/canonical.wap"
+# A rule file can name a built-in canonical rule with `canonical uses` and other names.
+CANONICAL_WORD := "canonical"
+CANONICAL_WORDS := "words"
+CANONICAL_USES := "uses"
+QUOTE := "\""
+ESCAPE := "\\"
+OPENERS := "([{"
+CLOSERS := ")]}"
+CLOSER_OF: map<text, text> = { "(": ")", "[": "]", "{": "}" }
+# A typed hole writes its type after this mark.
+TYPE_MARK := ": "
+WORD_CHARACTERS := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+
+/* the nodes these rules made, outermost first, out of the code the shape stage's own walk rewrote (stages.wap
+   rewritten_by) or the type walk typed (core/rules/typed.wap): each carries its rule (fact RULE) and stands where the
+   code it replaced was, the code its holes took keeping their places; what the compiler's own rules made is passed by */
+made_by_rules(n: Node, rules: list<text>) as list<Node> := if has_fact(n, RULE) and written_of(n) != ø and rules.contains("${fact_of(n, RULE)!}") then [n] else direct_parts(n).flat_map(part => made_by_rules(part, rules))
+# the rules held, each as written
+rules_written(rules: Rules) as list<text> := rules.by_head.keys.flat_map(head => rules.by_head[head]).map(rule => "${rule.written}")
+/* what a rule's pattern writes before its first hole and after its last, which the code it made does not hold:
+   `twice` of `rule twice $x => $x + $x`, `squared` of `rule $x squared`, `list<` and `>` of `rule list<$item>` (the
+   fact RULE holds the pattern after the rule word, or the whole rule) */
+class Ends { head: text; tail: text }
+pattern_ends(rule: Node, language: Language) as Ends := {
+	written = formatted(language, match rule { Call(called, arguments) => arguments#1; _ => rule })
+	pattern = if written.starts_with("${Keyword.Rule} ") then written[#text(Keyword.Rule) + 1 ..] else written
+	first = (1 to #pattern).find(at => sign_at(pattern, at) == HOLE_SIGN) ?? return Ends(pattern, "")
+	last = (1 to #pattern).filter(at => sign_at(pattern, at) == HOLE_SIGN).last
+	after = last + 1
+	while after <= #pattern and (WORD_CHARACTERS + ".").contains(sign_at(pattern, after)) { after += 1 }
+	# A typed hole's type, `$x: int`, is no code the site holds.
+	if pattern[after - 1 ..].starts_with(TYPE_MARK) { after = (after + #TYPE_MARK to #pattern).find(at => sign_at(pattern, at) == " ") ?? #pattern + 1 }
+	Ends(pattern[.. first - 1], pattern[after - 1 ..])
+}
+# the column after a piece of code written from a column on, spaces aside; ø where it is not written there
+matched_after(line: text, column: int, piece: text) as int? := {
+	at = column
+	for sign in (1 to #piece).map(k => sign_at(piece, k)).filter(sign => sign != " ") {
+		while at <= #line and sign_at(line, at) == " " { at += 1 }
+		if at > #line or sign_at(line, at) != sign { return ø }
+		at += 1
+	}
+	at
+}
+# the column a piece of code written just before a column starts at, spaces aside; ø where it is not written there
+matched_before(line: text, column: int, piece: text) as int? := {
+	at = column - 1
+	for sign in (1 to #piece).map(k => sign_at(piece, k)).filter(sign => sign != " ").reversed() {
+		while at >= 1 and sign_at(line, at) == " " { at -= 1 }
+		if at < 1 or sign_at(line, at) != sign { return ø }
+		at -= 1
+	}
+	at + 1
+}
+# Collect the positions of a node and its parts that have one.
+places_in(n: Node) as list<Position> := nodes_in(n).filter(part => position_of(part) != ø).map(part => position_of(part)!)
+before(a: Position, b: Position) as bool := a.line < b.line or a.line == b.line and a.column < b.column
+# Return the sign at a column of a line, counting columns from 1.
+sign_at(line: text, column: int) as text := line[(column - 1) .. column]
+/* the column after the token that starts at this column of the line: a text up to its closing quote, a word, else
+   the run of signs up to a space or a bracket */
+token_end(line: text, column: int) as int := {
+	at = column
+	if sign_at(line, at) == QUOTE {
+		at += 1
+		while at <= #line and sign_at(line, at) != QUOTE { at += if sign_at(line, at) == ESCAPE then 2 else 1 }
+		return at + 1
+	}
+	word = WORD_CHARACTERS.contains(sign_at(line, at))
+	while at <= #line and sign_at(line, at) != " " and not (OPENERS + CLOSERS).contains(sign_at(line, at)) and WORD_CHARACTERS.contains(sign_at(line, at)) == word {
+		at += 1
+	}
+	at
+}
+# the brackets opened and not closed between two columns of a line, texts skipped
+open_between(line: text, from: int, to: int) as int := {
+	open = 0
+	at = from
+	while at < to {
+		sign = sign_at(line, at)
+		if sign == QUOTE { at = token_end(line, at) } else {
+			if OPENERS.contains(sign) { open += 1 }
+			if CLOSERS.contains(sign) { open -= 1 }
+			at += 1
+		}
+	}
+	open
+}
+/* code as the rules write it in pattern notation, each form's phrase, `Call + y y`, in its brackets, `(Call + y y)`,
+   as format reads it (format.wap: `(Call + a b)` is `a + b`) */
+notation_grouped(language: Language, n: Node) as Node := match n {
+	List(items, Bracket.None, Space) => if items is not empty and names_pattern(language, items#1) then with_facts_of(List(items.map(item => notation_grouped(language, item)), Round, Space), n) else with_parts(n, part => notation_grouped(language, part))
+	_ => with_parts(n, part => notation_grouped(language, part))
+}
+/* a made node's stretch in the file's lines: from its place to the last token of the code it took, the words its
+   pattern ends with after that, and the brackets it opened closed (on that token's line) */
+fix_of(lines: list<text>, made: Made, language: Language) as Fix := {
+	places = places_in(made.site)
+	first = places.fold(places#1, (a, b) => if before(b, a) then b else a)
+	last = places.fold(places#1, (a, b) => if before(a, b) then b else a)
+	ends = pattern_ends(fact_of(made.site, RULE)!, language)
+	head_line = lines#(first.line)
+	start = if matched_after(head_line, first.column, ends.head) != ø then first.column else matched_before(head_line, first.column, ends.head) ?? first.column
+	line = lines#(last.line)
+	# The pattern's tail follows the code a hole took, which a word of the tail itself, `==` of `$a == ø`, may follow.
+	end = max(places.filter(place => place.line == last.line).map(place => matched_after(line, token_end(line, place.column), ends.tail) ?? token_end(line, place.column)))
+	open = open_between(line, if first.line == last.line then start else 1, end)
+	while open > 0 and end <= #line {
+		if CLOSERS.contains(sign_at(line, end)) { open -= 1 }
+		end += 1
+	}
+	spelling = spelled(language, made.node)
+	# Brackets around the original code stay around the result, `f(twice y)` → `f(y + y)`.
+	opener = sign_at(lines#(first.line), start)
+	if CLOSER_OF.has(opener) and not spelling.starts_with(opener) { spelling = opener + spelling + CLOSER_OF[opener] }
+	Fix(first.line, start, last.line, end, spelling)
+}
+# what the rules made, in format's spelling
+spelled(language: Language, made: Node) as text := formatted(language, notation_grouped(language, made))
+/* the default rules, wap format's canonical choices: each word or sign written in another spelling of a word,
+   `import` or `×`, written as that word, `use` or `*` (types/operators.wap aliases) */
+alias_fixes(code: Node) as list<Fix> := nodes_in(code).filter(n => n is symbol and position_of(n) != ø).flat_map(n => {
+	written = text_written(n) ?? spelling_written(n)
+	canonical = aliased(written, Anywhere)
+	at = position_of(n)!
+	if canonical == written then [] else [Fix(at.line, at.column, at.line, at.column + #written, canonical)]
+})
+/* the default rules, wap format's canonical choices for a plain word naming another word, `xs.length` written
+   `xs.count` (types/operators.wap word_aliases): only where the compiler read it as that word, never a field or a
+   program's own word of that name */
+word_alias_fixes(notation: Node, file: text, typing: Typing) as list<Fix> := {
+	if not nodes_in(notation).any(n => n is symbol and word_aliased(spelling_written(n)) != spelling_written(n)) { return [] }
+	lines = read(file).split("\n")
+	statements_in(program_typed(typing.wap_folder, file).typed).flat_map(nodes_in).filter(n => n is symbol and position_of(n) != ø and file_of(n) == file).flat_map(n => {
+		meant = text(fact_of(n, DEFINED_AT) ?? n)
+		at = position_of(n)!
+		line = lines#(at.line)
+		# the word as written at its place, or for a word read after a dot, which stands at the dot, its own name
+		written = [line[(at.column - 1) .. (token_end(line, at.column) - 1)], text(n)].find(word => word != meant and word_aliased(word) == meant) ?? return []
+		column = find(line, written, at.column)
+		[Fix(at.line, column, at.line, column + #written, meant)]
+	})
+}
+/* the default rules' use: a module named by its path, `use "../../kernel/terms.wap"`, named by its dotted name from
+   the top folder that names it from the using file (declarations.wap words_named), `use kernel.terms` inside the wap folder
+   that holds the module, `use wap.kernel.terms` outside it; a path no dotted name reaches
+   stays */
+use_fixes(notation: Node, file: text) as list<Fix> := top_level_statements(notation).flat_map(statement => {
+	path = phrase_part(statement, text(ModuleWord.Use))
+	at = if path is text then position_of(path!) else ø
+	dotted = if at == ø then ø else dotted_name(used_path(file, text(path!)), statement, file)
+	if dotted == ø then [] else [Fix((at!).line, (at!).column, (at!).line, token_end(read(file).split("\n")#((at!).line), (at!).column), dotted!)]
+})
+/* the dotted name of a module file from a using file: its folders and its name from the topmost folder that names it,
+   never the wap folder itself for a file inside that folder */
+dotted_name(module: text, statement: Node, file: text) as text? := {
+	# A name never climbs above the folder where wap fix runs.
+	if normalized_path(module).starts_with("/") { return ø }
+	parts = normalized_path(module).split("/")
+	words = parts.take(#parts - 1) + [parts.last.split(".")#1]
+	for count in (1 to #words).reversed() {
+		tried = words.drop(#words - count)
+		named = if tried.all(is_plain_name) and not (tried#1 == WAP_IN_TREE and holds(parts.take(#parts - count + 1), file)) then try {
+			words_named(tried, statement, file)
+		} catch (e: text) {
+			[]
+		} else []
+		if #named == 1 and normalized_path(absolute_path(named#1)) == normalized_path(absolute_path(module)) { return tried.join(".") }
+	}
+	ø
+}
+# Check whether the folder named by the path parts holds the file.
+holds(folder: list<text>, file: text) as bool := normalized_path(file).starts_with(folder.join("/") + "/")
+# A word in a dotted name may contain letters, digits and `_`, but cannot start with a digit.
+is_plain_name(word: text) as bool := word is not empty and not "0123456789".contains(sign_at(word, 1)) and (1 to #word).all(at => WORD_CHARACTERS.contains(sign_at(word, at)))
+/* the built-in canonical rules a rule file names, `canonical words`, `canonical uses`; another name is refused, naming
+   those there are */
+canonical_named(rules: Node) as list<text> := top_level_statements(rules).flat_map(statement => {
+	items = phrase_items(statement)
+	if #items != 2 or items#1 != symbol(CANONICAL_WORD) { return [] }
+	name = spelling_written(items#2)
+	if not [CANONICAL_WORDS, CANONICAL_USES].contains(name) {
+		raise "${CANONICAL_WORD} ${name} is no rule: there are ${CANONICAL_WORD} ${CANONICAL_WORDS} and ${CANONICAL_WORD} ${CANONICAL_USES}"
+	}
+	[name]
+})
+
+try {
+	taken_rules = option_taken(args.filter(word => not Check == word), [CommandOption.Rules])
+	folder = wap_folder_taken(taken_rules.rest, USAGE)
+	if folder.rest is empty { raise "fix needs a file: ${USAGE}" }
+	checking = args.contains(Check as text)
+	language = base_language()
+	wap_folder = folder.value
+	# Load the kernel's forms first so a rule's template writes them as the compiler's rules do.
+	rules_loaded(language, program_operated(language, in_folder(wap_folder, FORMS_FILE)))
+	rule_file = if taken_rules.value != "" then taken_rules.value else in_folder(wap_folder, DEFAULT_RULES)
+	canonical = canonical_named(read_notation(language, rule_file))
+	rules_loaded(language, program_operated(language, rule_file))
+	rules = rules_of_stage(language, SHAPE_STAGE)
+	# a rule asking a type fires as the file is typed, the rule file's rules beside the compiler's
+	typed = rules_written(rules_of_stage(language, TYPED_STAGE))
+	typing = Typing(wap_folder, if typed is empty then "" else rule_file, typed)
+	changed = no
+	refused = no
+	# Report each file the compiler refuses and continue fixing the others.
+	for file in folder.rest {
+		try {
+			if file_fixed(language, rules, canonical, file, checking, typing) { changed = yes }
+		} catch (refusal: text) {
+			eprint refusal.message
+			refused = yes
+		}
+	}
+	if refused or checking and changed { exit(FAILED_EXIT) }
+} catch (refusal: text) { eprint refusal.message; exit(FAILED_EXIT) }
+
+# the typed rules of a rule file and the wap folder a file is typed in; no rule file where it has none
+class Typing { wap_folder: text; rule_file: text; rules: list<text> }
+/* a node the rules made and the code it stands for in the file: the node itself, or for a typed rule the code the
+   compiler's own rules made of what was written there, `missing(s)` of `s == ø` */
+class Made { site: Node; node: Node }
+# what the typed rules made of a file, not of the library it uses
+typed_made(typing: Typing, file: text) as list<Made> := {
+	if typing.rule_file == "" { return [] }
+	front = program_typed(typing.wap_folder, file, rules: typing.rule_file)
+	made_by_rules(front.typed, typing.rules).filter(made => file_of(written_of(made)!) == file).map(made => Made(surface_of(front.split.code, made), made))
+}
+/* the code the compiler's rules made that a typed rule fired on, `s == ø` read as missing(s), standing at a place of
+   that rule's site, not an `or` or a definition around it; the site itself where they made none */
+surface_of(shaped: Node, made: Node) as Node := {
+	places = places_in(written_of(made)!).map(place => "${place}")
+	found = nodes_in(shaped).filter(n => has_fact(n, RULE) and position_of(n) != ø and places.contains("${position_of(n)!}"))
+	if found is empty then made else found.last
+}
+# whether the rules change the file, written in place or, when checking, each changed line listed
+file_fixed(language: Language, rules: Rules, canonical: list<text>, file: text, checking: bool, typing: Typing) as bool := {
+	lines = read(file).split("\n")
+	code = program_operated(language, file)
+	made = (made_by_rules(rewritten_by(language, rules, code), rules_written(rules)).map(made => Made(made, made)) + typed_made(typing, file)).map(made => fix_of(lines, made, language))
+	notation = read_notation(language, file)
+	fixes = made + ((if canonical.contains(CANONICAL_WORDS) then alias_fixes(notation) + word_alias_fixes(notation, file, typing) else []) + (if canonical.contains(CANONICAL_USES) then use_fixes(notation, file) else [])).filter(alias => not made.any(fix => fix.line <= alias.line and alias.line <= fix.end_line))
+	if fixes is empty { return no }
+	fixed = fixed_text(lines, fixes).split("\n")
+	if checking {
+		for at in (1 to #fixed).filter(at => at > #lines or fixed#at != lines#at) { print "${file}:${at}: fix: ${fixed#at}" }
+	} else {
+		write(file, fixed.join("\n"))
+	}
+	yes
+}

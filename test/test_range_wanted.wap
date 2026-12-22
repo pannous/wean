@@ -1,0 +1,4 @@
+# the forms wiki/range.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("a range shows as written", "${1..5}", "1..5")

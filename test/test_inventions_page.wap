@@ -1,0 +1,8 @@
+# the examples of wiki/inventions.md, each as the page writes it
+use test.check
+
+# a map walked with its key and value named (inventions.md "Typed iteration")
+scores = {a: 1, b: 2}
+summed = 0
+for key, value in scores: summed += value
+check("for walks a map's keys and values", summed, 3)

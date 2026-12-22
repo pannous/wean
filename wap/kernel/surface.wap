@@ -1,0 +1,11 @@
+# Rules write surface forms, and typing turns them into kernel forms; the emitter never sees them (the
+# kernel's own forms are kernel/forms.wap).
+
+# `x[k]` selects an item counted from 0 or a map's entry by the subject's type. Only typing sees it, and it leaves as
+# a Get, Get(xs, k + 1) or a map's Get(m, k) (core/analyze/data.wap), so it is a place as a Get is: `xs[0] = 5`.
+pattern Item = (Item $subject: Node $key: Node)
+
+# A name identifies a variable in its block by the word of its kind (core/bindings.wap): `global x` is the program's x,
+# Variable(x, global); `let x = 1` is a new x here, Set(Variable(x, local), 1). Its name may be written with its type,
+# `global m: int = 1`.
+pattern Variable = (Variable $name: Node $kind: Symbol)

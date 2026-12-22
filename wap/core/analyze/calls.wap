@@ -1,0 +1,1325 @@
+/* Calls in the typing stage (core/analyze/types.wap): which definition a call means, among a name's overloads, by the
+   number and types of its arguments and the type expected; and a function typed once for each tuple of argument
+   types it is called with, a Define of its own. */
+
+/* DEBT: This file still names two types words, `#` (PLACE_WORD) and `!` (REQUIRED_WORD): typing writes a call of `#`
+     for an item or entry read from a value that is no list (analyze/data.wap) and of `!` where a condition found an
+     optional present (types.wap as_found); `!` has no source spelling to rewrite and a typed hole can't ask for "not a
+     list". Paid off when a typed hole can ask for "not this type" and narrowing marks a found read a types rule
+     rewrites. */
+
+use folder
+use core.errors
+use core.stage
+use types.questions
+use core.bindings
+use core.type_notation
+use kernel.environment
+use kernel.forms
+use kernel.surface
+use kernel.levels
+use kernel.compute
+use kernel.typing
+use kernel.terms
+use kernel.equality
+use kernel.logic
+use kernel.primitives
+use core.parse.operator_table
+
+# An item selected by place calls this word on a value that is not a list: `r#2` is `#(r, 2)`.
+PLACE_WORD := "#"
+# the word that gives a list's item or a map's entry its value, `set(v, of: xs, at: i)`: the value is worked out first, then the subject and the place, as written right to left
+SET_WORD := "set"
+# A class reads its value through this word when no definition takes the value itself: `get(of: Signal): any`.
+GETTER_WORD := "get"
+# A family's type called with no arguments is made by this word given the family's arguments: `(3 * int)()` is `make(3, int)`.
+MAKE_WORD := "make"
+/* the word of an optional value known present, `x!` (named required): its value, raising when it is missing; with two
+   operands, after a function's body, the effects it claims, `f(x) := x * 2 ! Pure` (core/analyze/effects.wap) */
+REQUIRED_WORD := "!"
+# the fact of a call of a function whose result is not known yet, its body calling itself: what to write instead
+RESULT_UNKNOWN := "result_unknown"
+# the word making an enum's value the Node of its text where a Node is wanted (nodes.wap), and the case it builds
+SYMBOL_WORD := "symbol"
+SYMBOL_CASE := "Symbol"
+
+/* the compiler's answer to a question by one of its own words (types/questions.wap QUESTION_WORDS): `type of x` the
+   static type of x, `effects of f` what f may do (core/analyze/effects.wap) */
+answered(n: Node, word: text, of: Node, s: TypingState, f: TypeFrame) as Node := with_fact(if word == TYPE_OF_WORD then type_of_typed(n, of, s, f) else if word == EFFECTS_OF_WORD then effects_of_typed(n, of, s, f) else axioms_of_typed(n, of, s), ANSWERED, of)
+# `f.body` of a function with parameters and one definition, where nothing defines the word: a constant the compiler writes
+reflected(n: Node, subject: Node, key: Node, s: TypingState, f: TypeFrame) as Node? := {
+	if REFLECTION.answer == ø or not (key is text and names_definitions(subject)) or holds_value(subject) or definitions_named(text(key), s) is not empty { return ø }
+	overloads = scoped_definitions(subject, s)#1
+	if #overloads != 1 or (overloads#1).parameters is empty then ø else typed_form(placed_like((REFLECTION.answer!)(overloads#1, text(key), s) ?? return ø, n), s, f, ø)
+}
+/* `axioms of f`: the axioms the kernel holds f to rest on, named once each, `[hard]`, each the Node of its name
+   (wiki/proof.md "What a proof rests on"); the kernel first judges f, which asks for its callees, read as wap
+   verify's resting_on reads it */
+axioms_of_typed(n: Node, of: Node, s: TypingState) as Node := {
+	asked = definitions_asked(of, "axioms of ${of}: ${of} names no definition", s)
+	by_key = instances_keyed(s.functions)
+	for typed in asked { instance_entered(typed, by_key, s) }
+	names = asked.flat_map(typed => axioms_named(TYPES.environment, instance_key(typed))).map(key_word).unique
+	with_type_of(placed_like(List(names.map(name => symbol_made(n, name, s)), Bracket.Square, Comma), n), list_type(NODE_TERM))
+}
+# This checks whether a call claims the effects of the body it follows, as in `x * 2 ! Pure`.
+claims_effects(called: Node, arguments: list) as bool := text(called) == REQUIRED_WORD and #arguments == 2
+/* a call at a level written in brackets glued to the function's name, `identity[1](int, 3)` (wiki/universe.md): the
+   name, the level its fact; ø for other code, a list's item called among it, `fs[1](3)` */
+level_written_call(called: Node) as Node? := match called {
+	Item(subject, key) => if names_function(subject) and key is number then with_fact(subject, LEVEL_WRITTEN, key) else ø
+	_ => ø
+}
+# a proof's word, `by f` or `refl`, is of the statement wanted, which it makes hold (wiki/proof.md)
+proof_typed(n: Node, word: text, expected: Term?) as Node := with_type_of(n, expected ?? refused(n, "${word} proves the statement wanted here: write the statement"))
+# The chain's step has its value typed and keeps the laws of its `by` as written.
+step_typed(step: Node, s: TypingState, f: TypeFrame) as Node := {
+	parts = step_parts(step)
+	if #parts == 1 then typed_form(step, s, f, ø) else refitted(Call(symbol(BY_WORD), [typed_form(parts#1, s, f, ø)] + parts.drop(1)), step)
+}
+# The chain's step `b by f, g` has value b and laws f and g; a step without `by` has only its value.
+step_parts(step: Node) as list<Node> := match step {
+	Call(called, arguments) => if question_word(called, BY_WORD) then arguments else [step]
+	_ => [step]
+}
+/* A statement in a type's place is the truth it holds, read in this reading of the parameters (wiki/proof.md): in the
+   result's, `swap(a: int, b: int): a + b == b + a := …`, what the body proves; in a parameter's, `h: a <= b`, a
+   hypothesis, a proof of it; ø for a type */
+statement_held(written: Node?, frame: TypeFrame, reading: Entering, s: TypingState) as Term? := {
+	if not is_statement_written(written) { return ø }
+	statement_term(written!, frame, reading, s) ?? refused(written!, "a statement is computed without acting, so a proof can state it")
+}
+# a statement in a type's place typed with the body, so the functions it calls are typed with it; any other type as written
+statement_typed(written: Node, s: TypingState, f: TypeFrame) as Node := if is_statement_written(written) then typed_form(written, s, f, ø) else written
+/* a statement's proposition where the functions it calls are entered already; while typing, before they are, ø: the
+   kernel reads it as it enters the function (terms.wap kernel_result)
+   A call in a type's place is read by what it gives: a bool, the truth it holds, `a + 0 == a`; a type, which a function
+   of a sort gives, the type itself, `not p`, or one written, `a implies b` between propositions (wiki/proposition.md) */
+statement_term(written: Node, frame: TypeFrame, reading: Entering, s: TypingState) as Term? := {
+	/* typed in the frame of its function under its Γ, so the calls it makes hold their terms; while its locals are
+	   being entered, a hypothesis's, under the reading that reads it, the parameters before it */
+	held = typed_form(written, s, frame, ø)
+	term = term_of(held, reading) ?? denoted_held(held, frame.typed_function, reading, s) ?? return equality_stated(held, reading)
+	level = universe_level(type_of(reading.c, term))
+	if level == ø then proposition_of(TYPES.environment, term) else if level! == TYPE_LEVEL then type_computed(written, term, reading, s) else term
+}
+/* a type a function computes, `kind(yes)` of `kind(b: bool): Type := if b then int else text`, is the type it computes
+   to (wiki/type.md); one whose function the kernel knows by its type alone is refused, naming the command that reads it */
+type_computed(written: Node, type: Term, reading: Entering, s: TypingState) as Term := {
+	computed_type = computed(reading.c, type)
+	unread = unread_said([computed_type], s)
+	if unread == "" then computed_type else refused(written, "${code_shown(written)} is a type computed by a function" + unread)
+}
+# a type a statement writes, under the parameters it names; ø for any other statement
+denoted_held(held: Node, typed: TypedFunction?, reading: Entering, s: TypingState) as Term? := kernel_settled(parameters_named(fact_type(fact_of(held, DENOTES)) ?? return ø, if typed == ø then [] else parameters_locals(typed!, s, reading.by_key)), s, reading.c)
+/* A call: its arguments typed, each expecting its parameter's written type when only one definition takes that many
+   arguments; then the function it means, typed for these argument types */
+call_typed(n: Node, called: Node, arguments: list, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	if is_bound(called, DefinitionKind.Case) { return case_call_typed(n, called, arguments, s, f, expected) }
+	letter = letter_function(called, s, f)
+	if letter != ø {
+		return if has_fact(letter!, DENOTES) and #arguments == 1 then converted(typed_form(arguments#1, s, f, ø), fact_type(fact_of(letter!, DENOTES))!, s, n, "the type made is", f) else call_typed(n, letter!, arguments, s, f, expected)
+	}
+	# A family applied to values in a value's place is the type it writes, as in `Even(4)`.
+	if has_fact(called, DECLARED_BY) and is_family_call(n) { return type_value(type_read(n, f, s), n, s) }
+	/* a universe at a level, `Type(1)`, `Sort(0)`, is that universe where no enum's case of the name is bound or wanted,
+	   as name_typed reads `Type`; a function type, `(n: int) -> text`, is that type */
+	if (universe_written(n) != ø or text(called) == FUNCTION_ARROW) and expected_case(called, expected, s) == ø {
+		return written_type_value(n, s, f)
+	}
+	if is_type_written(called) and #arguments == 1 {
+		return converted(typed_form(arguments#1, s, f, ø), type_term(called), s, n, "the type made is", f)
+	}
+	if is_type_written(called) and arguments is empty { return type_made(n, called, s, f, expected) }
+	if is_type_written(called) and declared_by(type_term(called)) == ø {
+		refused(n, "a type makes its value of one other, ${text(fact_of(called, WRITTEN) ?? called)}(x): this gives ${#arguments}")
+	}
+	if question_word(called, TYPE_TEST_WORD) { return type_test_typed(n, arguments, s, f) }
+	if QUESTION_WORDS.any(word => question_word(called, word)) { return answered(n, text(called), arguments#1, s, f) }
+	# a proof's `by f, g` is of the statement wanted, which its laws make hold (wiki/proof.md); a step's `b by f`, a value before its laws, states nothing outside its chain
+	if question_word(called, BY_WORD) and arguments.any(law => law is Call or VARIABLE_KINDS.any(kind => is_bound(law, kind))) { refused(n, "a by step stands in a chain; state it as a law: law …: … == ${written_span(arguments#1) ?? text(arguments#1)} := by ${arguments.drop(1).map(law => text(law)).join(", ")}") }
+	if question_word(called, BY_WORD) { return termed(proof_typed(refitted(Call(called, arguments.map(law => match law { Get(subject, name) => refitted(Get(typed_form(subject, s, f, ø), name), law); _ => law })), n), BY_WORD, expected), s, f) }
+	if question_word(called, EQUAL_CHAIN_WORD) {
+		return termed(proof_typed(refitted(Call(called, arguments.map(step => step_typed(step, s, f))), n), EQUAL_CHAIN_WORD, expected), s, f)
+	}
+	if claims_effects(called, arguments) { return claim_typed(n, arguments, s, f, expected) }
+	if rest_named(n) != ø { refused(n, "a list's items spread, `...xs`, stand only in a list, `[...xs, 4]`") }
+	levelled = level_written_call(called)
+	if levelled != ø { return call_typed(n, levelled!, arguments, s, f, expected) }
+	if holds_value(called) { return value_call_typed(n, called, arguments, s, f, expected) }
+	scopes = scoped_definitions(called, s)
+	candidates = owned(scopes.flat_map(scope => scope), called, s)
+	if not owners(scopes.flat_map(scope => scope), called, s) is empty { arguments = arguments.drop(1) }
+	placed = spread_alone(if arguments.any(is_named) then arranged_arguments(n, called, arguments, candidates, s) else arguments, candidates, s)
+	# where a machine word is wanted, the arguments are wanted as the operation's working in words takes them (wiki/number.md)
+	by_count = preferred(candidates.filter(definition => takes_count(definition, #placed, s)), definition => refines_int(expected) and definition.result == expected)
+	/* a function's name among arguments no definition takes takes the rest, `sin cos 0` is sin(cos(0)) (wiki/call.md)
+	   (a call writing a level gives its arguments as written, the types of letters among them: implicit_typed) */
+	reading = if fact_of(called, LEVEL_WRITTEN) == ø then nested_read(n, called, placed, candidates, s) else ø
+	if reading != ø {
+		noted(warning_of(n, "the parameter counts read it as ${call_shown(reading!)}"))
+		typed_readings[place_of(called)] = reading!
+		return typed_form(reading!, s, f, expected)
+	}
+	receiver = fact_of(called, RECEIVER)
+	held = if by_count is empty and receiver != ø then value_type(typed_form(receiver, s, f, ø)) else ø
+	if held != ø and candidates.any(definition => takes_count(definition, #placed + 1, s) and definition.parameters#1 ?? EMPTY_TERM == held) {
+		return typed_form(refitted(Call(called, [receiver!] + placed), n), s, f, expected)
+	}
+	/* a word whose parameterless definition gives a function, called with arguments, calls that function: `double := n =>
+	   n*2; double(3)`, `root_sum := sum | sqrt` (wiki/charged.md) */
+	if by_count is empty and candidates.any(definition => takes_count(definition, 0, s)) {
+		return value_call_typed(n, called, arguments, s, f, expected)
+	}
+	hints = if #by_count == 1 then by_count#1.parameters.map(type => if has_letters(type) then ø else type) else (1 to #placed).map(at => result_wanted(placed#at, at, by_count, s))
+	given: list<Node> = []
+	for at in 1 to #placed {
+		given.add(empty_given(typed_form(placed#at, s, f, (if #by_count == 1 then held_at(by_count#1, at, given, s, f) else ø) ?? hints#at ?? shared_hint(by_count, at, given, s))))
+	}
+	/* an argument that never finishes ends the call there, the code after it never runs: `pick(a, return 7)` is
+	   `{ a; return 7 }` */
+	jumped = (1 to #given).filter(at => jumps(given#at))
+	if jumped { return jumping(refitted(Block(given.take(jumped#1)), n)) }
+	/* a type's own words are innermost, so the program's own Op's text beats the library's Op's in library code too; a
+	   compound assignment's own operator before them, `xs += [5]` growing xs in place where a type declares one */
+	scopes = owned_first(called, given, scopes, s)
+	if has_fact(n, COMPOUND) { scopes = [definitions_named(text(fact_of(n, COMPOUND)!), s)] + scopes }
+	made = made_from_map(n, called, candidates, given, s)
+	if made != ø { return typed_form(made, s, f, expected) }
+	written = fact_of(called, LEVEL_WRITTEN) ?? return call_chosen(n, called, scopes, given, expected, s, f)
+	/* the level the call writes is its definitions' level letters' (letters.wap level_letters) while the call chooses
+	   among them, and no other call's; where none has a level letter, the brackets read two ways */
+	if candidates.all(definition => level_names(definition) is empty) {
+		return implicit_typed(n, called, given, written, candidates, s, f, expected) ?? refused(n, "${called}[${written}](…) reads as a level written to ${called}, which has no level letter like the u of Sort(u), or as the item of a list ${called}, which is a function: give ${called} a level letter, or write the item's call as (${called}[${written}])(…)")
+	}
+	call_chosen(n, called, scopes, given, expected, s, f, Written([level_written(written, 0) ?? refused(written, "a level is a whole number from 0, Sort(0) Prop")]))
+}
+/* A call at a written level giving the types of a definition's letters first, `identity[1](int, 3)` of `identity(a:
+   T)`: each letter an implicit parameter `T: Sort(u)` in front (wiki/universe.md), given a type at that level, and the
+   call that of the rest with each letter bound to its type; ø where no definition has letters and these arguments */
+implicit_typed(n: Node, called: Node, given: list, written: Node, candidates: list<Signature>, s: TypingState, f: TypeFrame, expected: Term?) as Node? := {
+	level = level_written(written, 0) ?? return ø
+	fitting = candidates.filter(one => not letters_written(one) is empty and takes_count(one, #given - #letters_written(one), s))
+	if fitting is empty { return ø }
+	if #fitting > 1 {
+		refused(n, "${called}[${written}](…) gives the types of the letters of each of:${candidates_text(fitting, s)}\nwrite the arguments' types")
+	}
+	definition = fitting#1
+	letters = letters_written(definition)
+	types = (1 to #letters).map(at => fact_type(fact_of(given#at, DENOTES)) ?? refused(given#at, "${called}[${written}] takes the type of ${letters#at} here, and this is no type"))
+	for at in 1 to #letters {
+		universe = universe_of(types#at!)
+		if not levels_equal(universe_level(universe)!, level) {
+			refused(given#at, "${called}[${written}] takes ${letters#at} at level ${written}, and ${type_text(types#at!)} is a ${type_text(universe)}")
+		}
+	}
+	call_chosen(n, called, [[definition]], given.drop(#letters), expected, s, f, Written([], (1 to #letters).map(at => Binding(letters#at, types#at!))))
+}
+# The letters in a definition's parameters appear once each, in the order they first appear.
+letters_written(definition: Signature) as list<text> := definition.parameters.flat_map(letters_in).unique()
+/* where no definition takes them all, a function's name among the arguments takes the rest, in turn: `print sin cos 0`
+   is print(sin(cos(0))) (wiki/call.md), said whole in one note */
+nested_read(n: Node, called: Node, placed: list, candidates: list<Signature>, s: TypingState) as Node? := {
+	at = (1 to #placed - 1).find(at => names_function(placed#at) and candidates.any(definition => takes_count(definition, at, s))) ?? return ø
+	rest = with_facts_of(refitted(Call(placed#at, placed[at ..]), placed#at), n)
+	if candidates.any(definition => takes_count(definition, #placed, s)) then ø else refitted(Call(called, placed.take(at - 1) + [nested_read(rest, placed#at, placed[at ..], scoped_definitions(placed#at, s).flat_map(scope => scope), s) ?? rest]), n)
+}
+# Code read with an operator's call inside it that the other reading takes apart, `type of 7 ÷ 2` and `area circle * 2`
+# (core/stage.wap IN_NO_ORDER): the reading whose types fit is taken, a braceless call's whole extent where both do;
+# operators in no order both fitting are refused, naming both (wiki/operator.md "Operators in no order"); and a
+# braceless call handed a truth value where its other reading fits too, `sq 2 == 4` (wiki/function.md)
+readings_typed(n: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node? := {
+	spelling = text(fact_of(n, IN_NO_ORDER) ?? fact_of(n, CALL_EXTENT) ?? return ø)
+	inner = direct_parts(n).find(part => match part { Call(called, operands) => text(called) == spelling and #operands == 2; _ => no }) ?? return ø
+	other = regrouped(n, inner) ?? return ø
+	failed: text? = ø
+	held_notes.add([])
+	typed = try form_typed(n, s, f, expected) catch (e: text) { failed = e.message; n }
+	notes = held_notes.pop()
+	if failed != ø {
+		taken = reading_typed(other, s, f, expected) ?? raise failed!
+		typed_readings[place_of(reading_head(fact_of(n, READINGS_WRITTEN)!)!)] = other_written(n)
+		return taken
+	}
+	if (has_fact(n, IN_NO_ORDER) or direct_parts(typed).any(typed_bool)) and not compares_nothing(reading_typed(other, s, f, expected)) {
+		readings = "${shown_written(other_written(n))} or ${shown_written(fact_of(n, READINGS_WRITTEN)!)}"
+		refused(n, if has_fact(n, IN_NO_ORDER) then "this reads two ways; fix: ${readings}" else "${written_span(n) ?? "this"} reads two ways: ${readings}")
+	}
+	for note in notes { noted(note) }
+	typed
+}
+# a reading that does not fit, or compares what gives nothing, `(print a) == b`, is no reading (wiki/ambiguity.md)
+compares_nothing(reading: Node?) as bool := reading == ø or direct_parts(reading!).any(part => match part { Block(statements) => statements.last is Empty; _ => no })
+# the notes of a reading being tried, held until it is taken: a reading that does not fit says nothing
+held_notes: list<list<text>> = []
+noted(note: text) := if held_notes is empty then hint(note) else held_notes.last.add(note)
+# a reading typed, ø where its types do not fit, what its trial added taken back
+reading_typed(reading: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node? := {
+	trial = trial_taken(s)
+	try typed_form(reading, s, f, expected) catch (e: text) { trial_undone(trial, s); ø }
+}
+# the readings typing decided, by the word that leads the code they read: `wap format` prints them (format.wap)
+typed_readings: map<text, Node> = {}
+# The call is written with parentheses, as in `sin(cos(0))`.
+call_shown(n: Node) as text := match n {
+	Call(called, arguments) => "${called}(${arguments.map(call_shown).join(", ")})"
+	_ => "${n}"
+}
+/* A call of the definition chosen among these scopes for typed arguments, each fitted as its parameter takes it, a
+   left-out one given its default; a call made without a frame, word_called, types its defaults on their own
+   (the levels the call writes and the types it gives its letters, `identity[1](text, "a")`, are its definitions' only
+   while it chooses among them and fits its arguments, never the body's calls: letters.wap letters_bound) */
+call_chosen(n: Node, called: Node, scopes: list, given: list, expected: Term?, s: TypingState, f: TypeFrame?, written: Written = UNWRITTEN) as Node := {
+	# where no definition takes the arguments, one whose class has a get is read through it, `x > 5` of a signal
+	if given.any(argument => got_from(argument, s)) and not (try {
+		chosen_definition(n, called, scopes, given, expected, s, f, written)
+		yes
+	} catch (e: text) {
+		no
+	}) {
+		given = given.map(argument => got(argument, s, f))
+	}
+	meant = chosen_definition(n, called, scopes, numerals_beside(given), expected, s, f, written)
+	if memory_of(s) != ø and meant.parameters.any(type => type == ANY_TERM) {
+		refused(n, "a build keeping values in the memory holds no any, which ${called} takes: give it a text, ${called}(text(x))")
+	}
+	taken = arguments_fitted(n, meant, given, s, f, written) + defaults_given(meant, given, s, f ?? TypeFrame())
+	call = call_typed_of(meant, called, taken, n, s, f)
+	lone = lone_narrowing(candidates_of(called, scopes, s), passed_types(given), s) ?? return call
+	settled_directly(call, lone, called, given, taken, n, s, f)
+}
+# a typed call of the definition meant, of the arguments taken
+call_typed_of(meant: Signature, called: Node, taken: list, n: Node, s: TypingState, f: TypeFrame?) as Node := {
+	chosen = function_typed(meant, taken.map(value_type), s, n, denoted: denoted_types(taken))
+	if f != ø { called_reads(chosen, n, s, f!) }
+	call = result_of(refitted(Call(calling(called, chosen, s), taken), n), chosen)
+	# a call of a law is a proof of its statement at the arguments, `easy(n)` of `n * n >= 0`
+	if f == ø or not is_held_written(chosen.written, parameters_of(chosen)) { return call }
+	result = chosen.result ?? return call
+	stated = statement_at(result, chosen, taken, s, f!) ?? return call
+	with_type_of(call, stated)
+}
+/* a dispatcher's call that is its lone definition's call once the obligations its tested arguments make are decided yes
+   while compiling: no run check, no Fail (wiki/type.md "Proved or checked") */
+settled_directly(call: Node, lone: Signature, called: Node, given: list, taken: list, n: Node, s: TypingState, f: TypeFrame?) as Node := {
+	types = passed_types(given)
+	numbers = tested_places(lone, types, s).map(at => obliged(called, given#at, lone.parameters#at!, s, f, earlier(lone.parameters#at!, parameter_texts(lone, s), given)))
+	/* the call it settles as holds its own term, which the settling call reads (prove/bodies.wap settled_term), as each
+	   argument read as its parameter's type holds its term of that type: a node given a new type drops the term it held */
+	direct = termed(call_typed_of(lone, called, tested_reads(lone, taken, types, s).map(argument => termed(argument, s, f)), n, s, f), s, f)
+	if numbers is empty then direct else settling(call, numbers, direct)
+}
+# whether a value is of a record its class reads through `get(of: Signal)`, a generic one too, `get(of: Kept<T>)`
+got_from(argument: Node, s: TypingState) as bool := {
+	held = record_named(s.records, value_type(argument)) ?? return no
+	definitions_named(GETTER_WORD, s).any(definition => #definition.parameters == 1 and record_named(s.records, definition.parameters#1 ?? ANY_TERM) == held)
+}
+/* whether a field of the value's class is read or written through its word, `get(of: Row, name: text)` or
+   `set(to, of: Row, name: text)` (wiki/property.md), outside those words' own bodies, where it is the plain field */
+hooked(word: text, held: Term?, s: TypingState, f: TypeFrame?) as bool := {
+	record = record_named(s.records, held) ?? return no
+	hook = (definition: Signature) => #definition.parameters > 1 and definition.parameters.last == TEXT_TERM and record_named(s.records, definition.parameters#(#definition.parameters - 1) ?? ANY_TERM) == record
+	inside = if f == ø then ø else f!.typed_function
+	definitions_named(word, s).any(hook) and not (inside != ø and [GETTER_WORD, SET_WORD].contains(inside!.function.name) and hook(inside!.function))
+}
+# a field's name as a typed text, `"balance"` of `x.balance`
+key_text(key: Node) as Node := with_type_of(placed_like(Text(text(key)), key), TEXT_TERM)
+# a value read through its class's get where it has one, `get(of: x)`, else as it is
+got(argument: Node, s: TypingState, f: TypeFrame?) as Node := if got_from(argument, s) then word_called(argument, GETTER_WORD, [argument], ø, s, f) else argument
+/* a list literal given alone where no definition takes one argument, its items the arguments: `no_comma (1, 2)` is
+   no_comma(1, 2) (wiki/function.md); a map `{…}` stays one argument, as does a form, `(Call f 3)`, which is no list */
+spread_alone(arguments: list, candidates: list<Signature>, s: TypingState) as list := if #arguments != 1 or candidates.any(definition => takes_count(definition, 1, s)) then arguments else match arguments#1 {
+	List(items, bracket, separator) => if bracket == Bracket.Square then items else arguments
+	_ => arguments
+}
+/* A word with several results gives the one that is wanted (wiki/conversion.md "declared type via as"): an argument
+   whose definitions differ by their result, `int(hi())` beside hi() as int and hi() as text, is wanted as the parameter
+   type of the outer definition that one of its results is; T(x) of an x that can be a T takes it as a T, int(n: int)
+   before int(t: text); ø where no single type is left */
+result_wanted(argument: Node, at: int, outer: list<Signature>, s: TypingState) as Term? := {
+	# a name of a case of the one enum a definition takes there is that case: `f(red, t)` beside another f, red also a function;
+	# a function's name is the function where one definition takes its type there: `on exit {…}` beside exit()
+	named = if names_function(argument) then outer.map(definition => parameter_type_at(definition, at)).compact().filter(type => case_named(type, argument, s) != ø or function_parts(type) != ø and scoped_definitions(argument, s).flat_map(scope => scope).any(definition => definition.parameters == (function_parts(type)!).parameters)) else []
+	if #named == 1 { return named#1 }
+	results = results_written(argument, s)
+	if #results < 2 { return ø }
+	taking = outer.filter(definition => results.any(result => wants_at(definition, at, result)))
+	giving = taking.filter(definition => wants_at(definition, at, definition.result))
+	chosen = if #giving == 1 then giving else taking
+	if #chosen == 1 then parameter_type_at(chosen#1, at) else ø
+}
+/* the type wanted of a value with several results, where one of them is it: `hi() is int` and `x = hi()` where an int
+   is wanted take the int hi(); ø for any other value */
+result_chosen(value: Node, wanted: Term?, s: TypingState) as Term? := if wanted in results_written(value, s) then wanted else ø
+# A definition's parameter at a place has this written type; the answer is no when either is missing.
+wants_at(definition: Signature, at: int, type: Term?) as bool := {
+	wanted = parameter_type_at(definition, at) ?? return no
+	type != ø and type == wanted
+}
+/* the types an argument may be read as: the results a call's definitions write, of those taking as many arguments; a
+   one-character literal a char or a text, a list of them a list of either */
+results_written(argument: Node, s: TypingState) as list<Term> := match argument {
+	List(items, Square, separator) => if items is empty then [] else results_written(items#1, s).map(list_type)
+	Set(place, value) => results_written(value, s)
+	Call(called, parts) => if not names_definitions(called) or holds_value(called) then [] else scoped_definitions(called, s).flat_map(scope => scope).filter(definition => takes_count(definition, #parts, s)).map(definition => definition.result).compact()
+	_ => []
+}
+/* an argument with no hint of its own is typed as an earlier one whose parameter its own is in every definition that
+   takes that earlier one as it is: `c == ' '` of a code point c compares two code points, `small == 5` of an i32 two
+   i32s (wiki/type.md) */
+shared_hint(definitions: list<Signature>, at: int, given: list<Node>, s: TypingState) as Term? := {
+	earlier = (1 to #given).find(place => shares_place(definitions.filter(definition => takes_as_given(definition, place, value_type(given#place), s)), at, place)) ?? return ø
+	value_type(given#earlier)
+}
+shares_place(definitions: list<Signature>, at: int, place: int) as bool := definitions and definitions.all(definition => parameter_type_at(definition, at) == parameter_type_at(definition, place))
+takes_as_given(definition: Signature, place: int, type: Term?, s: TypingState) as bool := {
+	wanted = parameter_type_at(definition, place) ?? return no
+	has_letters(wanted) or conversion(type, wanted, s) == Conversion.Same
+}
+parameter_type_at(definition: Signature, at: int) as Term? := place_type(definition.parameters, at)
+place_type(types: list<Term?>, at: int) as Term? := if #types < at then ø else types#at
+/* A call's arguments with the named ones, `f(b: 1, a: 5)`, put in their parameters' places, a left-out parameter
+   given its default: the same places for every definition the name may mean, else refused */
+arranged_arguments(n: Node, called: Node, arguments: list, candidates: list<Signature>, s: TypingState) as list := {
+	arrangements = candidates.map(definition => arranged(definition, arguments, s)).compact()
+	if arrangements is empty {
+		refused(n, "no ${called} has parameters of these names:${candidates_text(candidates, s)}")
+	}
+	if arrangements.any(each => each != arrangements#1) {
+		refused(n, "the names put the arguments in different places for:${candidates_text(candidates, s)}\ngive them in order")
+	}
+	arrangements#1
+}
+/* the arguments in a definition's parameter order, or a case's field order, ø when a name is none of its parameters
+   or a parameter gets none */
+arranged(definition: Signature, arguments: list, s: TypingState) as list? := arranged_in(parameters_in(definition, s), arguments)
+arranged_in(parameters: list<Node>, arguments: list) as list? := {
+	positional = arguments.filter(argument => not is_named(argument))
+	named = arguments.filter(is_named)
+	if #positional > #parameters or not named.all(argument => parameters.drop(#positional).any(parameter => same_name(parameter, argument))) {
+		return ø
+	}
+	placed = positional
+	for parameter in parameters.drop(#positional) {
+		given = named.filter(argument => same_name(argument, parameter))
+		placed += [if given then named_value(given#1) else if defaulted(parameter) then parameter_default(parameter) else return ø]
+	}
+	placed
+}
+named_value(argument: Node) as Node := match argument {
+	Key(name, Colon, value) => value
+	_ => refused(argument, "a named argument is written name: value")
+}
+# whether a definition takes this many arguments: one for each parameter, those with defaults at the end left out or not
+takes_count(definition: Signature, count: int, s: TypingState) as bool := {
+	parameters = parameters_in(definition, s)
+	count <= #parameters and parameters.drop(count).all(defaulted)
+}
+defaulted(parameter: Node) as bool := has_fact(parameter, DEFAULT)
+# a parameter's default value, `= ø` the fact Empty; a call leaves out only parameters with one (takes_count)
+parameter_default(parameter: Node) as Node := fact_of(parameter, DEFAULT) ?? refused(parameter, "a call leaves out this parameter, which has no default")
+/* the defaults of the parameters a call leaves out, after the given ones, each typed as its parameter's type wants; a
+   hypothesis's, `nonzero: b != 0 = by auto`, as its statement holds at the arguments given */
+defaults_given(definition: Signature, given: list, s: TypingState, f: TypeFrame) as list := {
+	parameters = parameters_in(definition, s)
+	(#given + 1 to #parameters).list().map(at => {
+		wanted = held_at(definition, at, given, s, f) ?? type_given(parameters#at)
+		as_wanted(typed_form(parameter_default(parameters#at), s, f, wanted), wanted, s, f)
+	})
+}
+/* a held place's type at a call (is_held_place): typed once in the definition's frame, read at the arguments given,
+   the kernel's Π instantiated, `7 != 0` of `divided(7, 2)`; ø for a type read as written */
+held_at(definition: Signature, at: int, given: list, s: TypingState, f: TypeFrame) as Term? := {
+	parameters = parameters_in(definition, s)
+	if not is_held_place(parameters, at) { return ø }
+	typed = function_typed(definition, given.map(value_type) + definition.parameters.drop(#given), s, parameters#at)
+	held = parameters_locals(typed, s)#at.domain
+	# where the provers answer, a statement not read at a call's arguments checks no proof given for it: the call is refused
+	statement_at(held, typed, given, s, f) ?? (if TYPES.proving and typed_held(parameters, at) and (f.gamma != ø or f.typed_function != ø) then rule_refused(if at <= #given then given#at else parameters#at, UNPROVED_CONDITION_RULE, "${definition.name} takes ${text(declared_name(parameters#at))} as ${type_text(held)} of the arguments given, one of which the provers read no value of here: name that argument before this call") else ø)
+}
+/* a statement of a typed definition, a hypothesis's or its result's, at a call: the parameters it reads replaced by
+   their arguments' terms, read under Γ where the call stands and fitted as the parameters take them; judged where proved */
+statement_at(statement: Term, typed: TypedFunction, given: list, s: TypingState, f: TypeFrame) as Term? := {
+	reading = if f.gamma == ø then frame_reading(f, s, given) else proving_reading(f.gamma!, instances_keyed(s.functions))
+	locals = parameters_locals(typed, s)
+	needed = scope_closed(reading.c, free_variables(statement).map(free))
+	read = (1 to #given).list().filter(at => needed.contains(locals#at.variable))
+	over = read.map(at => locals#at)
+	fitted = terms_applied(lambdas(over, BOOL_TERM), read.map(at => given#at), reading) ?? return ø
+	restated(TYPES.environment, beta(lambdas(over, statement), arguments(fitted)))
+}
+/* a value's own word, a function of that name taking one parameter as takes has it: a map's, `m.keys`, beside its
+   entries, `m.name` (wiki/map.md); an any's, `e.message` of a caught value, before the field of a record of that name */
+own_word(key: Node, s: TypingState, takes: (Node) -> bool) as bool := definitions_named(text(key), s).any(definition => takes_count(definition, 1, s) and takes(parameters_in(definition, s)#1))
+takes_map(parameter: Node) as bool := {
+	type = type_given(parameter) ?? return no
+	type_word(type) == MAP_TYPE
+}
+/* a field's value read as its holder's type has it: a field of a parameter's type, `item: T`, holds any value (its
+   write boxed it, fits.wap field_checked), so its read is checked into the type the holder gives it, `int` of a
+   Box<int>; inside generic code, where that type is still a letter, it stays the any it is */
+field_read(read: Node, field: Node, holder: Term, record: Node, s: TypingState, f: TypeFrame?) as Node := {
+	type = field_type_in(field, holder, record)
+	if type == ø or has_letters(type) or not letter_field(field, record) { return with_type_of(read, type) }
+	converted(with_type_of(read, ANY_TERM), type!, s, read, FIELD_HOLDS, f)
+}
+/* A value's part by a text key, `x.f`: a field of x's record type, a hole of x's declared pattern, else a call of the
+   function f that takes x alone, `f(x)`; a map's value by its key (core/analyze/data.wap); on an any or a union, the
+   field of whichever record holds it (core/analyze/dispatch.wap) */
+part_typed(n: Node, typed: Node, key: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	held = value_type(typed)
+	if key_type(held) != ø and not own_word(key, s, takes_map) {
+		return entry_read_typed(n, typed, key, TEXT_TERM, s, f)
+	}
+	# an any, or a union holding a map, `{b: 2, c: {d: 3}}.c`, reads a key as its map's entry when the program runs
+	read_as_any = (held == ANY_TERM or holds_map(held)) and not own_word(key, s, parameter => type_given(parameter) == ANY_TERM)
+	record = record_named(s.records, held)
+	reader = if read_as_any or union_field(held, key, s) then field_dispatching(key, s) else ø
+	if reader != ø { return typed_form(named_call(reader.name, [reader], [typed], n, s), s, f, expected) }
+	# a case's field read on its enum, `Shape.Circle(3).radius`, is the case's match; a value of another case raises
+	case = if record == ø then ø else cases_of(record!).find(each => case_fields(each).any(field => same_name(field, key)))
+	if case != ø { return typed_form(pattern_part(n, typed, key, s, case_term_of(text(case_name(case!)), record!))!, s, f, expected) }
+	field = if record == ø then ø else field_named(record, key)
+	if field != ø and hooked(GETTER_WORD, held, s, f) { return converted(word_called(n, GETTER_WORD, [typed, key_text(key)], ø, s, f), field_type_in(field!, held!, record!) ?? ANY_TERM, s, n, FIELD_HOLDS, f) }
+	if field != ø {
+		return as_found(n, with_closed_term(field_read(refitted(Get(typed, key), n), field!, held!, record!, s, f), [typed], s, f), s, f)
+	}
+	part = pattern_part(n, typed, key, s)
+	if part != ø { return typed_form(part, s, f, expected) }
+	# a word nothing else defines read as its alias's word, `xs.length` count(xs)
+	word = if definitions_named(text(key), s) is empty then refitted(symbol(word_aliased(text(key))), key) else key
+	named = definitions_named(text(word), s)
+	if named is empty {
+		# an any's key named like no word is a map's entry, chosen when the program runs (wiki/map.md): `json.parse(t).name`;
+		# a value whose type a `#` reads by a text key, its entry too: a tag's, `cat.x` (wiki/data.md)
+		if read_as_any or text_keyed(record, s) { return entry_read_typed(n, if holds_map(held) then converted(typed, ANY_TERM, s, typed, ITEM_HOLDS, f) else typed, key_text(key), TEXT_TERM, s, f) }
+		refused(n, "nothing defines ${key}, neither as a function nor as a field of ${type_text(held)}")
+	}
+	# an any may hold a map: its entry or the word, read two ways
+	if read_as_any { refused(n, "${typed} is any, so .${key} reads two ways: the entry ${typed}[\"${key}\"] or the word ${word}(${typed}): write one, or give ${typed} its type") }
+	# a call of a function only a module this file does not use defines: name that module
+	if has_fact(n, WRITTEN_CALL) { refused(n, unused_module_said(text(key), named#1.module, file_of(n) ?? ".")) }
+	# the value taken as a call takes its argument: converted, `[1, 2].f` boxing the list where f takes any
+	called = refitted(symbol(text(key)), n)
+	call_chosen(n, called, owned_first(called, [typed], word_scopes(text(word), s), s), [typed], expected, s, f)
+}
+holds_map(type: Term?) as bool := is_union(type) and union_parts(type!).any(part => key_type(part) != ø)
+text_keyed(record: Node?, s: TypingState) as bool := record != ø and definitions_named(PLACE_WORD, s).any(definition => #definition.parameters == 2 and record_named(s.records, definition.parameters#1 ?? ANY_TERM) == record and definition.parameters#2 == TEXT_TERM)
+# whether a union has a part whose record holds a field of that name, read as an any's is, the part met at run time
+union_field(type: Term?, key: Node, s: TypingState) as bool := is_union(type) and union_parts(type!).any(part => field_named(record_named(s.records, part) ?? return no, key) != ø)
+# a value where the type it reads as is wanted, by that type's word: a range list(r), an atom Node('a')
+as_read(n: Node, wanted: Term, s: TypingState, f: TypeFrame?) as Node := {
+	given = value_type(n)
+	/* a list whose items read as the wanted list's, for every item type a read is declared for: a list written out item
+	   by item, each by its declared read; any other is a list of its own, which a read would copy, so only `as` makes it */
+	if item_type(given) != ø and item_type(wanted) != ø and reads_as(item_type(wanted)!, item_type(given)!, s) {
+		if not (match n {
+			List(items, Square, separator) => yes
+			_ => no
+		}) {
+			refused(n, "${n} is a list of its own, a list of ${type_text(wanted)} only as a copy: write `${n} as ${type_text(wanted)}`")
+		}
+		return with_type_of(refitted(with_items(n, items_of(n).map(item => converted(item, item_type(wanted)!, s, item, LIST_HOLDS, f))), n), wanted)
+	}
+	read = read_type(given, wanted, s) ?? refused(n, "this value reads as no other type")
+	/* a read a word declared @read gives is a call of that word, by its key: a program's own text(c: codepoint) takes no
+	   read, an atom where a Node is wanted is its case by Node(t: text) (nodes.wap); the type wanted settles the call's
+	   own letters, `R` of `quotient(a: T): quotient(T, R)` where a rational is */
+	declared = read_found(given, read, s.reads)
+	if declared != ø {
+		return settled_for(call_chosen(n, refitted(symbol((declared!).word), n), [definitions_keyed((declared!).key, s)], [n], read, s, f), wanted, s)
+	}
+	# an enum's case where a Node is wanted is the Symbol of its text: `n == int`, `n: Node = TypeWord.int`
+	if read == NODE_TERM { return case_as_node(n, s) }
+	refused(n, "no word is declared @read from ${type_text(given)} to ${type_text(read)}")
+}
+# a literal case is its Symbol built where it is typed, a constant; any other value of an enum the Symbol of its text
+case_as_node(n: Node, s: TypingState) as Node := {
+	if not is_bound(n, DefinitionKind.Case) {
+		return word_called(n, SYMBOL_WORD, [word_called(n, TEXT_TYPE, [n], ø, s, ø)], ø, s, ø)
+	}
+	symbol_made(n, case_text(case_declaring(s.records, n)), s)
+}
+# the Node of a word, `Symbol("hard")`, built where it is typed: a constant
+symbol_made(at: Node, word: text, s: TypingState) as Node := case_typed_as(at, case_bound(symbol(SYMBOL_CASE), NODE_TERM, s), [with_type_of(refitted(Text(word), at), TEXT_TERM)], s)
+/* a call's typed arguments as their parameters (their letters bound by the call) have them: a range read as its list,
+   a plain value boxed for an any or an optional */
+arguments_fitted(n: Node, definition: Signature, given: list, s: TypingState, f: TypeFrame?, written: Written = UNWRITTEN) as list := {
+	binding = () => letters_bound(definition, binding_types(definition, given, s), s, denoted_types(given), written)
+	letters = taken_back(s.el, binding) ?? refused(n, "${definition.name}'s arguments give one letter two types")
+	wanted = opened(definition, letters, s)
+	(1 to #given).map(at => if counted(value_type(given#at), wanted#at) then with_type_of(placed_like(Prim(symbol(COUNTING), [given#at]), given#at), wanted#at) else held_fitted(given#at, held_at(definition, at, given, s, f ?? TypeFrame()), wanted#at, s, f, earlier(definition.parameters#at ?? EMPTY_TERM, parameter_texts(definition, s), given)))
+}
+/* an argument as its parameter wants it; at a held place, refused where it is not of the type there, a condition
+   there reading the arguments before it */
+held_fitted(argument: Node, held: Term?, wanted: Term?, s: TypingState, f: TypeFrame?, before: list<Node>) as Node := if held == ø then as_wanted(argument, wanted, s, f) else converted(argument, held!, s, argument, FUNCTION_TAKES, f, before)
+/* the call of a word with these typed arguments, the definition chosen among all of the word's; made in a function's
+   body (`i + 1` of `xs[i]`), it holds its term as a written call does */
+word_called(n: Node, word: text, given: list, expected: Term?, s: TypingState, f: TypeFrame?) as Node := {
+	termed(call_chosen(n, symbol(word), word_scopes(word, s), given, expected, s, f), s, f)
+}
+/* a word's definitions layer by layer, as a call written at the program's top finds them, the program's hiding the
+   library's; then those typing wrote itself */
+word_scopes(word: text, s: TypingState) as list<list<Signature>> := {
+	layers = (if s.kind_rules == ø then Scope() else (s.kind_rules!).scope).layers.map(layer => named_in(Scope([layer]), word).filter(definition => is_function(definition)).map(definition => definition_at(definition.definer, s)))
+	with_last_scope(layers.filter(layer => not layer is empty), definitions_named(word, s))
+}
+# the scopes with the extra definitions none of them holds as a last scope
+with_last_scope(scopes: list, extra: list) as list := {
+	known = scopes.flat_map(scope => scope).map(definition => definition.key)
+	scopes + [extra.filter(definition => not known.contains(definition.key))]
+}
+# the definitions of functions of this name the typing stage holds
+definitions_named(name: text, s: TypingState) as list<Signature> := items_named(s.definition_names, s.definitions, name, definition => definition.name)
+# the definitions of one key the typing stage holds
+definitions_keyed(key: text, s: TypingState) as list<Signature> := items_named(s.definition_keys, s.definitions, key, definition => definition.key)
+/* a definition as typing reaches it: shaped, and bound if it is the library's (core/analyze/shapes.wap shaped_once),
+   kept in its place so it is shaped once */
+reached(definition: Signature, s: TypingState) as Signature := {
+	if definition.shaped { return definition }
+	shaped = shaped_once(definition, s)
+	# the key's places indexed up to now, the list grown since included
+	definitions_keyed(definition.key, s)
+	for place in s.definition_keys.places[definition.key] { s.definitions[place] = shaped }
+	shaped
+}
+# a call's function, or a Get that calls one, marked with the function it calls
+calling(called: Node, chosen: TypedFunction, s: TypingState) as Node := with_fact(with_binding(called, DefinitionKind.Function), DEFINED_AT, declared_name(signed_name(chosen, s)))
+/* a class's maker given one map that none of its definitions takes, `person({name: "Ann"})`: the instance made from it
+   field by field (core/analyze/data.wap instance_from_map); ø for any other call */
+made_from_map(n: Node, called: Node, candidates: list<Signature>, given: list, s: TypingState) as Node? := {
+	record = record_named(s.records, type_term(called))
+	if record == ø or #given != 1 or key_type(value_type(given#1)) == ø and value_type(given#1) != ANY_TERM or candidates.any(definition => takes_fitting(definition, given, s)) {
+		return ø
+	}
+	instance_from_map(n, record, given#1, s)
+}
+# the scopes a call chooses in, a type's own words first and out of the others
+owned_first(called: Node, given: list, scopes: list, s: TypingState) as list := {
+	own = own_words(called, given, scopes, s)
+	[own] + scopes.map(scope => scope.filter(definition => not own.any(word => word.key == definition.key)))
+}
+/* A type's own words travel with it: the definitions of a called name taking a value of an argument's record, in any
+   module of the compile, innermost. So a library's `show(xs#at)` finds a program's show(p: P), and the prelude's
+   `==(a: T, b: T) := equals(a, b)` a type's own equals from a module other than its class's. Two modules never define
+   one word alike (modules.wap clashes_refused), so a record's own words are one set wherever they are declared.
+   They are named definitions only: a name bound to a variable holding a function value is lexical and shadows every
+   module's word, and a function value's own function (its λ) is no word of a type. Another module's words come in
+   only where the call's own scopes have none taking the record, so a program's own word still beats a library's */
+own_words(called: Node, given: list, scopes: list, s: TypingState) as list<Signature> := {
+	if has_fact(called, CLOSED_CHOICE) or LEXICAL_KINDS.any(kind => is_bound(called, kind)) { return [] }
+	placed = records_placed(given.map(value_type), s)
+	records = placed.compact()
+	# a word taking as many arguments, a record at its own place, by its signature alone (a library word has no Define)
+	taking = (definition: Signature) => not s.lambdas.has(definition.key) and #given <= #definition.parameters and takes_placed(definition, placed)
+	words = definitions_named(text(called), s).filter(taking)
+	home = words.filter(definition => records.any(record => definition.module == file_of(record) ?? ""))
+	if home is not empty or scopes.any(scope => scope.any(taking)) then home else words
+}
+# the record at each place of these types, ø where it is none, and whether a definition takes one at its own place
+records_placed(types: list, s: TypingState) as list<Node?> := types.map(type => record_named(s.records, base_or_self(type)))
+takes_placed(definition: Signature, placed: list<Node?>) as bool := (1 to #placed).any(at => placed#at != ø and takes_record(definition.parameters#at, placed#at!))
+# (a generic record by its word, `Box<any>` of Box)
+takes_record(type: Term?, record: Node) as bool := type != ø and type_text(head(base_or_self(type)!)) == record_name(record)
+/* the definitions a called name may mean, one list per scope, innermost first: the one it was bound or typed to, else
+   its candidates */
+candidate_scopes(called: Node) as list := if has_fact(called, DEFINED_AT) then [[defined_at(called)]] else match fact_of(called, CANDIDATES) {
+	List(scopes, bracket, separator) => scopes.map(scope => match scope {
+		List(items, inner, between) => items
+		_ => refused(scope, "a name's candidates are a list of definitions")
+	})
+	_ => [[defined_at(called)]]
+}
+# whether scope bound a name to the definitions it means, one or candidates
+names_definitions(name: Node) as bool := has_fact(name, DEFINED_AT) or has_fact(name, CANDIDATES)
+# the definitions a called name may mean, scope by scope, innermost first
+scoped_definitions(called: Node, s: TypingState) as list<list<Signature>> := candidate_scopes(called).map(scope => scope.map(definer => definition_at(definer, s)))
+/* the definition a defining name means: its own, or, for the name of a function typed already (a call typed again),
+   the definition that typed function came from, so typing a typed form again changes nothing */
+definition_at(definer: Node, s: TypingState) as Signature := definition_keyed(place_key(definer), s) ?? definition_keyed(typed_from(place_key(definer), s), s) ?? refused(definer, "the typing stage found no definition here")
+typed_from(key: text, s: TypingState) as text := {
+	for typed in s.functions { if place_key(declared_name(signed_name(typed, s))) == key { return typed.function.key } }
+	""
+}
+# the one definition of a key, ø when none has it: a key names one definition, so two of one key are refused
+definition_keyed(key: text, s: TypingState) as Signature? := {
+	keyed = definitions_keyed(key, s)
+	if #keyed > 1 { refused(symbol(key), "two definitions share the key ${key}") }
+	if keyed is empty then ø else reached(keyed#1, s)
+}
+
+/* The one definition that takes these typed arguments, by their types, then by the type expected; none or several
+   refused. A literal that reads both ways fits either: `"!"` a char or a text parameter. */
+chosen_definition(n: Node, called: Node, scopes: list, given: list, expected: Term?, s: TypingState, f: TypeFrame?, written: Written = UNWRITTEN) as Signature := {
+	candidates = candidates_of(called, scopes, s)
+	types = passed_types(given)
+	# a definition wanting a refinement of an argument's type is dropped where another takes it untested (counted_for)
+	counted = unhidden(counted_for(candidates, types, s), scopes, s)
+	# an argument built by a case is of that case's shape where a definition wants the shape: nothing tests it
+	built = (1 to #given).list().map(at => counted.map(definition => parameter_type_at(definition, at)).find(wanted => built_as(given#at, wanted)) ?? types#at)
+	dispatcher = dispatching(called, counted, given, built, s, f)
+	if dispatcher != ø { return dispatcher }
+	fitting = counted.filter(definition => takes_fitting(definition, given, s, written) and not reads_all_nodes(definition, given, s))
+	# a machine word expected picks the operation: `x: i64 = a + b` adds words (wiki/number.md)
+	if #fitting > 1 and refines_int(expected) { fitting = preferred(fitting, definition => definition.result == expected) }
+	if #fitting > 1 { fitting = most_specific(fitting, types, s, written) }
+	if #fitting > 1 { fitting = innermost(fitting, scopes) }
+	if #fitting > 1 and wants_value(expected) {
+		fitting = fitting.filter(definition => definition.result != ø and definition.result == expected!)
+	}
+	# where the arguments read both ways, as a word and an int beside one another do, the call is int's, exact
+	if #fitting > 1 { fitting = preferred(fitting, definition => definition.result == INT_TERM) }
+	if fitting is empty {
+		lacking = words_missing(candidates, types, s, written)
+		why = if lacking is empty then "no ${called} takes (${types_text(types)}); the nearest:${candidates_text(nearest(candidates, given, s), s)}\ndefine ${called}(${parameters_proposed(types)}) to take them" else lacks_text(lacking, "${called}")
+		said = rule_text(ARGUMENT_TYPE, why)
+		s.lacked = Lacked(warning_of(n, said), lacking)
+		refused(n, said)
+	}
+	if #fitting > 1 {
+		refused(n, "this reads as a call of each of:${candidates_text(fitting, s)}\nwrite the arguments' types or the type wanted")
+	}
+	fitting#1
+}
+/* a whole numeral beside a machine word or a refinement of int, among only that type's values, is chosen for as that
+   type's (wiki/number.md): `a + 1` of an i64 a is the i64 sum, which wraps; the numeral passed is checked as any
+   argument is */
+numerals_beside(given: list<Node>) as list<Node> := {
+	word = value_type(given.find(argument => refines_int(value_type(argument))) ?? return given)!
+	if not given.all(argument => value_type(argument) == word or argument is Number) { return given }
+	given.map(argument => if argument is Number and value_type(argument) == INT_TERM then with_type_of(argument, word) else argument)
+}
+refines_int(type: Term?) as bool := type != ø and type != INT_TERM and (WHOLE_BITS.has(type_word(type!)) or INT_TERM in refined_from(type!))
+# the definitions that pass a test where some do, else all of them
+preferred(definitions: list<Signature>, test: (Signature) -> bool) as list<Signature> := {
+	passing = definitions.filter(test)
+	if passing is empty then definitions else passing
+}
+# A call passes arguments with these types.
+passed_types(given: list) as list<Term> := given.map(argument => value_of(argument, "to pass"))
+candidates_of(called: Node, scopes: list, s: TypingState) as list<Signature> := owned(scopes.flat_map(scope => scope).map(definition => reached(definition, s)), called, s)
+/* a word called through a type takes only the definitions (shaped, so their parameter types read alike) with a
+   parameter or result of exactly that type; where none has one, the type is the call's first argument, `print(Long)` */
+owned(definitions: list<Signature>, called: Node, s: TypingState) as list<Signature> := {
+	kept = owners(definitions, called, s)
+	if kept is empty then definitions else kept
+}
+owners(definitions: list<Signature>, called: Node, s: TypingState) as list<Signature> := {
+	owner = text_of(fact_of(called, OWNER)) ?? return []
+	definitions.map(definition => reached(definition, s)).filter(definition => (definition.parameters + [definition.result]).any(type => type_text(type) == owner))
+}
+# the types the arguments are where they are types, `int` of `identity(int, 3)`; ø for other values
+denoted_types(given: list) as list<Term?> := given.map(argument => fact_type(fact_of(argument, DENOTES)))
+/* whether a definition takes these arguments, each one fitting its parameter
+   (a parameter typed by generic letters takes an argument whose type binds them alike, and one of a function type a
+   function value whose function gives that type's result for its parameters, see letters_bound); the arguments known
+   whole where no letter is wanted are fitted first, so a function value is never typed for a definition that takes
+   none of the other arguments (`items.map(item => named(item))` is no map over a Range) */
+takes(definition: Signature, given: list, s: TypingState, fit: function, written: Written = UNWRITTEN) as bool := {
+	parameters = parameters_in(definition, s)
+	if not takes_count(definition, #given, s) { return no }
+	plain = plain_places(definition, given, s.el)
+	# a held place takes its argument as its type at the arguments given, where they are values (held_at)
+	held = (1 to #given).map(at => held_at(definition, at, given, s, TypeFrame()))
+	if not plain.all(at => argument_taken(given#at, parameters, at, held#at, definition.parameters#at, s, fit)) { return no }
+	taken_back(s.el, () => {
+		letters = letters_bound(definition, binding_types(definition, given, s), s, denoted_types(given), written) ?? return no
+		wanted = opened(definition, letters, s)
+		(1 to #given).all(at => argument_taken(given#at, parameters, at, held#at, wanted#at, s, fit))
+	})
+}
+# the places of the arguments whose parameter wants no letter and whose type is known, fitted alone
+plain_places(definition: Signature, given: list, el: Elaboration) as list<int> := (1 to min(#given, #definition.parameters)).filter(at => not has_letters(definition.parameters#at) and not has_unknowns(value_type(given#at), el))
+# whether a definition takes these arguments, each one fitting its parameter by fits
+takes_fitting(definition: Signature, given: list, s: TypingState, written: Written = UNWRITTEN) as bool := takes(definition, given, s, (argument, wanted) => fits(argument, wanted, s), written)
+argument_taken(argument: Node, parameters: list<Node>, at: int, held: Term?, wanted: Term?, s: TypingState, fit: function) as bool := {
+	if held != ø { return fit(with_answers(argument, s), held!) }
+	function_parts(wanted) != ø or conforms(value_type(argument), type_given(parameters#at), s) or fit(with_answers(argument, s), wanted) or is_held_place(parameters, at) and in_prop(value_type(argument))
+}
+/* a place whose type the parameters before it hold, a hypothesis's, `nonzero: b != 0`, or a family's at their values,
+   `e: Even(m)`: a proof there chooses no overload, its argument is read at the call as the type there (held_at) */
+is_held_place(parameters: list<Node>, at: int) as bool := is_held_written(declared_type(parameters#at), parameters.take(at - 1))
+typed_held(parameters: list<Node>, at: int) as bool := is_typed_held(declared_type(parameters#at), parameters.take(at - 1))
+# the types a call's arguments bind its letters by: a proof's none
+binding_types(definition: Signature, given: list, s: TypingState) as list := {
+	parameters = parameters_in(definition, s)
+	(1 to #given).map(at => if is_held_place(parameters, at) then ø else value_type(given#at))
+}
+# an argument of the type the call's answers give it, `xs` of a list<α1> the call settles as a list<int>
+with_answers(argument: Node, s: TypingState) as Node := {
+	given = value_type(argument) ?? return argument
+	type = filled(s.el, given)
+	if type == given then argument else with_type_of(argument, type)
+}
+/* Among several definitions that fit, the most specific: one that
+   takes these arguments as they are where the other converts one (`text(c: char)` before `text(t: text)` for a char,
+   `contains(xs: list<T>, item: T)` before `contains(xs: list<T>, item: T?)` for an item that is no optional); else
+   one whose parameter types each convert into the other's and not all of the other's back (`empty(xs: list)` before
+   `empty(x: T)`, `==(a: T?, b: T?)` before `==(a: T, b: T)`, a written type before a letter or none); else the
+   program's before a rule's; several equally specific are left for the caller to refuse */
+most_specific(definitions: list<Signature>, types: list, s: TypingState, written: Written = UNWRITTEN) as list<Signature> := {
+	candidates = candidates_of(definitions, types, s, written)
+	candidates.filter(one => not candidates.any(other => more_specific(other, one, s))).map(one => one.definition)
+}
+# a definition with the places where it converts an argument, its letters as the call binds them
+class Candidate { definition: Signature; converted: list<int> }
+candidates_of(definitions: list<Signature>, types: list, s: TypingState, written: Written = UNWRITTEN) as list<Candidate> := definitions.map(definition => {
+	letters = taken_back(s.el, () => letters_bound(definition, types, s, [], written)) ?? []
+	wanted = opened(definition, letters, s)
+	Candidate(definition, (1 to #types).filter(at => converted_at(parameter_type_at(definition, at), place_type(wanted, at), types#at, s)))
+})
+/* an argument converted to its parameter's type: wrapped where the parameter is written as an optional or becomes one
+   as the call binds its letters (`==(a: T, b: T)` of a Node? and a Node wraps the Node), else converted to a type
+   that writes no letters as bound (an int to a float, an enum's value to a Node) */
+converted_at(written: Term?, bound: Term?, given: Term?, s: TypingState) as bool := {
+	if wraps(written, given) { return yes }
+	wanted = bound ?? return no
+	# a function value is typed for a function type, a value for a protocol its type does: neither is converted
+	if function_parts(wanted) != ø or protocol_named(s.records, wanted) != ø { return no }
+	if has_letters(wanted) or has_unknowns(wanted, s.el) then wraps(wanted, given) else conversion(given, wanted, s) != Conversion.Same
+}
+more_specific(one: Candidate, other: Candidate, s: TypingState) as bool := {
+	mine = one.definition.parameters
+	theirs = other.definition.parameters
+	one_way(one.converted.all(at => at in other.converted), other.converted.all(at => at in one.converted)) ?? one_way(converts_into(mine, theirs, s), converts_into(theirs, mine, s)) ?? (derived(other.definition, s) > derived(one.definition, s))
+}
+# what a relation holding one way says: yes where it holds forward only, no where back only, ø where both or neither
+one_way(forward: bool, back: bool) as bool? := if forward == back then ø else forward
+# whether each of these parameter types converts into the other's at its place
+converts_into(given: list<Term?>, wanted: list<Term?>, s: TypingState) as bool := #given == #wanted and (1 to #given).all(at => type_converts(given#at, wanted#at, s))
+/* whether a parameter type converts into another: none takes every type and is taken only by none, a letter and a hole
+   take every type, a protocol every written type but not a letter, which takes more; a type that writes letters takes
+   those whose parts convert into its parts, read as such where they read so (a Range as a list<int>), an optional the
+   type of its value too */
+type_converts(given: Term?, wanted: Term?, s: TypingState) as bool := {
+	if wanted == ø or given == ø { return wanted == ø }
+	if is_letter(wanted) or is_unknown(wanted) { return yes }
+	if is_letter(given) or is_unknown(given) { return no }
+	if protocol_named(s.records, wanted) != ø { return yes }
+	if not has_letters(wanted) and not has_unknowns(wanted, s.el) { return converts_freely(given, wanted, s) }
+	if wraps(wanted, given) { return type_converts(given, base_of_optional(wanted), s) }
+	given_parts = type_parts(read_type(given, wanted, s) ?? given) ?? return no
+	wanted_parts = type_parts(wanted) ?? return no
+	#given_parts == #wanted_parts and (1 to #given_parts).all(at => type_converts(given_parts#at, wanted_parts#at, s))
+}
+/* The one ranking of a word's definitions for these argument types, the most specific first, by how many are more
+   specific: the static choice takes its first that fits, a dynamic call (core/analyze/dispatch.wap) tests them in
+   this order */
+ranked(definitions: list<Signature>, types: list, s: TypingState) as list<Signature> := {
+	candidates = candidates_of(definitions, types, s)
+	above = candidates.map(one => #candidates.filter(other => more_specific(other, one, s)))
+	(1 to #candidates).sorted(by: at => above#at).map(at => definitions#at)
+}
+derived(definition: Signature, s: TypingState) as int := if has_fact(defined_name(define_of(definition, s)), DERIVED) then 1 else 0
+written_types(definition: Signature) as list<text> := definition.parameters.map(type => type_text(type))
+# a definition a rule wrote that the program writes itself, alike: a class's own text in place of the one it is given
+replaced(definition: Signature, definitions: list<Signature>) as bool := has_fact(definition.definer, DERIVED) and definitions.any(own => own.name == definition.name and not has_fact(own.definer, DERIVED) and written_types(own) == written_types(definition))
+# a definition that one of an inner scope takes alike is hidden by it (wiki/use.md "which word a name means"): a
+# program's class fraction makes its own fractions, never the library's
+/* A definition of a nearer scope hides one that takes the same written types, unless only the nearer one is derived.
+   Each definition's depth, derivation and written types are found once, and definitions all at one depth hide none. */
+unhidden(definitions: list<Signature>, scopes: list, s: TypingState) as list<Signature> := {
+	depths = definitions.map(definition => depth(definition, scopes))
+	if depths.all(each => each == depths#1) { return definitions }
+	derivations = definitions.map(definition => derived(definition, s))
+	written = definitions.map(written_types)
+	hidden = (at: int) => (1 to #definitions).any(by => depths#by < depths#at and derivations#by <= derivations#at and written#by == written#at)
+	(1 to #definitions).filter(at => not hidden(at)).map(at => definitions#at)
+}
+depth(definition: Signature, scopes: list) as int := (1 to #scopes).find(at => scopes#at.any(candidate => candidate.key == definition.key)) ?? #scopes + 1
+# of equally specific definitions, those of the innermost scope: a program's `===(a: T, b: T)` hides the library's
+innermost(definitions: list<Signature>, scopes: list) as list<Signature> := {
+	for scope in scopes {
+		inner = definitions.filter(definition => scope.any(candidate => candidate.key == definition.key))
+		if inner { return inner }
+	}
+	definitions
+}
+
+/* Protocols (wiki/trait.md): a class of required words, members without a body, `class shape { area() }`, its record
+   annotated `@protocol` by the class rule (sugar/records.wap), each field a word whose function type takes the protocol
+   first. A value fits one when for each word a function of that name takes the value's type first and the word's
+   parameters after; a function of a protocol parameter is typed for each type given, so `area(s)` in its body is the
+   given type's own area. */
+protocol_named(records: Records, type: Term?) as Node? := {
+	record = record_named(records, type)
+	if record == ø or not is_protocol(record!) { return ø }
+	record
+}
+# whether a record is a protocol: its declaration carries the mark
+is_protocol(record: Node) as bool := annotation(record, Protocol) != ø
+/* whether a value of the given type fits the protocol wanted: no protocol wanted, or every word of it done for the type
+   DEBT: Protocols fit structurally, by specialisation only: a function of a protocol parameter is typed anew for each
+     type given, so a list of mixed protocol values (run-time dispatch), a protocol's default bodies and `x is shape`
+     are not there. Paid off by function references in core/emit/ and the typing of
+     defaults here; `map default ListMap` waits for its declaration rule. */
+conforms(given: Term?, wanted: Term?, s: TypingState) as bool := {
+	protocol = protocol_named(s.records, wanted) ?? return no
+	if given == ø { return no }
+	key = "${type_text(given, yes)} ${type_text(wanted, yes)}"
+	if s.conforming.has(key) { return s.conforming[key] }
+	/* yes while the answer is open, coinductively, so a word's trial that asks it again ends and agrees with it; a no
+	   takes back all the trials found meanwhile, the yeses that read the open one among them */
+	s.conforming[key] = yes
+	does = tried(s, () => fields_of(protocol).all(word => does_word(given, word, s)))
+	s.conforming[key] = does
+	does
+}
+/* A program adds to a function every program has only where none of its definitions takes these types already
+   (wiki/function.md): `+(n: int, t: Ship)` adds one, `round(x)` and `missing(x: int?)` are taken; a function taking or
+   giving a class or an enum of the program or a module it uses is its own, `√(n: int): Real`; a class's maker belongs
+   to the class, a rule's function to its form. A module's may replace one or stand beside it, but never lose its
+   own calls to it (loses_to). `running` are the definitions of a program that runs */
+overloads_checked(running: list<Signature>, declared: list<Signature>, library: list<Signature>, s: TypingState) := {
+	words: map<text, list<Signature>> = {}
+	for word in library.filter(word => word.kind == DefinitionKind.Function and not is_value_defined(s.defines.get(word.key) ?? Empty)) {
+		filed_under(words, word.name, word)
+	}
+	own = declared.filter(signature => signature.kind == DefinitionKind.Record or has_fact(signature.definer, TYPE_NAMED)).map(signature => signature.name)
+	for signature in declared {
+		if signature.kind == DefinitionKind.Function and words.has(signature.name) and not (own.contains(signature.name) or has_fact(signature.definer, DERIVED) or (signature.parameters + [signature.result]).any(type => mentions_type(type, own))) {
+			runs = running.any(each => each.key == signature.key)
+			word = words[signature.name].find(word => if runs then taken_alike(word, signature, s) else loses_to(word, signature, s)) ?? continue
+			refused(signature.definer, "${signature.name} is a function every program has, ${written_at(word, s)}, which takes these types already: give this one another name, or take a type the program declares, `${signature.name}(s: Ship) := …`")
+		}
+	}
+}
+/* whether a definition loses calls to a word taking narrower types, `f(t, n)` to `f(t: Tag, n: text)`: the most specific
+   is called; an int read as a float is the int's word's anyway, `sign(x: float)` beside `sign(x: int)` */
+loses_to(word: Signature, signature: Signature, s: TypingState) as bool := converts_into(word.parameters, signature.parameters, s) and not converts_into(signature.parameters, word.parameters, s) and not (1 to #word.parameters).any(at => conversion(word.parameters#at, signature.parameters#at, s) == Conversion.Read)
+# whether two definitions take the same values: as many parameters, a value reaching both of each pair
+taken_alike(word: Signature, signature: Signature, s: TypingState) as bool := {
+	if #word.parameters != #signature.parameters { return no }
+	words = parameters_holed(word, s)
+	signatures = parameters_holed(signature, s)
+	(1 to #words).all(at => either_takes(words#at, signatures#at, s))
+}
+/* whether a value reaches parameters of both types: one untyped, or one taking the other's values as a call fits them
+   (as they are, boxed, a letter binding it, a protocol it does); a plain value wrapping into an optional is a
+   conversion, so `!(x: T?)` and `!(n: int)` never overlap, and the plain one wins where both take a value */
+either_takes(a: Term?, b: Term?, s: TypingState) as bool := a == ø or b == ø or (base_of_optional(a) == ø) == (base_of_optional(b) == ø) and [[a!, b!], [b!, a!]].any(pair => converts_freely(pair#2, pair#1, s) or binds(pair#1, pair#2, s) or conforms(pair#2, pair#1, s))
+# whether a written type names one of these types, inside list<…>, an optional or a function type too
+mentions_type(type: Term?, names: list<text>) as bool := type != ø and (names.contains(type_text(type!)) or (type_parts(type) ?? []).any(part => mentions_type(part, names)))
+# the protocol words these types lack for these definitions' protocol parameters, each once
+words_missing(definitions: list<Signature>, types: list, s: TypingState, written: Written = UNWRITTEN) as list<Lack> := {
+	lacking = []
+	for definition in definitions {
+		if #definition.parameters == #types {
+			for at in 1 to #types {
+				protocol = protocol_named(s.records, definition.parameters#at)
+				if protocol != ø { lacking += words_lacking(types#at, protocol, s) }
+			} # todo All prepositions are reserved words in WAP and should say so, rename to pos
+			lacking += bound_lacking(definition, taken_back(s.el, () => letters_unbounded(definition, types, s, [], written)) ?? [], s)
+		}
+	}
+	lacking.unique
+}
+/* a function named as a protocol is its conversion, `x as shape`, and a class's claim of it, `class square: shape {…}`:
+   it takes a typed value whose type does the protocol's words */
+claim_checked(claim: Signature, s: TypingState) := {
+	protocol = if #claim.parameters == 1 then protocol_named(s.records, word_term(claim.name)) else ø
+	given = if protocol == ø then ø else claim.parameters#1 ?? refused(claim.definer, "a function named as the protocol ${claim.name} takes a type doing it: `${claim.name}(x: square)`")
+	lacking = if given == ø then [] else words_lacking(given!, protocol!, s)
+	if lacking is not empty { refused(claim.definer, lacks_text(lacking, claim.name)) }
+}
+# the required words of a protocol a type does not do
+words_lacking(given: Term, protocol: Record, s: TypingState) as list<Lack> := fields_of(protocol).filter(word => not does_word(given, word, s)).map(word => Lack(type_text(given), record_name(protocol), "${declared_name(word)}(${parameters_proposed(word_taken(word, given))})"))
+/* the lacking words as wiki/trait.md "Conforming" says what a caller needs, each with the fix-it defining it:
+   `dot is not Comparable: < needs to define compare(a: dot, b: dot) := …` */
+lacks_text(lacking: list<Lack>, caller: text) as text := lacking.map(lack => "${lack.type} is not ${lack.protocol}: ${caller} needs ${lack.word}; define ${lack.word} := …").join("; ")
+# the parameters a fix-it proposes for values of these types, `a: dot, b: dot`
+parameters_proposed(types: list) as text := (1 to #types).map(at => "${PARAMETER_NAMES#at}: ${type_text(types#at)}").join(", ")
+does_word(given: Term, word: Node, s: TypingState) as bool := {
+	taken = word_taken(word, shaped(given, s))
+	# a trait's field is the class's own field of that name
+	definitions_named(text(declared_name(word)), s).any(definition => does_as(definition, taken, s)) or field_named(record_named(s.records, given) ?? return no, declared_name(word)) != ø
+}
+/* the types a protocol's required word takes for a value of this type, the protocol's place that type, `compare(b:
+   Comparable)` of an int (int, int) */
+word_taken(word: Node, given: Term) as list<Term> := {
+	parameters = (function_parts(written_type(declared_type(word))) ?? refused(word, "a protocol's word is a function type")).parameters
+	parameters.map(type => if type == parameters#1 then given else type)
+}
+/* whether a definition takes a value of this type first, then the protocol's word's parameters: typed, by its first
+   parameter's type; untyped or a letter, by whether its instance at these types types, a trial whose refusal is not
+   kept, so `equals(a: T, b: T)` makes every value Equatable and `area(x: T)` calling what T lacks makes none a shape;
+   a refinement's value is its parent's, so nat does int's compare; only the first parameter is matched, so a word whose
+   result had to be the given type itself (a Self result) would have to check that result against the type, never
+   against its parents */
+does_as(definition: Signature, taken: list<Term>, s: TypingState) as bool := {
+	types = definition.parameters
+	if #types != #taken { return no }
+	if types#1 != ø and not is_letter(types#1!) { return refined_from(taken#1).contains(shaped(types#1!, s)) }
+	tried(s, () => try { function_typed(definition, taken, s, definition.definer); yes } catch (e: text) { no })
+}
+/* what a trial adds to the typing state, taken back where it fails: the conformances answered, the instances typed,
+   half typed ones among them, so no later call finds one, the refusals, so the definition's other instances type, the
+   retyping hints and the places function values captured, each list counted, as they are added in place (`+=`) */
+class Trial { conforming: list<text>; functions: int; refusals: int; retypings: int; captured: int }
+trial_taken(s: TypingState) as Trial := Trial(s.conforming.keys, #s.functions, #s.refusals, #s.retypings, #s.captured)
+# a test run as a trial, what it added taken back where it fails
+tried(s: TypingState, test: () -> bool) as bool := {
+	trial = trial_taken(s)
+	does = test()
+	if not does { trial_undone(trial, s) }
+	does
+}
+trial_undone(trial: Trial, s: TypingState) := {
+	for typed in s.functions.drop(trial.functions) {
+		s.instances[typed.function.key] = instances_of(typed.function.key, s).filter(each => not same_object(each, typed))
+	}
+	for key in s.conforming.keys.filter(key => not trial.conforming.contains(key)) { s.conforming.remove(key) }
+	s.functions = s.functions.take(trial.functions)
+	s.refusals = s.refusals.take(trial.refusals)
+	s.retypings = s.retypings.take(trial.retypings)
+	s.captured = s.captured.take(trial.captured)
+	s.joined = ø
+}
+/* The parameter types a function nothing calls is typed at, its untyped parameters found as a protocol's are (wiki/
+   function.md "Untyped and `any` parameters"): each untyped parameter is bound by the words its body passes it to, and
+   a type list holds where for every such call one definition of the word takes those types at those places, so several
+   untyped parameters take only the types the words take together. None where a written type is a letter or a function
+   type (typed anew at each call), or where no type does what the body asks */
+implied_types(definition: Signature, s: TypingState) as list<list<Term?>> := {
+	if all_typed(definition, s.records) { return [definition.parameters] }
+	if typed_anew(definition, s) { return [] }
+	names = parameter_names_of(definition, s)
+	# the untyped parameters' keys at their places, "" at a typed one's, which no variable has
+	open = (1 to #names).list().map(place => if definition.parameters#place == ø then place_key(names#place) else "")
+	body = match define_of(definition, s) { Define(name, parameters, code) => code }
+	found = nodes_in(body).fold([definition.parameters], (held, n) => match n {
+		Call(called, arguments) => held.flat_map(types => passed_types(types, called, arguments, open, s)).unique()
+		_ => held
+	})
+	found.filter(types => types.all(type => type != ø))
+}
+# whether a written parameter type is a letter or a function type, typed anew at each call
+typed_anew(definition: Signature, s: TypingState) as bool := definition.parameters.any(type => type != ø and not once_typed(type, s.records))
+# a definition's parameters' names as written
+parameter_names_of(definition: Signature, s: TypingState) as list<Node> := parameters_in(definition, s).map(declared_name)
+# their names as texts
+parameter_texts(definition: Signature, s: TypingState) as list<text> := parameter_names_of(definition, s).map(name => text(name))
+# the letters a definition's types are written in that no parameter binds, as `T` of `pick(T: Sort(u), x: T)` does
+unnamed_letters(definition: Signature, s: TypingState) as list<text> := {
+	named = parameter_texts(definition, s)
+	letters_written(definition).filter(letter => not named.contains(letter))
+}
+/* these parameter types filled by each definition of a called word that takes the types they hold and the ones it
+   takes where the call passes an untyped parameter; as they are where it passes none or no definition of the word
+   takes as many values (a function value's call, `g(x)`); a word's types as typing reaches it, the library's bound */
+passed_types(types: list<Term?>, called: Node, arguments: list, open: list<text>, s: TypingState) as list<list<Term?>> := {
+	places = arguments.map(argument => if is_variable(argument) then open.index_of(place_key(defined_at(argument))) else 0)
+	if places.all(place => place == 0) or not called is symbol { return [types] }
+	words = definitions_named(text(called), s).filter(word => #word.parameters == #arguments)
+	if words is empty then [types] else words.map(word => filled(types, reached(word, s).parameters, places, s)).compact()
+}
+/* the types with a definition's taken at the places given, ø where one is taken anew at each call or differs from the
+   one held or from another taken at the same place; an untyped parameter or a letter takes the type held */
+filled(types: list<Term?>, taking: list<Term?>, places: list<int>, s: TypingState) as list<Term?>? := {
+	taken = (1 to #places).list().filter(at => places#at > 0 and taking#at != ø and not is_letter(taking#at!))
+	if taken.any(at => not once_typed(taking#at, s.records) or types#(places#at) ?? taking#at! != taking#at or taken.any(other => places#other == places#at and taking#other != taking#at)) {
+		return ø
+	}
+	(1 to #types).list().map(place => {
+		at = taken.find(at => places#at == place)
+		if at == ø then types#place else taking#(at!)
+	})
+}
+# a type and the types it refines, nearest first: `nat` and `int`
+refined_from(type: Term) as list<Term> := [type] + (if narrowed_type(type) == ø then [] else refined_from(narrowed_type(type)!))
+
+/* whether the Nodes a definition takes, two or more, are all values read as one: values that are no Nodes never meet as
+   Nodes, `Side.Left == Grouping.Left` is refused; `n == TypeWord.int` of a Node n compares Nodes, `graded(Grade.pass)`
+   reads the case as one */
+reads_all_nodes(definition: Signature, given: list, s: TypingState) as bool := {
+	nodes = (1 to #given).filter(at => parameter_type_at(definition, at) == NODE_TERM)
+	#nodes > 1 and nodes.all(at => conversion(value_type(given#at), NODE_TERM, s) == Conversion.Read)
+}
+# A fix-it gives these names to the parameters of a proposed definition.
+PARAMETER_NAMES := "abcdefghijklmnopqrstuvwxyz"
+# A refused call names this many definitions, each starting its line like this.
+NEAREST_NAMED := 3
+CANDIDATE_LINE := "\n  "
+/* whether an argument fits a parameter, exactly, by a static conversion or copied by its type's maker, a list<int> as
+   the list<any> a parameter takes; never a value held boxed, which the call dispatches on when the program runs, nor
+   into a type held as a trait (core/analyze/fits.wap conversion); a subtype whose condition reads the call's other
+   arguments, `position(xs)`, takes a value of its parent checked where the call stands */
+fits(argument: Node, wanted: Term?, s: TypingState) as bool := {
+	if wanted == ø { return yes }
+	way = conversion(value_type(argument), wanted, s)
+	way in STATIC_CONVERSIONS or built_as(argument, wanted) or way == Conversion.Held and not held_boxed(value_type(argument)) and held_trait(wanted!, s) == ø or counted(value_type(argument), wanted) or way == Narrowed and reads_others(wanted)
+}
+# the bare kinds of containers, whose item types a call may leave unknown: all but function
+CONTAINER_KINDS := COLLECTION_WORDS + [ENUM_TYPE]
+# the bare words of a kind, which every value of the kind fits (core/analyze/fits.wap bare_fit)
+BARE_KINDS := CONTAINER_KINDS + [FUNCTION_WORD]
+# a kind's bare word, or an optional of one: `list`, `enum?`
+names_bare_kind(type: Term?) as bool := {
+	word = base_or_self(type)
+	word != ø and is_bare_kind(word!)
+}
+/* whether a type is a kind's bare word itself, by its word, never by its spelling: a function value's own type is
+   spelled function too */
+is_bare_kind(type: Term) as bool := type in BARE_KIND_TERMS
+BARE_KIND_TERMS = BARE_KINDS.map(kind => core_word(kind))
+# the type a refusal asks to write in full: `list<…>` for a bare list, else an example
+full_type_hint(written: Term?) as text := if names_bare_kind(written) then type_text(base_or_self(written)) + "<…>" else "int"
+# A refusal names these definitions, each on a line of its own.
+candidates_text(definitions: list<Signature>, s: TypingState) as text := definitions.map(definition => "${CANDIDATE_LINE}${signature_text(defined_name(define_of(definition, s)), parameters_in(definition, s), definition.result, RESULT_WORD)}, ${written_at(definition, s)}").join("")
+/* The definitions nearest a call's arguments, as many as a refusal names: those of its count first, then those taking
+   the most of its arguments by their types. */
+nearest(candidates: list<Signature>, given: list, s: TypingState) as list<Signature> := candidates.sorted(by: definition => -nearness(definition, given, s)).take(NEAREST_NAMED)
+nearness(definition: Signature, given: list, s: TypingState) as int := if takes_count(definition, #given, s) then 1 + #plain_places(definition, given, s.el).filter(at => argument_taken(given#at, parameters_in(definition, s), at, ø, type_given(parameters_in(definition, s)#at), s, (argument, wanted) => fits(argument, wanted, s))) else 0
+# A message names where a function is written, as in `line 18 of equality.wap`.
+written_at(definition: Signature, s: TypingState) as text := "line ${line_of(define_of(definition, s))} of ${definition.module.split("/").last}"
+# a function as a refusal names it, its place telling apart the functions of one name and the function values, each a λ
+called_name(definition: Signature, s: TypingState) as text := "${definition.name} (${written_at(definition, s)})"
+
+/* a call of a function wap refuses: a library function refused for a word a type lacks says that its caller needs
+   it, the program's own call named, `< needs compare(a: dot, b: dot)`; else the call names the function and,
+   for the library's, the first reason */
+callee_refused(at: Node, definition: Signature, refusal: Refusal, library: bool, s: TypingState) := if library and refusal.lacking is not empty then refused(at, lacks_text(refusal.lacking, definition.name)) else calling_refused(at, called_name(definition, s), refusal.first, library)
+/* A function typed for these argument types, its written types' shapes known first, so it types alike however it is
+   reached: from a block, a call, or alone
+   It ends alone when wap refuses it: refused once, and each caller is refused naming it */
+function_typed(definition: Signature, argument_types: list, s: TypingState, at: Node, letters: list<Binding> = [], denoted: list<Term?> = [], result: Term? = ø) as TypedFunction := {
+	key = definition.key
+	library = has_fact(define_of(definition, s), Fact.Unbound)
+	known = s.refusals.find(each => each.key == key)
+	if known != ø {
+		try callee_refused(at, definition, known!, library, s) catch (raised: text) {
+			s.reached = RaisedRefusal(known!, raised.message)
+			raise raised.message
+		}
+	}
+	before = #s.refusals
+	s.reached = ø
+	try shaped_typed(shaped_once(definition, s), argument_types, s, at, letters, denoted, result) catch (e: text) {
+		/* the reached raise as it arrives here, the place of each call it passed on its way written before it
+		   TODO (card verify-refused-once) the refusal itself, not its text, once a raise can carry a value: a raise is text
+		     (prelude.wap raise_text), so a later raise ending in the same words would read as this one */
+		reached = if s.reached != ø and e.message.ends_with((s.reached!).raised) then (s.reached!).refusal else ø
+		inner = if #s.refusals > before then s.refusals#(before + 1) else reached ?? Refusal(key, e.message, e.message, if e.message == s.lacked.message then s.lacked.lacking else [], RefusedAt(key, definition.name, definition.module))
+		refusal = Refusal(key, e.message, inner.first, inner.lacking, inner.at)
+		s.refusals += [refusal]
+		# a refused function's unfinished instances hold no definition: nothing reads what typing left half done
+		for typed in instances_of(key, s).filter(typed => not typed.done) { typed.define = Empty }
+		callee_refused(at, definition, refusal, library, s)
+	}
+}
+/* A function typed for these argument types, once per tuple: its parameters, then its body, its result the written
+   one, which the body's type fits, or else the body's type. A call inside its own body finds it typed but without a result unless one is written.
+   what a function's body and returns give back, all of one type */
+result_given(body: Node, frame: TypeFrame, name: Node, s: TypingState) as Term? := {
+	/* a written result is the result, which each returned value fits: `return x` of an int in a function giving int?;
+	   else the body's and the returns' types joined as an if's arms are, `return ø` beside a Node a Node?, never any */
+	finishing = (if jumps(body) then [] else [value_type(body)]) + frame.returns
+	joined = joined_all(finishing, s)
+	result = frame.result ?? (if joined == ANY_TERM then finishing#1 else joined)
+	# `return ø` in a function that gives nothing back is a bare return
+	for returned in frame.returns {
+		if not (returned == result or result == ø and returned == EMPTY_TERM or converts_freely(returned, result, s) or returned != ø and result != ø and settles(returned!, result!, s)) {
+			refused(name, "this function gives back values of different types")
+		}
+	}
+	result
+}
+A_DEFINE := "a function's definition is a Define"
+shaped_typed(definition: Signature, argument_types: list, s: TypingState, at: Node, settled: list<Binding> = [], denoted: list<Term?> = [], result: Term? = ø) as TypedFunction := match define_of(definition, s) {
+	Define(name, parameters, body) => {
+		key = definition.key
+		called = letters_settled(definition, argument_types, s, denoted)
+		/* a letter no argument binds, U of `items(xs: list<T>): list<U>`, is an unknown of the call's own: the function waits
+		   for the place wanting its value to settle it, then is typed for the letters settled, once for each */
+		letters = if settled is empty then called else settled
+		wanted = opened(definition, letters, s)
+		# a held place keys no instance: its type is the parameters' before it (terms.wap parameters_locals)
+		types = (1 to #argument_types).map(place => if typed_held(parameters_in(definition, s), place) then ANY_TERM else filled(s.el, parameter_type(definition.parameters#place, wanted#place, argument_types#place ?? refused(at, "an argument reached typing without its type"), s.records)))
+		waits = letters.any(letter => is_unknown(letter.type))
+		if (1 to #types).any(place => has_unknowns(types#place, s.el) and not takes_any_item(definition.parameters#place)) or waits {
+			return deferred_typed(definition, types, letters, s, at, if waits then letters else [])
+		}
+		written = opened_result(definition, letters, s) ?? result
+		named = denoted.filter(type => type != ø)
+		for typed in instances_of(key, s) {
+			if same_instance(typed, key, types, s) and typed.denoted == named and (settled is empty and result == ø or written in [typed.result, result_given(typed)]) {
+				/* a call of itself before its result is known gives no value; a function giving one, or never returning, is typed
+				   again below */
+				typed.called_unknown = typed.called_unknown or not typed.done and typed.result == ø and not typed.jumps
+				return typed
+			}
+		}
+		typed = TypedFunction(definition, types)
+		typed.denoted = named
+		typed.written = declared_type(name)
+		# a bare `list` (or `list?`) written takes the body's own type, as a bare list parameter takes its argument's
+		typed.jumps = written == NEVER_TERM
+		typed.result = if names_bare_kind(written) or typed.jumps then ø else written
+		typed.unknown_result = "a function that calls itself and gives a value needs its full result type: write `${declared_name(name)}(…): ${full_type_hint(written_type(declared_type(name)))} := …`"
+		instance_added(typed, s)
+		/* typed again where its calls of itself took no result, each such call then taking the result its other arms give;
+		   the pass that read no result is a trial, so a function typed inside it, calling back, is typed anew too */
+		retyping = yes
+		while retyping {
+			trial = trial_taken(s)
+			typed.called_unknown = no
+			body_typed(typed, definition, name, parameters, body, letters, written, s)
+			retyping = typed.called_unknown and (valued(typed.result) or typed.jumps)
+			if retyping { trial_undone(trial, s) }
+		}
+		typed.done = yes
+		s.finished += 1
+		typed.define = function_closed(typed, s)
+		typed
+	}
+	_ => refused(define_of(definition, s), A_DEFINE)
+}
+# an instance's parameters and body typed, its result the written one, else what the body gives
+body_typed(typed: TypedFunction, definition: Signature, name: Node, parameters: Node, body: Node, letters: list<Binding>, written: Term?, s: TypingState) := {
+	frame = TypeFrame()
+	frame.present = (s.found_in.get(definition.key) ?? []).copy()
+	frame.result = typed.result
+	frame.letters = letters + (s.letters_in.get(definition.key) ?? [])
+	frame.typed_function = typed
+	# a hypothesis, `h: a <= b`, is the truth the kernel reads under the parameters before it (terms.wap parameters_locals)
+	items = items_of(parameters)
+	hypotheses = items.map(declared_type).filter(is_statement_written)
+	typed.define = refitted(Define(signed_name(typed, s), parameters, body), define_of(definition, s))
+	for hypothesis in hypotheses { statement_typed(hypothesis!, s, reading_frame(typed)) }
+	if (1 to #typed.arguments).any(at => is_held_place(items, at)) { parameters_locals(typed, s, instances_keyed(s.functions)) }
+	frame.gamma = gamma_opened(typed, s, yes)
+	frame.parameter_reads = (1 to #typed.arguments).map(at => parameter_read(items#at, typed.arguments#at))
+	typed_parameters = (1 to #typed.arguments).map(at => parameter_typed(items#at, typed.arguments#at, frame)).map(parameter => match parameter {
+		Key(label, Colon, type) => refitted(Key(label, Colon, statement_typed(type, s, frame)), parameter)
+		_ => parameter
+	})
+	frame.variables += captured_by(define_of(definition, s), typed.arguments)
+	# a statement between propositions that writes a type, `a implies a`, is that type (the kernel reads it as written)
+	stated = fact_type(fact_of(if typed.written == ø then Empty else statement_typed(letters_marked(typed.written!, items), s, frame), DENOTES))
+	if stated != ø {
+		typed.result = stated
+		frame.result = stated
+	}
+	# a result of a family applied to values, read under the typed parameters as the kernel reads it (terms.wap kernel_result)
+	family = stated == ø and is_held_written(typed.written, items)
+	if family {
+		typed.define = refitted(Define(name, with_items(parameters, typed_parameters), body), define_of(definition, s))
+		typed.result = kernel_result(typed, instances_keyed(s.functions), s) ?? refused(typed.written!, "a result is read as the kernel reads it, so the functions it calls are typed before it")
+		frame.result = typed.result
+	}
+	wanted = if family then typed.result else stated ?? written
+	enclosing = s.within
+	s.within = typed
+	reading = s.reading
+	reads_entered(file_of(name) ?? reading, s)
+	# An axiom consists of its written type alone; its body is never read.
+	typed_body = if is_axiom(define_of(definition, s)) then with_type_of(body, wanted) else typed_form(letters_marked(body, items), s, frame, typed.result)
+	given = result_given(typed_body, frame, name, s)
+	# a written result stays the result, `show(x: any): text := raise(…)`; one that writes none and never returns jumps
+	typed.jumps = typed.jumps or written == ø and jumps(typed_body) and frame.returns is empty
+	# the body gives the result, the one written or the body's and the returns' types joined: an int beside `return` an int?
+	result = wanted ?? given
+	if result != ø and not typed.jumps { typed_body = body_converted(typed_body, result!, s, body, frame) }
+	typed.result = typed.result ?? (if given != ø and given != EMPTY_TERM and base_of_optional(written) != ø then optional_type(given) else given)
+	if frame.result == ø and typed.result != ø and not frame.returns is empty {
+		typed_body = returns_converted(typed_body, typed.result!, s, frame)
+	}
+	typed.define = refitted(Define(signed_name(typed, s), with_items(parameters, typed_parameters), typed_body), define_of(definition, s))
+	typed.late = frame.late
+	typed.sets = frame.sets
+	s.within = enclosing
+	reads_entered(reading, s)
+}
+# a call typed by the function it calls: of its result, or jumping when that never returns
+result_of(n: Node, chosen: TypedFunction) as Node := if chosen.jumps then jumping(n) else if chosen.result == ø and not chosen.done then with_fact(n, RESULT_UNKNOWN, Text(chosen.unknown_result)) else with_type_of(n, value_bearing(chosen.result))
+/* the values a body returns as the result its function was found to give, once the body is typed without a written one;
+   a function inside it returns its own */
+returns_converted(n: Node, result: Term, s: TypingState, f: TypeFrame) as Node := match n {
+	Return(value) => { converted = result_converted(value, result, s, value, f); if same_object(converted, value) then n else refitted(Return(converted), n) }
+	Fn(parameters, body) => n
+	Define(name, parameters, body) => n
+	/* only the nodes around a return converted change, each keeping the term typing wrote under the Γ of its place, which
+	   has closed by now: typing reads no return in a node's term, so converting one changes none */
+	_ => if not nodes_in(n).any(part => part is Return) then n else { converted = rebuilt(n, part => returns_converted(part, result, s, f)); if paired(direct_parts(converted), direct_parts(n), (one, other) => same_object(one, other)).all(same => same) then n else term_kept(converted, n) }
+}
+/* a function's value as its result type wants it, the condition reading the parameters as the body does; refused, it
+   names the result as the function writes it, `Equal(nat, 1 + 1, 3)` that the kernel holds as made */
+result_converted(n: Node, result: Term, s: TypingState, at: Node, f: TypeFrame) as Node := converted(n, result, s, at, FUNCTION_GIVES, f, earlier_read(result, f), result_written(f))
+# the parameters before it that a type's condition reads, as the frame reads them
+earlier_read(type: Term, f: TypeFrame?) as list<Node> := if f == ø then [] else earlier(type, f!.parameter_reads.map(each => text(each)), f!.parameter_reads)
+# a body converted to a subtype result keeps the body's term: its function's close fits it into the result, the value and its promise (prove/bodies.wap closed_define)
+body_converted(n: Node, result: Term, s: TypingState, at: Node, f: TypeFrame) as Node := {
+	converted = result_converted(n, result, s, at, f)
+	if narrows(value_type(n) ?? return converted, result, s) then term_kept(converted, n) else converted
+}
+result_written(f: TypeFrame) as text? := code_shown((f.typed_function ?? return ø).written ?? return ø)
+parameter_read(parameter: Node, type: Term) as Node := with_type_of(with_fact(with_binding(placed_like(symbol(text(parameter_name(parameter))), parameter), DefinitionKind.Parameter), DEFINED_AT, parameter_name(parameter)), type)
+/* A parameter is of its written type, its letters bound, whatever an argument gives: `f(x: int?)` takes 3 and ø as an
+   int?; none written, or one that takes its argument's own type, it is of the argument's type */
+parameter_type(written: Term?, bound: Term?, given: Term, records: Records) as Term := if written == ø or takes_own_type(written, records) then given else bound!
+/* whether a parameter of this written type is typed anew for each type given: a bare `list`, `enum` or `function`,
+   which take any list, enum or function value, a function type, whose function values each type it, and a protocol */
+takes_own_type(written: Term, records: Records) as bool := own_kind(written, records) or function_parts(written) != ø
+# a written type that is a bare kind or a protocol, a parameter of it taking each argument's own type
+own_kind(written: Term, records: Records) as bool := is_bare_kind(written) or protocol_named(records, written) != ø
+#
+parameter_typed(parameter: Node, type: Term, frame: TypeFrame) as Node := {
+	frame.variables += [Binding(place_key(declared_name(parameter)), type)]
+	with_name_fact(parameter, TYPE, type_fact(type))
+}
+/* a typed function's name with its signature, `(int, text) -> int`: its argument types and its result, `()` for no
+   parameters or no value known, `never` for one that never returns, as a built-in writes it, which the emitter lays out */
+signed_name(typed: TypedFunction, s: TypingState) as Node := with_name_fact(written_name(define_of(typed.function, s)), SIGNATURE, type_fact(instance_type(typed)))
+instance_type(typed: TypedFunction) as Term := function_type_of(typed.arguments, if typed.jumps then NEVER_TERM else typed.result ?? EMPTY_TERM)
+
+# the parts of a Define, its parameters as a list of none or more
+written_name(definition: Define) as Node := match definition { Define(name, parameters, body) => name }
+parameters_in(definition: Signature, s: TypingState) as list := match define_of(definition, s) {
+	Define(name, parameters, body) => items_of(parameters)
+}
+# The typing stage holds a definition's record with its written types read once.
+function_of(definition: Define) as Signature := match definition {
+	Define(name, parameters, body) => signature_from(declared_name(name), items_of(parameters), declared_type(name))
+}
+/* whether a definition's parameters all have their types, none a generic letter or a function type, whose function
+   values each type it anew: typed even when nothing calls it */
+all_typed(definition: Signature, records: Records) as bool := definition.parameters.all(type => once_typed(type, records))
+# a written type that types its parameter once for every call: none missing, no generic letter, none typed anew
+once_typed(type: Term?, records: Records) as bool := type != ø and not has_letters(type) and not takes_own_type(type, records)
+/* whether a definition's parameters all have their types written whole, no letter and no kind among them, a function
+   type allowed: typed at them alone, so its errors show, though each call types it anew */
+written_whole(definition: Signature, records: Records) as bool := definition.parameters.all(type => type != ø and not has_letters(type) and not own_kind(type!, records)) and not has_letters(definition.result)
+/* `type of x`: x's static type as a value, x itself never run; a type's type is its universe; a function at a
+   written level, `type of identity[1]`, is its definition's type at that level */
+type_of_typed(n: Node, of: Node, s: TypingState, f: TypeFrame) as Node := {
+	levelled = level_written_call(of)
+	if levelled != ø {
+		return type_value(levelled_type(levelled!, s) ?? refused(of, "no ${levelled} has the levels ${fact_of(levelled!, LEVEL_WRITTEN)}"), n, s)
+	}
+	type_value(if names_type(of, s) then universe_of(type_term(of)) else value_type(typed_form(of, s, f, ø))!, n, s)
+}
+/* A definition's type at the level written to its name, `(T: Type) -> T -> T` of `identity[1]` with identity(T:
+   Sort(u), a: T): T: each parameter a binder the ones after it may name, each letter no parameter names an implicit
+   parameter in front at that level (wiki/universe.md); ø where no definition has as many level letters */
+levelled_type(called: Node, s: TypingState) as Term? := {
+	written = [level_written(fact_of(called, LEVEL_WRITTEN)!, 0) ?? return ø]
+	fitting = owned(scoped_definitions(called, s).flat_map(scope => scope), called, s).filter(one => #level_names(one) == #written or level_names(one) is empty and not letters_written(one) is empty)
+	if fitting is empty { return ø }
+	if #fitting > 1 {
+		refused(called, "${called} at a level reads as each of:${candidates_text(fitting, s)}\nwrite the call's arguments")
+	}
+	definition = fitting#1
+	if definition.parameters.any(type => type == ø) {
+		refused(called, "${called}'s type at a level takes the type of each of its parameters: give each one its type")
+	}
+	names = level_names(definition)
+	named = parameter_texts(definition, s)
+	binders = unnamed_letters(definition, s).map(letter => Binding(letter, universe(written#1))) + (1 to #named).map(at => Binding(named#at, definition.parameters#at!))
+	c = checker(TYPES.environment, [])
+	bound: list<Binding> = []
+	given = (type: Term) => letters_given(at_levels(type, names, written), bound)
+	for binder in binders {
+		bound.add(Binding(binder.key, hypothesis(c, binder.key, given(binder.type))))
+	}
+	closed_over(c, given(definition.result ?? return ø), bound.map(binder => binder.type), no)
+}

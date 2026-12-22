@@ -1,0 +1,4 @@
+# the forms wiki/evaluation.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("eval runs its text as a separate program, values given explicitly", eval("x*2", with: {x: 5}), 10)

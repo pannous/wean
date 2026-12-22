@@ -1,0 +1,38 @@
+# fields whose type is built from a class's parameter (wiki/type.md)
+use test.check
+
+class Listed<T> { xs: list<T> }
+class Mapped<T> { m: map<text, T> }
+class Perhaps<T> { x: T? }
+class Nested<T> { rows: list<list<T>> }
+class Holder<T> { x: T }
+
+numbers = Listed([1, 2])
+check("a list of the parameter reads as a list of its items", numbers.xs#1 + numbers.xs#2, 3)
+names = Listed(["a"])
+names.xs += ["b"]
+names.xs[0] = "z"
+check("a list of the parameter is written in place", names.xs, ["z", "b"])
+check("a map to the parameter", Mapped({a: 1, b: 2}).m["b"], 2)
+perhaps = Perhaps(4)
+check("an optional of the parameter, given", perhaps.x ?? 5, 4)
+perhaps.x = ø
+check("an optional of the parameter, missing", perhaps.x ?? 5, 5)
+check("lists of lists of the parameter", Nested([[1], [2, 3]]).rows#2#2, 3)
+check("one class holds lists of two types", [#Listed([1, 2]).xs, #Listed(["a"]).xs], [2, 1])
+
+# == is equal field by field, lists item by item (wiki/equality.md)
+check("a list held by a parameter is equal item by item", Holder([1, 2]) == Holder([1, 2]), yes)
+check("and differs in an item", Holder([1, 2]) == Holder([1, 3]), no)
+check("a list of the parameter is equal item by item", Listed(["a", "b"]) == Listed(["a", "b"]), yes)
+check("and differs in its count", Listed(["a", "b"]) == Listed(["a"]), no)
+check("instances in a list of the parameter are equal by value", Listed([Holder(1)]) == Listed([Holder(1)]), yes)
+check("lists held in a list of any are equal item by item", ([[1, 2], "x"] as list<any>) == ([[1, 2], "x"] as list<any>), yes)
+
+held = Holder([1])
+held.x = [2]
+check("a list held by a parameter is given anew", held.x, [2])
+check("an instance shows a list of its parameter", text(Listed([1, 2])), "Listed{xs: [1, 2]}")
+twin = copy(numbers)
+twin.xs.add(3)
+check("a copy holds a list of its own", [#twin.xs, #numbers.xs], [3, 2])

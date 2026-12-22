@@ -1,0 +1,64 @@
+/* Kernel declarations kept as bytes and let in again, in one encoding for each that keeps them: a compiled module
+   carries the declarations of what it compiles once (wasm/modules.wap kernel_entry), and a certificates file keeps a run
+   of declarations every compile builds alike (int's laws), read instead of built. Never a proof: a theorem comes back as
+   a certificate's theorem does (lasting.wap taken). Kept declarations are read only from a signed file, as a
+   certificate is (wap verify, the seed's certificates' set), their constants by their lasting names. */
+/* Compiled theorems and certificates use benevolent trust in their producers. Omitting a theorem's proof is
+   deliberate: reading its declaration is not a second proof check. Axiom provenance remains explicit. */
+use kernel.environment
+use kernel.typing
+use extensions.packed
+use extensions.term_bytes
+use extensions.lasting
+use core.stage
+
+# the file beside a certificates file that keeps its declarations
+DECLARATIONS_ENDING := ".declarations"
+
+/* A kernel declaration written down, its constants named by `named`: its key, then its levels, its type and what its
+   kind adds: a definition's value, a row's operation, an opaque value behind its mark, a theorem's mark with the axioms
+   it rests on, never its proof; an axiom adds nothing. A block is not written. */
+declaration_written(d: Declaration, named: (text, int) -> text, axioms: list<text>) as Node? := {
+	added = declaration_added(d, named, axioms) ?? return ø
+	Key(Text(d.name), Colon, listed([listed(d.levels.map(level => Symbol(level))), Text(term_bytes(d.type, named))] + added))
+}
+declaration_added(d: Declaration, named: (text, int) -> text, axioms: list<text>) as list<Node>? := match d.kind {
+	Defined(value) => [Text(term_bytes(value, named))]
+	Axiom => []
+	Row(operation) => [shaped_node(ROW_WORD, [Symbol(operation)])]
+	Opaque(value) => [shaped_node(OPAQUE_WORD, [Text(term_bytes(value, named))])]
+	Theorem(value) => [shaped_node(THEOREM_WORD, axioms.map(axiom => Text(axiom)))]
+	_ => ø
+}
+/* A declaration as it was written, its constants read by `resolved`; a theorem comes back as an axiom of its statement,
+   its proof the one a certificate or the module that wrote it holds */
+declaration_read(key: text, parts: list<Node>, resolved: (text) -> Term) as Declaration := Declaration(key, items_of(parts#1).map(level => text(level)), bytes_term(text(parts#2), resolved), kind_read(parts, resolved))
+kind_read(parts: list<Node>, resolved: (text) -> Term) as DeclarationKind := {
+	if #parts == 2 or is_theorem(parts) { return DeclarationKind.Axiom }
+	word = node_word(parts#3)
+	if word == ROW_WORD then Row(text(items_of(parts#3)#2)) else if word == OPAQUE_WORD then Opaque(bytes_term(text(items_of(parts#3)#2), resolved)) else Defined(bytes_term(text(parts#3), resolved))
+}
+is_theorem(parts: list<Node>) as bool := #parts == 3 and node_word(parts#3) == THEOREM_WORD
+theorem_axioms(parts: list<Node>) as list<text> := items_of(parts#3).drop(1).map(axiom => text(axiom))
+
+# The declarations from the log's place `first` on, written by their lasting names.
+declarations_packed(e: Environment, first: int) as text := pack(listed(e.log[first ..].map(d => declaration_written(d, lasting(e), (e.axioms.get(place(e, d.name)) ?? []).map(axiom => lasting_name(e, e.log#axiom.name, axiom)))).compact()))
+# The declarations a packing holds, let in in their order, unchecked: a theorem as a certificate's theorem is.
+declarations_unpacked(e: Environment, packed: text) := for node in items_of(unpack(packed)) { match node {
+	Key(Text(name), op, List(parts, bracket, separator)) => {
+		d = declaration_read(name, parts, lasting => constant_lasting(e, lasting))
+		if is_theorem(parts) { taken(e, name, d.type, theorem_axioms(parts)) } else { certified(e, d) }
+	}
+	_ => raise "kept declarations hold a line that is no declaration: certify them again"
+} }
+/* The kept declarations a run reads, beside the first signed certificates file that keeps any, and where it keeps the
+   ones it builds: beside the certificates file it writes when it was given none signed, as the first of a set of
+   certificates is written (scripts/certify.sh); none otherwise */
+class KeptDeclarations { read_from: text? = ø; written_to: text? = ø }
+KEPT_DECLARATIONS: KeptDeclarations = KeptDeclarations()
+kept_declarations_taken(signed: list<text>, written: text) := {
+	KEPT_DECLARATIONS.read_from = signed.map(file => file + DECLARATIONS_ENDING).find(exists)
+	KEPT_DECLARATIONS.written_to = if written == "" or signed is not empty then ø else written + DECLARATIONS_ENDING
+}
+kept_declarations() as text? := read(KEPT_DECLARATIONS.read_from ?? return ø)
+kept_declarations_written(e: Environment, first: int) := if KEPT_DECLARATIONS.written_to != ø { write(KEPT_DECLARATIONS.written_to!, declarations_packed(e, first)) }

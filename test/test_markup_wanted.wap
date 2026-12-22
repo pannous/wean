@@ -1,0 +1,32 @@
+/* Markup as plain calls (lib/markup.wap; wiki/html.md): a tag is a function whose block holds its content, attributes
+   are named arguments, a handler is a statement of the block, loops are code, a page shows its signals as they are.
+   Each red line is a to-do, fixed by building the form */
+use markup
+use signals
+use test.check
+
+check("a tag's block is its content", to_html(p { "hello" }), "<p>hello</p>")
+check("tags nest by their blocks", to_html(div {
+	h1 { "Fruit" }
+	p { "fresh" }
+}), "<div><h1>Fruit</h1><p>fresh</p></div>")
+check("attributes are named arguments", to_html(a(href: "/about", class: "quiet") {
+	"about"
+}), "<a href=\"/about\" class=\"quiet\">about</a>")
+check("a list a block ends in is its content in order", to_html(p {
+	["Fresh ", b { "pears" }, " today"]
+}), "<p>Fresh <b>pears</b> today</p>")
+fruits = ["apple", "pear"]
+check("a loop in a block makes an element each round", to_html(ul {
+	for fruit in fruits { li { fruit } }
+}), "<ul><li>apple</li><li>pear</li></ul>")
+check("a text is escaped", to_html(p { "a < b" }), "<p>a &lt; b</p>")
+count = signal(0)
+page = html(title: "Counter") {
+	p { "n = ${count}" }
+	button { on click { count += 1 }; "+1" }
+}
+press(page, "+1")
+press(page, "+1")
+check("a handler writes a signal and the page shows it", to_html(element(page, "p")), "<p>n = 2</p>")
+

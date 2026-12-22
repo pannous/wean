@@ -1,0 +1,26 @@
+# The logic a program gets by `use logic` (wiki/proposition.md, notes/OLD/coc-t6a6.md): the connectives as propositions of
+# their own, and the one door the theory leaves open. True and False are the kernel's own words (kernel/logic.wap
+# logic_declared), not declared again here: false_elim and negated speak of the same False programs write.
+
+enum And(a: Prop, b: Prop): Prop { intro(left: a, right: b) }
+enum Or(a: Prop, b: Prop): Prop { left(h: a); right(h: b) }
+# some x of a type has the property: a witness and a proof for it (wiki/proposition.md). The kernel takes one apart only
+# into a Prop, so the x of an `exists` stays inside proofs
+enum Exists(T: Type, p: (T) -> Prop): Prop { witness(x: T, h: p(x)) }
+# `exists n: nat where n + n == 4` is Exists(nat, (n: nat) => n + n == 4): the walk rewrites a phrase whole before its parts
+# (core/rules/stages.wap rewritten_by) and the more specific rule wins, so this beats data.wap's `$xs where $condition`
+rule exists $name: $type where $condition => Exists($type, ($name: $type) => $condition)
+not(x: Prop): Prop := x -> False
+implies(a: Prop, b: Prop): Prop := a -> b
+# a proposition with its decision as data: a proof of it or a proof of its not
+enum Decidable(p: Prop): Type { is_true(h: p); is_false(h: not p) }
+# two propositions that imply each other are equal: the only door of that kind, so every proof through it says so
+axiom proposition_extensionality(a: Prop, b: Prop, ab: a -> b, ba: b -> a): a == b
+# a bool read as the proposition that it is yes, so `not` of a bool keeps the prelude's bool `not`
+Prop(b: bool): Prop := Equal(bool, b, yes)
+# a proof by contradiction: assuming a reaches False, so not a holds
+by_contradiction(a: bool, h: (a == yes) -> False): (if a then no else yes) == yes := match a {
+	yes => False.recursor((_: False) => no == yes, h(refl))
+	no => refl
+}
+by_contradiction(a: Prop, h: a -> False): not a := h

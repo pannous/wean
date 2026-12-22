@@ -1,0 +1,207 @@
+# `wap verify` through its door (wap/prove/verify.wap): a program elaborated, then one verdict
+# per law, theorem and axiom; an `unproven` leaves a gap that every report names.
+# Source: wiki/proof.md "Checking proofs" and "What a proof rests on", notes/coc-plan.md P1
+use test.check
+use test.wap.scripted
+
+# whether a report names the law once and gives it a verdict other than Proved
+unproved(said: text, name: text): bool := lines_with(said, "${name}: ") == 1 and lines_with(said, "${name}: Proved") == 0
+NAT := "enum nat { zero, successor(n: nat) }\n"
+EVEN := "enum Even: nat -> Prop { zero: Even(nat.zero), step(e: Even(n)): Even(nat.successor(nat.successor(n))) }\n"
+DOUBLE := "double(n: nat): nat := match n { zero => nat.zero; successor(k) => nat.successor(nat.successor(double(k))) }\n"
+DOUBLE_EVEN := "law double_even(n: nat): Even(double(n)) := match n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }\n"
+HARD := "law hard(n: nat): Even(n) := unproven\n"
+evens = NAT + EVEN + DOUBLE
+
+check("a law with its proof is Proved", verified("proved", evens + DOUBLE_EVEN), "double_even: Proved")
+check("an unproven law shows as Unproven, and so does a law resting on it", verified("assumed", evens + HARD + "law uses_hard(n: nat): Even(nat.successor(nat.successor(n))) := Even.step(hard(n))"), "hard: Unproven\nuses_hard: Unproven")
+check("an axiom is taken as true", verified("axiom", "axiom choice: Prop"), "choice: Axiom")
+check("axioms of lists the unproven law a law rests on", verified("axioms_of", evens + DOUBLE_EVEN + HARD + "axioms of double_even\naxioms of hard"), "[]\n[hard]\ndouble_even: Proved\nhard: Unproven")
+check("a wrong proof is refused", refused_by(verified("wrong", evens + "law wrong(n: nat): Even(double(n)) := Even.zero")), "refused by value type")
+EQUAL := "enum Equal(a: T): T -> Prop { refl: Equal(a, a) }\n"
+ADD := "add(n: nat, m: nat): nat := match n { zero => m; successor(k) => nat.successor(add(k, m)) }\n"
+sums = NAT + EQUAL + ADD
+check("a law nobody proved, every tried value holding it, is Tested", verified("tested", sums + "law add_zero(n: nat): Equal(add(n, nat.zero), n)"), "add_zero: Tested")
+check("a broken law shows its counterexample", verified("broken", sums + "law wrong_add(n: nat): Equal(add(n, n), n)"), "wrong_add: FAILED, counterexample n = nat.successor(nat.zero)")
+check("a law the values cannot decide is Untested", verified("untested", evens + "law any_even(n: nat): Even(n)"), "any_even: Untested")
+check("a proof that uses an axiom is Proved and names what it rests on", verified("rests_on", "axiom fact: Prop\naxiom given: fact\nlaw uses_given: fact := given"), "fact: Axiom\ngiven: Axiom\nuses_given: Proved, rests on fact, given")
+# the provers (wiki/proof.md "Ways to prove", notes/coc-plan.md P2), here with the prelude's nat, whose add counts down its second number
+check("a law whose two sides compute to the same is Proved without a proof", verified("computed", "law four: Equal(nat, 2 + 2, 4)"), "four: Proved")
+check("a law whose sides compute to the same for every value of its parameters is Proved", verified("computed_for_all", "law add_zero_right(n: nat): Equal(nat, n + 0, n)"), "add_zero_right: Proved")
+check("a law the provers proved proves the laws after it", verified("prover_used", "law add_zero_right(n: nat): Equal(nat, n + 0, n)\nlaw twice_zero(m: nat): Equal(nat, m + 0 + 0, m) := add_zero_right(m + 0)"), "add_zero_right: Proved\ntwice_zero: Proved")
+check("a law that is one of its hypotheses is proved", verified("by_hypothesis", "law same_as_given(a: nat, b: nat, h: Equal(nat, a, b)): Equal(nat, a, b)\n"), "same_as_given: Proved")
+check("a law the prelude's symmetry concludes from a hypothesis is proved", verified("by_earlier_law", "law flipped(a: nat, b: nat, h: Equal(nat, a + b, b)): Equal(nat, b, a + b)\n"), "flipped: Proved")
+check("a law is proved by rewriting both sides with earlier laws that shrink them", verified("by_rewriting", "law multiply_one_left(n: nat): Equal(nat, 1 * n, n) := match n { zero => Equal.refl(nat, 0); successor(k) => equal_congruent(nat, nat, nat.successor, 1 * k, k, multiply_one_left(k)) }\nlaw both(m: nat, n: nat): Equal(nat, m + (0 + 1 * n), m + n)\n"), "multiply_one_left: Proved\nboth: Proved")
+# `by` names the laws a proof needs (wiki/proof.md "By other laws"); a named law rewrites even where it does not shrink the term, once at each place
+check("a theorem is proved by the law its `by` names", verified("by_named", "theorem turned(a: nat, b: nat): Equal(nat, a + b, b + a) := by add_commutative\n"), "turned: Proved")
+check("a theorem is proved by the laws its `by` names, one after the other", verified("by_named_laws", "theorem swap(a: nat, b: nat): Equal(nat, a + b + 0, b + a) := by add_zero, add_commutative\n"), "swap: Proved")
+# a law `by` names that rewrites without end is refused, naming it (wap-supervisor's decision on the provers)
+check("laws `by` names that rewrite without end are refused", refused_by(verified("by_endless", "same(n: nat): nat := n\nlaw grow(n: nat): Equal(nat, same(n), same(same(n)))\nlaw looping(a: nat): Equal(nat, same(a), a + 1) := by grow\n")), "refused by endless rewriting")
+check("a theorem is proved by the laws `by` names in parentheses", verified("by_called", "theorem swap(a: nat, b: nat): Equal(nat, a + b + 0, b + a) := by(add_zero, add_commutative)\n"), "swap: Proved")
+# a program that uses a compiled module is checked with the module's declarations, as it is compiled (wiki/use.md)
+compiled("tripled", "triple(n: int): int := n * 3")
+check("a program using a compiled module gets its laws' verdicts", verified("tripled_user", "use \"tripled.wasm\"\nlaw small: 1 < 2"), "small: Proved")
+check("a law over a subtype is proved through its condition", verified("nonnegative", "type natural = int where it >= 0\nlaw nonnegative(a: natural): a >= 0"), "nonnegative: Proved")
+check("a law of negative whole numbers computes to its verdict", verified("negative_sum", "law balanced: -3 + 5 == 2"), "balanced: Proved")
+check("a law of whole numbers that computes to no fails", verified("wrong_sum", "law wrong: 2 + 2 == 5"), "wrong: FAILED")
+check("a law over a subtype is proved by linear arithmetic over its condition", verified("up", "type natural = int where it >= 0\nlaw up(a: natural): a + 1 > 0"), "up: Proved")
+# Source: wiki/proof.md (a hypothesis is a parameter naming what holds of the others)
+check("a law is proved from a hypothesis parameter", verified("below", "law below(a: int, h: a <= 3): a < 4"), "below: Proved")
+check("a law from a hypothesis parameter, as the wiki shows it", verified("widened", "law widened(a: int, b: int, h: a <= b): a <= b + 1"), "widened: Proved")
+# a proof written after the statement (wiki/proof.md "Ways to prove"): refl by computing, by with the laws it follows from
+check("a theorem proved by computing its two sides is Proved", verified("refl_computed", "theorem four: 2 + 2 == 4 := refl\ndouble(n: int): int := n * 2\ntheorem double_three: double(3) == 6 := refl"), "four: Proved\ndouble_three: Proved")
+check("refl of two sides that compute apart is refused", refused_by(verified("refl_apart", "theorem five: 2 + 2 == 5 := refl")), "refused by value type")
+check("by hands the statement to the provers with the laws it names", verified("by_named", "law add_zero(a: int): a + 0 == a\ntheorem again(a: int): a + 0 + 0 == a := by add_zero"), "add_zero: Proved\nagain: Proved")
+# an unproven takes the statement as an axiom; a proof of no form is refused, its statement in wap's spelling
+check("a law := unproven is Unproven", verified("assumed_statement", "law c: 1 == 2 := unproven"), "c: Unproven")
+# what a proof rests on (wiki/proof.md "What a proof rests on"): a law proved from an unproven one is Unproven too
+check("a law proved by an unproven law is Unproven", verified("rests_on_assume", "law hard(n: int): n * n >= n := unproven\ntheorem uses_hard(n: int): n * n >= n := by hard"), "hard: Unproven\nuses_hard: Unproven")
+# only an unproven or an axiom is taken without proof: a law resting on one whose proof is refused is refused too
+check("a law proved by a law whose proof is refused is refused", refused_by(verified("rests_on_refused", "law hard(n: int): n * n >= n := by missing_fact\ntheorem uses_hard(n: int): n * n >= n := hard(n)")), "refused by proof\nrefused by unproved law")
+# `axiom name: statement` adds an axiom (wiki/proof.md); a proof using it rests on it
+check("an axiom is reported, and a proof using it rests on it", verified("axiom_rests", "axiom square_positive(n: int): n * n >= 0\ntheorem square_again(n: int): n * n >= 0 := by square_positive"), "square_positive: Axiom\nsquare_again: Proved, rests on square_positive")
+# a parameter whose type is a statement is a hypothesis, a proof of it the law may use (wiki/proof.md "A parameter whose type is a statement")
+# a proof by recursion over an int whose step stands at `n - 1` needs n - 1 to be the count before n by definition,
+# which subtract's definition does not give: it is never Proved
+check("a proof by recursion at n - 1 is not Proved", lines_with(verified("step_back", "law stays(n: int): n == n := if n <= 0 then refl else stays(n - 1)"), "stays: Proved"), 0)
+check("a hypothesis is a proof of its statement", verified("kept_bound", "law kept_bound(a: nat, b: nat, h: a <= b): a <= b := h"), "kept_bound: Proved")
+check("a law proved by refl is Proved", verified("law_refl", "law k: 2 + 2 == 4 := refl"), "k: Proved")
+check("a proof's words leave other unknown names refused, in a function nobody calls too", lines_with(verified("unknown_beside_refl", "law k: 2 + 2 == 4 := refl\nnever_called(x: int): int := x + mystery"), "nothing defines mystery"), 1)
+check("a law name by misspells is refused, not assumed", lines_with(verified("misspelt_by", "law add_zero(a: int): a + 0 == a\ntheorem again(a: int): a + 0 == a := by add_zreo"), "nothing defines add_zreo"), 1)
+check("a by that names no laws proves nothing", lines_with(verified("bare_by", "law k: 1 == 2 := by"), "by names the laws"), 1)
+# `p implies p` between propositions is the function from p's proofs to p's, not p or yes (wiki/proposition.md)
+check("a proposition implies itself by the function giving its proof", verified("self_implies", "law self_implies(p: Prop): p implies p := h => h"), "self_implies: Proved")
+# Source: wiki/law.md (wap proves a law by computing it), wiki/class.md (a class's value is its fields)
+check("a law over a program's enum cases computes to Proved", verified("enum_case", "enum figure { circle(r: int), dot }\nclass tagged {shape: figure; count: int}\nlaw counted: tagged(circle(3), 2).count == 2\nlaw bare: tagged(dot, 5).count == 5"), "counted: Proved\nbare: Proved")
+check("a law over a class's field computes to Proved", verified("class_field", "class point {x: int; y: int}\nlaw first: point(1, 2).x == 1\nlaw literal: point{x: 3, y: 4}.y == 4"), "first: Proved\nliteral: Proved")
+check("a law over a class with text and class fields computes to Proved", verified("rich_fields", "class point {x: int; y: int}\nclass entry {label: text; at: point}\nlaw labelled: entry(\"a\", point(1, 2)).at.x == 1"), "labelled: Proved")
+# Source: wiki/subtype.md (a subtype's values are its base's values): a subtype by `<` is never a type of one value
+check("a law equating any two values of a subtype is not proved", unproved(verified("subtype_values", "type Shade < int\nlaw same(a: Shade, b: Shade): a == b"), "same"), yes)
+# Source: wiki/class.md (a class that extends another is a kind of it): a class another class extends, or one that extends
+# a type that is no class, holds values its own constructor never makes, so a law rebuilding every value from its fields
+# is not proved
+check("a law rebuilding a class that another extends is not proved", unproved(verified("extended_base", "class Base {x: int}\nclass Larger extends Base {y: int}\nlaw rebuilt(a: Base): a == Base(a.x)"), "rebuilt"), yes)
+check("a law rebuilding a class that extends a number is not proved", unproved(verified("extended_word", "class Meters < int {unit: text}\nlaw rebuilt(m: Meters): m == Meters(m.unit)"), "rebuilt"), yes)
+check("a law whose typing is refused takes its place with the reason and fails the run", door_ran(door_module(), "refused_typing", "law bad(n: int): n + \"a\" == 3").status, 1)
+# an axiom the kernel refuses is a failed verdict that says why, never left out (wiki/proof.md "What a proof rests on")
+check("an ill-typed axiom shows its refusal", refused_by(verified("axiom_refused", "axiom bad: 1 < \"a\"")), "refused by argument type")
+# an axiom over a level parameter is taken as true at every level (wiki/universe.md)
+check("an axiom with a level parameter is taken as true", verified("axiom_level", "axiom pick(T: Sort(u), x: T): T"), "pick: Axiom")
+check("a law proved after an axiom with a level parameter", verified("axiom_level_then_law", "axiom pick(T: Sort(u), x: T): T\nlaw next(n: int): n < n + 1 := by arithmetic"), "pick: Axiom\nnext: Proved")
+# the prelude's truncated division identity (wiki/Footguns.md "Negative modulo"), for every int and by zero too
+check("a dividend is its truncated quotient times the divisor plus its remainder", verified("truncated_by", "theorem rebuilt(a: int, b: int): a == truncated_quotient(a, b) * b + truncated_remainder(a, b) := by truncated_identity"), "rebuilt: Proved")
+# the provers take a definition's `if` apart (wiki/proof.md "By the provers"): abs at its two cases
+check("a law over a choice is proved at each of its cases", verified("abs_law", "law never_below(x: int): 0 <= abs(x)"), "never_below: Proved")
+# wap's ÷ and % are Euclidean (wiki/Footguns.md "Negative modulo"): a == b*q + r with 0 ≤ r < |b|, the prelude's laws
+check("a dividend is its Euclidean quotient times the divisor plus its remainder", verified("euclidean_by", "theorem rebuilt(a: int, b: int where it != 0): a == (a ÷ b) * b + a % b := by euclidean_identity"), "rebuilt: Proved")
+check("the Euclidean remainder is never negative", verified("remainder_sign", "theorem never_negative(a: int, b: int where it != 0): 0 <= a % b := by remainder_nonnegative"), "never_negative: Proved")
+check("the Euclidean remainder is below the divisor's distance from zero", verified("remainder_bound", "theorem under_divisor(a: int, b: int where it != 0): a % b < abs(b) := by remainder_below"), "under_divisor: Proved")
+
+check("a law proved by refl is Proved", verified("law_refl", "law k: 2 + 2 == 4 := refl"), "k: Proved")
+check("a proof's words leave other unknown names refused, in a function nobody calls too", lines_with(verified("unknown_beside_refl", "law k: 2 + 2 == 4 := refl\nnever_called(x: int): int := x + mystery"), "nothing defines mystery"), 1)
+# refl proves only an equation whose sides compute to the same (wiki/proof.md "By computing")
+check("refl is no proof of an equation whose sides differ", refused_by(verified("refl_false", "law k: 1 == 2 := refl")), "refused by value type")
+# a proof the kernel refuses fails the run, as a law whose typing is refused does
+check("a wrong proof fails the run", door_ran(door_module(), "wrong_status", evens + "law wrong(n: nat): Even(double(n)) := Even.zero").status, 1)
+# a law refused by a hypothesis is one verdict under its own name, whatever else typing refuses of it (wiki/law.md "Checking a law")
+check("a law with a refused hypothesis has one verdict, under its own name", verified("refused_given", "law odd_given(n: int, h: n + \"a\" == 3): n == n\nlaw odd_both(n: int, h: n + \"a\" == 3): n + \"b\" == 3").split("\n").filter(line => line.starts_with("odd_")).map(line => line.split(":")#1).join("\n"), "odd_given\nodd_both")
+# a function typing refuses is said once a run with its module, and each law resting on it names it
+resting_twice = verified("rests_once", "f(n: int): int := n + \"a\"\nlaw one(n: int): f(n) == f(n)\nlaw two(n: int): f(n) + 1 == f(n) + 1")
+check("a refused function is said once a run", lines_with(resting_twice, "refused f ("), 1)
+check("each law resting on a refused function names it", lines_with(resting_twice, "refused, it rests on f"), 2)
+# an enum of equality's shape is wap's equality, whatever its name (wiki/enum.md:98): its laws are equations the provers know
+check("a program's own Equal is the core's, so the prelude's symmetry proves a law it states", verified("own_equal_flipped", sums + "law own_flipped(a: nat, b: nat, h: Equal(add(a, b), b)): Equal(b, add(a, b))\n"), "own_flipped: Proved")
+# Equal is the library's (wiki/polymorphism.md writes `Equal(nat, 1, 2)` with no enum of its own)
+check("a program names the library's Equal and Equal.refl", verified("library_equal", "law two: Equal(nat, 1 + 1, 2) := Equal.refl(nat, 2)"), "two: Proved")
+# an axiom over a type it takes names that type by its parameter, and a law proved after it stands (wiki/proof.md)
+check("a law proved after an axiom over a type parameter", verified("axiom_type_then_law", "axiom pick(T: Type, x: T): T\nlaw next(n: int): n < n + 1 := by arithmetic"), "pick: Axiom\nnext: Proved")
+# a function that changes a value in place, or calls one that does, is no definition a proof unfolds: its law is run
+# (wiki/effect.md State: a write into a value the function did not make)
+check("a law of a function whose callee grows its list is run, never proved from the list as it was given", lines_with(verified("callee_grows", "grown(xs: list<int>): int := { xs.add(1); #xs }\ng(xs: list<int>): int := { k = grown(xs); #xs }\nlaw g_count(xs: list<int>): g(xs) == #xs"), "g_count: FAILED"), 1)
+check("a law of a function calling a function value it is given is run, never proved from the list as it was given", lines_with(verified("value_grows", "grows(xs: list<int>): int := { xs.add(1); #xs }\nf(xs: list<int>, g: (list<int>) -> int): int := { k = g(xs); #xs }\nlaw f_count(xs: list<int>): f(xs, grows) == #xs"), "f_count: FAILED"), 1)
+check("a function whose nat result the provers prove from its nat parameter computes", verified("nat_result_proved", "f(n: nat): nat := n * 2\nlaw r: f(3) == 6 := refl"), "r: Proved")
+check("a nat result the provers prove from a callee's nat result computes", verified("callee_result_proved", "g(n: nat): nat := n * 2\nh(n: nat): nat := n * g(n)\nlaw r: h(3) == 18 := refl"), "r: Proved")
+check("a nat result the provers prove through a let's value computes", verified("let_result_proved", "g(n: nat): nat := n * 2\np(n: nat): nat := {\n\tm = n + 1\n\tm * g(m)\n}\nlaw r: p(2) == 18 := refl"), "r: Proved")
+check("a match on a nat by zero and successor computes, each arm's result a nat", verified("nat_match_computed", "pred(n: nat): nat := match n { zero => 1; successor(k) => k }\nlaw r: pred(3) == 2 := refl"), "r: Proved")
+check("a law over a function matching a nat by zero and successor is proved at each arm", verified("match_arms", "pred(n: nat): int := match n { zero => 1; successor(k) => k }\nlaw p(n: nat): pred(n) >= 0"), "p: Proved")
+check("a type whose value calls a types-library function computes", verified("library_in_type", "law s: Equal(int, sum([1, 2]), 3) := Equal.refl(int, 3)"), "s: Proved")
+check("a law handing a function value to a function computes", verified("law_lambda", "twice(f: (int) -> int, x: int): int := f(f(x))\nlaw t: twice(y => y + 1, 3) == 5 := refl"), "t: Proved")
+# a proof matches a proof of an equation by its one case, refl (wiki/proof.md "Ways to prove": by an equation)
+check("a proof matches an Equal proof by refl: the equation turned", verified("equal_turned", "theorem turned(a: int, b: int, h: Equal(int, a, b)): Equal(int, b, a) := match h { refl => Equal.refl(int, a) }\n"), "turned: Proved")
+check("a proof matches an Equal proof by refl: two equations chained", verified("equal_chained", "theorem chained(a: int, b: int, c: int, ab: Equal(int, a, b), bc: Equal(int, b, c)): Equal(int, a, c) := match bc { refl => ab }\n"), "chained: Proved")
+# a statement's == is an equation, which refl proves where its two sides compute to the same (wiki/proof.md)
+check("refl proves an equation over a parameter whose sides are the same", verified("same_sides", "theorem same(a: int): a == a := refl\n"), "same: Proved")
+check("a law proved from an assumed function's subtype result rests on that function", verified("assumed_subtype_result", "pick(n: int) as nat := unproven\nlaw picked(n: int): pick(n) >= 0 := by auto\naxioms of picked"), "[pick]\npicked: Proved, rests on pick")
+# the proof words' aliases (wiki/keyword.md) read as their canonical words: an open proof, a theorem, an axiom, a law
+check("sorry leaves a proof open: Unproven", verified("sorry_open", "law hard(n: nat): n * n >= n := sorry"), "hard: Unproven")
+check("pending leaves a proof open: Unproven", verified("pending_open", "law hard(n: nat): n * n >= n := pending"), "hard: Unproven")
+check("a lemma is a theorem", verified("lemma_proved", "lemma four: 2 + 2 == 4 := refl"), "four: Proved")
+check("a corollary is a theorem", verified("corollary_proved", "corollary four: 2 + 2 == 4 := refl"), "four: Proved")
+check("a postulate is an axiom", verified("postulate_taken", "postulate choice: Prop"), "choice: Axiom")
+check("a conjecture is a law", verified("conjecture_law", "conjecture four: 2 + 2 == 4 := refl"), "four: Proved")
+check("a claim is a law", verified("claim_law", "claim four: 2 + 2 == 4 := refl"), "four: Proved")
+# assume takes a hypothesis for the lines after it (wiki/proof.md "From a hypothesis")
+check("assume a: p, then assume the opposite, proves p implies not not p", verified("doubly_negated", "theorem doubly_negated(p: Prop): p implies not not p :=\n  assume a: p\n  assume no_a: not p\n  no_a(a)\n"), "doubly_negated: Proved")
+# a program's alias names a keyword too, quoted as a symbol (wiki/alias.md "aliasing internal keywords")
+check("an alias of unproven leaves a proof open: Unproven", verified("trust_alias", "alias trust => :unproven\ntheorem t: 1 == 1 := trust"), "t: Unproven")
+# wiki/proposition.md "Logic with excluded middle": under `use constructive` a proof resting on no classical axiom stands
+check("a constructive proof stands under use constructive", verified("constructive_stands", "use constructive\nlaw k: 2 + 2 == 4 := refl"), "k: Proved")
+# wiki/decidability.md: a proposition is an expression of type bool, so `a implies a` over a bool is proved as over a Prop
+check("a bool implies itself by the function giving its proof", verified("bool_self_implies", "law bool_self_implies(a: bool): a implies a := h => h"), "bool_self_implies: Proved")
+# wiki/proposition.md: a family applied to a value reads the value's term, `Even(2 + 2)` is `Even(4)`, so a proof of the computed value proves it
+check("a proof of a family at a computed value proves it at the value as written", verified("computed_refl", "law four_refl: Equal(nat, 2 + 2, 4) := Equal.refl(nat, 4)"), "four_refl: Proved")
+# a law computes the function it names as the program runs it, a parameter given a new value read as that value
+check("a law computes a function that gives its parameter a new value", verified("parameter_given_again", "double(k: int): int := k * 2\ng(n: int): int := {\n\tn = n + 1\n\tdouble(n)\n}\nlaw g_one: g(1) == 4 := refl"), "g_one: Proved")
+# wiki/proposition.md: an enum's == is the test wap derives from its parts, and that test is equality, so laws about it are proved
+FIGURE := "enum Figure { circle, square }\n"
+check("a law that an enum's value equals itself is Proved", verified("enum_same", FIGURE + "law same(f: Figure): f == f"), "same: Proved")
+check("a law that two cases of an enum differ is Proved", verified("enum_differ", FIGURE + "law differ: Figure.circle != Figure.square"), "differ: Proved")
+check("a law that two cases of an enum are one is FAILED", verified("enum_wrong", FIGURE + "law wrong: Figure.circle == Figure.square"), "wrong: FAILED")
+check("an enum whose cases hold values compares them by their parts", verified("enum_parts", "enum Shape { dot, disc(radius: int) }\nlaw same(s: Shape): s == s"), "same: Proved")
+check("a law that a recursive enum's value equals itself is Proved", verified("enum_recursive", NAT + "law same(n: nat): n == n"), "same: Proved")
+# wiki/proof.md "By computing": a call giving a nat inside Equal(nat, …) is read as the int Equal holds
+check("an Equal over nat of a call of a function taking a nat is proved by computing", verified("nat_call_refl", "double(n: nat) as nat := n + n\nlaw double_three: Equal(nat, double(3), 6) := Equal.refl(nat, 6)"), "double_three: Proved")
+# wiki/proposition.md: an enum's == is equality, so a hypothesis that two values are equal puts one for the other (wiki/proof.md "Ways to prove")
+TURNED := "turned(f: Figure) as Figure := match f { circle => Figure.square, square => Figure.circle }\n"
+check("a law that equal values of an enum are equal the other way round is Proved", verified("enum_symmetric", FIGURE + "law symmetric(f: Figure, g: Figure, h: f == g): g == f"), "symmetric: Proved")
+check("a law that equality of an enum's values carries over a third is Proved", verified("enum_transitive", FIGURE + "law transitive(f: Figure, g: Figure, k: Figure, h: f == g, i: g == k): f == k"), "transitive: Proved")
+check("a law that a function gives equal values of equal values of an enum is Proved", verified("enum_congruent", FIGURE + TURNED + "law turned_alike(f: Figure, g: Figure, h: f == g): turned(f) == turned(g)"), "turned_alike: Proved")
+check("a law of a function matching on an enum's cases is Proved", verified("enum_match_law", FIGURE + TURNED + "law turned_twice(f: Figure): turned(turned(f)) == f"), "turned_twice: Proved")
+check("a law of a function branching on an enum's test is Proved", verified("enum_branch_law", FIGURE + "pick(f: Figure, g: Figure) as Figure := if f == g then g else f\nlaw pick_first(f: Figure, g: Figure): pick(f, g) == f"), "pick_first: Proved")
+check("equal values of an enum whose cases hold values are equal the other way round", verified("enum_parts_symmetric", "enum Shape { dot, ring(r: int), pair(a: Shape, b: Shape) }\nlaw symmetric(s: Shape, t: Shape, h: s == t): t == s"), "symmetric: Proved")
+# an optional is the kernel's ?(T) { none; some(value: T) }: ø its none, a value given where one is wanted its some, `x!` its value (wiki/optional.md)
+OPTIONAL := "w(n: int): int? := n\nv(o: int?): int := o!\np(o: int?): bool := o != ø\n"
+check("a law that ø is missing is Proved", verified("optional_none", "k(o: int?): bool := missing(o)\nlaw none_missing: k(ø) == yes := refl"), "none_missing: Proved")
+check("a law of a value wrapped into an optional is Proved", verified("optional_some", OPTIONAL + "law wrapped_present: p(w(2)) == yes := refl"), "wrapped_present: Proved")
+check("a law of an optional's value read with ! is Proved", verified("optional_value", OPTIONAL + "law value_read: v(3) == 3 := refl"), "value_read: Proved")
+check("a law of ?? on an optional holding a value is Proved", verified("optional_fallback", OPTIONAL + "law fallback: (w(5) ?? 0) == 5 := refl"), "fallback: Proved")
+check("a law that ø tests as missing through != ø is Proved", verified("optional_tested", OPTIONAL + "law tested_none: p(ø) == no := refl"), "tested_none: Proved")
+# Source: wiki/type.md (`class Tree { left: Tree?; v: int }`), wiki/law.md: a class holding its own type is read by its fields as any class is
+check("a law over a field of a class that holds its own type computes to Proved", verified("own_type_field", "class Tree { left: Tree?; v: int }\nlaw valued(t: Tree?): Tree(t, 2).v == 2 := refl"), "valued: Proved")
+# Source: wiki/map.md, wiki/type.md: a map is a value as a list is, so a class holding a map of itself is read by its fields
+check("a law over a field of a class that holds a map of itself computes to Proved", verified("own_map_field", "class Folder { inner: map<int, Folder>; size: int }\nlaw sized(m: map<int, Folder>): Folder(m, 2).size == 2 := refl"), "sized: Proved")
+# Source: wiki/enum.md "A case is also named through its type": a family's values in a refusal name their cases so
+check("a refusal shows a family's values by their case names", lines_with(verified("case_names_shown", NAT + EVEN + "keep(e: Even(nat.zero)): bool := yes\ntheorem t: bool := keep(Even.step(Even.zero))"), "no keep takes (Even(nat.successor(nat.successor(nat.zero))))"), 1)
+# Source: wiki/type.md "Dependent Types": a parameter's type names the argument before it, read at each call's arguments
+check("a parameter's family type names the parameter before it", verified("names_earlier", NAT + EVEN + "keep(m: nat, e: Even(m)): Even(m) := e\ntheorem t: Even(nat.successor(nat.successor(nat.zero))) := keep(nat.successor(nat.successor(nat.zero)), Even.step(Even.zero))"), "t: Proved")
+check("a case finds its letter from a parameter's value", verified("found_parameter", NAT + EVEN + "next(m: nat, e: Even(m)): Even(nat.successor(nat.successor(m))) := Even.step(e)\ntheorem four: Even(nat.successor(nat.successor(nat.successor(nat.successor(nat.zero))))) := next(nat.successor(nat.successor(nat.zero)), Even.step(Even.zero))"), "four: Proved")
+check("a parameter's family type at a case's value takes it", verified("case_value_place", NAT + EVEN + "keep(e: Even(nat.zero)): bool := yes\ntheorem t: bool := keep(Even.zero)"), "t: Proved")
+check("an argument of another member of the family is refused", refused_by(verified("other_member", NAT + EVEN + "keep(m: nat, e: Even(m)): Even(m) := e\ntheorem t: Even(nat.zero) := keep(nat.zero, Even.step(Even.zero))")), "refused by argument type")
+check("a law whose by is refused is no axiom another law rests on", verified("refused_rests", "law add_zero(a: int): a + 0 == a\ntheorem again(a: int): a + 0 == a := by add_zreo"), "add_zero: Proved\nagain: refused by proof: by add_zreo: nothing defines add_zreo, neither the program nor the library; a by names a law the program or the library defines: check its spelling")
+BY_STEP := "law add_zero(a: int): a + 0 == a\nf(n: int): int := { k = n + 0; assert(k == n by add_zro); k }\nprint f(2)"
+check("a by step outside a chain is refused, in a plain build and a verified one", lines_with(verified("by_step", BY_STEP) + "\n" + ran("by_step_plain", BY_STEP), "a by step stands in a chain"), 2)
+check("a by step's fix-it names the step's own value and laws", lines_with(verified("by_step_names", BY_STEP), "law …: … == n := by add_zro"), 1)
+check("a law states equality of lists of a subtype, the list type as it is written", verified("list_of_subtype", "made(n: nat): list<nat> := [n, n]\nlaw made_same: Equal(list<nat>, made(2), made(2)) := Equal.refl(list<nat>, made(2))"), "made_same: Proved")
+check("a law states equality of a function's values of a subtype, proved by refl", verified("call_of_subtype", "two(): nat := 2\nlaw two_same: Equal(nat, two(), two()) := Equal.refl(nat, two())"), "two_same: Proved")
+check("a law states equality of optional values, the optional type written as an argument", verified("optional_argument", "opt(n: int): int? := n\nlaw opt_same: Equal(int?, opt(2), opt(2)) := Equal.refl(int?, opt(2))"), "opt_same: Proved")
+check("a law states equality of optional values, a plain value given where the optional is wanted", verified("optional_plain_value", "law three_same: Equal(int?, 3, 3) := Equal.refl(int?, 3)"), "three_same: Proved")
+check("a law over a text is Proved, resting on no word core declares", verified("text_law", "law same: \"a\" == \"a\" := refl"), "same: Proved")
+check("a match on a text by its literals computes", verified("text_match", "first(t: text): int := match t { \"a\" => 1; _ => 2 }\nlaw at_literal: first(\"a\") == 1 := refl\nlaw past_literal: first(\"b\") == 2 := refl"), "at_literal: Proved\npast_literal: Proved")
+check("a match on a node by a text inside its case computes", verified("node_text_match", "named_x(n: Node): int := match n { Symbol(\"x\") => 1; _ => 2 }\nlaw at_name: named_x(Symbol(\"x\")) == 1 := refl\nlaw past_name: named_x(Symbol(\"y\")) == 2 := refl"), "at_name: Proved\npast_name: Proved")
+check("a law computes a generic function called at an optional type", verified("optional_type_argument", "pick(T: Type, x: T): T := x\nlaw picked: Equal(int?, pick(int?, 3), 3) := refl"), "picked: Proved")
+check("a bool match with a catch-all arm computes at each case", verified("bool_match_arms", "half(b: bool): nat := match b { yes => 1; _ => 2 }\nlaw at_no: half(no) == 2 := refl\nlaw at_yes: half(yes) == 1 := refl"), "at_no: Proved\nat_yes: Proved")
+# wiki/enum.md "Patterns by inverse": the subject's type picks a pattern's reading, a nat's zero beside an enum's case of that name
+check("a nat is matched by zero and successor beside an enum's case named zero", ran("nat_zero_beside_case", "enum Even: nat -> Prop { zero: Even(0), step(e: Even(n)): Even(n + 2) }\npick(n: nat): Even(0) := match n { zero => Even.zero; successor(k) => Even.zero }\nprint(type of pick(3))"), "Even(0)")
+# a by names a used module's law as it names the program's own (wiki/law.md "A proof can live apart from its law")
+written("by_module_law", "law plus_zero(a: int): a + 0 == a := refl")
+check("a by names a law of a module the program uses", verified("by_used_law", "use \"by_module_law.wap\"\ntheorem t(a: int): a + 0 == a := by plus_zero"), "t: Proved")

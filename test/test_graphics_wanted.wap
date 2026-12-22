@@ -1,0 +1,12 @@
+# the forms wiki/graphics.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use draw
+
+# wiki/graphics.md "On the GPU": cpu { … } and gpu { … } are block functions saying where heavy maps run, @cpu before
+# a definition the same call around it
+floats = [1.0, 2.0, 3.0]
+check("cpu { … } keeps a map exact", cpu { sum(floats.map(x => x * x)) }, 14.0)
+check("gpu { … } runs a map on the graphics card", round(gpu { sum(floats.map(x => x * x)) }), 14)
+@cpu
+squared_all(ys: list<float>) := ys.map(y => y * y)
+check("@cpu before a definition is cpu { … } around it", sum(squared_all(floats)), 14.0)

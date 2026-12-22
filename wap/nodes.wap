@@ -1,0 +1,203 @@
+/* The types module defines wap's Node, its single notation for data and code (AGENTS.md "Layers",
+   warp's notes/first_principles.md), and plain warp words for a node's position and facts and a symbol by its name. A
+   Meta node's data is its Metadata: where it was written and the facts stages learned. A list's items are typed
+   list<Node>. */
+
+enum Node {
+	True
+	False
+	Empty
+	Number(value: number)
+	Text(value: text)
+	Symbol(name: text)
+	Error(node: Node)
+	Key(left: Node, op: Op, right: Node)
+	List(items: list<Node>, bracket: Bracket, separator: Separator)
+	Data(value: any)
+	Meta(node: Node, data: Node)
+	Metadata(line: int, column: int, facts: list<Node>)
+}
+
+/* The operators a node carries, each its own value:
+   todo: put into operators.md ?
+   `Op.Add as text` is "+" (text(op) below) TODO word(Op.Add) = "add" as definable alias def add(my_class,b){} ?
+   Op holds only the operators a Key carries, the structural ones; every other operator is spelled once, as a row of the
+     table of types/operators.wap, and a program gets it as a call of its spelling. */
+enum Op {
+	Colon = ":", Dot = ".", Define = ":=", Assign = "="
+	# DONE (compound_assignment, core/parse/operator_table.wap) assignment change is a UNIVERSAL pattern a ⊕= b  => a = a ⊕ b  for ALL operators automatically!
+	None = ""
+	/* any other operator, `a ⊕ b` of key(a, "⊕", b): its spelling is its own (`op as text` is "⊕"), each joining the
+	   runtime's spellings at its first use
+	   Other's own spelling no node carries: it stands for every spelling no other case has, `⊕` */
+	Other = "·other" # Other(sign:char) todo: carry it's codepoint (or text?)
+}
+
+# A list's bracket gives `Bracket.Square as text` as "["; an unbracketed list's None is "".
+enum Bracket { Curly, Square, Round, Less, None }
+
+# A list's separator gives `Separator.Comma as text` as ",".
+enum Separator { Space, Comma, Semicolon, Newline, Tab, None }
+
+# A node marked with facts but written nowhere has line 0 and no position.
+NO_LINE := 0
+# A Data node uses this text because its value has no text of its own type.
+DATA_TEXT := "data"
+
+# A symbol represents a name: `symbol("x")` is the word x.
+symbol(name: text) as Node := Symbol(name)
+# an atom as its case, read so wherever a Node is wanted: 3 is Number(3), "a" Text("a")
+@read Node(n: number) as Node := Number(n)
+@read Node(t: text) as Node := Text(t)
+
+# These functions give the position of n, or ø for a node without a position.
+line_of(n: Node) := written_part(n, (line, column) => line)
+column_of(n: Node) := written_part(n, (line, column) => column)
+written_part(n: Node, part: (int, int) -> int) as int? := match n {
+	Meta(node, Metadata(line, column, facts)) => if line == NO_LINE then ø else part(line, column)
+	_ => ø
+}
+# This function gives the int a node holds, or ø for any other node.
+int_in(n: Node) as int? := match n {
+	Number(value) => if value is int then value else ø
+	_ => ø
+}
+# This function gives n its position and keeps its facts.
+positioned(n: Node, line: int, column: int) as Node := Meta(unwrapped(n), Metadata(line, column, attributes_of(n)))
+
+# These functions give the facts on n and add or replace a named fact: `type: int` replaces `type: text`.
+attributes_of(n: Node) as list<Node> := match n {
+	Meta(node, Metadata(line, column, facts)) => facts
+	_ => []
+}
+with_attribute(n: Node, fact: Node) as Node := {
+	kept = without_attribute(n, attribute_name(fact))
+	match kept {
+		Meta(node, Metadata(line, column, facts)) => Meta(node, Metadata(line, column, facts + [fact]))
+		_ => Meta(kept, Metadata(NO_LINE, NO_LINE, [fact]))
+	}
+}
+# This function removes the named fact from n, or returns n itself when it holds none.
+without_attribute(n: Node, name: text) as Node := match n {
+	Meta(node, Metadata(line, column, facts)) => if not facts.any(held => fact_named(held, name)) then n else Meta(node, Metadata(line, column, facts.filter(held => not fact_named(held, name))))
+	_ => n
+}
+# This function checks a fact's name; `type: int` has the name type.
+fact_named(fact: Node, name: text) as bool := attribute_name(fact) == name
+# A fact's name is `type` for `type: int`, or "" for an attribute that is no fact.
+attribute_name(fact: Node) as text := match fact { Key(key, Op.Colon, value) => text(key); _ => "" }
+
+# This function gives the node a Meta wraps, or any other node itself.
+unwrapped(n: Node) as Node := match n {
+	Meta(node, data) => node
+	_ => n
+}
+
+/* A node's text as warp's runtime prints it (core/runtime/show.warp node_text): a word, a text or a character itself,
+   a number its digits, a key `a: 1`, `f(x)`, `a+b`, `a and b`, a list between its brackets, its items as code */
+text(n: Node) as text := match n {
+	True => "yes"
+	False => "no"
+	Empty => "ø"
+	Number(value) => number_text(value)
+	Text(value) => value
+	Symbol(name) => name
+	Error(node) => text(node)
+	Data(value) => DATA_TEXT
+	Meta(node, data) => text(node)
+	Metadata(line, column, facts) => text(List([Number(line), Number(column)] + facts, Square, Comma))
+	_ => (CODE_WORDS.written ?? return parts_text(n))(n)
+}
+# how a program that reads code writes a node of several parts, `(1 + 2) * x` (lib/code.wap); ø: part by part
+class CodeWords { written: ((Node) -> text)? = ø }
+CODE_WORDS: CodeWords = CodeWords()
+parts_text(n: Node) as text := match n {
+	Key(left, op, right) => key_text(left, op, right)
+	List(items, bracket, separator) => opening(bracket) + items.map(code).join(separator_text(separator)) + closing(bracket)
+	_ => text(n)
+}
+# The `is` narrows the number to an int or a float, so each arm picks its own text overload.
+number_text(value: number) as text := if value is int then text(value) else text(value)
+# A key prints `a: 1` with a space after the colon; other operators touch their operands.
+key_text(left: Node, op: Op, right: Node) as text := {
+	spelling = text(op)
+	if op == Op.Colon { return code(left) + spelling + " " + code(right) }
+	code(left) + spelling + code(right)
+}
+# A node shows as the code it stands for: `axioms of` lists `[given]`
+show(n: Node) as text := code(n)
+# A node as code has text in quotes, a character in single quotes, and any other node as its text.
+code(n: Node) as text := match n {
+	Text(value) => show(value)
+	Meta(node, data) => code(node)
+	_ => text(n)
+}
+# These functions give a list's brackets and separator as written.
+opening(bracket: Bracket) as text := match bracket {
+	Bracket.Curly => "{"
+	Square => "["
+	Bracket.Round => "("
+	Less => "<"
+	Bracket.None => ""
+}
+closing(bracket: Bracket) as text := match bracket {
+	Bracket.Curly => "}"
+	Square => "]"
+	Bracket.Round => ")"
+	Less => ">"
+	Bracket.None => ""
+}
+separator_text(separator: Separator) as text := match separator {
+	Separator.Space => " "
+	Comma => ", "
+	Semicolon => "; "
+	Newline => "\n"
+	Tab => "\t"
+	Separator.None => ""
+}
+
+/* Two nodes are equal when their code is, wherever it was written and whatever facts it carries: a Meta is
+   transparent, as in warp, at every depth, since a key's and a list's parts compare by this same == */
+==(a: Node, b: Node) as bool := same_code(unwrapped(a), unwrapped(b))
+!=(a: Node, b: Node) as bool := not(a == b)
+/* the two nodes' cases matched as a pair; nodes of two different cases, or of one case without parts, are equal as
+   their tags are; of one case of plain fields (a char, a text) as their tags and fields are */
+same_code(a: Node, b: Node) as bool := match [a, b] {
+	[Number(x), Number(y)] => x == y
+	[Key(left, op, right), Key(other_left, other_op, other_right)] => op == other_op and left == other_left and right == other_right
+	[List(items, bracket, separator), List(other_items, other_bracket, other_separator)] => bracket == other_bracket and separator == other_separator and items == other_items
+	_ => prim tag_equal(a, b)
+}
+
+/* A node as a condition reads it, as warp's runtime does (core/runtime/conversions.warp node_truthy), wherever it was
+   written: Empty, no and an Error are empty, a number, character, text or word when 0 or blank, a list without items,
+   a key when both its sides are; any other node is not */
+empty(n: Node) as bool := match unwrapped(n) {
+	Empty => yes
+	False => yes
+	Error(node) => yes
+	Number(value) => number_empty(value)
+	Text(value) => empty(value)
+	Symbol(name) => empty(name)
+	List(items, bracket, separator) => empty(items)
+	Key(left, op, right) => empty(left) and empty(right)
+	_ => no
+}
+# The `is` narrows the number to an int or a float, so each arm picks its own empty.
+number_empty(value: number) as bool := if value is int then empty(value) else empty(value)
+
+/* An Error is a value (wiki/Error.md "Errors are values"): error makes it, a failable value such as `int or Error`
+   holds it, and failed tests it. A raised Error stops the program as a raise of its message does. */
+error(message: text) as Error := Error(Text(message))
+failed(e: Error) as bool := yes
+failed(x: T) as bool := no
+raise(e: Error) as never := raise(message(e))
+/* An Error's message is the text it was raised with: `e.message` of `catch e` after `raise "boom"` is "boom".
+   (wiki/Error.md) */
+message(e: Node) as text := match unwrapped(e) {
+	Error(node) => match unwrapped(node) {
+		Text(value) => value
+		_ => text(node)
+	}
+	_ => raise "only an Error has a message: `catch e` names one, `if r failed` tests for one"
+}

@@ -1,0 +1,260 @@
+/* wap's language server: the Language Server Protocol over standard input and output, for an editor's LSP client
+   (Sublime's LSP package, VS Code). Each file is parsed by the compiler's own parser, `parse`, whose nodes know the
+   line and column they were written at. Go to definition and hover find a name's definition in the open file, then in
+   the files of its folder, then in the modules it `use`s, where the compiler finds them. */
+use file
+use json
+use os
+use path
+use url
+use lib.host.native.platform
+
+THIS_FILE := "lsp/lsp.wap"
+CHUNK_BYTES := 65536
+LENGTH_HEADER := "Content-Length: "
+HEADER_END := CRLF + CRLF
+FILE_SCHEME := "file://"
+SOURCE_EXTENSION := ".wap"
+# the text a diagnostic checks, written beside its file for the length of one compile
+CHECK_SUFFIX := ".lsp-check.wap"
+ERROR_SEVERITY := 1
+# a refused compile exits nonzero, which `command` raises: its report is the output, so the exit status is dropped
+COMPILE_REFUSAL_IS_OUTPUT := " || true"
+# what the server answers: the whole text of a file at each change (textDocumentSync 1)
+CAPABILITIES := { "textDocumentSync": 1, "definitionProvider": yes, "hoverProvider": yes }
+SERVER_NAME := "wap"
+/* the operators of a definition, `sq(a) := a * a`, `x = 1`, `count: 3`, and the words before a defined name,
+   `def f(x) {…}`, `global g = 2`, `enum E {…}` */
+DEFINING_OPERATORS := [Op.Define, Op.Assign, Op.Colon]
+DEFINING_WORDS := ["def", "fn", "fun", "function", "global", "class", "struct", "enum", "trait", "type", "interface"]
+NAME_PUNCTUATION := "_·"
+STATEMENT_SEPARATORS := [Separator.Newline, Separator.Semicolon]
+USE_WORD := "use"
+
+# where a name is defined: its place in a file, counted from 1
+class Definition { name: text, line: int, column: int }
+# a file's definitions as of the text they were read from
+class Parsed { source: text, definitions: list<Definition> }
+
+# the open files' texts by their uri
+global documents: map<text, text> = {}
+# each file's definitions, parsed again only when its text changed
+global parsed: map<text, Parsed> = {}
+
+# count bytes of standard input; its end ends the server
+input_bytes(count: int) as text := {
+	got = ""
+	while byte_count(got) < count {
+		chunk = standard_input(min(count - byte_count(got), CHUNK_BYTES))
+		if chunk == "" { exit(0) }
+		got += chunk
+	}
+	got
+}
+# the next message: its header's lines up to a blank one, then as many bytes as its Content-Length says
+next_message() as map<text, any> := {
+	header = ""
+	while not header.ends_with(HEADER_END) { header += input_bytes(1) }
+	length = header.split(CRLF).filter(line => line.starts_with(LENGTH_HEADER)).map(line => int(line[#LENGTH_HEADER ..].trim()))
+	parse_json(input_bytes(length[0])) as map<text, any>
+}
+# a message as it goes out: its Content-Length counts the line break print ends the body with, which JSON allows
+framed(message: map<text, any>) as text := {
+	body = to_json(message)
+	LENGTH_HEADER + text(byte_count(body) + 1) + HEADER_END + body
+}
+sent(message: map<text, any>) := print framed(message)
+
+# the map a JSON object read is, at a key
+member(object: any, key: text) as any := (object as map<text, any>)[key]
+document_uri(parameters: map<text, any>) as text := member(parameters["textDocument"], "uri") as text
+
+# what the server answers to a message, ø when it answers nothing
+answer(message: map<text, any>) as any? := {
+	method = message["method"]
+	parameters = (message.get("params") ?? {}) as map<text, any>
+	if method == "initialize" { return { "capabilities": CAPABILITIES, "serverInfo": { "name": SERVER_NAME } } }
+	if method == "textDocument/didOpen" {
+		changed(document_uri(parameters), member(parameters["textDocument"], "text") as text)
+	}
+	if method == "textDocument/didChange" {
+		changed(document_uri(parameters), member((parameters["contentChanges"] as list<any>).last, "text") as text)
+	}
+	if method == "textDocument/didClose" {
+		documents.remove(document_uri(parameters))
+		published(document_uri(parameters), [])
+	}
+	if method == "textDocument/definition" { return found(parameters, location_of) }
+	if method == "textDocument/hover" { return found(parameters, hover_of) }
+	if method == "exit" { exit(0) }
+	ø
+}
+
+# a file's new text, and what the compiler says of it
+changed(uri: text, source: text) := {
+	documents[uri] = source
+	published(uri, diagnostics_of(uri, source))
+}
+# the diagnostics of a file the editor shows, `[]` clearing them
+published(uri: text, diagnostics: list<any>) := sent({
+	"jsonrpc": "2.0"
+	"method": "textDocument/publishDiagnostics"
+	"params": { "uri": uri, "diagnostics": diagnostics }
+})
+/* the compiler's refusal of a text, none when it compiles: the text is written beside its file, so that its `use`s
+   resolve from the file's folder, compiled without running (`wap compile`) and removed again. The compiler's first
+   line reads `<file as written>:<line>:<column> <sentence>`, the file named from the folder the compile runs in
+   (a folder with a space in its path makes the compiler word its line the other way round) */
+diagnostics_of(uri: text, source: text) as list<any> := {
+	checked = path_of(uri) + CHECK_SUFFIX
+	write(checked, source)
+	report = command("cd ${quoted_path(dirname(checked))} && ${wap_command("compile " + quoted_path(basename(checked)) + " /dev/null 2>&1")}${COMPILE_REFUSAL_IS_OUTPUT}")
+	delete_file(checked)
+	refusal = report.split("\n").find(line => line.contains(CHECK_SUFFIX + ":"))
+	if refusal == ø { return [] }
+	place = (refusal!).split(CHECK_SUFFIX + ":")[1]
+	at = place.split(" ")[0].split(":")
+	line = int(at[0]) - 1
+	column = int(at[1]) - 1
+	[{
+		"range": { "start": { "line": line, "character": column }, "end": { "line": line, "character": column + 1 } }
+		"severity": ERROR_SEVERITY
+		"source": SERVER_NAME
+		"message": place.split(" ")[1 ..].join(" ").trim()
+	}]
+}
+
+# the definition of the name at the place `parameters` names, as `shown` gives it; ø when there is none
+found(parameters: map<text, any>, shown: (text, Definition) -> any) as any? := {
+	uri = document_uri(parameters)
+	place = parameters["position"] as map<text, any>
+	name = name_at(document_text(uri), (place["line"] as int) + 1, (place["character"] as int) + 1)
+	if name == "" { return ø }
+	for file in searched(uri) {
+		source = document_text(file)
+		# only a file that mentions the name is parsed
+		definition = if source.contains(name) then definitions_of(file, source).find(d => d.name == name) else ø
+		if definition != ø { return shown(file, definition!) }
+	}
+	ø
+}
+location_of(uri: text, definition: Definition) as any := {
+	start = { "line": definition.line - 1, "character": definition.column - 1 }
+	{
+		"uri": uri
+		"range": {
+			"start": start
+			"end": { "line": definition.line - 1, "character": definition.column - 1 + #definition.name }
+		}
+	}
+}
+hover_of(uri: text, definition: Definition) as any := {
+	"contents": {
+		"kind": "markdown"
+		"value": "```wap\n" + document_text(uri).split("\n")[definition.line - 1].trim() + "\n```"
+	}
+}
+
+# the name written around a column of a line, counted from 1
+name_at(source: text, line: int, column: int) as text := {
+	rows = source.split("\n")
+	if line > #rows { return "" }
+	characters = rows[line - 1].graphemes
+	first = column
+	while first > 1 and is_name_character(characters[first - 2]) { first -= 1 }
+	last = column - 1
+	while last < #characters and is_name_character(characters[last]) { last += 1 }
+	characters[(first - 1) .. last].join("")
+}
+is_name_character(c: text) as bool := is_alphanumeric(c) or NAME_PUNCTUATION.contains(c)
+
+# a text's statements: a parse of several is their list, of one that statement; a text that does not parse has none
+statements_of(source: text) as list<Node> := {
+	code = try parse(source) catch failure { Empty }
+	match unwrapped(code) {
+		Empty => []
+		List(items, bracket, separator) => if STATEMENT_SEPARATORS.contains(separator) then items else [code]
+		_ => [code]
+	}
+}
+# a file's definitions, parsed again only when its text changed
+definitions_of(uri: text, source: text) as list<Definition> := {
+	kept = parsed.get(uri)
+	if kept != ø and (kept!).source == source { return (kept!).definitions }
+	parsed[uri] = Parsed(source, definitions(source))
+	parsed[uri].definitions
+}
+/* the definitions of a text: each top-level statement's name, its place the innermost one on the way there (a call's
+   place is its group's, `square(x)`) */
+definitions(source: text) as list<Definition> := {
+	paths = statements_of(source).map(statement => [statement] + defined_path(statement)).filter(path => #path > 1 and symbol_name(path.last) != "" and path.any(is_placed))
+	paths.map(path => {
+		placed = path.filter(is_placed).last
+		Definition(symbol_name(path.last), line_of(placed)!, column_of(placed)!)
+	})
+}
+is_placed(n: Node) as bool := line_of(n) != ø
+symbol_name(n: Node) as text := match unwrapped(n) {
+	Symbol(name) => name
+	_ => ""
+}
+/* the nodes from a definition down to its name; a head before a block defines it, `def f(x) {…}`, a call before
+   anything else does not, `print twice(3)` */
+defined_path(statement: Node) as list<Node> := match unwrapped(statement) {
+	Key(left, op, right) => if DEFINING_OPERATORS.contains(op) then named_path(head_path(left), right) else []
+	List(items, bracket, separator) => if #items == 2 and is_block(items[1]) then named_path(head_path(items[0]), items[1]) else []
+	_ => []
+}
+is_block(n: Node) as bool := match unwrapped(n) {
+	List(items, Bracket.Curly, separator) => yes
+	_ => no
+}
+# a defining word is followed by the name: `global g = 2`, `def f(x) {…}`
+named_path(path: list<Node>, rest: Node) as list<Node> := if DEFINING_WORDS.contains(symbol_name(path.last)) then head_path(rest) else path
+# a key's first part is its left side, `(square x)` of `square(x) := …`, a list's its first item
+head_path(n: Node) as list<Node> := match unwrapped(n) {
+	Key(left, op, right) => [n] + head_path(left)
+	List(items, bracket, separator) => if #items > 0 then [n] + head_path(items[0]) else [n]
+	_ => [n]
+}
+
+# the files a name of `uri` is looked for in: the file, the other files of its folder, then the modules it uses
+searched(uri: text) as list<text> := {
+	folder = dirname(path_of(uri))
+	neighbours = list_files(folder).filter(name => name.ends_with(SOURCE_EXTENSION)).map(name => uri_of(path_join(folder, name)))
+	[uri] + neighbours.filter(file => file != uri) + used_modules(document_text(uri), folder)
+}
+used_modules(source: text, folder: text) as list<text> := {
+	uses = statements_of(source).filter(statement => is_use(statement))
+	names = uses.flat_map(statement => used_names(statement))
+	names.map(name => module_path(name, folder)).filter(path => path != ø).map(path => uri_of(path!))
+}
+# whether a statement is `use name …`, and the names it uses
+is_use(statement: Node) as bool := match unwrapped(statement) {
+	List(items, bracket, separator) => #items > 1 and symbol_name(items[0]) == USE_WORD
+	_ => no
+}
+used_names(statement: Node) as list<text> := match unwrapped(statement) {
+	List(items, bracket, separator) => items[1 ..].map(symbol_name).filter(name => name != "")
+	_ => []
+}
+# where the compiler finds `use name`: beside the file, else in lib/
+module_path(name: text, folder: text) as text? := [path_join(folder, name + SOURCE_EXTENSION), path_join(library_folder(), name + SOURCE_EXTENSION)].find(exists)
+
+# an open file's text as the editor has it, else as it is on disk
+document_text(uri: text) as text := documents.get(uri) ?? (try read(path_of(uri)) catch failure { "" })
+path_of(uri: text) as text := url_decode(if uri.starts_with(FILE_SCHEME) then uri[#FILE_SCHEME ..] else uri)
+uri_of(path: text) as text := FILE_SCHEME + path.split("/").map(url_encode).join("/")
+
+# the server: each message read is answered, till the input ends or the client says exit
+language_server() := {
+	while yes {
+		message = next_message()
+		result = answer(message)
+		if message.has("id") and message.has("method") { sent({ "jsonrpc": "2.0", "id": message["id"], "result": result }) }
+	}
+}
+
+# the program being run, not a module used by one
+if program.file.ends_with(THIS_FILE) { language_server() }
+

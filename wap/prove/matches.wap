@@ -1,0 +1,200 @@
+/* A match of a body as the kernel's term (bodies.wap body_read): on a defined enum its recursor, a minor premise for
+   each case read from the rows of patterns that reach it; a match by inverses, `zero => a; successor(k) => b` on a
+   nat, a choice on each inverse's condition. A choice on a bool is core's (core/analyze/terms.wap choice_term). */
+
+use core.stage
+use core.type_notation
+use kernel.forms
+use kernel.terms
+use kernel.typing
+use kernel.compute
+use kernel.recursors
+use kernel.equality
+use kernel.logic
+use core.analyze.types
+use core.analyze.terms
+use core.analyze.effects
+use core.analyze.fits
+use core.analyze.inductives
+use prove.bodies
+use prove.waits
+use prove.recursion
+
+/* a `match` with every arm's result of its type: on a defined enum, a minor premise for each case of its recursor, on
+   whole numbers a chain of choices. Its motive is the match's type, over the subject where that names it: a proof
+   `match n { … }` of Even(double(n)) proves Even(double(zero)) in the zero arm */
+match_term(n: Node, subject: Node, arms: list, x: Entering) as Term? := {
+	type = kernel_value(n) ?? return ø
+	# a subject of a subtype is matched as its parent's value
+	domain = erased(value_type(subject)) ?? return ø
+	/* arms of other types need a motive over the subject, which only a name can be; an arm that jumps, the
+	   `_ => raise` typing adds where no pattern fits, gives no value of another type; one of a subtype is fitted into it */
+	alike = arms.all(arm => erased(value_type(arm_result(arm))) == erased(value_type(n)) or jumps(arm_result(arm)))
+	if not alike and not unwrapped(subject) is symbol { return ø }
+	major = term_of(subject, x) ?? return ø
+	over = if variable_id(major) == 0 then type else abstracted(type, variable_id(major))
+	case = shape_case(domain, x.s)
+	parts = subset_parts(domain, x.c)
+	if case != ø and alike { return shape_match_term(rows_of(arms), major, type, parts!, case!, x) }
+	# a subject of a declared pattern's shape, `form: Define`, is matched as the value it narrows, read out of the subset
+	if parts != ø { return if alike then cases_read(rows_of(arms), projection(subset_structure(), 1, major), parts#1, lambda("_", parts#1, type), value => ø, x) else ø }
+	/* a subject of a family at indices that are names, `h: Equal(T, a, b)`: the motive is over each of them too, so an
+	   arm proves the type at its case's indices; any other index gives no motive */
+	member = enum_member(domain)
+	indices = if member == ø then [] else indices_given(member!, member_facts(member!))
+	if indices.any(index => variable_id(index) == 0) { return ø }
+	motive = indices.reverse.fold(lambda("_", domain, over), (inner, index) => lambda(NO_BINDER, type_of(x.c, index), abstracted(inner, variable_id(index))))
+	if motive == lambda("_", domain, type) and not alike { return ø }
+	if domain == INT_TERM and alike and arms.any(arm => fact_of(arm_pattern(arm), INVERSE) != ø) {
+		return inverses_term(arms, major, type, x)
+	}
+	# a primitive's values, whole numbers or texts, are told apart by its equality, literal by literal
+	if equality_row(domain) != ø { return if alike then rows_read(rows_of(arms), [major], [domain], type, x) else ø }
+	cases_read(rows_of(arms), major, domain, motive, value => ø, x)
+}
+/* a match on a value of a case's shape, `c.radius` of `c: Circle` (core/analyze/shapes.wap pattern_part): its enum's value read out
+   of the subset taken apart, the proof that it meets the shape's condition riding along, refuting every other case */
+shape_match_term(rows: list<MatchRow>, major: Term, type: Term, parts: list<Term>, case: int, x: Entering) as Term? := {
+	stated = (value: Term) => truth_stated(TYPES.environment, apply(parts#2, value))
+	held = entered(x.c, "it", parts#1)
+	refuted = (inside: Entering, value: Term, types: list<Term>) => apply_all(named_constant(FALSE_ELIM, [level_of(x.c, type)]), [type, apply(named_constant(NO_IS_NOT_YES), last(inside.variables))])
+	taken = taken_apart_into(parts#1, lambdas([held], pi("_", stated(held.variable), type)), (id, r) => if id == case then case_read(id, rows, r, stated, x) else minor_of(id, ø, r, stated, x, refuted), projection(subset_structure(), 1, major), x) ?? return ø
+	apply(taken, projection(subset_structure(), 2, major))
+}
+# the recursor on a value of an enum the kernel defines, a core container's or Node's too, a minor premise for each of its cases from the rows that reach it, the values of the rows' columns after it read on in each
+cases_read(rows: list<MatchRow>, major: Term, domain: Term, motive: Term, riding: (Term) -> Term?, x: Entering, after: list<Term> = [], after_types: list<Term> = []) as Term? := {
+	# DONE (card bool-choice-print) bool stays out until effects-lost-callees lands; bool's split is choice_term's
+	if (TYPES.enums.get(constant_id(head(domain))) ?? ENUM_DEFINED) != ENUM_DEFINED { return ø }
+	taken_apart_into(domain, motive, (id, r) => case_read(id, rows, r, riding, x, if variable_id(major) == 0 then ø else major, after, after_types), major, x)
+}
+/* A match as rows of patterns, one per value still to take apart, the first row that fits giving the result: an arm is
+   a row of its pattern, a case's fields add their patterns in its place, `node(leaf, r)` the rows leaf and r. The names
+   a row binds on the way are let-bound around its result */
+class MatchRow {
+	patterns: list<Node>
+	result: Node
+	names: list<Node> = []
+	values: list<Term> = []
+	types: list<Term> = []
+}
+# A match's arms become its rows, each with one pattern.
+rows_of(arms: list) as list<MatchRow> := arms.map(arm => MatchRow([arm_pattern(arm)], arm_result(arm)))
+/* a case's minor premise from the rows whose first pattern names it or fits any value: its fields named as the first
+   such row names them, plain names, so a call on a field is the field's hypothesis; the rows read on over its fields,
+   a subject that is a name read as the case's value there, `a` as `s(m)` in the arm `s(m) => …` (the motive is over it);
+   the rows give the motive's value past the premise riding adds, which the minor binds */
+case_read(id: int, rows: list<MatchRow>, r: Recursed, riding: (Term) -> Term?, x: Entering, subject: Term? = ø, after: list<Term> = [], after_types: list<Term> = []) as Term? := {
+	/* a case that finds letters is a case of a family, whose match needs a motive over the indices: the match is no
+	   kernel term, so its function is held as an assumption */
+	if found_names(id) is not empty { return ø }
+	taken = rows.filter(row => [id, ø].contains(pattern_constructor(row.patterns#1)))
+	if taken is empty { return ø }
+	first = taken#1.patterns#1
+	fields = pattern_fields(first)
+	named = if pattern_constructor(first) == id and fields.all(field => field is symbol and pattern_constructor(field) == ø) then fields else ø
+	minor_of(id, named, r, riding, x, (inside, value, types) => rows_read(taken.map(row => opened(row, id, value, r.types#1, #types)), case_fields(value, #types) + after, types + after_types, body_under(motive_at(r.motives#1, value, r.blocks#1, inside.c), if riding(value) == ø then 0 else 1), if subject == ø then inside else valued(inside, subject!, value)))
+}
+/* a row past its first value, a case: the case's fields in its place, or as many `_` where a name fits any, the name
+   bound to the case's value */
+opened(row: MatchRow, id: int, value: Term, domain: Term, count: int) as MatchRow := {
+	pattern = row.patterns#1
+	if pattern_constructor(pattern) == id { return repatterned(row, pattern_fields(pattern) + row.patterns.drop(1)) }
+	named_row(repatterned(row, (1 to count).list().map(at => symbol(WILDCARD)) + row.patterns.drop(1)), pattern, value, domain)
+}
+/* the rows read on the values left, each giving the type expected, the motive at the case taken apart: the first row's
+   result where none is left; a value every row fits with a name or `_` bound and dropped; else the recursor on it, its
+   motive the expected type over that value; a literal first, a choice on the value's equality with it */
+rows_read(rows: list<MatchRow>, values: list<Term>, types: list<Term>, expected: Term, x: Entering) as Term? := {
+	if rows is empty { return ø }
+	if values is empty { return lets_read(rows#1, 1, expected, x) }
+	literal = rows.map(row => row.patterns#1).find(pattern => not pattern is symbol and pattern_constructor(pattern) == ø)
+	if literal != ø { return literal_read(rows, literal_term(literal!, types#1) ?? return ø, values, types, expected, x) }
+	if rows.all(row => pattern_constructor(row.patterns#1) == ø) {
+		return rows_read(rows.map(row => named_row(repatterned(row, row.patterns.drop(1)), row.patterns#1, values#1, types#1)), values.drop(1), types.drop(1), expected, x)
+	}
+	cases_read(rows, values#1, types#1, lambda("_", types#1, abstracted(expected, variable_id(values#1))), value => ø, x, values.drop(1), types.drop(1))
+}
+/* the rows on a value tested against a literal: where it equals it, the rows whose pattern there is that literal or a
+   name; where it does not, the rows whose pattern is not that literal. A column mixing literals and cases gives none */
+literal_read(rows: list<MatchRow>, literal: Term, values: list<Term>, types: list<Term>, expected: Term, x: Entering) as Term? := {
+	if rows.any(row => pattern_constructor(row.patterns#1) != ø) { return ø }
+	same = (row: MatchRow) => not row.patterns#1 is symbol and literal_term(row.patterns#1, types#1) == literal
+	equal = rows.filter(row => row.patterns#1 is symbol or same(row)).map(row => if same(row) then repatterned(row, [symbol(WILDCARD)] + row.patterns.drop(1)) else row)
+	differ = rows.filter(row => not same(row))
+	recursor_applied(BOOL_TERM, lambda("_", BOOL_TERM, expected), [rows_read(differ, values, types, expected, x) ?? return ø, rows_read(equal, values, types, expected, x) ?? return ø, equality_at(types#1, values#1, literal, x) ?? return ø], x.c)
+}
+# a row with other patterns left, the names it bound kept
+repatterned(row: MatchRow, patterns: list<Node>) as MatchRow := MatchRow(patterns, row.result, row.names, row.values, row.types)
+# a row with a name bound to a value, unless the name is `_` or a name no pattern defines
+named_row(row: MatchRow, name: Node, value: Term, type: Term) as MatchRow := if name == symbol(WILDCARD) or fact_of(name, DEFINER) == ø then row else MatchRow(row.patterns, row.result, row.names + [name], row.values + [value], row.types + [type])
+/* a row's result under the names it bound, from the one at this place on; a name a binder around holds already reads as
+   that binder */
+lets_read(row: MatchRow, at: int, expected: Term, x: Entering) as Term? := {
+	if at > #row.names { return part_term(row.result, expected, x) }
+	held = x.binders.index_of(place_key(row.names#at))
+	if held > 0 and x.variables#held == row.values#at { return lets_read(row, at + 1, expected, x) }
+	let_read(x, row.names#at, row.types#at, row.values#at, inside => lets_read(row, at + 1, expected, inside))
+}
+# A pattern's fields at its case: a list pattern's first item and the list of the others, or the rest naming them.
+pattern_fields(pattern: Node) as list<Node> := match pattern {
+	List(items, Square, separator) => if items is empty then [] else [items#1, (if #items == 2 then rest_named(items#2) else ø) ?? data_list(items.drop(1))]
+	_ => case_fields(pattern)
+}
+# A choice by a truth value contains the choosing function, its parts at no and at yes, and the deciding truth value.
+class TruthChoice { chooser: Term; at_no: Term; at_yes: Term; decided: Term; given: list<Term> = [] }
+/* t as a choice by a truth value, an `if`, or ø if it computes to none. With `applied`, the choice is of functions
+   given that many arguments, as in a match whose arms each receive the premise that the truth is their case. */
+truth_choice(c: Checker, t: Term, applied: int = 0) as TruthChoice? := {
+	choice = computed_folded(c, t)
+	facts = applied_facts(c, choice) ?? return ø
+	truths = c.environment.literals!
+	given = arguments(choice)
+	major = before_major(facts) + 1
+	if not is_constant(facts.of, truths.truth) or #given != major + applied { return ø }
+	part = case => given#(facts.parameters + facts.motives + case_place(facts, case))
+	TruthChoice(apply_all(head(choice), given.take(major - 1)), part(truths.no_case), part(truths.yes_case), given#major, given.drop(major))
+}
+# t as `a and b`, the choice of b at a's yes whose part at no is no; ø for any other term
+joined_choice(c: Checker, t: Term) as TruthChoice? := {
+	choice = truth_choice(c, t) ?? return ø
+	if same(computed(c, choice.at_no), (c.environment.literals!).no_case) then choice else ø
+}
+/* Arms by inverse, `zero => a; successor(k) => b` on a nat: a choice on each inverse's condition at the subject, the
+   arm's field the inverse's value there. An arm whose condition the provers prove where it stands is taken without a
+   choice, so the arm typing adds where no pattern fits, `_ => raise`, is never read */
+inverses_term(arms: list, major: Term, type: Term, x: Entering) as Term? := {
+	arm = arms#1
+	inverse = inverse_at(arm_pattern(arm), major, x) ?? return ø
+	taken = (inside: Entering, holds: Term) => field_taken(arm, inverse, apply(inverse.value, holds), type, inside)
+	proved = proof_by(truth_stated(TYPES.environment, inverse.condition), [symbol(text(Auto))], x, quiet: yes)
+	if proved != ø { return taken(x, proved!) }
+	if #arms == 1 { return ø }
+	truths = TYPES.environment.literals!
+	at_no = premised_read(inverse.condition, truths.no_case, x, (inside, holds) => inverses_term(arms.drop(1), major, type, inside)) ?? return ø
+	premised_choice(type, PremisedArms(inverse.condition, at_no, premised_read(inverse.condition, truths.yes_case, x, taken) ?? return ø, x.c))
+}
+/* an inverse's condition and the value it gives at a subject, of the type given, `n > 0` and `n - 1` of
+   `successor⁻¹(n: nat): nat? := if n > 0 then n - 1`, a function of the condition's proof, under which it is read anew
+   and enters its type; ø for an inverse of another body */
+class Inverse { condition: Term; value: Term; type: Term }
+inverse_at(pattern: Node, major: Term, x: Entering) as Inverse? := {
+	called = match unboxed(fact_of(pattern, INVERSE) ?? return ø) { Prim(name, given) => given#1; other => other }
+	function = match called { Call(callee, arguments) => callee; _ => return ø }
+	typed = definition_called(function, x) ?? return ø
+	inside = parameters_reading(typed, x.by_key, x.s)
+	# the subject as the inverse's parameter takes it, `n` itself where both are a nat
+	whole = fitted_to(major, type_of(inside.c, inside.variables#1), x) ?? return ø
+	at = (t: Term) => replaced_by(t, variable_id(inside.variables#1), whole)
+	match body_of(typed) {
+		If(condition, value, otherwise) => {
+			holding = term_of(condition, inside) ?? return ø
+			Inverse(at(holding), at(premised_read(holding, (TYPES.environment.literals!).yes_case, inside, (premised, holds) => answered_read(unboxed(value), premised, x.s)) ?? return ø), kernel_value(unboxed(value)) ?? return ø)
+		}
+		_ => ø
+	}
+}
+# an arm by inverse read with its field, `k` of `successor(k)`, given the inverse's value
+field_taken(arm: Node, inverse: Inverse, value: Term, type: Term, x: Entering) as Term? := match arm_pattern(arm) {
+	Call(called, parts) => if #parts > 0 and parts#1 is Symbol and parts#1 != symbol(WILDCARD) then let_read(x, parts#1, inverse.type, value, inside => part_term(arm_result(arm), type, inside)) else part_term(arm_result(arm), type, x)
+	_ => part_term(arm_result(arm), type, x)
+}

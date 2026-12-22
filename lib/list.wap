@@ -1,0 +1,226 @@
+# The standard module list (wiki/standard-library.md "list"): words over lists every program gets without a `use`,
+# `zip(a, b)` or `a.zip(b)`. The types module's own list words (index_of, sorted, sum, min, max, last) are not
+# repeated here.
+# `use list` is needed only for the qualified `list.zip(a, b)`; `unique(xs)` or `xs.unique()` needs no `use`.
+# - unique(xs), zip(a, b), enumerate(xs), product(xs), take(xs, n), drop(xs, n), flatten(xs), chunk(xs, n),
+#   window(xs, n), median(xs), flat_map(xs, f), max_by(xs, f), min_by(xs, f), zip_with(a, b, f), sum_by(xs, f),
+#   interleave(a, b), take_while(xs, f), drop_while(xs, f), argmin(xs), stdev(xs), last_n(xs, n), index(xs, x)
+# - partition(xs, f): [kept, rest]: the elements f holds for, and the others
+# - group(xs, by): {key: [elements]}: the elements by the text of the value `by` gives each: group(words, by: w => w[0])
+# - tally(xs): {element: how often}
+# - rotate(xs, n): the elements moved n places to the left
+# - dedupe(xs): without runs of equal neighbours
+# - scan(xs, start, f): the running results of f: scan([1, 2, 3], 0, (a, b) => a + b) is [1 3 6]
+# - argmax(xs): the index (from 0, like xs[i]) of the greatest element, the first of equal ones
+# - pairwise(xs): the neighbours: pairwise([1, 2, 3]) is [[1 2] [2 3]]
+# - split(xs, at): [the first n, the rest]
+# - cartesian(a, b): every pair of an element of a and one of b
+# - mode(xs): the most frequent element, the first of equally frequent ones
+# - variance(xs): the population variance and standard deviation
+# - index_where(xs, f): the position (from 1, like index_of) of the first element f holds for, 0 when none does
+# - fill(n, value): n copies of value: fill(3, 0) is [0 0 0]
+# - minmax(xs): [smallest, greatest]
+# - extend(xs, ys): Python's list methods: extend appends each of ys in place, index is the position from 0
+# - concat(xs, ys): JavaScript's concat: a new list of xs then ys
+
+# --- pairing
+
+# the items of two lists side by side, as long as the shorter: `zip([1, 2], [3, 4])` is [[1, 3], [2, 4]]
+zip(a: list<A>, b: list<B>) := a.zip_with(b, (x, y) => [x, y])
+zip_with(a: list<A>, b: list<B>, f: (A, B) -> R): list<R> := (1 to min(#a, #b)).map(at => f(a#at, b#at))
+# each item beside its position from 0: `enumerate(["a", "b"])` is [[0, "a"], [1, "b"]]
+enumerate(xs: list<T>) := (1 to #xs).map(at => [at - 1, xs#at])
+# every pair of an item of a and one of b
+cartesian(a: list<A>, b: list<B>) := a.flat_map(x => b.map(y => [x, y]))
+# the items of a and b taken in turns, the longer's rest at the end: `interleave([1, 2, 3], [9])` is [1, 9, 2, 3]
+interleave(a: list<T>, b: list<T>): list<T> := (1 to max(#a, #b)).flat_map(at => a.drop(at - 1).take(1) + b.drop(at - 1).take(1))
+
+# --- cutting
+
+# the lists inside one list, one after another
+flatten(xss: list<list<T>>): list<T> := xss.flat_map(xs => xs)
+# the items in parts of n, the last part what is left: `chunk([1, 2, 3], 2)` is [[1, 2], [3]]
+chunk(xs: list<T>, n: int): list<list<T>> := (0 upto (#xs + positive_size(n, "chunk") - 1) ÷ n).map(at => xs.drop(at * n).take(n))
+# every run of n neighbours: `window([1, 2, 3], 2)` is [[1, 2], [2, 3]]
+window(xs: list<T>, n: int): list<list<T>> := (0 upto #xs - positive_size(n, "window") + 1).map(at => xs.drop(at).take(n))
+# the neighbours: `pairwise([1, 2, 3])` is [[1, 2], [2, 3]]
+pairwise(xs: list<T>): list<list<T>> := xs.window(2)
+positive_size(n: int, word: text): int := if n < 1 then raise "${word} needs a size of at least 1, not ${n}" else n
+# [the first n, the rest]
+split(xs: list<T>, n: int): list<list<T>> := [xs.take(n), xs.drop(n)]
+# [the items f holds for, the others]
+partition(xs: list<T>, f: (T) -> bool): list<list<T>> := [xs.filter(f), xs.filter(x => not f(x))]
+# the items before the first f does not hold for, and the items from it on
+take_while(xs: list<T>, f: (T) -> bool): list<T> := xs.take(kept_count(xs, f))
+drop_while(xs: list<T>, f: (T) -> bool): list<T> := xs.drop(kept_count(xs, f))
+kept_count(xs: list<T>, f: (T) -> bool): int := {
+	failing = xs.index_where(x => not f(x))
+	if failing == 0 then #xs else failing - 1
+}
+last_n(xs: list<T>, n: int): list<T> := xs.drop(max(#xs - n, 0))
+# the items moved n places to the left: `rotate([1, 2, 3], 1)` is [2, 3, 1]
+rotate(xs: list<T>, n: int): list<T> := {
+	if xs is empty { return xs }
+	k = n % #xs
+	xs.drop(k) + xs.take(k)
+}
+# without runs of equal neighbours: `dedupe([1, 1, 2, 1])` is [1, 2, 1]
+dedupe(xs: list<T>): list<T> := {
+	out: list<T> = []
+	for x in xs { if out is empty or out.last != x { out.add(x) } }
+	out
+}
+# n copies of the value: `fill(3, 0)` is [0, 0, 0]
+fill(n: int, value: T): list<T> := (1 to n).map(at => value)
+# JavaScript's concat: a new list of xs, then ys
+concat(xs: list<T>, ys: list<T>): list<T> := xs + ys
+
+# --- choosing
+
+# the item whose key is greatest or least, the first of equal ones
+max_by(xs: list<T>, by: (T) -> K): T := xs.fold(xs#1, (best, x) => if by(x) > by(best) then x else best)
+min_by(xs: list<T>, by: (T) -> K): T := xs.fold(xs#1, (best, x) => if by(x) < by(best) then x else best)
+# the position from 0 of the greatest or least item, the first of equal ones
+argmax(xs: list<T>): int := xs.index_of(xs.max) - 1
+argmin(xs: list<T>): int := xs.index_of(xs.min) - 1
+# [the least item, the greatest]
+minmax(xs: list<T>): list<T> := [xs.min, xs.max]
+# the most frequent item, the first of equally frequent ones
+mode(xs: list<T>): T := xs.max_by(x => #xs.filter(y => y == x))
+
+# --- grouping
+
+# the items by the key `by` gives each: `group(["ab", "c", "ad"], by: w => w[0:1])` is {a: ["ab", "ad"], c: ["c"]}
+group(xs: list<T>, by: (T) -> K): map<K, list<T>> := {
+	groups: map<K, list<T>> = {}
+	for x in xs { groups.setdefault(by(x), []).add(x) }
+	groups
+}
+# how often each item comes: `tally(["a", "b", "a"])` is {a: 2, b: 1}
+tally(xs: list<T>): map<T, int> := {
+	counts: map<T, int> = {}
+	for x in xs { counts[x] = (counts.get(x) ?? 0) + 1 }
+	counts
+}
+# each distinct item beside how often it comes, in first-seen order: `frequencies([3, 1, 3])` is [[3, 2], [1, 1]]
+frequencies(xs: list<T>) := xs.unique.map(x => [x, #xs.filter(y => y == x)])
+# the running results of f: `scan([1, 2, 3], 0, (a, b) => a + b)` is [1, 3, 6]
+scan(xs: list<T>, start: R, f: (R, T) -> R): list<R> := {
+	running = start
+	out: list<R> = []
+	for x in xs {
+		running = f(running, x)
+		out.add(running)
+	}
+	out
+}
+# the running sums: `cumulative_sum([1, 2, 3])` is [1, 3, 6]
+cumulative_sum(xs: list<T>): list<T> := xs.take(1) + xs.drop(1).scan(xs#1, (a, b) => a + b)
+sum_by(xs: list<T>, f: (T) -> R): R := xs.map(f).sum
+
+# --- statistics, of floats; a list of ints is read as its floats
+
+# TODO (card library-widening) one widening instead of these pairs
+# the list, raised as having no value of the word where it is empty
+nonempty(xs: list<float>, word: text): list<float> := if xs is empty then raise "an empty list has no ${word}" else xs
+mean(xs: list<float>): float := nonempty(xs, "mean").sum / float(#xs)
+mean(xs: list<int>): float := mean(xs.map(x => float(x)))
+alias average => mean
+# the middle item of the sorted list, the mean of the middle two for an even count
+median(xs: list<float>): float := quantile(nonempty(xs, "median"), 0.5)
+median(xs: list<int>): float := median(xs.map(x => float(x)))
+# the population variance and standard deviation
+variance(xs: list<float>): float := {
+	m = mean(xs)
+	mean(xs.map(x => (x - m) * (x - m)))
+}
+variance(xs: list<int>): float := variance(xs.map(x => float(x)))
+stdev(xs: list<float>): float := sqrt(variance(xs))
+stdev(xs: list<int>): float := stdev(xs.map(x => float(x)))
+# the q-quantile, q from 0 to 1, between the sorted neighbours linearly (numpy's default, R's type 7): an item itself
+# when q lands on one, `quantile([1.0, 2.0, 3.0], 0.5)` is 2.0, `quantile([1.0, 2.0], 0.5)` 1.5
+quantile(xs: list<float>, q: float): float := {
+	if q < 0.0 or q > 1.0 { raise "quantile ${q} is not between 0 and 1" }
+	sorted = nonempty(xs, "quantile").sorted
+	h = q * float(#sorted - 1)
+	at = int(floor(h))
+	low = sorted#(at + 1)
+	high = sorted#min(at + 2, #sorted)
+	low + (h - float(at)) * (high - low)
+}
+# the p-th percentile, p from 0 to 100: `percentile(xs, 90.0)` is quantile(xs, 0.9)
+percentile(xs: list<float>, p: float): float := if p < 0.0 or p > 100.0 then raise "percentile ${p} is not between 0 and 100" else quantile(xs, p / 100.0)
+# the population covariance of two lists of one length, at least 2 items each
+covariance(xs: list<float>, ys: list<float>): float := {
+	if #xs != #ys { raise "covariance needs lists of the same length" }
+	if #xs < 2 { raise "covariance needs at least 2 items" }
+	mx = mean(xs)
+	my = mean(ys)
+	mean(xs.zip_with(ys, (x, y) => (x - mx) * (y - my)))
+}
+# Pearson's correlation, -1 … 1; lists that do not vary have none
+correlation(xs: list<float>, ys: list<float>): float := {
+	vx = variance(xs)
+	vy = variance(ys)
+	if vx == 0.0 or vy == 0.0 { raise "correlation needs lists that vary" }
+	covariance(xs, ys) / sqrt(vx * vy)
+}
+# the counts of xs in equal-width bins from the least to the greatest: bin i holds [low + (i - 1)w, low + iw), the
+# last also the greatest; equal values all fall in the first bin
+histogram(xs: list<float>, bins: int): list<int> := {
+	if bins <= 0 { raise "histogram needs bins > 0" }
+	low = nonempty(xs, "histogram").min
+	width = (xs.max - low) / float(bins)
+	counts = fill(bins, 0)
+	for x in xs {
+		bin = if width > 0.0 then min(int(floor((x - low) / width)), bins - 1) else 0
+		counts[bin] = counts[bin] + 1
+	}
+	counts
+}
+
+# --- sets of list items
+
+union(a: list<T>, b: list<T>): list<T> := (a + b).unique
+intersection(a: list<T>, b: list<T>): list<T> := a.unique.filter(x => b.contains(x))
+# whether every item of a is in b
+subset(a: list<T>, b: list<T>): bool := a.all(x => b.contains(x))
+superset(a: list<T>, b: list<T>): bool := subset(b, a)
+
+# --- combinatorics and sorted search: orders follow the items' positions; equal items are kept apart
+
+# every order of the items, n! lists: `permutations([1, 2, 3])` is [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]
+permutations(xs: list<T>): list<list<T>> := {
+	if #xs <= 1 { return [xs] }
+	(1 to #xs).flat_map(at => permutations(xs.take(at - 1) + xs.drop(at)).map(rest => [xs#at] + rest))
+}
+# the k-item subsets, each in the list's order: `combinations([1, 2, 3], 2)` is [[1, 2], [1, 3], [2, 3]]
+combinations(xs: list<T>, k: int): list<list<T>> := {
+	if k < 0 { raise "combinations needs k >= 0" }
+	if k == 0 { return [[]] }
+	(1 to #xs - k + 1).flat_map(at => combinations(xs.drop(at), k - 1).map(rest => [xs#at] + rest))
+}
+# every subset, by size then position: `powerset([1, 2])` is [[], [1], [2], [1, 2]]
+powerset(xs: list<T>): list<list<T>> := (0 to #xs).flat_map(k => combinations(xs, k))
+# the position from 1 of the item in the ascending list, the first of equal ones; 0 when it is not there
+binary_search(xs: list<T>, item: T): int := {
+	at = lower_bound(xs, item)
+	if at <= #xs and xs#at == item then at else 0
+}
+# the first position from 1 whose item is not below the item, #xs + 1 when every one is
+lower_bound(xs: list<T>, item: T): int := first_where(xs, x => x >= item)
+# a new ascending list with the item after those equal to it: `insert_sorted([1, 3], 2)` is [1, 2, 3]
+insert_sorted(xs: list<T>, item: T): list<T> := {
+	at = first_where(xs, x => x > item)
+	xs.take(at - 1) + [item] + xs.drop(at - 1)
+}
+# the first position from 1 of an ascending list whose item fits, #xs + 1 when none does, by halving
+first_where(xs: list<T>, fits: (T) -> bool): int := {
+	low = 1
+	high = #xs + 1
+	while low < high {
+		middle = (low + high) ÷ 2
+		if fits(xs#middle) { high = middle } else { low = middle + 1 }
+	}
+	low
+}

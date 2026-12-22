@@ -1,0 +1,18 @@
+# the forms wiki/switch.md shows that wap builds: catch-all cases, a case that fits nothing, switch as map indexing,
+# an else taking the whole expression
+use test.check
+
+check("other takes what no case took", match 3 { 1 => "one"; other => "many" }, "many")
+check("_ takes what no case took", match 3 { 1 => "one"; _ => "many" }, "many")
+check("default takes what no case took", match 3 { 1 => "one"; default => "many" }, "many")
+check("else takes what no case took", match 3 { 1 => "one"; else => "many" }, "many")
+check("a value no case fits is an error", try match 3 { 1 => "one"; 2 => "two" } else "no case", "no case")
+check("a map of actions indexed", {green: "woods!", red: "fire!"}["red"], "fire!")
+check("an else takes the whole expression after it", if no {1} else 3+1, 4)
+polarity(n: int) := match n { x if x < 0 => "negative"; x if x > 0 => "positive"; _ => "zero" }
+check("a guard that fails leaves the value to the arms after it", [polarity(-1), polarity(0), polarity(3)], ["negative", "zero", "positive"])
+bulk(shape: list<int>) := match shape { [w, h] if w * h > 10 => "big"; [w, h] => "small"; _ => "none" }
+check("a guard on a pattern leaves the value to the arms after it", [bulk([3, 4]), bulk([1, 2]), bulk([])], ["big", "small", "none"])
+check("a range spans the ints in it, one left open too", [70 in 65.., 19 in 13..20, 20 in 13..20], [yes, yes, no])
+kind_of(v: any) := match v { ø => "none"; 13..20 => "teen"; 301 | 302 => "moved"; t: text => t + "!"; n if n == 5 => "five"; _ => "other" }
+check("keys of every kind stand in one match", [kind_of(ø), kind_of(19), kind_of(302), kind_of("a"), kind_of(5), kind_of(1.5)], ["none", "teen", "moved", "a!", "five", "other"])

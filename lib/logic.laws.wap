@@ -1,0 +1,4 @@
+# The laws of the logic (logic.wap), read by `wap verify`; their proofs are in logic.proof.wap.
+use logic
+
+law and_swap(a: Prop, b: Prop, h: And(a, b)): And(b, a)

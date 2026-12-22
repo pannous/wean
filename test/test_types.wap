@@ -1,0 +1,136 @@
+# wap's typing stage (core/analyze/types.wap): every value's type, and the function each call means. A call picks
+# among a name's definitions by its arguments' types, then by the type wanted; a parameter without a type makes one
+# version of the function per tuple of argument types.
+# The checks that declare a name the types module has too are in test_types_own.wap; test/wap/test_types.sh keeps the one
+# that a class of the same fields declared beside it breaks
+use test.check
+
+by_argument(x: int) := 1
+by_argument(x: text) := 2
+check("a call picks the definition its argument's type fits", (by_argument "ab"), 2)
+by_result(): int := 4
+by_result(): float := 2.5
+wanted: int = by_result()
+check("a call picks the definition whose result is the type wanted", wanted, 4)
+untyped(x) := x
+untyped_text = untyped "ab"
+check("a parameter without a type takes each type it is called with", (untyped 5), 5)
+same(n: int): int := n
+check("a written result type", same(6), 6)
+typed_variable: int = 3
+check("a typed variable", typed_variable, 3)
+first_of_two(a: int, b: text) := a
+check("two typed parameters", first_of_two(3, "b"), 3)
+check("bools compare equal when both are no: no == no", no == no, yes)
+class P { x: int }
+x_of(p: P) := p.x
+check("a one-letter name the program declares is that type, not a generic letter", x_of(P(4)) + 1, 5)
+check("=== is equal and of one type: 1 === 1", 1 === 1, yes)
+check("=== is equal and of one type: 0 === no", 0 === no, no)
+check("=== is equal and of one type: \"ab\" === \"ab\"", "ab" === "ab", yes)
+check("=== is equal and of one type: 1 !== 2", 1 !== 2, yes)
+plus_one(x: int?) := if x != ø then x + 1 else 0
+check("an optional int takes an int or ø, its value read where a condition found it present, ?? giving a default: plus_one(4) + plus_one(ø)", plus_one(4) + plus_one(ø), 5)
+check("an optional int takes an int or ø, its value read where a condition found it present, ?? giving a default: ø ?? 3", ø ?? 3, 3)
+# any holds every value, number an int or a float (core/node.warp's Data(value: any))
+one_of_any(x: any) := 1
+check("any value fits any", one_of_any(3) + one_of_any("ab") + one_of_any([1]) + one_of_any(2.5), 4)
+two_of_number(x: number) := 2
+check("an int or a float fits a number", two_of_number(3) + two_of_number(2.5), 4)
+# a function's written result type is its type, whatever its body gives that fits it
+nothing_of(a: int) as int? := ø
+one_of_optional(x: int?) := 1
+check("the written result type wins", text(missing(nothing_of(1))) + " " + text(one_of_optional(nothing_of(1))), "yes 1")
+enum Holder { Held(value: any) }
+check("a case with an any field shows it", show(Held(3)), "Held(3)")
+# a name given only ø holds an optional whose type its uses settle; a generic function given a type not settled yet is
+# typed once it is
+held = ø
+count_of(xs: list<T>): int := #xs
+late = []
+counted = count_of(late)
+late += [5]
+check("a name given only ø is an optional of the type its uses give: text(missing(held))", text(missing(held)), "yes")
+check("a name given only ø is an optional of the type its uses give: text(if missing(held) then 3 else held!)", text(if missing(held) then 3 else held!), "3")
+check("a name given only ø is an optional of the type its uses give: text(counted + #late)", text(counted + #late), "1")
+anys: list<any> = [1, 2.5, "a b", yes]
+check("a list of any holds values of several types", anys.map(x => show(x)), ["1", "2.5", '"a b"', "yes"])
+# `x is w`: a type's word tests the type, a predicate's word calls it (wiki keyword.md: `x = []; x is empty` is yes)
+nothing_yet = []
+# a bare generic's word tests for any of its instances: a list value is a list whatever its items
+check("a list is a list, a map a map, whatever their item types: [1] is list", [1] is list, yes)
+check("a list is a list, a map a map, whatever their item types: [\"a\"] is list", ["a"] is list, yes)
+check("a list is a list, a map a map, whatever their item types: \"a\" is list", "a" is list, no)
+check("a list is a list, a map a map, whatever their item types: {\"a\": 1} is map", {"a": 1} is map, yes)
+check("is with a predicate word calls it: nothing_yet is empty", nothing_yet is empty, yes)
+check("is with a predicate word calls it: \"a\" is empty", "a" is empty, no)
+check("is with a predicate word calls it: 4 is even", 4 is even, yes)
+check("is with a predicate word calls it: 3 is int", 3 is int, yes)
+# a char literal where a letter bound to text is wanted reads as that text, as where text is written
+letters: list<text> = ["a", "bc"]
+has_key(m: map<K, V>, key: K): bool := yes
+check("a char literal for a letter bound to text: letters.contains(\"a\")", letters.contains("a"), yes)
+check("a char literal for a letter bound to text: {a: 1}.has_key(\"c\")", {a: 1}.has_key("c"), yes)
+first_char(c: codepoint): text := c
+check("a code point is its text where a text is wanted", first_char('a'), "a")
+narrowed(n: number) := if n is int then n + 1 else 0
+check("a number tested for int is an int where the test holds: narrowed(3)", narrowed(3), 4)
+check("a number tested for int is an int where the test holds: narrowed(2.5)", narrowed(2.5), 0)
+check("a value as a type is the type's function of it", (97 as codepoint as text) + (Op.Define as text) + (3 as text), "a:=3")
+class Q { x: int }
+check("two lists and two instances are equal by their parts: [1, 2] == [1, 2]", [1, 2] == [1, 2], yes)
+check("two lists and two instances are equal by their parts: [1, 2] == [1, 3]", [1, 2] == [1, 3], no)
+check("two lists and two instances are equal by their parts: Q(1) == Q(1)", Q(1) == Q(1), yes)
+check("two lists and two instances are equal by their parts: Q(1) != Q(2)", Q(1) != Q(2), yes)
+as_int(x: any): int := prim cast(x)
+as_text(x: any): text := prim cast(x)
+check("an any cast to the type it holds: text(as_int(3) + 1)", text(as_int(3) + 1), "4")
+check("an any cast to the type it holds: as_text(\"ab\")", as_text("ab"), "ab")
+cs: list<char> = ["a", "b"]
+read_char = ""
+read_char = cs[1]
+char_at(at: int) as text := cs[at]
+XS = ["a", "b"]
+letter_at(i: int) as text? := {
+	if i > 0 { return XS#i }
+	ø
+}
+check("a character is read as its text wherever a text is wanted: read_char", read_char, "b")
+check("a character is read as its text wherever a text is wanted: char_at(0)", char_at(0), "a")
+check("a character is read as its text wherever a text is wanted: letter_at(1) ?? \"none\"", letter_at(1) ?? "none", "a")
+check("a character is read as its text wherever a text is wanted: letter_at(0) ?? \"none\"", letter_at(0) ?? "none", "none")
+kind_of(t: Node?) as text := if t is text then "text" else if t is symbol then text(t) else "other"
+is_text(x: text) as bool := x is text
+check("a kind word after is on a Node tests its case, beside a maker of that name; on a text it is the type: kind_of(Text(\"b\")) + kind_of(symbol(\"a\")) + kind_of(Empty)", kind_of(Text("b")) + kind_of(symbol("a")) + kind_of(Empty), "textaother")
+check("a kind word after is on a Node tests its case, beside a maker of that name; on a text it is the type: text(is_text(\"a\"))", text(is_text("a")), "yes")
+optionals(x: int) as list<int?> := [x]
+class C { ps: list<int?> = [] }
+d: list<int?> = [1, 2]
+check("a list of optionals is the type of a result, a field or a variable: #optionals(1)", #optionals(1), 1)
+check("a list of optionals is the type of a result, a field or a variable: #C().ps", #C().ps, 0)
+check("a list of optionals is the type of a result, a field or a variable: #d", #d, 2)
+# a type's word after is tests the type, never its conversion as a predicate (wiki/bool.md)
+is_bool(value: any): bool := value is bool
+check("a number held as any is no yes/no: is_bool(3)", is_bool(3), no)
+check("a map held as any is no yes/no: is_bool({k: \"deep\"})", is_bool({k: "deep"}), no)
+# a value as a type with parts is held as that type (wiki/type.md)
+check("an empty list typed by as, inside a map: #({items: [] as list<text>}#\"items\")", #({items: [] as list<text>}#"items"), 0)
+class Flagged { on: bool }
+is_flagged(value: any): bool := value is Flagged
+check("a declared class after is tests the type: is_flagged(3)", is_flagged(3), no)
+check("a declared class after is tests the type: is_flagged(Flagged(yes))", is_flagged(Flagged(yes)), yes)
+bool_or_other(value: any): text := if value is bool then "bool" else "other"
+check("is bool tests the type of a value held as any", [bool_or_other(8080), bool_or_other(2.5), bool_or_other("x"), bool_or_other(yes)], ["other", "other", "other", "bool"])
+# two casts in one expression, each held in a place of its own
+cast_last(value: any): map<text, any> := (value as list<any>).last as map<text, any>
+cast_item: map<text, any> = {a: 2}
+check("two casts in one expression: cast_last([1, cast_item])#\"a\"", cast_last([1, cast_item])#"a", 2)
+# where both arms of an if give a name another type, it holds their union (wiki/type.md "Writing a type")
+both_arms = 1
+if #cast_item == 1 { both_arms = "a" } else { both_arms = 2.5 }
+check("where both arms of an if give a name another type, it holds what the taken arm gave", "${both_arms}", "a")
+# a type's parameters are written as the arguments all at once, so an argument naming another parameter stays itself (wiki/type.md)
+class Z { n: int }
+type firsts(Y, Z) = list<Y>
+firsts_held: firsts(Z, int) = [Z(7)]
+check("a type's argument named like another of its parameters stays the argument", "${firsts_held#1.n}", "7")

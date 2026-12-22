@@ -1,0 +1,8 @@
+# lib/R.wap's words for programs ported from R (decision foreign-spellings)
+use test.check
+use R
+
+check("sapply maps a function over a list", sapply([1, 2, 3], x => x * 2), [2, 4, 6])
+check("lapply maps too", lapply(["a", "b"], t => t + "!"), ["a!", "b!"])
+check("c of a list is the list", c([4, 5]), [4, 5])
+check("vapply maps a function over a list", vapply([4, 9], x => x * x), [16, 81])

@@ -1,0 +1,238 @@
+/* The typing stage's dispatch (core/analyze/types.wap typed_form) calls this code to type tests and choices.
+   A condition is yes or no, and its arms read variables it finds present or of a type. */
+
+use folder
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use kernel.levels
+use kernel.terms
+use kernel.primitives
+use core.rules.typed
+
+# A proposition decides nothing when the program runs: an if, a while or an until on one is refused.
+UNDECIDABLE := "refused by undecidable condition: whether this holds is a proposition, which wap cannot compute; prove it, or test a bool"
+
+/* A choice: its condition a bool, each part expected the If's type; with both parts of one type (a part that never
+   finishes fits any) the If has it
+   An optional variable tested, `if x != ø`, is its value in the arm where it is present, `x!`; a variable tested of a
+   type, `x is int`, is of that type in the then-arm; `a and b` finds what both find, `a or b` what neither does. Where one arm never finishes,
+   what the other finds holds after the If too, `if x == ø { return }` leaving x present for the statements after it;
+   a loop's body, a match's arm and a try's parts keep such findings to themselves, as an If's arm does. */
+if_typed(n: Node, condition: Node, then_part: Node, else_part: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	tested = condition_typed(condition, s, f, yes)
+	/* an If's kind rules fire once its condition is typed, before its arms: over a proposition `a and b` is And and `a or
+	   b` Or (sugar/conditions.wap); any other If on a proposition is refused */
+	arms = [then_part, else_part].map(arm => with_fact(arm, Fact.TypedHole, False))
+	early = rule_rewritten(refitted(If(tested, arms#1, arms#2), n), s, f, expected)
+	if early != ø { return early! }
+	if is_prop(value_type(tested)) { refused(condition, UNDECIDABLE) }
+	# A test known while typing, `x is T` of an x of a type, chooses its arm here: the other is never typed.
+	known = known_arm(tested)
+	if known != ø {
+		live = typed_form([then_part, else_part]#known, s, f, expected)
+		return with_type_of(refitted(Block([tested, live]), n), value_type(live))
+	}
+	findings = found(condition, tested, s, f)
+	# each arm's checks know its test's answer there, yes or no, as they know a decision made before them
+	typed = parts_met(n, 2, at => {
+		knowing(tested, f, [(TYPES.environment.literals!).yes_case, (TYPES.environment.literals!).no_case]#at)
+		present_typed([then_part, else_part]#at, findings.filter(finding => finding.arm == at), s, f, expected)
+	}, s, f, expected)
+	# Each arm is held as the type joining both: `if c then 'a' else ""` is a text.
+	chosen = parts_fitted(typed, s, f, expected)
+	finishing = (1 to 2).filter(at => not jumps(chosen#at))
+	if #finishing == 1 { f.present += findings.filter(finding => finding.arm == finishing#1) }
+	joined_of(refitted(If(tested, chosen#1, chosen#2), n), chosen, s, expected)
+}
+known_arm(tested: Node) as int? := match tested {
+	Block(items) => if items.last is True then 1 else if items.last is False then 2 else ø
+	_ => ø
+}
+/* Each variable in an arm is read as its finding's type while the arm is typed; an arm whose place wants a value is
+   converted to it there, so its term is read under the arm's own premises (fits.wap at_tails rebuilds none later) */
+present_typed(part: Node, known: list<Finding>, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	before = f.present
+	# A new list keeps the narrowing within its arm; `+=` would also change the list held by `before`.
+	f.present = before + known
+	typed = typed_form(part, s, f, expected)
+	if wants_value(expected) { typed = as_wanted(typed, expected, s, f) }
+	f.present = before
+	typed
+}
+/* A condition finds facts about its variables from the condition as written and as typed.
+   `a and b` (If(a, b, no)) finds what each part finds in its then-arm. */
+found(condition: Node, tested: Node, s: TypingState, f: TypeFrame) as list<Finding> := {
+	held = f.held.find(held => held.key == path_key(condition) ?? "")
+	if held != ø { return (held!).findings }
+	parts = both_parts(condition)
+	typed_parts = both_parts(tested)
+	if parts != ø and typed_parts != ø {
+		return (found(parts.first, typed_parts.first, s, f) + found(parts.second, typed_parts.second, s, f)).filter(finding => finding.arm == parts.arm)
+	}
+	# a test typing writes anew, a subtype's condition called, keeps what it tests on the code as written
+	one = present_tested(condition, tested, s, f) ?? type_tested(tested) ?? type_tested(condition) ?? subset_found(tested, s, f)
+	if one == ø then [] else [one]
+}
+/* the path a condition finds present, of its value's type: `not missing(x)`, `not missing(m.pattern)` and `if x` in the
+   then-arm, `missing(x)` in the else-arm (`x != ø` and `x == ø`, sugar/conditions.wap); ø for any other
+   condition */
+present_tested(condition: Node, tested: Node, s: TypingState, f: TypeFrame) as Finding? := match condition {
+	Symbol(name) => if is_variable(condition) then found_present(condition, 1, variable_type(condition, s, f), part => is_missing(part) or is_error(part), s.el) else ø
+	Call(called, arguments) => if #arguments != 1 then ø else if text(called) == MISSING_WORD then found_present(arguments#1, 2, first_argument_type(tested), is_missing, s.el) else if text(called) == NOT_WORD then flipped(present_tested(arguments#1, first_argument(tested), s, f)) else ø
+	_ => ø
+}
+/* A path found present in an arm has its type's parts except those found away (ø, and an Error where its truth is
+   tested); a path with no such parts gives ø. */
+found_present(path: Node, arm: int, type: Term?, away: (Term) -> bool, el: Elaboration) as Finding? := {
+	key = path_key(path) ?? return ø
+	if type == ø or has_unknowns(type, el) { return ø }
+	parts = union_parts(type!)
+	present = parts.filter(part => not away(part))
+	if present is empty or #present == #parts { return ø }
+	Finding(key, arm, union_type(present))
+}
+is_missing(type: Term) as bool := type == EMPTY_TERM
+# A typed call's first argument has this type, as `m.pattern` does in `m.pattern != ø`.
+first_argument_type(tested: Node) as Term? := match tested {
+	Call(called, arguments) => if arguments is empty then ø else value_type(arguments#1)
+	_ => ø
+}
+/* the variable a typed condition finds of a type, in the then-arm: `x is int` of a number x, a narrowing's test of a
+   value of its parent (core/analyze/shapes.wap narrowing_test), its subject the value it tests */
+type_tested(tested: Node) as Finding? := {
+	type = fact_type(fact_of(tested, TESTED)) ?? return ø
+	subject = match tested {
+		Prim(operation, arguments) => arguments#1
+		# a boxed value's test, its holding tested first, finds nothing
+		If(condition, then_part, else_part) => return ø
+		Case(value, arms) => value
+		Call(called, arguments) => arguments.last
+		_ => return ø
+	}
+	found_of_type(subject, type)
+}
+/* a path found of the type a test names, in the then-arm; ø for none, and for a bare list or map, whose any's calls
+   reach the definitions for the type it holds when the program runs */
+found_of_type(path: Node, type: Term?) as Finding? := found_keyed(path_key(path) ?? return ø, type)
+found_keyed(key: text, type: Term?) as Finding? := {
+	if names_bare_kind(type) { return ø }
+	Finding(key, 1, type ?? return ø)
+}
+/* a variable a condition finds of a subtype, in the then-arm: the kernel finds the condition the subtype's at the
+   variable, which holds the subtype's parent: `#line == 1` of a text line, `text where #it == 1`, never of a list */
+subset_found(tested: Node, s: TypingState, f: TypeFrame) as Finding? := {
+	/* read by Γ, as typing reads, so the terms typing wrote are read as they are and no callee is entered, on a checker
+	   of its own; code of no Γ, a function outside the kernel's fragment, finds none. The variable found is a binder's,
+	   a parameter's or a let's, its key the path's */
+	reading = checked_apart(f.gamma ?? return ø)
+	subtypes = TYPES.subtypes.values.filter(each => condition_reads(each.condition) is empty)
+	waited = s.waiting
+	read = entered_only(s, () => term_of(tested, reading))
+	# a call typing cannot read yet leaves the condition finding nothing, not the node typed around it waiting
+	s.waiting = waited
+	statement = read ?? return ø
+	for subtype in subtypes {
+		subject = condition_subject(statement, subtype.word, reading) ?? continue
+		place = (1 to #reading.variables).list().find(at => variable_id(reading.variables#at) == variable_id(subject)) ?? continue
+		return found_keyed(reading.binders#place, subtype.word)
+	}
+	ø
+}
+is_variable(n: Node) as bool := n is symbol and has_fact(n, DEFINED_AT)
+MISSING_WORD := "missing"
+NOT_WORD := "not"
+# A condition's negation finds in one arm what the condition finds in the other.
+flipped(finding: Finding?) as Finding? := if finding == ø then ø else Finding(finding.key, 3 - finding.arm, finding.type)
+first_argument(tested: Node) as Node := match tested { Call(called, arguments) => arguments#1; _ => tested }
+# A condition is a bool; an If's condition may be a proposition for its kind rules, but any other is refused.
+condition_typed(condition: Node, s: TypingState, f: TypeFrame, propositions: bool = no) as Node := {
+	# nothing is assigned where yes or no is read: `if x = 2` compares (wiki/assignment.md)
+	typed = match condition { Set(place, value) => word_called(condition, EQUALITY_WORD, [place, value].map(part => typed_form(part, s, f, ø)), BOOL_TERM, s, f); _ => typed_form(condition, s, f, BOOL_TERM) }
+	if is_prop(value_type(typed)) { if propositions { return typed }; refused(condition, UNDECIDABLE) }
+	tested = truth_of(typed, s, f)
+	if not typed_bool(tested) { refused(condition, "a condition is yes or no") }
+	tested
+}
+/* A value as a condition reads it (wiki/truthiness.md): a bool as it is, a choice by its parts' truth, a block whole, `xs and o` is
+   If(xs, o, no), a boxed value by the value it holds, any other value by the types module's truthy, an empty list, text,
+   0 or ø no; truthy called at an arm's tail holds its term under the Γ around the choice, and the choice its own */
+TRUTHY := "truthy"
+# whether a typed value is a bool; a call's result is named, as conditions find only paths
+typed_bool(n: Node) as bool := {
+	type = value_type(n)
+	type != ø and type == BOOL_TERM
+}
+truth_of(given: Node, s: TypingState, f: TypeFrame?) as Node := {
+	typed = unboxed(given)
+	if typed_bool(typed) { return typed }
+	tails = if typed is Block then ø else at_tails(typed, part => truth_of(part, s, f))
+	if tails != ø then termed(with_type_of(tails!, BOOL_TERM), s, f) else if value_type(typed) == ø then typed else word_called(typed, TRUTHY, [typed], ø, s, f)
+}
+/* A type test, `x is T`, left unbound by the binding analysis (core/analyze/scope.wap type_test_bound), a bool: for a
+   case, whether x is that case, the Case `match x { T => yes; _ => no }`; for a type's name, whether x is of that type,
+   known here (x still runs), a part of a union or a number is of it, or for a value any, a union or a number holds, asked at run time;
+   a base's value is no `<` subtype's until `as` makes it one, `3 is Color` no (wiki/subtype.md) */
+type_test_typed(n: Node, arguments: list, s: TypingState, f: TypeFrame) as Node := {
+	subject = arguments#1
+	tested = arguments#2
+	# A shape, `n is Record`, is tested by its pattern (core/analyze/shapes.wap).
+	written = shaped(type_term(tested), s)
+	# A subtype's condition tests only a value its parent takes: `65 is char` is no because an int is not a text.
+	if subset_condition(written) != ø {
+		given = typed_form(subject, s, f, ø)
+		if conversion(value_type(given), narrowed_type(written), s) == ø { return known_tested(given, no, n, s, f) }
+		# The test uses the typed value so it knows when the value is boxed (core/analyze/shapes.wap narrowing_tested).
+		subject = with_fact(given, Fact.TypedHole, True)
+	}
+	if narrowed_type(written) != ø { return typed_form(narrowing_test(subject, written, n, s), s, f, ø) }
+	if is_bound(tested, DefinitionKind.Case) {
+		return typed_form(placed_like(Case(subject, [Arm(tested, True), Arm(symbol(WILDCARD), False)]), n), s, f, ø)
+	}
+	typed = typed_form(subject, s, f, result_chosen(subject, written, s))
+	type = value_of(typed, "to test")
+	# A Node kind's word, `n is symbol`, tests the kind (core/analyze/shapes.wap kind_named).
+	kind = kind_named(tested, type, s)
+	if kind != ø { return typed_form(narrowing_test(subject, kind, n, s), s, f, ø) }
+	if not names_type(tested, s) {
+		refused(tested, "is: ${tested} names no type and no test: define a type ${tested}, or ${tested}(x): bool")
+	}
+	/* a trait, `x is Comparable`: an any or a union by whether it holds, when the program runs, the trait's held value or
+	   a value of a type doing the trait's words; any other value by whether its type does them (core/analyze/calls.wap conforms) */
+	held = held_where_trait(written)
+	if held != written and tested_when_run(held, type, s.records) and type != held {
+		return boxed_tested(typed, union_type([held] + conformers(written, s)), n)
+	}
+	if protocol_named(s.records, written) != ø { return known_tested(typed, conforms(type, written, s), n, s, f) }
+	# a union may hold a value of a bare kind, `x is map` of an int or map<text, int>
+	held_kind = is_union(type) and union_parts(type).any(part => bare_fit(part, written, s))
+	if held_kind or tested_when_run(written, type, s.records) and type != written { return boxed_tested(typed, written, n) }
+	# a value a declared read makes a T, `float(n: int)`: one that reads back as itself, `3 is float`, never 2^53 + 1
+	read = new_reads(written, s.records.reads).find(read => conversion(type, read.given, s) == Conversion.Same)
+	if read != ø { return read_back(typed, (read!).word, (read!).given, n, s, f) }
+	known_tested(typed, conversion(type, written, s) in [Conversion.Same, Conversion.Read, Boxed], n, s, f)
+}
+/* whether a value made another type's by a word is itself again, read back by its own type's word, `int(float(x)) == x`;
+   no where the read back raises, `int(float(2^63 - 1))` (wiki/subtype.md), the value tested computed once, outside the catch */
+read_back(typed: Node, word: text, given: Term, at: Node, s: TypingState, f: TypeFrame) as Node := {
+	kept = held_value(typed, s)
+	back = word_called(at, EQUALITY_WORD, [word_called(at, type_word(given), [word_called(at, word, [kept#2], ø, s, f)], ø, s, f), kept#2], ø, s, f)
+	ignored = identified(with_binding(placed_like(symbol(WILDCARD), at), DefinitionKind.Parameter), s.ids)
+	tested = typed_form(placed_like(Try(with_fact(back, Fact.TypedHole, True), placed_like(Fn(List([with_fact(ignored, DEFINED_AT, ignored)], Round, Comma), False), at)), at), s, f, BOOL_TERM)
+	typed_like(placed_like(Block([kept#1, tested]), at), tested)
+}
+# The program's types implement a trait's words; every record is known when typing runs. A subtype of a plain value,
+# `type hex < int`, is held as that value, so it is no record a test of an any meets.
+conformers(class: Term, s: TypingState) as list<Term> := s.records.items.filter(record => annotation(record, Protocol) == ø).map(record_term).filter(type => declared_base(type, s.records) == ø and conforms(type, class, s))
+# A test answered at compile time still runs the tested value for its effects.
+known_tested(typed: Node, holds: bool, n: Node, s: TypingState, f: TypeFrame) as Node := {
+	known = typed_form(if holds then True else False, s, f, ø)
+	with_type_of(placed_like(Block([typed, known]), n), value_type(known))
+}
+# The test checks the type of a value held by an any when the program runs.
+boxed_tested(held: Node, type: Term, at: Node) as Node := with_fact(with_type_of(placed_like(Prim(symbol(text(BoxedTest)), [held]), at), BOOL_TERM), TESTED, type_fact(type))
+/* A type test's word names a type if it is built in, a record's or a generic letter; a written compound type,
+   `list<int>` or `int where it > 0`, is also a type. */
+names_type(tested: Node, s: TypingState) as bool := if not tested is symbol then is_type_written(tested) else TYPE_WORDS.contains(text(tested)) or WORD_LAYOUTS.has(text(tested)) or record_named(s.records, type_term(tested)) != ø or is_letter(type_term(tested)) or universe_written(tested) != ø

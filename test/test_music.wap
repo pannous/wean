@@ -1,0 +1,5 @@
+# lib/music.wap: another name of sound (wiki/sound.md)
+use music
+use test.check
+check("use music gives sound's notes", hertz(A4), 440.0)
+check("use music gives sound's midi numbers", midi(A4), 69)

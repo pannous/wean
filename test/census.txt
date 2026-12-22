@@ -1,0 +1,3305 @@
+== wap/compiler.wap
+ok	57 statements, 32 lowered, 32 bound, typed: yes, emitted: yes
+functions	typed 14 of 14 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/calls.wap
+ok	180 statements, 175 lowered, 175 bound, typed: yes, emitted: yes
+functions	typed 130 of 130 functions (40 typed by their calls), 0 places typed any
+== wap/core/analyze/conditions.wap
+ok	39 statements, 28 lowered, 28 bound, typed: yes, emitted: yes
+functions	typed 26 of 26 functions (2 typed by their calls), 0 places typed any
+== wap/core/analyze/courses.wap
+ok	39 statements, 50 lowered, 50 bound, typed: yes, emitted: yes
+functions	typed 43 of 43 functions (3 typed by their calls), 0 places typed any
+== wap/core/analyze/data.wap
+ok	33 statements, 31 lowered, 31 bound, typed: yes, emitted: yes
+functions	typed 24 of 24 functions (6 typed by their calls), 0 places typed any
+== wap/core/analyze/declarations.wap
+ok	69 statements, 70 lowered, 70 bound, typed: yes, emitted: yes
+functions	typed 62 of 62 functions (5 typed by their calls), 0 places typed any
+== wap/core/analyze/definers.wap
+ok	14 statements, 10 lowered, 10 bound, typed: yes, emitted: yes
+functions	typed 10 of 10 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/dispatch.wap
+ok	75 statements, 80 lowered, 80 bound, typed: yes, emitted: yes
+functions	typed 57 of 57 functions (17 typed by their calls), 0 places typed any
+== wap/core/analyze/effects.wap
+ok	76 statements, 87 lowered, 87 bound, typed: yes, emitted: yes
+functions	typed 76 of 76 functions (4 typed by their calls), 0 places typed any
+== wap/core/analyze/fits.wap
+ok	73 statements, 68 lowered, 68 bound, typed: yes, emitted: yes
+functions	typed 61 of 61 functions (6 typed by their calls), 0 places typed any
+== wap/core/analyze/flow.wap
+ok	32 statements, 30 lowered, 30 bound, typed: yes, emitted: yes
+functions	typed 27 of 27 functions (2 typed by their calls), 0 places typed any
+== wap/core/analyze/function_values.wap
+ok	32 statements, 23 lowered, 23 bound, typed: yes, emitted: yes
+functions	typed 17 of 17 functions (6 typed by their calls), 0 places typed any
+== wap/core/analyze/groups.wap
+ok	3 statements, 7 lowered, 7 bound, typed: yes, emitted: yes
+functions	typed 4 of 4 functions (2 typed by their calls), 0 places typed any
+== wap/core/analyze/holes.wap
+ok	44 statements, 67 lowered, 67 bound, typed: yes, emitted: yes
+functions	typed 54 of 54 functions (6 typed by their calls), 0 places typed any
+== wap/core/analyze/inductives.wap
+ok	58 statements, 59 lowered, 59 bound, typed: yes, emitted: yes
+functions	typed 50 of 50 functions (5 typed by their calls), 0 places typed any
+== wap/core/analyze/laws.wap
+ok	23 statements, 8 lowered, 8 bound, typed: yes, emitted: yes
+functions	typed 7 of 7 functions (1 typed by their calls), 0 places typed any
+== wap/core/analyze/letters.wap
+ok	60 statements, 53 lowered, 53 bound, typed: yes, emitted: yes
+functions	typed 49 of 49 functions (4 typed by their calls), 0 places typed any
+== wap/core/analyze/library.wap
+ok	10 statements, 14 lowered, 14 bound, typed: yes, emitted: yes
+functions	typed 12 of 12 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/loops.wap
+ok	30 statements, 14 lowered, 14 bound, typed: yes, emitted: yes
+functions	typed 14 of 14 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/matching.wap
+ok	40 statements, 33 lowered, 33 bound, typed: yes, emitted: yes
+functions	typed 30 of 30 functions (3 typed by their calls), 0 places typed any
+== wap/core/analyze/modules.wap
+ok	25 statements, 16 lowered, 16 bound, typed: yes, emitted: yes
+functions	typed 15 of 15 functions (1 typed by their calls), 0 places typed any
+== wap/core/analyze/names.wap
+ok	26 statements, 34 lowered, 34 bound, typed: yes, emitted: yes
+functions	typed 31 of 31 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/recursion.wap
+ok	54 statements, 47 lowered, 47 bound, typed: yes, emitted: yes
+functions	typed 36 of 36 functions (8 typed by their calls), 0 places typed any
+== wap/core/analyze/scope.wap
+ok	118 statements, 105 lowered, 105 bound, typed: yes, emitted: yes
+functions	typed 94 of 94 functions (11 typed by their calls), 0 places typed any
+== wap/core/analyze/shapes.wap
+ok	34 statements, 26 lowered, 26 bound, typed: yes, emitted: yes
+functions	typed 26 of 26 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/sizes.wap
+ok	13 statements, 6 lowered, 6 bound, typed: yes, emitted: yes
+functions	typed 6 of 6 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/statements.wap
+ok	44 statements, 41 lowered, 41 bound, typed: yes, emitted: yes
+functions	typed 34 of 34 functions (4 typed by their calls), 0 places typed any
+== wap/core/analyze/terms.wap
+ok	179 statements, 193 lowered, 193 bound, typed: yes, emitted: yes
+functions	typed 155 of 155 functions (29 typed by their calls), 0 places typed any
+== wap/core/analyze/types.wap
+ok	116 statements, 146 lowered, 146 bound, typed: yes, emitted: yes
+functions	typed 123 of 123 functions (11 typed by their calls), 0 places typed any
+== wap/core/analyze/unify.wap
+ok	19 statements, 12 lowered, 12 bound, typed: yes, emitted: yes
+functions	typed 12 of 12 functions (0 typed by their calls), 0 places typed any
+== wap/core/analyze/variables.wap
+ok	32 statements, 30 lowered, 30 bound, typed: yes, emitted: yes
+functions	typed 26 of 26 functions (3 typed by their calls), 0 places typed any
+== wap/core/bindings.wap
+ok	40 statements, 48 lowered, 48 bound, typed: yes, emitted: yes
+functions	typed 42 of 42 functions (4 typed by their calls), 0 places typed any
+== wap/core/emit/emitter.wap
+ok	50 statements, 60 lowered, 60 bound, typed: yes, emitted: yes
+functions	typed 53 of 53 functions (3 typed by their calls), 0 places typed any
+== wap/core/emit/equality.wap
+ok	21 statements, 18 lowered, 18 bound, typed: yes, emitted: yes
+functions	typed 15 of 15 functions (2 typed by their calls), 0 places typed any
+== wap/core/emit/erasure.wap
+ok	13 statements, 9 lowered, 9 bound, typed: yes, emitted: yes
+functions	typed 9 of 9 functions (0 typed by their calls), 0 places typed any
+== wap/core/emit/function_values.wap
+ok	22 statements, 15 lowered, 15 bound, typed: yes, emitted: yes
+functions	typed 15 of 15 functions (0 typed by their calls), 0 places typed any
+== wap/core/emit/functions.wap
+ok	40 statements, 36 lowered, 36 bound, typed: yes, emitted: yes
+functions	typed 35 of 35 functions (0 typed by their calls), 0 places typed any
+== wap/core/emit/host.wap
+ok	43 statements, 35 lowered, 35 bound, typed: yes, emitted: yes
+functions	typed 35 of 35 functions (0 typed by their calls), 0 places typed any
+== wap/core/emit/lists.wap
+ok	35 statements, 30 lowered, 30 bound, typed: yes, emitted: yes
+functions	typed 29 of 29 functions (0 typed by their calls), 0 places typed any
+== wap/core/emit/memory.wap
+ok	1 statements, 5 lowered, 5 bound, typed: yes, emitted: yes
+functions	typed 3 of 3 functions (1 typed by their calls), 0 places typed any
+== wap/core/emit/patterns.wap
+ok	32 statements, 33 lowered, 33 bound, typed: yes, emitted: yes
+functions	typed 31 of 31 functions (0 typed by their calls), 0 places typed any
+== wap/core/emit/places.wap
+ok	42 statements, 39 lowered, 39 bound, typed: yes, emitted: yes
+functions	typed 36 of 36 functions (2 typed by their calls), 0 places typed any
+== wap/core/emit/primitives.wap
+ok	44 statements, 37 lowered, 37 bound, typed: yes, emitted: yes
+functions	typed 30 of 30 functions (4 typed by their calls), 0 places typed any
+== wap/core/emit/values.wap
+ok	84 statements, 80 lowered, 80 bound, typed: yes, emitted: yes
+functions	typed 76 of 76 functions (1 typed by their calls), 0 places typed any
+== wap/core/emit/wasm.wap
+ok	69 statements, 95 lowered, 95 bound, typed: yes, emitted: yes
+functions	typed 87 of 87 functions (1 typed by their calls), 0 places typed any
+== wap/core/errors.wap
+ok	23 statements, 24 lowered, 24 bound, typed: yes, emitted: yes
+functions	typed 21 of 21 functions (0 typed by their calls), 0 places typed any
+== wap/core/format.wap
+ok	57 statements, 53 lowered, 53 bound, typed: yes, emitted: yes
+functions	typed 40 of 40 functions (9 typed by their calls), 0 places typed any
+== wap/core/language.wap
+ok	29 statements, 50 lowered, 50 bound, typed: yes, emitted: yes
+functions	typed 41 of 41 functions (2 typed by their calls), 0 places typed any
+== wap/core/parse/atoms.wap
+ok	44 statements, 46 lowered, 46 bound, typed: yes, emitted: yes
+functions	typed 45 of 45 functions (0 typed by their calls), 0 places typed any
+== wap/core/parse/cascade.wap
+ok	39 statements, 41 lowered, 41 bound, typed: yes, emitted: yes
+functions	typed 34 of 34 functions (5 typed by their calls), 0 places typed any
+== wap/core/parse/keys.wap
+ok	24 statements, 18 lowered, 18 bound, typed: yes, emitted: yes
+functions	typed 14 of 14 functions (4 typed by their calls), 0 places typed any
+== wap/core/parse/layout.wap
+ok	29 statements, 26 lowered, 26 bound, typed: yes, emitted: yes
+functions	typed 26 of 26 functions (0 typed by their calls), 0 places typed any
+== wap/core/parse/lexemes.wap
+ok	23 statements, 37 lowered, 37 bound, typed: yes, emitted: yes
+functions	typed 31 of 31 functions (3 typed by their calls), 0 places typed any
+== wap/core/parse/operator_table.wap
+ok	46 statements, 48 lowered, 48 bound, typed: yes, emitted: yes
+functions	typed 40 of 40 functions (4 typed by their calls), 0 places typed any
+== wap/core/parse/operators.wap
+ok	55 statements, 49 lowered, 49 bound, typed: yes, emitted: yes
+functions	typed 43 of 43 functions (6 typed by their calls), 0 places typed any
+== wap/core/parse/raw.wap
+ok	14 statements, 12 lowered, 12 bound, typed: yes, emitted: yes
+functions	typed 12 of 12 functions (0 typed by their calls), 0 places typed any
+== wap/core/parse/reader.wap
+ok	19 statements, 16 lowered, 16 bound, typed: yes, emitted: yes
+functions	typed 15 of 15 functions (1 typed by their calls), 0 places typed any
+== wap/core/parse/tokens.wap
+ok	23 statements, 20 lowered, 20 bound, typed: yes, emitted: yes
+functions	typed 10 of 10 functions (9 typed by their calls), 0 places typed any
+== wap/core/paths.wap
+ok	13 statements, 13 lowered, 13 bound, typed: yes, emitted: yes
+functions	typed 12 of 12 functions (0 typed by their calls), 0 places typed any
+== wap/core/pipeline.wap
+ok	66 statements, 48 lowered, 48 bound, typed: yes, emitted: yes
+functions	typed 45 of 45 functions (3 typed by their calls), 0 places typed any
+== wap/core/rules/declared.wap
+ok	9 statements, 2 lowered, 2 bound, typed: yes, emitted: yes
+functions	typed 2 of 2 functions (0 typed by their calls), 0 places typed any
+== wap/core/rules/heads.wap
+ok	13 statements, 8 lowered, 8 bound, typed: yes, emitted: yes
+functions	typed 6 of 6 functions (2 typed by their calls), 0 places typed any
+== wap/core/rules/lines.wap
+ok	15 statements, 9 lowered, 9 bound, typed: yes, emitted: yes
+functions	typed 4 of 4 functions (5 typed by their calls), 0 places typed any
+== wap/core/rules/lowering.wap
+ok	57 statements, 42 lowered, 42 bound, typed: yes, emitted: yes
+functions	typed 33 of 33 functions (9 typed by their calls), 0 places typed any
+== wap/core/rules/matcher.wap
+ok	45 statements, 29 lowered, 29 bound, typed: yes, emitted: yes
+functions	typed 24 of 24 functions (5 typed by their calls), 0 places typed any
+== wap/core/rules/patterns.wap
+ok	79 statements, 79 lowered, 79 bound, typed: yes, emitted: yes
+functions	typed 68 of 68 functions (7 typed by their calls), 0 places typed any
+== wap/core/rules/stages.wap
+ok	69 statements, 56 lowered, 56 bound, typed: yes, emitted: yes
+functions	typed 38 of 38 functions (16 typed by their calls), 0 places typed any
+== wap/core/rules/templates.wap
+ok	36 statements, 22 lowered, 22 bound, typed: yes, emitted: yes
+functions	typed 18 of 18 functions (2 typed by their calls), 0 places typed any
+== wap/core/rules/termination.wap
+ok	15 statements, 10 lowered, 10 bound, typed: yes, emitted: yes
+functions	typed 9 of 9 functions (1 typed by their calls), 0 places typed any
+== wap/core/rules/typed.wap
+ok	20 statements, 11 lowered, 11 bound, typed: yes, emitted: yes
+functions	typed 10 of 10 functions (0 typed by their calls), 0 places typed any
+== wap/core/sections.wap
+ok	1 statements, 1 lowered, 1 bound, typed: yes, emitted: yes
+functions	typed 1 of 1 functions (0 typed by their calls), 0 places typed any
+== wap/core/stage.wap
+ok	151 statements, 187 lowered, 187 bound, typed: yes, emitted: yes
+functions	typed 169 of 169 functions (8 typed by their calls), 0 places typed any
+== wap/core/type_notation.wap
+ok	261 statements, 274 lowered, 274 bound, typed: yes, emitted: yes
+functions	typed 238 of 238 functions (3 typed by their calls), 0 places typed any
+== wap/extensions/c/foreign.wap
+ok	75 statements, 0 lowered, 0 bound, typed: yes, emitted: yes
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/c/functions.wap
+ok	12 statements, 10 lowered, 10 bound, typed: yes, emitted: yes
+functions	typed 10 of 10 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/debug/dwarf.wap
+ok	48 statements, 50 lowered, 50 bound, typed: yes, emitted: yes
+functions	typed 48 of 48 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/law_runs.wap
+ok	5 statements, 0 lowered, 0 bound, typed: yes, emitted: yes
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/law_statements.wap
+ok	5 statements, 0 lowered, 0 bound, typed: yes, emitted: yes
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/laws.wap
+ok	2 statements, 0 lowered, 0 bound, typed: yes, emitted: yes
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/c.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	88 statements, 86 lowered, 86 bound, typed: no, emitted: no
+functions	typed 86 of 86 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/commands.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	29 statements, 36 lowered, 36 bound, typed: no, emitted: no
+functions	typed 33 of 33 functions (1 typed by their calls), 0 places typed any
+== wap/extensions/native/compiler.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	22 statements, 16 lowered, 16 bound, typed: no, emitted: no
+functions	typed 16 of 16 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/console.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	13 statements, 7 lowered, 7 bound, typed: no, emitted: no
+functions	typed 7 of 7 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/driver.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	113 statements, 107 lowered, 107 bound, typed: no, emitted: no
+functions	typed 98 of 98 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/editing.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	37 statements, 44 lowered, 44 bound, typed: no, emitted: no
+functions	typed 41 of 41 functions (1 typed by their calls), 0 places typed any
+== wap/extensions/native/host_words.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	58 statements, 55 lowered, 55 bound, typed: no, emitted: no
+functions	typed 54 of 54 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/linking.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	38 statements, 35 lowered, 35 bound, typed: no, emitted: no
+functions	typed 31 of 31 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/memory.wap
+ok	10 statements, 6 lowered, 6 bound, typed: yes, emitted: yes
+functions	typed 6 of 6 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/programs.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	18 statements, 13 lowered, 13 bound, typed: no, emitted: no
+functions	typed 12 of 12 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/native/run.wap
+type	as wap/types/text_bytes.wap, which it holds: wap/types/texts.wap line 82:1: this calls write (line 82 of texts.wap), which wap refuses; first: two definitions share the key 20#42 memory_holding: 20#42 memory_holding: write(t: text, file: int, line: bool) := {
+ok	89 statements, 88 lowered, 88 bound, typed: no, emitted: no
+functions	typed 77 of 77 functions (1 typed by their calls), 0 places typed any
+== wap/extensions/options.wap
+ok	5 statements, 20 lowered, 20 bound, typed: yes, emitted: yes
+functions	typed 16 of 16 functions (1 typed by their calls), 0 places typed any
+== wap/extensions/packed.wap
+ok	36 statements, 41 lowered, 41 bound, typed: yes, emitted: yes
+functions	typed 35 of 35 functions (4 typed by their calls), 0 places typed any
+== wap/extensions/rules.wap
+ok	2 statements, 0 lowered, 0 bound, typed: yes, emitted: yes
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/term_bytes.wap
+ok	36 statements, 40 lowered, 40 bound, typed: yes, emitted: yes
+functions	typed 33 of 33 functions (5 typed by their calls), 0 places typed any
+== wap/extensions/verify_rules.wap
+ok	3 statements, 0 lowered, 0 bound, typed: yes, emitted: yes
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/warm.wap
+ok	36 statements, 28 lowered, 28 bound, typed: yes, emitted: yes
+functions	typed 25 of 25 functions (2 typed by their calls), 0 places typed any
+== wap/extensions/wasm/library.wap
+ok	24 statements, 13 lowered, 13 bound, typed: yes, emitted: yes
+functions	typed 12 of 12 functions (0 typed by their calls), 0 places typed any
+== wap/extensions/wasm/modules.wap
+ok	83 statements, 61 lowered, 61 bound, typed: yes, emitted: yes
+functions	typed 52 of 52 functions (7 typed by their calls), 0 places typed any
+== wap/extensions/wasm/sections.wap
+ok	15 statements, 22 lowered, 22 bound, typed: yes, emitted: yes
+functions	typed 20 of 20 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/compute.wap
+ok	26 statements, 19 lowered, 19 bound, typed: yes, emitted: yes
+functions	typed 18 of 18 functions (1 typed by their calls), 0 places typed any
+== wap/kernel/counting.wap
+ok	97 statements, 87 lowered, 87 bound, typed: yes, emitted: yes
+functions	typed 78 of 78 functions (9 typed by their calls), 0 places typed any
+== wap/kernel/environment.wap
+ok	96 statements, 178 lowered, 178 bound, typed: yes, emitted: yes
+functions	typed 147 of 147 functions (11 typed by their calls), 0 places typed any
+== wap/kernel/equal.wap
+ok	24 statements, 22 lowered, 22 bound, typed: yes, emitted: yes
+functions	typed 19 of 19 functions (2 typed by their calls), 0 places typed any
+== wap/kernel/equality.wap
+ok	39 statements, 40 lowered, 40 bound, typed: yes, emitted: yes
+functions	typed 34 of 34 functions (4 typed by their calls), 0 places typed any
+== wap/kernel/forms.wap
+ok	17 statements, 17 lowered, 17 bound, typed: yes, emitted: yes
+functions	typed 17 of 17 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/inductive.wap
+ok	43 statements, 54 lowered, 54 bound, typed: yes, emitted: yes
+functions	typed 48 of 48 functions (1 typed by their calls), 0 places typed any
+== wap/kernel/levels.wap
+ok	17 statements, 20 lowered, 20 bound, typed: yes, emitted: yes
+functions	typed 19 of 19 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/logic.wap
+ok	22 statements, 15 lowered, 15 bound, typed: yes, emitted: yes
+functions	typed 15 of 15 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/magnitude.wap
+ok	20 statements, 28 lowered, 28 bound, typed: yes, emitted: yes
+functions	typed 24 of 24 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/nested.wap
+ok	24 statements, 25 lowered, 25 bound, typed: yes, emitted: yes
+functions	typed 23 of 23 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/numbers.wap
+ok	52 statements, 64 lowered, 64 bound, typed: yes, emitted: yes
+functions	typed 58 of 58 functions (1 typed by their calls), 0 places typed any
+== wap/kernel/opcodes.wap
+ok	127 statements, 131 lowered, 131 bound, typed: yes, emitted: yes
+functions	typed 129 of 129 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/primitives.wap
+ok	20 statements, 27 lowered, 27 bound, typed: yes, emitted: yes
+functions	typed 19 of 19 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/quotients.wap
+ok	16 statements, 10 lowered, 10 bound, typed: yes, emitted: yes
+functions	typed 10 of 10 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/recursors.wap
+ok	41 statements, 54 lowered, 54 bound, typed: yes, emitted: yes
+functions	typed 49 of 49 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/show.wap
+ok	24 statements, 24 lowered, 24 bound, typed: yes, emitted: yes
+functions	typed 23 of 23 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/surface.wap
+ok	2 statements, 2 lowered, 2 bound, typed: yes, emitted: yes
+functions	typed 2 of 2 functions (0 typed by their calls), 0 places typed any
+== wap/kernel/terms.wap
+ok	84 statements, 108 lowered, 108 bound, typed: yes, emitted: yes
+functions	typed 99 of 99 functions (4 typed by their calls), 0 places typed any
+== wap/kernel/typing.wap
+ok	29 statements, 23 lowered, 23 bound, typed: yes, emitted: yes
+functions	typed 23 of 23 functions (0 typed by their calls), 0 places typed any
+== wap/nodes.wap
+ok	37 statements, 63 lowered, 63 bound, typed: as every program's library, by function
+any	text: 1 places typed any
+any	show: 1 places typed any
+functions	typed 53 of 53 functions (6 typed by their calls), 2 places typed any
+== wap/sugar/calls.wap
+ok	6 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/conditions.wap
+ok	29 statements, 1 lowered, 1 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/data.wap
+ok	10 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/definitions.wap
+ok	36 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/laws.wap
+ok	9 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/literals.wap
+ok	4 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/loops.wap
+ok	14 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/matching.wap
+ok	3 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/ranges.wap
+ok	4 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/records.wap
+ok	119 statements, 1 lowered, 1 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/sugar/types.wap
+ok	13 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/types/characters.wap
+ok	16 statements, 16 lowered, 16 bound, typed: as every program's library, by function
+functions	typed 15 of 15 functions (1 typed by their calls), 0 places typed any
+== wap/types/effects.wap
+ok	9 statements, 15 lowered, 15 bound, typed: as every program's library, by function
+functions	typed 13 of 13 functions (1 typed by their calls), 0 places typed any
+== wap/types/equality.wap
+ok	1 statements, 1 lowered, 1 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/types/floats.wap
+ok	22 statements, 22 lowered, 22 bound, typed: as every program's library, by function
+functions	typed 21 of 21 functions (1 typed by their calls), 0 places typed any
+== wap/types/host.wap
+ok	75 statements, 78 lowered, 78 bound, typed: as every program's library, by function
+functions	typed 77 of 77 functions (0 typed by their calls), 0 places typed any
+== wap/types/list_items.wap
+ok	11 statements, 11 lowered, 11 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (11 typed by their calls), 0 places typed any
+== wap/types/lists.wap
+ok	71 statements, 71 lowered, 70 bound, typed: as every program's library, by function
+functions	typed 10 of 10 functions (60 typed by their calls), 0 places typed any
+== wap/types/maps.wap
+ok	29 statements, 29 lowered, 29 bound, typed: as every program's library, by function
+functions	typed 5 of 5 functions (24 typed by their calls), 0 places typed any
+== wap/types/memory_lists.wap
+ok	25 statements, 24 lowered, 24 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/types/memory_texts.wap
+ok	24 statements, 23 lowered, 23 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/types/numbers.wap
+ok	48 statements, 48 lowered, 44 bound, typed: as every program's library, by function
+functions	typed 38 of 38 functions (6 typed by their calls), 0 places typed any
+== wap/types/operators.wap
+ok	18 statements, 48 lowered, 48 bound, typed: as every program's library, by function
+functions	typed 28 of 28 functions (2 typed by their calls), 0 places typed any
+== wap/types/prelude.wap
+ok	138 statements, 136 lowered, 135 bound, typed: as every program's library, by function
+any	raise: 4 places typed any
+any	message: 3 places typed any
+any	show: 3 places typed any
+functions	typed 98 of 98 functions (36 typed by their calls), 10 places typed any
+== wap/types/questions.wap
+ok	10 statements, 10 lowered, 10 bound, typed: as every program's library, by function
+functions	typed 10 of 10 functions (0 typed by their calls), 0 places typed any
+== wap/types/quotients.wap
+ok	10 statements, 14 lowered, 13 bound, typed: as every program's library, by function
+functions	typed 5 of 5 functions (7 typed by their calls), 0 places typed any
+== wap/types/rules.wap
+ok	13 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/types/system.wap
+ok	37 statements, 40 lowered, 40 bound, typed: as every program's library, by function
+functions	typed 38 of 38 functions (0 typed by their calls), 0 places typed any
+== wap/types/text_bytes.wap
+ok	12 statements, 11 lowered, 11 bound, typed: as every program's library, by function
+functions	typed 11 of 11 functions (0 typed by their calls), 0 places typed any
+== wap/types/texts.wap
+ok	102 statements, 108 lowered, 107 bound, typed: as every program's library, by function
+functions	typed 97 of 97 functions (3 typed by their calls), 0 places typed any
+== wap/types/traits.wap
+ok	17 statements, 73 lowered, 73 bound, typed: as every program's library, by function
+any	held_Equatable: 3 places typed any
+any	text: 1 places typed any
+any	equals: 6 places typed any
+any	held_Orderable: 3 places typed any
+any	text: 1 places typed any
+any	less: 6 places typed any
+any	held_Comparable: 3 places typed any
+any	text: 1 places typed any
+any	compare: 6 places typed any
+any	held_Sized: 3 places typed any
+any	text: 1 places typed any
+any	count: 5 places typed any
+any	held_Iterable: 3 places typed any
+any	text: 1 places typed any
+any	iterate: 5 places typed any
+any	held_Addable: 3 places typed any
+any	text: 1 places typed any
+any	add: 9 places typed any
+any	held_Printable: 3 places typed any
+any	text: 1 places typed any
+any	text: 5 places typed any
+functions	typed 40 of 40 functions (12 typed by their calls), 70 places typed any
+== wap/types/types.wap
+ok	0 statements, 0 lowered, 0 bound, typed: as every program's library, by function
+functions	typed 0 of 0 functions (0 typed by their calls), 0 places typed any
+== wap/types/words.wap
+ok	13 statements, 13 lowered, 11 bound, typed: as every program's library, by function
+functions	typed 11 of 11 functions (0 typed by their calls), 0 places typed any
+closure	54291 ms	wap/compiler.wap and the 105 modules it reaches, typed: yes
+closure	52987 ms	wap/extensions/wasm/modules.wap and the 99 modules it reaches, typed: yes
+closure	52026 ms	wap/core/rules/heads.wap and the 82 modules it reaches, typed: yes
+closure	49282 ms	wap/extensions/wasm/library.wap and the 102 modules it reaches, typed: yes
+closure	45869 ms	wap/extensions/warm.wap and the 86 modules it reaches, typed: yes
+closure	15440 ms	wap/core/analyze/holes.wap and the 26 modules it reaches, typed: yes
+closure	14777 ms	wap/extensions/native/memory.wap and the 39 modules it reaches, typed: yes
+closure	12937 ms	wap/core/analyze/unify.wap and the 27 modules it reaches, typed: yes
+closure	12390 ms	wap/core/emit/primitives.wap and the 38 modules it reaches, typed: yes
+closure	12122 ms	wap/core/analyze/names.wap and the 26 modules it reaches, typed: yes
+closure	11029 ms	wap/kernel/counting.wap and the 17 modules it reaches, typed: yes
+closure	10814 ms	wap/core/parse/lexemes.wap and the 25 modules it reaches, typed: yes
+closure	10632 ms	wap/core/analyze/definers.wap and the 27 modules it reaches, typed: yes
+closure	10508 ms	wap/extensions/packed.wap and the 29 modules it reaches, typed: yes
+closure	10086 ms	wap/core/emit/erasure.wap and the 26 modules it reaches, typed: yes
+closure	9770 ms	wap/core/emit/values.wap and the 28 modules it reaches, typed: yes
+closure	8100 ms	wap/kernel/equal.wap and the 16 modules it reaches, typed: yes
+closure	6709 ms	wap/core/analyze/sizes.wap and the 18 modules it reaches, typed: yes
+closure	5390 ms	wap/core/analyze/courses.wap and the 17 modules it reaches, typed: yes
+closure	2504 ms	wap/kernel/levels.wap and the 2 modules it reaches, typed: yes
+closure	2285 ms	wap/kernel/terms.wap and the 1 modules it reaches, typed: yes
+closure	1972 ms	wap/extensions/term_bytes.wap and the 6 modules it reaches, typed: yes
+closure	1715 ms	wap/extensions/debug/dwarf.wap and the 3 modules it reaches, typed: yes
+closure	1482 ms	wap/core/emit/wasm.wap and the 2 modules it reaches, typed: yes
+closure	1270 ms	wap/extensions/c/functions.wap and the 3 modules it reaches, typed: yes
+closure	937 ms	wap/core/paths.wap and the 0 modules it reaches, typed: yes
+closure	810 ms	wap/core/emit/memory.wap and the 0 modules it reaches, typed: yes
+closure	638 ms	wap/kernel/primitives.wap and the 1 modules it reaches, typed: yes
+closure	633 ms	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap and the 2 modules it reaches, typed: yes
+closure	582 ms	wap/kernel/opcodes.wap and the 0 modules it reaches, typed: yes
+closure	535 ms	wap/kernel/magnitude.wap and the 0 modules it reaches, typed: yes
+closure	401 ms	wap/core/analyze/groups.wap and the 0 modules it reaches, typed: yes
+closure	395 ms	wap/types/effects.wap and the 2 modules it reaches, typed: yes
+closure	312 ms	wap/types/operators.wap and the 0 modules it reaches, typed: yes
+closure	306 ms	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/text_bytes.wap and the 1 modules it reaches, typed: yes
+closure	291 ms	wap/extensions/wasm/sections.wap and the 1 modules it reaches, typed: yes
+closure	259 ms	wap/extensions/options.wap and the 0 modules it reaches, typed: yes
+closure	245 ms	wap/kernel/forms.wap and the 0 modules it reaches, typed: yes
+closure	80 ms	wap/extensions/verify_rules.wap and the 3 modules it reaches, typed: yes
+closure	78 ms	wap/core/sections.wap and the 0 modules it reaches, typed: yes
+closure	71 ms	wap/kernel/surface.wap and the 0 modules it reaches, typed: yes
+closure	70 ms	wap/types/questions.wap and the 0 modules it reaches, typed: yes
+closure	70 ms	wap/extensions/law_statements.wap and the 0 modules it reaches, typed: yes
+closure	70 ms	wap/extensions/rules.wap and the 2 modules it reaches, typed: yes
+closure	67 ms	wap/extensions/c/foreign.wap and the 0 modules it reaches, typed: yes
+closure	66 ms	wap/extensions/law_runs.wap and the 0 modules it reaches, typed: yes
+closure	66 ms	wap/extensions/laws.wap and the 0 modules it reaches, typed: yes
+closure	22 ms	wap/types/text_bytes.wap and the 1 modules it reaches, typed: no
+total	109 of 153 files typed whole, 5006 of 5006 functions typed, 82 places typed any
+assumed	2457 function instances defined in the kernel, 6188 assumed
+effects	Pure 41920, State 31959, IO 4325, FFI 11, Div 42210, Fail 38450 function instances
+enums	204 enums defined in the kernel, 23 assumed: 23 with a field of an open type, 0 refused; open: words_Equatable 31 3:1; open: words_Orderable 31 4:1; open: words_Comparable 31 5:1; open: words_Sized 31 6:1; open: words_Iterable 31 7:1; open: words_Addable 31 8:1; open: words_Printable 31 9:1; open: Reader 41 32:7; open: Comparer 49 17:7; open: Environment 42 173:7; open: Checker 42 394:7; open: RuleWords 40 24:7; open: TypeTerms 38 163:7; open: ByHole 38 194:7; open: MemoryLayout 115 6:7; open: Build 73 71:7; open: Entering 110 354:7; open: Flow 109 37:7; open: Convoy 105 227:7; open: TermWriter 131 32:7; open: TermReader 131 121:7; open: Packer 132 29:7; open: Unpacker 132 142:7
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/floats.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/floats.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/kernel/magnitude.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/kernel/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/levels.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/opcodes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/kernel/primitives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/show.wap
+defined_in	wap/kernel/show.wap
+defined_in	wap/kernel/show.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/show.wap
+defined_in	wap/kernel/show.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/typing.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/compute.wap
+defined_in	wap/kernel/compute.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/equal.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/nested.wap
+defined_in	wap/kernel/nested.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/nested.wap
+defined_in	wap/kernel/nested.wap
+defined_in	wap/kernel/nested.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/recursors.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/inductive.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/quotients.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/kernel/equality.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/logic.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/kernel/numbers.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/host.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/kernel/equal.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/counting.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/core/analyze/courses.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/types/questions.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/kernel/environment.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/kernel/
+defined_in	wap/core/errors.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/floats.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/errors.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/bindings.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/type_notation.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/stage.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/lexemes.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/kernel/
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/types/operators.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/groups.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/groups.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/core/analyze/holes.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/emit/memory.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/host.wap
+defined_in	wap/core/paths.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/text_bytes.wap
+defined_in	wap/types/text_bytes.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/paths.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/names.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/sizes.wap
+defined_in	wap/core/analyze/sizes.wap
+defined_in	wap/core/analyze/sizes.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/types/effects.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/sections.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/kernel/
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/language.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/language.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/tokens.wap
+defined_in	wap/core/parse/tokens.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/tokens.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/parse/reader.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/raw.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/layout.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/raw.wap
+defined_in	wap/core/parse/raw.wap
+defined_in	wap/core/parse/raw.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/raw.wap
+defined_in	wap/core/parse/raw.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/parse/keys.wap
+defined_in	wap/core/parse/keys.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/parse/operators.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/parse/operator_table.wap
+defined_in	wap/core/parse/atoms.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/parse/cascade.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/templates.wap
+defined_in	wap/core/rules/templates.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/templates.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/templates.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/termination.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/heads.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/heads.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/variables.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/modules.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/modules.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/modules.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/letters.wap
+defined_in	wap/core/analyze/letters.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/letters.wap
+defined_in	wap/core/analyze/letters.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/letters.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/function_values.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/loops.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/loops.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/loops.wap
+defined_in	wap/core/analyze/loops.wap
+defined_in	wap/core/analyze/loops.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/shapes.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/rules/lowering.wap
+defined_in	wap/core/rules/lowering.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/rules/lowering.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/shapes.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/laws.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/flow.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/flow.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/conditions.wap
+defined_in	wap/core/analyze/conditions.wap
+defined_in	wap/core/analyze/conditions.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/core/analyze/conditions.wap
+defined_in	wap/core/analyze/conditions.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/flow.wap
+defined_in	wap/core/analyze/flow.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/matching.wap
+defined_in	wap/core/analyze/matching.wap
+defined_in	wap/core/analyze/matching.wap
+defined_in	wap/core/analyze/matching.wap
+defined_in	wap/core/analyze/matching.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/core/analyze/function_values.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/terms.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/statements.wap
+defined_in	wap/core/analyze/scope.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/library.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/recursion.wap
+defined_in	wap/core/analyze/library.wap
+defined_in	wap/core/analyze/library.wap
+defined_in	wap/core/analyze/library.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/stages.wap
+defined_in	wap/core/rules/matcher.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/core/pipeline.wap
+defined_in	wap/core/rules/typed.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/format.wap
+defined_in	wap/core/rules/typed.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/core/analyze/inductives.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/flow.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/kernel/
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/effects.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/dispatch.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/fits.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/declarations.wap
+defined_in	wap/core/analyze/data.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/analyze/calls.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/core/rules/patterns.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/core/emit/wasm.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/core/emit/values.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/places.wap
+defined_in	wap/core/emit/places.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/places.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/places.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/places.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/core/emit/function_values.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/primitives.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/primitives.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/primitives.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/equality.wap
+defined_in	wap/core/emit/lists.wap
+defined_in	wap/core/emit/equality.wap
+defined_in	wap/core/emit/lists.wap
+defined_in	wap/core/emit/lists.wap
+defined_in	wap/core/emit/lists.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/core/emit/lists.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/lists.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/core/emit/patterns.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/core/emit/host.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/functions.wap
+defined_in	wap/core/emit/equality.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/kernel/
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/core/emit/emitter.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/kernel/
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/extensions/wasm/sections.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/extensions/term_bytes.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/kernel/
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/extensions/packed.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/types/types.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/extensions/warm.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/types/host.wap
+defined_in	wap/types/host.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/types/types.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/c/functions.wap
+defined_in	wap/extensions/c/functions.wap
+defined_in	wap/extensions/c/functions.wap
+defined_in	wap/extensions/c/functions.wap
+defined_in	wap/extensions/c/functions.wap
+defined_in	wap/extensions/c/functions.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/types/types.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/extensions/debug/dwarf.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/wasm/library.wap
+defined_in	wap/extensions/wasm/library.wap
+defined_in	wap/extensions/wasm/library.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/extensions/wasm/modules.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/native/memory.wap
+defined_in	wap/extensions/native/memory.wap
+defined_in	wap/extensions/native/memory.wap
+defined_in	wap/extensions/native/memory.wap
+defined_in	wap/extensions/native/memory.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/extensions/options.wap
+defined_in	wap/extensions/options.wap
+defined_in	wap/extensions/options.wap
+defined_in	wap/extensions/options.wap
+defined_in	wap/kernel/
+defined_in	wap/extensions/options.wap
+defined_in	wap/extensions/options.wap
+defined_in	wap/extensions/options.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/compiler.wap
+defined_in	wap/compiler.wap
+defined_in	wap/compiler.wap
+defined_in	wap/compiler.wap
+defined_in	wap/compiler.wap
+defined_in	wap/compiler.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/compiler.wap
+defined_in	wap/compiler.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/text_bytes.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/text_bytes.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	wap/kernel/
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/types/host.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	wap/types/types.wap
+defined_in	wap/types/types.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	/Volumes/Worktrees/census-refresh/data/wap-tests/83486/lib/foreign.wap
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+defined_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+enum_in	wap/kernel/
+measured: theory files typed whole 20, instances defined 1431, enums defined 204
+✓ the theory's files typed whole stay at least 20 (109 of 153 files typed whole, 5006 of 5006 functions typed, 82 places typed any; 2457 function instances defined in the kernel, 6188 assumed)
+✓ the functions wap does not type alone stay at most 0
+✓ wap's size stays at most 289091 nodes
+✓ the theory's function instances the kernel holds defined stay at least 361
+✓ the theory's enums the kernel holds as blocks stay at least 10 (204 enums defined in the kernel, 23 assumed: 23 with a field of an open type, 0 refused; open: words_Equatable 31 3:1; open: words_Orderable 31 4:1; open: words_Comparable 31 5:1; open: words_Sized 31 6:1; open: words_Iterable 31 7:1; open: words_Addable 31 8:1; open: words_Printable 31 9:1; open: Reader 41 32:7; open: Comparer 49 17:7; open: Environment 42 173:7; open: Checker 42 394:7; open: RuleWords 40 24:7; open: TypeTerms 38 163:7; open: ByHole 38 194:7; open: MemoryLayout 115 6:7; open: Build 73 71:7; open: Entering 110 354:7; open: Flow 109 37:7; open: Convoy 105 227:7; open: TermWriter 131 32:7; open: TermReader 131 121:7; open: Packer 132 29:7; open: Unpacker 132 142:7)
+✓ wap reads, lowers and binds its own source
+✓ no place of the compiler's own source is typed any

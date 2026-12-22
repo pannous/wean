@@ -1,0 +1,69 @@
+# The standard module polynomials: `use polynomials`, polynomials over any field. A polynomial is the list of its
+# coefficients from the constant up, [c0, c1, c2] is c0 + c1·x + c2·x², each of one type T with + - * / and ==: Exact,
+# Real or a class of your own. The zero polynomial is []. trimmed(p) drops zero leading coefficients, evaluate(p, x) is
+# p's value at x, derivative(p) its derivative, remainder(p, q) what is left of p divided by q, gcd(p, q) their monic
+# greatest common divisor, resultant(p, q) the product of p's leading coefficient to the power of q's degree and of q at
+# each root of p.
+# A field's zero is any of its elements minus itself, so no function needs it given.
+
+is_zero(c: T): bool := c == c - c
+# p without zero leading coefficients: the zero polynomial is []
+trimmed(p: list<T>): list<T> := {
+	kept = #p
+	while kept > 0 and is_zero(p[kept - 1]) { kept -= 1 }
+	p.take(kept)
+}
+# p(x) by Horner's rule, the zero polynomial's value x - x
+evaluate(p: list<T>, x: T): T := p.reverse.fold(x - x, (value, c) => value * x + c)
+derivative(p: list<T>): list<T> := (1 upto #p).map(i => p[i] * i)
+# p minus the multiple of q that leaves a degree below q's
+remainder(p: list<T>, q: list<T>): list<T> := {
+	divisor = trimmed(q)
+	if divisor is empty { raise "polynomials: division by the zero polynomial" }
+	rest = trimmed(p)
+	while #rest >= #divisor { rest = reduced_once(rest, divisor) }
+	rest
+}
+# p less the multiple of q that cancels its leading coefficient, one degree lower
+reduced_once(p: list<T>, q: list<T>): list<T> := {
+	factor = p[#p - 1] / q[#q - 1]
+	shift = #p - #q
+	trimmed((0 upto #p - 1).map(i => if i < shift then p[i] else p[i] - factor * q[i - shift]))
+}
+# p divided by its leading coefficient
+monic(p: list<T>): list<T> := p.map(c => c / p[#p - 1])
+# the monic greatest common divisor by Euclid's steps; [] for two zero polynomials
+gcd(p: list<T>, q: list<T>): list<T> := {
+	a = trimmed(p)
+	b = trimmed(q)
+	while not (b is empty) {
+		rest = remainder(a, b)
+		a = b
+		b = rest
+	}
+	if a is empty then a else monic(a)
+}
+# Res(p, q) by Euclid's steps: Res(p, q) = lc(q)^(deg p − deg r) · (−1)^(deg p · deg q) · Res(q, r) for r = p mod q;
+# zero exactly when p and q share a root
+resultant(p: list<T>, q: list<T>): T := {
+	a = trimmed(p)
+	b = trimmed(q)
+	if a is empty or b is empty { raise "polynomials: the resultant of the zero polynomial" }
+	factor = a[0] / a[0]
+	while #b > 1 {
+		rest = remainder(a, b)
+		if rest is empty { return a[0] - a[0] }
+		sign = if (#a - 1) % 2 == 1 and (#b - 1) % 2 == 1 then factor - factor - factor else factor
+		factor = sign * power(b[#b - 1], #a - #rest)
+		a = b
+		b = rest
+	}
+	factor * power(b[0], #a - 1)
+}
+# c to a whole power k >= 0 by squaring; c⁰ is c / c, so c is nonzero then
+power(c: T, k: int): T := {
+	if k == 0 { return c / c }
+	if k == 1 { return c }
+	half = power(c, k ÷ 2)
+	if k % 2 == 1 then half * half * c else half * half
+}

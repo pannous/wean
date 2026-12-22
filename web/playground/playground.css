@@ -1,0 +1,249 @@
+:root {
+	--ground: #fbfaf7;
+	--panel: #ffffff;
+	--ink: #1d1d1f;
+	--muted: #6b6b70;
+	--line: #e3e1db;
+	--accent: #c47f00;
+	--error: #c0362c;
+	--warning: #a35f00;
+	--hint: #0b7a75;
+	--keyword: #7b3fbf;
+	--soft-keyword: #a06bd6;
+	--code-ground: #f2f0ea;
+	/* a painting's paper: lib/draw.warp paper, host-media.js PAINT_PAPER; dark mode swaps it with the ink, PAINT_INK */
+	--paper: #fafafa;
+	color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--ground: #17171a;
+		--panel: #1f1f23;
+		--ink: #e8e6e1;
+		--muted: #9a9aa2;
+		--line: #34343a;
+		--accent: #f2b33d;
+		--error: #ff7b6e;
+		--warning: #f0a54a;
+		--hint: #4fd1c5;
+		--keyword: #c49bff;
+		--soft-keyword: #a98fd6;
+		--code-ground: #2a2a30;
+		--paper: #1d1d1d;
+		color-scheme: dark;
+	}
+}
+
+* { box-sizing: border-box; }
+
+body {
+	margin: 0;
+	padding: 0 16px 24px;
+	background: var(--ground);
+	color: var(--ink);
+	font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+header { display: flex; align-items: baseline; gap: 4px 16px; padding: 12px 0; }
+h1 { margin: 0; font-size: 1.4rem; white-space: nowrap; }
+h1 span { color: var(--accent); font-weight: 500; }
+.tagline { margin: 0; color: var(--muted); flex: 1; }
+.source { color: var(--muted); }
+
+/* the developer things, out of the way: native install, the module, the build, silenced hints */
+.tools { position: relative; }
+.tools > summary { list-style: none; cursor: pointer; color: var(--muted); padding: 0 6px; border-radius: 6px; font-size: 1.2em; line-height: 1; }
+.tools > summary::-webkit-details-marker { display: none; }
+.tools > summary:hover { color: var(--ink); background: var(--code-ground); }
+/* the clear button beside the bug button, as small and quiet */
+.clear-code { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 6px; border-radius: 6px; font: inherit; line-height: 1; }
+.clear-code:hover { color: var(--ink); background: var(--code-ground); }
+.tools-menu { position: absolute; right: 0; top: 1.8em; z-index: 10; width: min(22rem, 90vw); padding: 4px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); font-size: 0.9em; color: var(--muted); }
+.tools-menu a { color: inherit; }
+.tools-menu .version { opacity: 0.6; font-size: 0.85em; }
+/* the bug button's form, opening below it on the left, where the toolbar starts */
+.bug-form { left: 0; right: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; }
+#bug-status.failed { color: var(--error); }
+.bug-sender { color: var(--muted); cursor: pointer; }
+.bug-form textarea, .bug-form input[type=password] { flex: 1 1 100%; box-sizing: border-box; font: inherit; color: var(--ink); background: var(--ground); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.status { float: right; color: var(--muted); font-size: 0.8em; margin-left: 8px; }
+.status.failed { color: var(--error); }
+/* a run going on: its status pulses; the run before's output stays, dimmed, until the new run shows its own (card
+   pressing-try-run) */
+.status.running { animation: running 1.2s ease-in-out infinite alternate; }
+@keyframes running { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .status.running { animation: none; font-weight: 600; } }
+#output > :not(.status) { transition: opacity 0.15s; }
+#output[aria-busy="true"] > :not(.status) { opacity: 0.4; }
+
+button, select {
+	font: inherit;
+	color: inherit;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 3px 10px;
+	cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+/* a button that does nothing looks so: no orange on hover (a fix whose text is not in the code) */
+button:disabled { opacity: 0.5; cursor: not-allowed; border-color: var(--line); }
+#run { background: var(--accent); border-color: var(--accent); color: #1d1d1f; font-weight: 600; }
+#run.stop { background: var(--error); border-color: var(--error); color: #fff; } /* a running program: Stop */
+
+main { display: grid; grid-template-columns: var(--guide-width, minmax(16rem, 26rem)) 10px minmax(0, 1fr); gap: 0 6px; align-items: stretch; }
+.workspace { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.workspace > .toolbar { margin-bottom: 6px; }
+@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); gap: 16px; } #guide-resizer { display: none; } }
+
+/* drag handles (playground.js dragToResize): the guide's width, the editor's height */
+.resizer { border-radius: 4px; touch-action: none; background: linear-gradient(var(--line), var(--line)) center / var(--grip) no-repeat; }
+.resizer:hover, .resizer:focus-visible, .resizer.dragging { background-color: var(--line); outline: none; }
+.resizer.columns { cursor: col-resize; --grip: 2px 40px; }
+.resizer.rows { cursor: row-resize; height: 8px; --grip: 40px 2px; }
+
+.guide-pane, .editor-pane, .output-pane { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.editor-pane { overflow: hidden; position: relative; }
+/* ⛶ over the code (playground.js toggleFitsCode), above CodeMirror's scrollbars; pressed: the editor fits its code */
+
+.fit-code { top: 4px !important; right: 16px  !important; z-index: 7; }
+.fit-code[aria-pressed="true"] { opacity: 1; color: var(--ink); }
+/* ▾ beside ⛶ (playground.js FOLDABLE): the code or the result folded to its bar, ▸ to unfold */
+.collapse { top: 4px !important; right: 40px !important; z-index: 7; }
+.output-pane > .collapse { right: 8px !important; }
+.collapsed > :not(.collapse) { display: none !important; }
+.collapsed { min-height: 2rem !important; }
+.collapsed > .collapse { right: 8px !important; transform: rotate(-90deg); opacity: 1; }
+.CodeMirror { height: 44vh; min-height: 120px; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--panel); color: var(--ink); }
+.CodeMirror-gutters { background: var(--panel); border-right: 1px solid var(--line); }
+.CodeMirror-cursor { border-left-color: var(--ink); }
+.cm-s-default .cm-comment { color: var(--muted); }
+.cm-s-default .cm-string { color: #2f8a3d; }
+.cm-s-default .cm-number, .cm-s-default .cm-atom { color: #b5590a; }
+.cm-s-default .cm-keyword { color: var(--keyword); }
+.cm-s-default .cm-def { color: inherit; font-weight: bold; }
+.cm-s-default .cm-call { color: #795e26; }
+.cm-s-default .cm-soft-keyword { color: var(--soft-keyword); }
+.cm-s-default .cm-type { color: var(--hint); }
+@media (prefers-color-scheme: dark) { .cm-s-default .cm-string { color: #8bd17c; } .cm-s-default .cm-number, .cm-s-default .cm-atom { color: #f0a54a; } .cm-s-default .cm-variable { color: var(--ink); } .cm-s-default .cm-call { color: #dcdcaa; } }
+
+.output-pane { position: relative; padding: 12px 14px; overflow-x: auto; min-height: 10rem; }
+code, .result, .printed { font-family: ui-monospace, Menlo, Consolas, monospace; }
+/* a markup value shown as DOM (playground.js showRendered) */
+.address { box-sizing: border-box; width: 100%; margin: 10px 0 0; padding: 4px 8px; font-family: ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line); border-radius: 6px; }
+.address:not([hidden]) + .rendered { margin-top: 4px; }
+.rendered { margin: 10px 0 0; padding: 8px 10px; background: #fff; color: #111; border-radius: 6px; max-height: 50vh; overflow: auto; }
+code { background: var(--code-ground); padding: 0 4px; border-radius: 4px; }
+
+.result { font-size: 1.15em; white-space: pre-wrap; word-break: break-word; }
+.prompt { color: var(--muted); }
+output.error { color: var(--error); }
+.output-pane.listening { cursor: pointer; }
+.output-pane:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.listening-note { color: var(--muted); font-size: 0.9em; margin-bottom: 6px; }
+.paintings { display: flex; flex-wrap: wrap; gap: 8px; }
+.painting { margin-top: 10px; background: var(--paper); max-width: 100%; border: 1px solid var(--line); }
+/* ⛶ (playground.js toggleFullScreen): over the paintings' corner; full screen shows the last one, as large as fits.
+   Top-aligned: no gap below for letters' descenders, which playground.js viewSize does not leave free */
+.painted { position: relative; display: inline-block; max-width: 100%; vertical-align: top; }
+.full-screen { position: absolute; top: 14px; right: 4px; z-index: 1; padding: 0 6px; font-size: 1.1em; line-height: 1.4; color: var(--muted); background: var(--code-ground); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0.7; }
+.full-screen:hover { opacity: 1; color: inherit; }
+/* ⛶ drawn, not a character: Firefox's fallback fonts have no U+26F6 */
+.full-screen svg { width: 0.9em; height: 0.9em; vertical-align: -0.1em; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.painted:fullscreen { display: flex; align-items: center; justify-content: center; background: var(--paper); }
+.painted:fullscreen .full-screen { top: 8px; right: 8px; }
+.painted:fullscreen .painting:not(:last-child) { display: none; }
+.painted:fullscreen .painting { margin: 0; border: 0; max-width: none; width: min(100vw, 100vh * var(--aspect)) !important; }
+.printed { margin: 10px 0 0; padding: 8px 10px; background: var(--code-ground); border-radius: 6px; white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+
+.diagnostics { list-style: none; padding: 0; margin: 12px 0 0; }
+.diagnostics-level:not([hidden]) { display: block; margin-top: 12px; text-align: right; color: var(--muted); font-size: 0.9em; }
+.diagnostics-level:not([hidden]) + .diagnostics { margin-top: 4px; }
+.diagnostics li { padding: 6px 0; border-top: 1px solid var(--line); }
+.label { display: inline-block; min-width: 4.5em; font-weight: 600; text-transform: lowercase; }
+.position { color: var(--muted); margin-right: 8px; font-size: 0.9em; }
+.warning .label { color: var(--warning); }
+.hint .label { color: var(--hint); }
+.note .label { color: var(--hint); }
+.reason, .fix { display: block; color: var(--muted); padding-left: 4.5em; }
+.error .label { color: var(--error); }
+/* the editor underlines the position of an error or warning (playground.js markPositions) */
+.marked-error, .marked-warning { text-decoration: underline wavy; text-decoration-thickness: 2px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+.marked-error { text-decoration-color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+.marked-warning { text-decoration-color: var(--warning); }
+.fixes { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 0 4.5em; }
+.fixes button { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
+.got-it-choices { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; }
+.got-it { font-size: 0.85em; padding: 0 6px; }
+
+.silenced { color: var(--muted); }
+.silenced ul { padding-left: 1.2em; }
+.forget { font-size: 0.85em; padding: 0 6px; margin-left: 6px; }
+main.single { grid-template-columns: minmax(0, 1fr); }
+
+/* the language guide (guide.js renders guide.md): one open chapter at a time */
+.guide-pane { padding: 8px 14px; max-height: calc(100vh - 80px); position: sticky; top: 8px; overflow-y: auto; font-size: 0.93em; }
+.guide-pane > summary { color: var(--muted); cursor: pointer; }
+.guide-level { display: flex; gap: 4px; margin: 6px 0; }
+.guide-level button { font: inherit; font-size: 0.85em; padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
+.guide-level button[aria-pressed="true"] { color: inherit; border-color: currentColor; }
+.guide-chapters > p { color: var(--muted); }
+.guide-part { border-top: 1px solid var(--line); padding: 4px 0; }
+.guide-part > summary { cursor: pointer; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.85em; color: var(--muted); }
+.guide-part[open] > summary { color: var(--accent); }
+.guide-part > .guide-chapter { margin-left: 12px; }
+.guide-chapter { border-top: 1px solid var(--line); padding: 4px 0; }
+.guide-chapter > summary { cursor: pointer; font-weight: 600; }
+.guide-part > summary a, .guide-chapter > summary a, .guide-section a { color: inherit; text-decoration: none; }
+.guide-chapter[open] > summary { color: var(--accent); }
+.guide-section { font-size: 1em; margin: 14px 0 4px; }
+.guide-snippet { position: relative; margin: 8px 0; background: var(--code-ground); border-radius: 6px; padding: 6px 8px; }
+.guide-snippet pre { margin: 0; tab-size: 2; padding-right: 3.5em; white-space: pre-wrap; word-break: break-word; }
+.guide-snippet code { padding: 0; background: none; }
+.guide-try { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 0.85em; }
+.guide-printed { margin: 4px 0 0; padding-top: 4px; border-top: 1px dashed var(--muted); color: var(--ink); white-space: pre-wrap; font-size: 0.95em; }
+.guide-value { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 2px; }
+.guide-examples a, .guide-link { color: var(--accent); }
+.guide-link { font-size: 0.9em; }
+@media (max-width: 900px) { .guide-pane { position: static; max-height: 50vh; } .tagline { display: none; } }
+
+/* a position goes to its place in the editor (playground.js positionLink, an error value with error_at) */
+button.position { border: none; background: none; padding: 0; color: inherit; font: inherit; text-decoration: underline dotted; cursor: pointer; }
+output.located { cursor: pointer; }
+output.located:hover { text-decoration: underline; }
+
+/* the assistant (assistant.js): the key field, completion in gray at the cursor, the chat under the output */
+.deploy-name { width: 9em; margin: 4px 0; }
+.api-key { box-sizing: border-box; width: 100%; margin: 4px 0; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.status { font-weight: 600; }
+.status.ok { color: var(--ok, #2a8a3c); }
+.status.rejected, .status.unreachable { color: var(--error); }
+.completion { color: var(--muted); opacity: 0.8; white-space: pre-wrap; }
+.completion-pending, .completion-failed { font-size: 0.85em; color: var(--muted); padding-left: 4px; }
+.completion-failed { color: var(--error); }
+.turnstile { position: fixed; right: 16px; bottom: 16px; z-index: 10; } /* the proxy's bot check, seen only when it asks for a click */
+.assistant-pane { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.chat-log { max-height: 40vh; overflow: auto; }
+/* ✕ (assistant.js clearChat): in the pane's corner while the chat has anything */
+.chat-clear { position: absolute; top: 6px; right: 8px; padding: 0 6px; line-height: 1.4; color: var(--muted); background: var(--code-ground); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.chat-clear:hover { color: inherit; }
+.chat-log:empty + .chat-clear { display: none; }
+.chat-question { font-weight: 600; margin-top: 8px; }
+.chat-answer p { margin: 4px 0; white-space: pre-wrap; }
+.chat-code pre { margin: 4px 0; padding: 8px 10px; background: var(--code-ground); border-radius: 6px; white-space: pre-wrap; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.chat-pending { color: var(--muted); }
+.chat-failed { color: var(--error); }
+.chat-form { display: flex; gap: 6px; margin-top: 8px; }
+.chat-form input { flex: 1; font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; }
+/* completion.js: the words or uniscript entities that complete the one being typed */
+.completions { position: absolute; z-index: 20; margin: 0; padding: 2px 0; list-style: none; max-height: 16em; overflow-y: auto;
+	background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 4px;
+	font-family: monospace; font-size: 0.9em; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2); }
+/* a row's glyph sits at its end in the row's own box: a float, taller than the line (an emoji), pushed the glyphs below
+   it a row down */
+.completions li { display: flex; align-items: baseline; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
+.completions li.chosen { background: var(--code-ground); color: var(--keyword); }
+.completions .glyph { margin-left: auto; padding-left: 1em; line-height: 1; }

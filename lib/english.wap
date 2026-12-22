@@ -1,0 +1,5 @@
+/* The standard module english: `use english`. English phrases as plain functions, called with their preposition as a
+   label (wiki/argument.md "Named arguments"): `add 4 to: pixels` is `pixels.add(4)`. A list is shared, so the call
+   changes the caller's. */
+add(item: T, to: list<T>) := to.add(item)
+

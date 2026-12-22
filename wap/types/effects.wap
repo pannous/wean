@@ -1,0 +1,22 @@
+# These are the effects a function may have beyond computing its value (wiki/effect.md), in `effects of` order.
+use kernel.primitives
+
+enum Effect { State; Allocation; IO; FFI; Async; Unsafe; Div; Noncomputable; Eval; Fail }
+# The cases appear in this order.
+EFFECT_ORDER := [Effect.State, Effect.Allocation, Effect.IO, Effect.FFI, Effect.Async, Effect.Unsafe, Effect.Div, Effect.Noncomputable, Effect.Eval, Effect.Fail]
+# A function that only computes its value claims no effects with `! Pure`.
+PURE_WORD := "Pure"
+
+/* Host operations may have effects beyond computing their values: the host's imports and printing have IO;
+   a whole number's division, a float's truncation, the trap and a raise have Fail. A foreign
+   function has the host's IO where its module is WASI, else FFI (core/analyze/effects.wap). */
+IO_OPERATIONS := HOST_FUNCTIONS + ["print_text"]
+FAILING_OPERATIONS := DIVIDING + ["i64.trunc_f64_s", "unreachable", "raise_text", "raise_value"]
+/* These operations change in place what their first argument holds, with State where the caller holds it: a list's item
+   is added, set, taken off or stored, or a text's byte is set or copied. */
+STATE_OPERATIONS := ["list_add", "list_set", "list_pop", "item.store", "array.set", "array.copy"]
+/* These operations return a part of their first argument, not a copy, so a write into it writes into that
+   argument: a map's keys, values and slots. */
+HELD_OPERATIONS := ["map_keys_held", "map_values_held", "map_slots_held"]
+# These operations return a new value held by nothing else: an array made, a list's slice copied, texts joined.
+MADE_OPERATIONS := ["array.new_default", "list_slice", "text.join"]

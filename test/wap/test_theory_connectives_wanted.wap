@@ -1,0 +1,12 @@
+# the verdicts of connective laws wiki/laws.md shows that the theory's provers do not reach yet: each red line is a
+# to-do, fixed by building the prover (whole-number arithmetic, notes/coc-plan.md P3).
+# Source: wiki/laws.md:36-42 ("with a helper law first, both are Proved")
+use test.check
+use test.wap.scripted
+
+FACT := "fact(n: nat): nat := if n == 0 then 1 else n * fact(n - 1)\n"
+
+check("fact(n) > 0 is Proved with its helper law first, both Proved", verified("fact_helper", FACT + "law positive_product(x: nat, y: nat): x > 0 and y > 0 implies x * y > 0\nlaw fact_positive(n: nat): fact(n) > 0"), "positive_product: Proved\nfact_positive: Proved")
+check("the page's named twice law with its for line is Proved", verified("twice_page", "twice(x) := x + x\nlaw twice_doubles:\n  for x: int\n  twice(x) == 2 * x"), "twice_doubles: Proved")
+# a proposition a function gives, read in a type as that function's call: Or(a, negated(a)) is Or(a, not a)
+check("a proposition a function gives is read as its call inside a type", verified("negated_inside", "use logic\nnegated(a: Prop): Prop := not a\naxiom middle(a: Prop): Or(a, negated(a))\nlaw either(p: Prop): Or(p, not p) := middle(p)"), "middle: Axiom\neither: Proved")

@@ -1,0 +1,11 @@
+# Ranges written with their operators, as the types module's Range (wiki/range.md): `a to b` (`…`, `...` its aliases)
+# includes b, `a .. b` (`upto` its alias) stops before it. A for loop over `a to b` counts without one
+# (sugar/loops.wap).
+# `3 down to 1` falls, [3, 2, 1]: `1 to 3` reversed (wiki/keyword.md)
+rule $from down to $last => reverse($last to $from)
+rule $from to $last => Range($from, $last)
+rule $from .. $end => Range($from, $end - 1)
+# `2 ..` includes every int from 2 on; `.. 3` includes ints from 0 before 3. Slices take open ranges, as in `xs[2 ..]`.
+# `()` matches an omitted end in `2 ..` and a slice's missing end in `xs[2:]`; both are written ø.
+rule ($from .. ()) => Range($from, LAST_INT)
+rule ø .. $end => Range(0, $end - 1)

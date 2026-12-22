@@ -1,0 +1,7 @@
+# Tasks as wiki/async.md and wiki/task.md show them where a program's output is the outcome: a task of a call, a task
+# nobody awaits finishing at the program's end, after what the program printed meanwhile
+use test.check
+use test.wap.scripted
+
+check("go of a call is a task of it", ran("go_call", "use tasks\nf(ms: int): int := ms * 2\na = go f(200)\nprint(await a)"), "400")
+check("a task runs while the program goes on, finishing before it ends", ran("go_block", "use tasks\nuse units\nhi() := { sleep(1000ms); print(\"hi\") }\ngo {\n  hi()\n}\nprint(\"faster\")"), "faster\nhi")

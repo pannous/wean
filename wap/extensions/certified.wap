@@ -1,0 +1,40 @@
+/* A program's certificate (wiki/proof.md): `wap verify` writes it among the certificates of the program's proofs, once
+   no law of the program is refused or FAILED: the sha256 of the sources the program reads outside the wap folder. A
+   run of a program with laws looks for it and says where there is none, or the program has changed since; the run goes
+   on. */
+use extensions.packed
+use extensions.wasm.modules
+use core.paths
+use core.parse.cascade
+use core.errors
+use core.stage
+use hash
+
+# A program's certificate is kept under this key among those of its proofs, whose keys are their questions' hashes.
+PROGRAM_KEY := 0
+# A module's certificates are in the file of its source's name with this ending.
+CERTIFICATES_ENDING := ".certs"
+# A statement starting with one of these words states a law (sugar/laws.wap).
+LAW_WORDS := ["law", "theorem"]
+
+# the file of a source's certificates, beside it
+certificates_beside(source: text) as text := (if source.ends_with(SOURCE_ENDING) then source[.. byte_count(source) - byte_count(SOURCE_ENDING)] else source) + CERTIFICATES_ENDING
+# The sha256 of the sources a compile read outside the wap folder, the program's among them, in the order read.
+sources_digest(wap_folder: text) as text := read_digest(file => not file.starts_with(wap_folder))
+# The sha256 of the sources a compile read that the filter keeps, in the order read.
+read_digest(kept: (text) -> bool) as text := sha256(sources_read.keys.filter(kept).map(file => sources_read[file]).join("\n"))
+# The entries of a certificates file, each a list of its parts; none where there is no file or this wap cannot read it.
+certificate_entries(file: text) as list := if not exists(file) then [] else try items_of(unpack(read(file))) catch (unread: text) { [] }
+is_program_entry(entry: Node) as bool := int_in(items_of(entry)#1) == PROGRAM_KEY
+# Whether the program's certificates hold its certificate of these sources.
+certified(program: text, digest: text) as bool := certificate_entries(certificates_beside(program)).any(entry => is_program_entry(entry) and text(items_of(entry)#3) == digest)
+# Whether a program states a law: a statement of it starts with a law's word.
+states_laws(code: Node) as bool := top_level_statements(code).any(statement => LAW_WORDS.contains(leading_word(statement)))
+leading_word(n: Node) as text := match n {
+	Key(left, op, right) => leading_word(left)
+	List(items, bracket, separator) => if items is empty then "" else leading_word(items#1)
+	Symbol(name) => text(n)
+	_ => ""
+}
+# What a run of the program says where it states laws and is not certified, "" where it says nothing.
+uncertified_said(code: Node, program: text, wap_folder: text) as text := if states_laws(code) and not certified(program, sources_digest(wap_folder)) then "${program} is not certified: wap verify ${program}" else ""

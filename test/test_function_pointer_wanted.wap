@@ -1,0 +1,6 @@
+# the forms wiki/function-pointer.md and wiki/function.md show that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+square(n: int) := n*n
+pointed = &square
+check("&f refers to a function without calling it", pointed(3), 9)

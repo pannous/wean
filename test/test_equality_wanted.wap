@@ -1,0 +1,30 @@
+# the forms wiki/equality.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+made(n) := (x => x + n)
+check("functions are equal when they give equal results for every argument", made(1) == made(1), yes)
+check("an int is a number", 3 is number, yes)
+check("an int is of a type it can become", 3 is i32, yes)
+check("an int outside 32 bits is no i32", 3_000_000_000 is i32, no)
+check("== between types is exact", type(2) == type(3), yes)
+check("is between types is the subtype test", type(0) is number, yes)
+check("a type is not its subtype", type(0) == number, no)
+class Fuzzy { v: int; similar(other: Fuzzy) := yes }
+check("~ asks the class's similar", Fuzzy(1) ~ Fuzzy(2), yes)
+check("equal maps descend into children, an int equal to a float", {x: {y: 3.0}} == {x: {y: 3}}, yes)
+class Loose { v: int }
+==(a: Loose, b: Loose): bool := yes
+check("== asks the class's own ==", Loose(1) == Loose(2), yes)
+check("=== leaves the class's own == out", Loose(1) === Loose(2), no)
+# a type equals itself, never read as a value against a type (wiki/type.md "int == int")
+check("a type equals itself", int == int, yes)
+check("a value's type compares with the type word", type(3) == int, yes)
+kind(x: T): Type := type of x
+check("a function giving a type answers the type of its parameter", kind(3) == int, yes)
+# equal values have compatible types: a number never equals a text (wiki/equality.md)
+check("a number never equals the text spelling it", 1 == "1", no)
+check("is calls a property on its left value", 4 is even, yes)
+check("is puts its left value before an operator", 3 is > 5, no)
+type positive = int where it > 0
+check("is of a subtype asks its condition", 7 is positive, yes)
+check("is a asks the type only", 3 is a number, yes)

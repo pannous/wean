@@ -1,0 +1,11 @@
+# the forms wap's modules and patterns do not read yet: each red line is a to-do. Source: wiki/pattern-matching.md
+use test.check
+use test.wap.scripted
+
+# Source: wiki/pattern-matching.md (a list pattern, `[a, b]`, matches a list's items), here a pattern's rest part
+check("a pattern's rest part is matched by a list pattern", ran("pattern_rest_list", "pattern Run = (Run $first: Node $rest...: Node)\nlone(n: Node) as text := match n { Run(first, [Text(word)]) => word; _ => \"many\" }\nprint lone(Run(Text(\"a\"), [Text(\"b\")]))\nprint lone(Run(Text(\"a\"), [Text(\"b\"), Text(\"c\")]))"), "b\nmany")
+# Source: wiki/use.md (`use "file"` brings in a file's definitions), a compiled module's match on a case the program
+# makes prints only the program's output
+use file
+write(staged("hues.wap"), "enum Hue { pale, deep(level: int) }\n")
+check("a compiled module's match on a case the program makes prints only its result", ran_using("matching_hue", "enum Mood { sad, glad, calm }\nuse \"hues.wap\"\nlevel_of(h: Hue) as text := match h { deep(level) => text(level); _ => \"pale\" }", "uses_matching", "use \"hues.wap\"\nprint(level_of(deep(5)))"), "5")

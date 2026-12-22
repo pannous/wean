@@ -1,0 +1,142 @@
+/* The C functions a native wap program calls (wap/extensions/native, build.sh's glue.awk): libc's and wasmtime's C
+   API, each a foreign primitive of the module "c". A pointer is an address in the program's memory, which the glue
+   gives C as a pointer to it; an int is an int, a C bool or a host address (an engine, a store, a malloc'd block, an i64, no handle) as it
+   is; a text crosses as the address of its own bytes, a C string (`from 'c'`, extensions/c/foreign.wap). Each C name is
+   declared once, by the types this extension gives it. */
+
+# --- the program's memory: its 32-bit words (a pointer as an int and back: foreign c_address, c_unsigned), the host's longs read and written ---
+use foreign
+use types.host
+
+/* the out-cells C and WASI fill, 8 bytes each from OUT_CELLS, past the bytes borrowed by the host's words
+   (core/emit/host.wap) and below the data at 65536 (kernel/opcodes.wap): a host long passing through, a call's
+   status, the command line's argument count and its bytes' count, and a size */
+enum OutCell { Long, Status, ArgumentCount, ArgumentBytesCount, Size }
+OUT_CELLS := 1024
+out_cell(c: OutCell) as int := field_address(OUT_CELLS, c, CELL_BYTES)
+# The glue translates an address in the program's memory into a host pointer (main.c wap_host_pointer).
+host_of(address: int32) as int := prim foreign("c", "wap_host_pointer", address)
+long_at(host: int) as int := {
+	long = out_cell(OutCell.Long)
+	memcpy(c_address(long), host, 8)
+	memory_int(long)
+}
+set_long_at(host: int, value: int) := {
+	long = out_cell(OutCell.Long)
+	set_memory_int(long, value)
+	bcopy(c_address(long), host, 8)
+}
+# Read a byte from the host's memory.
+host_byte(host: int) as int := {
+	long = out_cell(OutCell.Long)
+	memcpy(c_address(long), host, 1)
+	memory_byte(long)
+}
+# Allocate a zeroed block of `count` bytes in the host's memory.
+host_block(count: int) as int := calloc(1, count)
+
+# --- libc ---
+memcpy(destination: int32, source: int, count: int) as int := prim foreign("c", "memcpy", destination, source, count)
+bcopy(source: int32, destination: int, count: int) := prim foreign("c", "bcopy", source, destination, count)
+calloc(count: i64, size: i64): i64 from "c"
+malloc(count: i64): i64 from "c"
+free(block: i64): ø from "c"
+strlen(t: i64): i64 from "c"
+# the same of the host's memory: a run of bytes, a copy of the first count
+memchr(bytes: i64, character: i64, count: i64): i64 from "c"
+memmem(bytes: int, count: int, found: int32, found_count: int) as int := prim foreign("c", "memmem", bytes, count, found, found_count)
+strndup(t: i64, count: i64): i64 from "c"
+fopen(path: text, mode: text): i64 from "c"
+fseek(file: i64, offset: i64, whence: i64): i64 from "c"
+ftell(file: i64): i64 from "c"
+fread(into: i64, size: i64, count: i64, file: i64): i64 from "c"
+fwrite(from: i64, size: i64, count: i64, file: i64): i64 from "c"
+fclose(file: i64): i64 from "c"
+fputs(t: text, file: i64): i64 from "c"
+# Call C's write by a distinct name; wap's write writes a text.
+c_write(file: int, bytes: int, count: int) as int := prim foreign("c", "write", file, bytes, count)
+getenv(name: text): text from "c"
+# Write a system text identified by name into a block of `size` bytes (macOS: the user's temporary folder).
+confstr(name: i64, into: i64, size: i64): i64 from "c"
+# the int a text of decimal digits writes (prelude's int() raises, which a native build takes not)
+atol(digits: text): i64 from "c"
+mkstemps(template: text, suffix_length: i64): i64 from "c"
+close(file: i64): i64 from "c"
+# Call C's read by a distinct name; wap's read reads a file's text.
+bytes_read(file: int, into: int32, count: int) as int := prim foreign("c", "read", file, into, count)
+isatty(file: i64): i64 from "c"
+# Create a folder from the template, replacing its last six X's.
+mkdtemp(template: text): text from "c"
+rmdir(path: text): i64 from "c"
+rename(from: text, to: text): i64 from "c"
+unlink(path: text): i64 from "c"
+# the path with its links followed; "" where nothing is there
+realpath(path: text, resolved: i64): text from "c"
+# 0 where the path names a file there
+access(path: text, mode: i64): i64 from "c"
+_NSGetExecutablePath(path: text, size_at: i64): i64 from "c"
+# Run the command in the shell and return its wait status.
+system(command: text): i64 from "c"
+
+# --- wasmtime's C API (lib/libwarp_wasmtime, warp's build of it with its warp_config_ words) ---
+wasm_config_new(): i64 from "c"
+wasmtime_config_wasm_gc_set(config: i64, enabled: i64): ø from "c"
+wasmtime_config_wasm_function_references_set(config: i64, enabled: i64): ø from "c"
+wasmtime_config_wasm_exceptions_set(config: i64, enabled: i64): ø from "c"
+warp_config_gc_heap_initial_size_set(config: i64, bytes: i64): ø from "c"
+warp_config_collector_set(config: i64, collector: i64): ø from "c"
+wasmtime_config_memory_reservation_set(config: i64, bytes: i64): ø from "c"
+wasmtime_config_memory_reservation_for_growth_set(config: i64, bytes: i64): ø from "c"
+wasmtime_config_memory_guard_size_set(config: i64, bytes: i64): ø from "c"
+wasmtime_config_memory_may_move_set(config: i64, enabled: i64): ø from "c"
+warp_config_wasm_stack_set(config: i64, bytes: i64): ø from "c"
+wasm_engine_new_with_config(config: i64): i64 from "c"
+wasmtime_store_new(engine: i64, data: i64, finalizer: i64): i64 from "c"
+# Set a store's caps: memory bytes, table elements, instances, tables, memories; -1 means none.
+wasmtime_store_limiter(store: i64, memory_bytes: i64, table_elements: i64, instances: i64, tables: i64, memories: i64): ø from "c"
+# a clock for the engine's stores: epoch deadlines on, ticked once a second (main.c), a store's deadline in ticks
+wasmtime_config_epoch_interruption_set(config: i64, enabled: i64): ø from "c"
+epoch_ticker_started(engine: i64): ø from "c"
+# when this executable was built, C's `Nov 22 2026 17:20:33` (main.c)
+wap_built(): text from "c"
+# Set the library folder reported to programs run by native wap (main.c, lib/host/native/platform.wap library_folder).
+wap_library_folder_set(folder: text): ø from "c"
+# Set the run options reported to programs, one `name=value` line each (main.c, lib/os.wap run_option).
+wap_run_options_set(options: text): ø from "c"
+wasmtime_context_set_epoch_deadline(context: i64, ticks: i64): ø from "c"
+wasmtime_store_context(store: i64): i64 from "c"
+wasmtime_store_delete(store: i64): ø from "c"
+wasi_config_new(): i64 from "c"
+wasi_config_set_argv(config: i64, count: i64, arguments: texts): i64 from "c"
+wasi_config_inherit_stdin(config: i64): ø from "c"
+wasi_config_set_stdin_bytes(config: i64, bytes: i64): ø from "c"
+wasm_byte_vec_new(vector: i64, count: i64, bytes: text): ø from "c"
+wasi_config_inherit_stdout(config: i64): ø from "c"
+wasi_config_set_stdout_file(config: i64, path: text): i64 from "c"
+wasi_config_inherit_stderr(config: i64): ø from "c"
+wasi_config_inherit_env(config: i64): ø from "c"
+wasi_config_preopen_dir(config: i64, host_path: text, guest_path: text, mutable: i64): i64 from "c"
+wasmtime_context_set_wasi(context: i64, config: i64): i64 from "c"
+wasmtime_linker_new(engine: i64): i64 from "c"
+wasmtime_linker_define_wasi(linker: i64): i64 from "c"
+wasmtime_linker_allow_shadowing(linker: i64, allowed: i64): ø from "c"
+wasmtime_module_new(engine: i64, bytes: i64, size: i64, module_at: i64): i64 from "c"
+# a module's machine code, as a byte vector, and a module of the machine code in a file; each an error, 0 for none
+wasmtime_module_serialize(module: i64, code_at: i64): i64 from "c"
+wasmtime_module_deserialize_file(engine: i64, path: text, module_at: i64): i64 from "c"
+wasmtime_module_exports(module: i64, exports_at: i64): ø from "c"
+wasmtime_module_imports(module: i64, imports_at: i64): ø from "c"
+# Get an import's module and name, each as a host name vector (size, data).
+wasm_importtype_module(imported: i64): i64 from "c"
+wasm_importtype_name(imported: i64): i64 from "c"
+# Get an export's name as a host name vector (size, data).
+wasm_exporttype_name(exported: i64): i64 from "c"
+# whether the linker holds the item of that module and name, each a host name vector (size, data); a C bool
+wasmtime_linker_get(linker: int, context: int, module: int, name: int, item_at: int) as int := prim foreign("c", "wasmtime_linker_get", linker, context, long_at(module + 8), long_at(module), long_at(name + 8), long_at(name), item_at)
+wasmtime_linker_define_instance(linker: i64, context: i64, name: text, size: i64, instance_at: i64): i64 from "c"
+wasmtime_linker_instantiate(linker: i64, context: i64, module: i64, instance_at: i64, trap_at: i64): i64 from "c"
+wasmtime_instance_export_get(context: i64, instance_at: i64, name: text, size: i64, item_at: i64): i64 from "c"
+wasmtime_func_call(context: i64, function_at: i64, arguments_at: i64, count: i64, results_at: i64, results_count: i64, trap_at: i64): i64 from "c"
+wasmtime_error_exit_status(error: i64, status_at: i64): i64 from "c"
+wasmtime_error_message(error: i64, message_at: i64): ø from "c"
+wasm_trap_message(trap: i64, message_at: i64): ø from "c"

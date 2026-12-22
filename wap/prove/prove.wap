@@ -1,0 +1,20 @@
+/* The provers (notes/coc-plan.md 3.5 and 8, "The provers"; wiki/proof.md "Ways to prove") take a goal and return a
+   proof term. They run in order on a law stated without a proof. A proof they find is declared as the law's proof
+   and checked by the kernel like any other, so a wrong prover proves nothing. A prover that runs out of
+   steps finds nothing. */
+use kernel.environment
+use core.analyze.holes
+use prove.goals
+use prove.rewriting
+use prove.induction
+
+# The provers run cheapest first, with induction last so the others can prove its cases.
+PROVERS: list<(Goal) -> Term?> := CASE_PROVERS + by_induction
+
+/* Find a proof of a closed statement as a function of its parameters, trying the laws `by` names first; return ø when
+   no prover finds one. */
+proof_found(el: Elaboration, statement: Term, named: list<Declaration>) as Term? := {
+	goal = goal_of(el, statement, named)
+	proof = first_proof(goal, PROVERS) ?? return ø
+	closed_filled(el, proof, binders_among(goal.parameters), yes)
+}

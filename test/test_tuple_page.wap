@@ -1,0 +1,6 @@
+# the examples of wiki/tuple.md, each as the page writes it
+use test.check
+
+x = (1 2 3)
+x[0] = 0
+check("a round list is mutable", x, [0, 2, 3])

@@ -1,0 +1,11 @@
+# the forms wiki/html.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use router
+
+# wiki/html.md "Routes": a :name part of the path is a parameter, its text it.name or name, :name:int an int
+get "/hello/:who" { "hello ${it.who}" }
+get "/greet/:who" { "hi ${who}" }
+get "/square/:n:int" { n * n }
+check("a route's parameter is its block's it.name", answer_of(Request("GET", "/hello/ann")).body, "hello ann")
+check("a route's parameter is a name in its block", answer_of(Request("GET", "/greet/bo")).body, "hi bo")
+check("a route's :n:int parameter is an int", answer_of(Request("GET", "/square/7")).body, "49")

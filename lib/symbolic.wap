@@ -1,0 +1,181 @@
+/* The shell's symbolic mode (wiki/shell.md "Symbolic mode", wiki/evaluation.md): an assignment stays its expression until
+   its value is asked for, and asking shows the evaluation step by step:
+     z = y*y; y = x+x; x = 3; then z shows  y*y  (x+x)*(x+x)  (3+3)*(3+3)  6*6  36
+   The repl's `:symbolic` turns it on, `:direct` off (the default); `interpret z` there gives the value alone.
+   - a table maps each symbolic name to its expression, as written; a step replaces every name of the table at once, its
+     expression grouped in ( ) unless atomic (a number, a name, a quoted text)
+   - once no name is left, a step evaluates every innermost group at once, a call `f(…)` with its name; the last step
+     evaluates what is left; the evaluator is the caller's (the repl's own, with the session's definitions before)
+   - an assignment that names itself, `x = x+1`, takes the old expression in at once, so no name ever stands for itself;
+     one that would still (`a = b` after `b = a`) is refused
+   - quoted texts are left alone: no name and no group inside quotes */
+SYMBOLIC_STEPS := 64
+QUOTES := ["\"", "'"]
+GROUP_OPEN := "("
+GROUP_CLOSE := ")"
+MINUS := "-"
+DOT := "."
+
+# the steps an expression's evaluation shows, and the message of the failure that ended them, "" when none did
+class Evaluation { steps: list<text>, failure: text = "" }
+
+# what an expression is made of: a quoted text, a name, a number (3, 2.5, 2e5) or any other single character
+enum PieceKind { quoted, word, number, other }
+class Piece { kind: PieceKind, text: text }
+
+symbolic_starts_name(c: text) as bool := c == "_" or is_alphanumeric(c) and not is_digit(c)
+symbolic_in_name(c: text) as bool := c == "_" or is_alphanumeric(c)
+symbolic_characters(expression: text) as list<text> := list(expression.codepoints)
+
+# the expression cut into its pieces; a quote left open takes the rest of the expression
+symbolic_pieces(expression: text) as list<Piece> := {
+	characters = symbolic_characters(expression)
+	found: list<Piece> = []
+	at = 0
+	while at < #characters {
+		start = at
+		c = characters[at]
+		kind = PieceKind.other
+		at += 1
+		if QUOTES.contains(c) {
+			while at < #characters and characters[at] != c { at += 1 }
+			at = min(at + 1, #characters)
+			kind = PieceKind.quoted
+		} else if symbolic_starts_name(c) {
+			while at < #characters and symbolic_in_name(characters[at]) { at += 1 }
+			kind = PieceKind.word
+		} else if symbolic_in_name(c) {
+			while at < #characters and (symbolic_in_name(characters[at]) or characters[at] == DOT) { at += 1 }
+			kind = PieceKind.number
+		}
+		found.add(Piece(kind, characters[(start) .. at].join("")))
+	}
+	found
+}
+
+# whether an expression needs no group around it: a number, a name, a quoted text
+symbolic_atomic(expression: text) as bool := {
+	e = expression.trim()
+	if e == "" { return yes }
+	characters = symbolic_characters(e)
+	if QUOTES.contains(characters[0]) {
+		return #characters > 1 and characters.last == characters[0] and not e[(1) .. #characters - 1].contains(characters[0])
+	}
+	body = if characters[0] == MINUS then characters[1 ..] else characters
+	#body > 0 and body.all(c => symbolic_in_name(c) or c == DOT)
+}
+
+# the names an expression mentions, in order, each once; quoted texts skipped
+symbolic_names(expression: text) as list<text> := symbolic_pieces(expression).filter(piece => piece.kind == PieceKind.word).map(piece => piece.text).unique()
+
+# an expression as the part of a bigger one: grouped unless atomic
+symbolic_grouped(expression: text) as text := if symbolic_atomic(expression) then expression.trim() else GROUP_OPEN + expression.trim() + GROUP_CLOSE
+
+/* the expression with each name of the table replaced by its expression, grouped unless atomic; a bare name its
+   expression as it is; the name `skipped` stays itself */
+symbolic_substituted(expression: text, table: map<text, text>, skipped: text = "") as text := {
+	e = expression.trim()
+	if table.has(e) and e != skipped { return table[e] }
+	symbolic_pieces(e).map(piece => if piece.kind == PieceKind.word and table.has(piece.text) and piece.text != skipped then symbolic_grouped(table[piece.text]) else piece.text).join("")
+}
+
+# a value as the text of an expression giving it back: a text quoted, anything else as print shows it
+symbolic_shown(value: any) as text := if value is text then show(value as text) else "${value}"
+
+/* the index of the piece closing the innermost group that opens at piece `at`, -1 when none opens there or it holds
+   another group or a quoted text */
+symbolic_group_end(pieces: list<Piece>, at: int) as int := {
+	if pieces[at].text != GROUP_OPEN { return -1 }
+	end = at + 1
+	while end < #pieces and pieces[end].text != GROUP_OPEN and pieces[end].text != GROUP_CLOSE and pieces[end].kind != PieceKind.quoted {
+		end += 1
+	}
+	if end < #pieces and pieces[end].text == GROUP_CLOSE then end else -1
+}
+# the name a text ends in
+symbolic_trailing_name(t: text) as text := {
+	characters = symbolic_characters(t)
+	start = #characters
+	while start > 0 and symbolic_in_name(characters[start - 1]) { start -= 1 }
+	characters[(start) .. #characters].join("")
+}
+
+/* one step of evaluation: every innermost group, with the name of a call before it, replaced by what `replaced` makes
+   of the call's text, and a group left holding a value alone unwrapped */
+symbolic_replaced(expression: text, replaced: (text) -> text) as text := {
+	pieces = symbolic_pieces(expression)
+	out = ""
+	at = 0
+	while at < #pieces {
+		end = symbolic_group_end(pieces, at)
+		if end < 0 {
+			out += pieces[at].text
+			at += 1
+		} else {
+			callee = symbolic_trailing_name(out)
+			out = out[(0) .. #out - #callee]
+			inner = pieces[(at + 1) .. end].map(piece => piece.text).join("")
+			out += if callee == "" and symbolic_atomic(inner) then inner.trim() else replaced(callee + GROUP_OPEN + inner + GROUP_CLOSE)
+			at = end + 1
+		}
+	}
+	out
+}
+symbolic_unwrapped(expression: text) as text := symbolic_replaced(expression, call => call)
+symbolic_reduced(expression: text, evaluate: (text) -> any) as text := symbolic_unwrapped(symbolic_replaced(expression, call => symbolic_shown(evaluate(call))))
+
+/* the steps an expression's evaluation shows: the names replaced until none is left, the innermost groups evaluated
+   until none is left, then the value; the steps up to a failing one, and the failure's message, when one fails */
+symbolic_steps(expression: text, table: map<text, text>, evaluate: (text) -> any) as Evaluation := {
+	steps: list<text> = []
+	failure = ""
+	try { symbolic_stepped(steps, expression, table, evaluate) } catch failed { failure = failed.message }
+	Evaluation(steps, failure)
+}
+symbolic_stepped(steps: list<text>, expression: text, table: map<text, text>, evaluate: (text) -> any) := {
+	e = expression.trim()
+	for n in 1 to SYMBOLIC_STEPS {
+		next = symbolic_substituted(e, table)
+		if next == e { break }
+		steps.add(next)
+		e = next
+	}
+	for n in 1 to SYMBOLIC_STEPS {
+		if not e.contains(GROUP_OPEN) { break }
+		next = symbolic_reduced(e, evaluate)
+		if next == e { break }
+		steps.add(next)
+		e = next
+	}
+	if symbolic_atomic(e) and #steps > 0 and not symbolic_names(e).any(name => table.has(name)) { return }
+	value = symbolic_shown(evaluate(e))
+	if #steps == 0 or steps.last != value { steps.add(value) }
+}
+
+# whether an expression comes back to the name, through the table's expressions, the name's own left out
+symbolic_reaches(expression: text, table: map<text, text>, name: text) as bool := {
+	e = expression
+	for n in 1 to SYMBOLIC_STEPS {
+		if symbolic_names(e).contains(name) { return yes }
+		next = symbolic_substituted(e, table, name)
+		if next == e { return no }
+		e = next
+	}
+	yes
+}
+
+/* the table after `name = expression`: kept as written, or, when it comes back to the name (`x = x+1`, or through
+   others), with the old expressions taken in until it no longer does; raises when it still would */
+symbolic_assigned(table: map<text, text>, name: text, expression: text) as map<text, text> := {
+	e = expression.trim()
+	for n in 1 to SYMBOLIC_STEPS {
+		if not symbolic_reaches(e, table, name) { break }
+		next = symbolic_substituted(e, table)
+		if next == e { break }
+		e = next
+	}
+	if symbolic_reaches(e, table, name) { raise "symbolic: ${name} = ${expression.trim()} defines ${name} by itself" }
+	table[name] = e
+	table
+}
+

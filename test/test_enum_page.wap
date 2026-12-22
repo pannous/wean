@@ -1,0 +1,64 @@
+# the examples of wiki/enum.md that test_variants.wap does not hold
+use test.check
+
+enum Coin { Penny, Nickel, Dime }
+check("Coin::Dime names the case too", Coin::Dime == Coin.Dime, yes)
+check("for C a plain as int gives the index", Coin.Dime as int, 2)
+check("an int that is no case is an error naming the enum", try { 9 as Coin } catch e { e.message }, "9 is no Coin case")
+class Box { n: int }
+enum Kind { Box, Other }
+check("beside a class of the same name the bare name is the class", Box(3).n, 3)
+expected: Kind = Box
+check("where its enum is expected the bare name is the case", expected == Kind.Box, yes)
+check("a bare case name nothing else has is the case", Other == Kind.Other, yes)
+enum Level { Error, Warning = "warn", Hint }
+check("a case without a spelling is spelled by its name", Level.Error as text, "Error")
+enum Measure { bytes, chars }
+measured(m: Measure) := match m { bytes: 1; chars: 2 }
+check("a bare case in a match arm is the subject's case, also where a function has its name", [measured(Measure.bytes), measured(Measure.chars)], [1, 2])
+enum Edit { add, remove, replace }
+check("a case named like a library function, add, is the subject's case in a match arm", match Edit.replace { add: "a"; remove: "rm"; replace: "set" }, "set")
+twice(k: int): int := 2 * k
+twice⁻¹(n: int): int? := if n % 2 == 0 then n ÷ 2
+half(n: int): int := match n { twice(k) => k; _ => 0 }
+check("a pattern naming a function with an inverse fits where the inverse gives a value", [half(10), half(7)], [5, 0])
+zero: int := 0
+zero⁻¹(n: int): int? := if n == 0 then n
+successor(k: int): int := k + 1
+successor⁻¹(n: int): int? := if n > 0 then n - 1
+doubled(n: int): int := match n { zero => 0; successor(k) => doubled(k) + 2 }
+check("a bare name with an inverse is a pattern too, zero beside successor(k)", doubled(3), 6)
+limit := 5
+at_limit(n: int): text := match n { limit => "at"; _ => "other" }
+check("a bare name of a constant of the subject's type is that value", [at_limit(5), at_limit(4)], ["at", "other"])
+# "Arguments and result types": what is written after an enum's name, `<T>`, is the same in every case
+enum Stack<T> { empty, item(first: T, rest: Stack<T>) }
+top(s: Stack<int>): int := match s { empty: 0; item(first, rest): first }
+check("an enum's letter is the same in every case", top(Stack.item(4, Stack.empty)), 4)
+words: Stack<text> = Stack.item("a", Stack.empty)
+check("a case takes its letter from the type its place expects", match words { empty: ""; item(first, rest): first + "b" }, "ab")
+check("two values of a generic enum are equal case by case", Stack.item(4, Stack.empty) == Stack.item(4, Stack.empty), yes)
+check("a generic enum's value shows its fields", text(Stack.item(4, Stack.empty)), "item(4, empty)")
+bottom = Stack.empty
+check("a case without fields takes its letter from where it is used", top(Stack.item(5, bottom)), 5)
+
+# nat's zero and successor are functions (wiki/enum.md "Patterns by inverse")
+check("nat's zero and successor are its words", [zero, successor(2)], [0, 3])
+check("nat's zero is its word", zero, 0)
+check("nat's successor is its word", successor(2), 3)
+# nat's cases zero and successor, read through its name, and its recursor (wiki/enum.md "The recursor")
+check("nat's cases through its name", nat.successor(nat.zero), 1)
+check("nat's recursor through its name", nat.recursor(0, (k, double_k) => double_k + 2, 3), 6)
+# where a text is wanted a case stands as its text, its spelling or else its name (wiki/enum.md "Cases with spellings", wiki/conversion.md)
+shouted(word: text) as text := word + "!"
+check("a spelled case given a text parameter is its spelling", shouted(Level.Warning), "warn!")
+check("an unspelled case given a text parameter is its name", shouted(Level.Error), "Error!")
+label: text = Level.Hint
+check("a text variable given a case holds its text", label, "Hint")
+enum Cent { Penny = 1, Dime = 10 }
+check("a numbered case where a text is wanted is its name", shouted(Cent.Dime), "Dime!")
+enum Mark { Ring(r: int), Spot }
+check("a case with fields where a text is wanted is its show", shouted(Mark.Ring(2)), "Ring(2)!")
+check("a spelled case equals its spelling", Level.Warning == "warn", yes)
+check("a spelled case is not the text of its name", Level.Warning == "Warning", no)
+check("a text and a case join", "level: " + Level.Warning, "level: warn")

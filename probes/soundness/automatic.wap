@@ -1,0 +1,9 @@
+law evidence_kept(p: Prop, evidence: p): p
+law implication_used(p: Prop, q: Prop, implication: p -> q, evidence: p): q
+law implication_composed(p: Prop, q: Prop, r: Prop, first: p -> q, second: q -> r, evidence: p): r
+law implication_identity(p: Prop): p implies p
+
+axioms of evidence_kept
+axioms of implication_used
+axioms of implication_composed
+axioms of implication_identity

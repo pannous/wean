@@ -1,0 +1,119 @@
+/* The reader's state and its tokens (core/parse/reader.wap): text → tokens, the place reading is at, each token
+   made where it was written with the comments waiting for it, and the first thing that cannot be read. */
+
+use core.stage
+
+/* These facts record comments and blank lines beside the code: each `#` and its text as written, and blank lines (each
+   "") above an atom, and the comment after the last atom of its line (core/format.wap prints both back). */
+COMMENT_MARK := "#"
+COMMENT := "comment"
+TRAILING := "trailing"
+# A bracket whose items start on a later line is printed with each item on its own line.
+OWN_LINES := "own lines"
+
+/* A token is an atom (its node; a bracket's list has its bracket), an opening or closing bracket, a separator
+   or a key's `:` or `=` (its op), with the blank before it. */
+enum LexemeKind { Atom, Open, Close, Separator, Key }
+class Lexeme {
+	kind: LexemeKind
+	node: Node
+	bracket: Bracket
+	separator: Separator
+	glued: bool
+	line: int
+	column: int
+	indented: bool = no
+	op: Op = Colon
+	written: text = ""
+}
+
+# A line tells the reader which words remain unparsed from there on: none, unless the reader is told otherwise.
+untold(line: text) as map<text, text> := {}
+class Reader {
+	code: list<codepoint>
+	n: int
+	at: int = 0
+	line: int = 1
+	line_start: int = 0
+	blank: bool = yes
+	tokens: list<Lexeme> = []
+	opened: list<Lexeme> = []
+	indents: list<int> = []
+	margin: int = -1
+	indent_char: text = ""
+	comments: list<text> = []
+	line_atom: Lexeme? = ø
+	top_atom: Lexeme? = ø
+	error: text = ""
+	failure: Node = Empty
+	angle_closers: list<int> = []
+	unparsed: map<text, text> = {}
+	told: (text) -> map<text, text> = untold
+	lines: list<text> = []
+}
+
+# The character `ahead` of the reader's place is a newline past the end.
+peek(r: Reader, ahead: int) as text := peek_at(r, r.at + ahead)
+peek_at(r: Reader, at: int) as text := if at < r.n then r.code[at] else "\n"
+
+# Each opening bracket has the same position in OPENERS as its closing bracket has in CLOSERS.
+OPENERS := "([{"
+CLOSERS := ")]}"
+# The closer balancing the bracket at `open` is at this position, or -1 if there is none.
+bracket_end(r: Reader, open: int) as int := {
+	opener = r.code[open]
+	closer = CLOSERS.codepoints[OPENERS.find(opener) - 1]
+	depth = 0
+	at = open
+	while at < r.n {
+		c = r.code[at]
+		if c == opener { depth += 1 }
+		else if c == closer { depth -= 1; if depth == 0 { return at } }
+		at += 1
+	}
+	-1
+}
+# The text runs from `start` to `end` (code points, from 0).
+slice_of(r: Reader, start: int, end: int) as text := r.code[(start) .. end].join("")
+
+column(r: Reader) as int := r.at - r.line_start + 1
+
+# A token of `width` characters starts at the reader's place.
+token(r: Reader, kind: LexemeKind, node: Node, width: int) := added(r, kind, node, r.line, column(r), r.at + width)
+
+# A token is written at line:column; the reader continues at `end`, and an atom takes the comments waiting before it.
+added(r: Reader, kind: LexemeKind, node: Node, line: int, column: int, end: int) := {
+	t = Lexeme(kind, node, Bracket.None, Separator.None, not r.blank, line, column)
+	if kind == LexemeKind.Atom {
+		t.node = commented(positioned(node, line, column), r.comments, COMMENT)
+		r.comments = []
+		r.line_atom = t
+		if r.opened.length == 0 { r.top_atom = t }
+	}
+	r.tokens.add(t)
+	r.at = end
+	r.blank = no
+}
+
+# The last token is ø before the first token.
+last_token(r: Reader) as Lexeme? := if r.tokens.length > 0 then r.tokens.last else ø
+
+# The reader keeps the first thing it cannot read with the text written there.
+failed(r: Reader, why: text) := failed_at(r, why, r.line, column(r))
+failed_at(r: Reader, why: text, line: int, column: int) := {
+	if r.error == "" {
+		r.error = why
+		r.failure = positioned(Text(slice_of(r, r.at, min(r.at + 10, r.n))), line, column)
+	}
+}
+
+# The comments are added to n's fact of that kind, after the comments it already has.
+commented(n: Node, comments: list, fact: text) as Node := {
+	if comments.length == 0 { return n }
+	earlier = fact_of(n, fact)
+	all = if earlier == ø then comments else [text(earlier)] + comments
+	with_fact(n, fact, Text(all.join("\n")))
+}
+
+# A node is placed where it was written; an empty `{}` or `()` is Empty in warp's Node and carries no metadata.
+placed(n: Node, line: int, column: int) as Node := if n is Empty then n else positioned(n, line, column)

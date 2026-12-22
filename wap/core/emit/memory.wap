@@ -1,0 +1,12 @@
+/* A build that keeps texts, lists and enums in memory gets its layout from its extension
+   (extensions/native/memory.wap); the GC build has none. The layout gives words that build a list literal by "list";
+   each value's layout by its type word, a fixed text's bytes, and an uncaught raise's code given the host's fd_write
+   and proc_exit. It gives the library files it reads in others' places, by their paths in the wap folder. A record's
+   instance has the layout of a C struct (core/emit/places.wap memory_place). */
+class MemoryLayout {
+	built_by: map<text, list<text>>
+	layouts: map<text, list<int>>
+	text_bytes: (text) -> list<int>
+	raised: (int, int) -> list<int>
+	files: map<text, text>
+}

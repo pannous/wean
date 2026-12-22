@@ -1,0 +1,52 @@
+# the examples of wiki/subtype.md that wap builds, each as the page writes it
+use test.check
+
+check("a text of length 1 is a char", "a" is char, yes)
+check("a longer text is no char", "ab" is char, no)
+c: char = "a"
+check("a char place takes a one-character text", c, "a")
+shout(t: text) := t.upper + "!"
+check("every text word takes a char", shout(c), "A!")
+check("a char joined to a text is a text", c + "b", "ab")
+line = "x"
+f = line as char
+check("as converts to a subtype, checked when the program runs", f, "x")
+type positive = int where it > 0
+check("where names the values that meet a condition", [3 is positive, 0 is positive], [yes, no])
+class person { name: text; age: int }
+type adult = person where it.age >= 18
+check("a condition may read a field", [person("Ann", 40) is adult, person("Bo", 9) is adult], [yes, no])
+
+# a subtype of int is an int: every int word takes it (wiki/subtype.md "A char is a text")
+grown(a: positive): int := a + 1
+check("every int word takes a value of an int subtype", grown(2), 3)
+# an optional of a subtype holds its value as an optional of the parent does, shown by its value (wiki/subtype.md, wiki/optional.md)
+kept(n: positive): positive? := n
+check("an optional of a subtype holds its value", text(kept(2)), "2")
+# a subtype of a list is a list: every list word takes it, show too (wiki/subtype.md "Using a subtype as its type")
+type pair = list<int> where #it == 2
+p: pair = [1, 2]
+check("every list word takes a value of a list subtype", [show(p), show(p.map(x => x + 1))], ["[1, 2]", "[2, 3]"])
+# a type names the failure a value not meeting it raises, after else: the error starts with it, then the condition
+type age = int where it >= 0 else "an age is never negative"
+aged(n: int): age := n
+failure(given: () -> text): text := try given() catch e { e.message }
+check("a value not meeting a subtype raises the failure its type names, then the condition", failure(() => { a = aged(0 - 1); "met" }).starts_with("an age is never negative: it >= 0 fails, wanted at"), yes)
+natural(n: int): nat := n
+check("a type of the same condition keeps its own failure", failure(() => { n = natural(0 - 1); "met" }).contains("never negative"), no)
+# `is` asks whether a value meets the condition: a value an any holds meets it only as a value of the parent type
+held_char(x: any) := x is char
+check("an int an any holds is no char", held_char(1), no)
+check("a one-letter text an any holds is a char", held_char("a"), yes)
+# the compiler sees a condition holds by computing it, also for an argument given inside another function
+next_of(n: nat) as int := n + 1
+shifted(k: int) as int := next_of(3) + k
+check("a nat argument the compiler computes, given inside another function: shifted(1)", shifted(1), 5)
+# a place in the types module is named from the compiler's folder, as the module names its source files, wherever it was built
+check("a value refused in the types module names its file from the compiler's folder", failure(() => { joined = char("a" + "b"); "met" }).contains(", wanted at types/texts.wap:"), yes)
+# a condition joined by and or or is named as written
+type digit = int where it >= 0 and it < 10
+digit_of(n: int): digit := n
+type far = int where it > 5 or it < -5
+far_of(n: int): far := n
+check("a failed condition joined by and or or is named as written", [failure(() => { d = digit_of(12); "met" }).starts_with("refused by condition: it >= 0 and it < 10,"), failure(() => { x = far_of(1); "met" }).starts_with("refused by condition: it > 5 or it < -5,")], [yes, yes])

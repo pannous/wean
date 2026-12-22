@@ -1,0 +1,81 @@
+# Definitions written other ways (notes/agents/wap-owner.md sugar/): the spellings wap's own source uses
+# A result type after `as`, `f(x) as T := …`, gives the typed head `f(x): T := …`.
+rule ($head as $type := $body) => ($head: $type := $body)
+# A variable's type after `as`, `person as text = "Joe"`, gives the typed name `person: text = "Joe"` (wiki/as.md).
+rule ($name as $type = $value) => ($name: $type = $value)
+rule ($head → $type := $body) => ($head: $type := $body) # ➔ ➙ ➛ ➜ ➝ ➞ ➟ ➠ ➡ via alias?
+
+# a function's effect limit beside its result type, `f(x): int ! IO, FFI := …`, or in place of it, `f(x) ! IO := …`
+# (wiki/effect.md Limits), claims the effects of its body (core/analyze/effects.wap claim_typed); only a function's
+# head, so a variable of an effectful function type, `log: (text) -> unit ! IO := print`, keeps that type
+rule ($name($parameters...): $from -> $to ! $claim := $body) => refuse "a function type before ! reads two ways: write ((A) -> B ! E) for a function with effects it gives, or ((A) -> B) ! E for this function's own limit"
+rule ($name($parameters...): $type ! $claim := $body) => ($name($parameters...): $type := $body ! $claim)
+rule ($name($parameters...) ! $claim := $body) => ($name($parameters...) := $body ! $claim)
+# a letter bound to a trait, `remint(coins: list<T>): list<T> where T is minting := …` (wiki/trait.md): each call binds it
+# to a class doing the trait, else no definition takes that call
+rule ($name($parameters...): $type where $letter is $trait := $body) => (@bound($letter, $trait) $name($parameters...): $type := $body)
+# A built-in's body names an operation the emitter performs itself (kernel/forms.wap Prim). The types module and
+# any library can write it: `print(t: text) := prim print_text(t)`, `popcount(n: int) as int := prim i64.popcnt(n)`.
+rule prim $operation($arguments...) => Prim($operation, $arguments...)
+# A wasm mnemonic joins its type and operation with a dot: `prim i64.add(a, b)` (kernel/opcodes.wap).
+rule prim $type.$operation($arguments...) => Prim(Symbol("$type.$operation"), $arguments...)
+# which variable a name means (kernel/forms.wap Variable): `global x` the program's, `let x` a new one here. The word
+# leads its phrase, so an assignment after it is the phrase's one part, `global (n = 1)`, whose place is the Variable
+rule global $name => Variable($name, global)
+rule let $name => Variable($name, local)
+rule global ($name = $value) => (Variable($name, global) = $value)
+rule let ($name = $value) => (Variable($name, local) = $value)
+# a definition's modifiers (wiki/keyword.md Modifiers): `public f(x) := …` and `global f(x) := …` change nothing, a
+# definition is the program's word and its importers' already; `const z = 7` is the constant z := 7
+# DEBT: wap shows every definition, though the wiki keeps an untyped library word private unless it is public
+#   (wiki/function.md, keyword.md), so `public` changes nothing yet. Fix: untyped words are private unless public.
+rule public $definition => $definition
+# TODO (card rule-word-set) one rule `where $word in function_modifieres [global, public, const, def]` once a rule's where takes more than one word, via alias mechanism fn fun function?
+rule (global $head := $body) => ($head := $body)
+rule (public $head := $body) => ($head := $body)
+rule (def $head := $body) => ($head := $body)
+rule (const $head := $body) => ($head := $body)
+# `def f(x) { x * 2 }` (wiki/keyword.md def) means f(x) := { x * 2 }.
+rule def $head $body: Braces => ($head := $body)
+# rule def $head : $body: Braces => ($head := $body) todo this block pattern should be caught by parser, same as indent!?
+rule const ($name = $value) => ($name := $value) # todo lost semantics!
+# a property of a value (decision property-accessors): `canvas.width := canvas_width` the getter width(canvas), read
+# as canvas.width; `canvas.width(w) := …` the setter width(canvas, w), called as canvas.width(w)
+rule ($subject.$name := $body) => ($name($subject) := $body)
+rule ($subject.$name($parameters...) := $body) => ($name($subject, $parameters...) := $body)
+# A program's operator (wiki/operator.md), its spelling and binding known to the reader already: the function of that
+# name, its head as a function's, its result type written or not. `operator ⊕` alone is infix; without parameters an
+# infix operator's operands are left and right, another's it
+rule (operator $rest... := $body) => (infix operator $rest... := $body)
+rule ($fixity operator $definition := $body) => ($definition := $body) # todo lost semantics??
+rule ($fixity operator $definition: $type := $body) => ($definition: $type := $body)
+rule (infix operator $name: Symbol := $body) => ($name(left, right) := $body)
+# A glyph pair around its operand calls the named function: `circumfix operator ‖ ‖ := abs` makes ‖x‖ mean abs(x).
+rule (circumfix operator $opening: Symbol $closing: Symbol := $function) => ($opening(it) := $function(it))
+rule ($fixity operator $name: Symbol := $body) => ($name(it) := $body)
+# A precedence declaration produces no code: the reader has placed its operator (core/parse/operator_table.wap).
+rule operator $spelling has precedence $side $other => ()
+# A theorem and a law (wiki/proof.md, wiki/laws.md) are the word called on the declaration: a proved one the definition
+# of its proof, `theorem four: 2 + 2 == 4 := refl` (sugar/laws.wap); one without a value whose name takes
+# parameters one of a function type, `law f(x: A): B` is `law f: (x: A) -> B`
+# TODO (card rule-word-set) one rule each `where $word in [theorem, law, axiom]` once a rule's where takes more than one word
+rule theorem ($name($parameters...): $type) => theorem($name: (($parameters...) -> $type))
+rule law ($name($parameters...): $type) => law($name: (($parameters...) -> $type))
+# An axiom is a definition taken as given, with its written type and no body (wiki/proof.md "What a proof rests on").
+rule axiom ($head: $type) => (@axiom $head: $type := raise("an axiom has no value"))
+# A chain of equal steps, each with its reason (wiki/proof.md "By a chain of steps"): `chain` over `a ==⏎ b by f ==⏎
+# c by g` is equal_chain(a, b by f, c by g), whose proof follows the steps (prove/bodies.wap chain_term). The
+# reader gives a chain of three as one comparison_chain, each further step as an == around it. Whatever is left after
+# the steps are taken apart is the first value: a chain that is a comparison other than ==, `a <= b`, or starts
+# with one, `a <= b == c`, ends as a chain of one value, which chain_term refuses, never read as some other equation
+rule chain { $steps } => chain_of($steps)
+rule chain_of(comparison_chain($first, ==, $second, ==, $third)) => equal_chain($first, $second, $third)
+rule chain_of($rest == $last) => chain_grown(chain_of($rest), $last)
+rule chain_of($first) => equal_chain($first)
+rule chain_grown(equal_chain($steps...), $last) => equal_chain($steps..., $last)
+
+# `x++` and `++x` increase x by one, `x--` and `--x` decrease it (wiki/operator.md), as `x += 1` and `x -= 1` do
+rule $x++ => $x += 1
+rule ++$x => $x += 1
+rule $x-- => $x -= 1
+rule --$x => $x -= 1

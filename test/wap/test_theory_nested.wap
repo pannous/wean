@@ -1,0 +1,27 @@
+# an enum may hold itself under another enum, like a tree its list of children: the block is made plain, checked,
+# and its recursor takes a motive for the container too, through `wap verify`'s door. Source: wiki/enum.md
+use test.check
+use test.wap.scripted
+
+LIST := "enum Stack<T> { empty, item(first: T, rest: Stack<T>) }\n"
+TREE := "enum Equal(a: T): T -> Prop { refl: Equal(a, a) }\nenum nat { zero, successor(n: nat) }\n" + LIST + "enum Tree { node(children: Stack<Tree>) }\n"
+COUNT := TREE + "count(t: Tree): nat := Tree.recursor[1]((t: Tree) => nat, (l: Stack<Tree>) => nat, (children: Stack<Tree>) => (n: nat) => nat.successor(n), nat.zero, (first: Tree) => (rest: Stack<Tree>) => (m: nat) => (n: nat) => nat.successor(n), t)\nleaf: Tree := Tree.node(Stack.empty(Tree))\n"
+TWO := "nat.successor(nat.successor(nat.zero))"
+
+check("a tree holding a list of trees has a recursor with a motive for the list", said_of("tree", TREE + "type of Tree.recursor[1]"), "(motive_1: Tree -> Type) -> (motive_2: Stack(Tree) -> Type) -> ((children: Stack(Tree)) -> motive_2(children) -> motive_1(Tree.node(children))) -> motive_2(Stack.empty(Tree)) -> ((first: Tree) -> (rest: Stack(Tree)) -> motive_1(first) -> motive_2(rest) -> motive_2(Stack.item(Tree, first, rest))) -> (t: Tree) -> motive_1(t)")
+check("a nested type takes its parameters first", said_of("rose", LIST + "enum Rose<T> { leaf(value: T), branch(children: Stack<Rose<T>>) }\ntype of Rose.recursor[1]"), "(T: Type) -> (motive_1: Rose(T) -> Type) -> (motive_2: Stack(Rose(T)) -> Type) -> ((value: T) -> motive_1(Rose.leaf(T, value))) -> ((children: Stack(Rose(T))) -> motive_2(children) -> motive_1(Rose.branch(T, children))) -> motive_2(Stack.empty(Rose(T))) -> ((first: Rose(T)) -> (rest: Stack(Rose(T))) -> motive_1(first) -> motive_2(rest) -> motive_2(Stack.item(Rose(T), first, rest))) -> (t: Rose(T)) -> motive_1(t)")
+check("the recursor computes through the children: a node with one leaf counts two", said_of("count", COUNT + "law two: Equal[1](nat, count(Tree.node(Stack.item(Tree, leaf, Stack.empty(Tree)))), ${TWO}) := Equal.refl[1](nat, ${TWO})"), "")
+check("a container that takes its parameter negatively holds no type of the block", refused_by(said_of("negative", "enum Bad<T> { make(f: T -> Prop) }\nenum Loop { wrap(b: Bad<Loop>) }\n")), "refused by strict positivity")
+# a type of a block whose own type holds the block, written or added for a container indexed by it, is refused
+check("a block nested under a container whose index lies in the block is refused", refused_by(said_of("index_in_block", "enum Vec(T: Type): T -> Type { one(x: T): Vec(T, x) }\nenum Loop { stop, wrap(x: Loop, v: Vec(Loop, x)) }\n")), "refused by enum header")
+# a match on a program's enum nested through the types' list (wiki/type.md "Classes and enums") reads as its recursor,
+# the list's motive the list itself, so a function over it computes in a proof
+check("a match on a tree of a list of trees computes in a proof", verified("nested_match", "enum Tree { leaf(value: int), branch(children: list<Tree>) }\nis_leaf(t: Tree): bool := match t { leaf(value) => yes; branch(children) => no }\ntheorem leaf_is_leaf: is_leaf(Tree.leaf(3)) == yes := refl"), "leaf_is_leaf: Proved")
+# a recursion on a tree that also holds a list of trees is its course: it calls itself on the tree's own fields
+check("a recursion on a tree nested through a list computes in a proof", verified("nested_course", "enum Tree { leaf(value: int), pair(left: Tree, right: Tree), branch(children: list<Tree>) }\nleaves(t: Tree): int := match t { leaf(value) => 1; pair(left, right) => leaves(left) + leaves(right); branch(children) => 0 }\ntheorem two_leaves: leaves(Tree.pair(Tree.leaf(1), Tree.leaf(2))) == 2 := refl"), "two_leaves: Proved")
+# a guard that waits on a tree of a list of trees takes the tree apart by its recursor, so the function computes
+check("an if on a tree of a list of trees computes in a proof", verified("nested_guard", "enum Tree { leaf(value: int), branch(children: list<Tree>) }\nis_leaf(t: Tree): bool := match t { leaf(value) => yes; branch(children) => no }\nweight(t: Tree): int := if is_leaf(t) then 1 else 0\ntheorem leaf_weighs_one: weight(Tree.leaf(3)) == 1 := refl"), "leaf_weighs_one: Proved")
+# an optional is a container as a list is: an enum holding an optional of itself is a block, so a match on it computes
+check("a match on a chain of an optional chain computes in a proof", verified("optional_nested", "enum Chain { end, link(next: Chain?) }\nis_end(c: Chain): bool := match c { end => yes; link(next) => no }\ntheorem end_is_end: is_end(Chain.end) == yes := refl"), "end_is_end: Proved")
+# Source: wiki/enum.md "A case is also named through its type": a refusal names a nested block's case and type by their words
+check("a positivity refusal names the nested case and the block's type by their words", lines_with(said_of("negative_named", "enum Bad<T> { make(f: T -> Prop) }\nenum Loop { wrap(b: Bad<Loop>) }\n"), "Loop.Bad.make has a field of Loop -> Prop"), 1)

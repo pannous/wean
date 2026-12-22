@@ -1,0 +1,24 @@
+# the examples of wiki/optional.md, each as the page writes it
+use test.check
+
+class car { name: text; year: int? }
+beetle = car("vw", ø)
+check("an optional field may be missing", if beetle.year then 1 else 2, 2)
+parsed = "12" as int?
+check("parsing as an optional gives the number when it parses", if parsed then parsed! else 0, 12)
+unparsed = "x" as int?
+check("parsing as an optional gives a missing number when it does not", if no unparsed then 1 else 2, 1)
+widened = 3 as float?
+check("a value as an optional type converts as plain as does: 3 as float?", if widened then widened! else 0.0, 3.0)
+# a function value converts into an optional of its function type as into the function type (wiki/optional.md, wiki/lambda.md)
+class Hook { answer: ((int) -> int)? = ø }
+hook = Hook()
+hook.answer = (n: int) => n + 1
+check("a lambda assigned straight to an optional function field is that function", (hook.answer!)(2), 3)
+# an optional's value or a return, read as a list whose items a function calling itself is given
+parts_named(word: text, n: int) as list<int>? := if word == "or" and n > 1 then [n - 1, n - 2] else ø
+leaves(n: int) as list<int> := (parts_named("or", n) ?? return [n]).flat_map(leaves)
+check("a value found or returned is the list a recursion through its items reads", leaves(4), [1, 0, 1, 1, 0])
+# only the conversion is tried: what the value itself raises is raised on
+raising_text() as text := raise "no text"
+check("an optional conversion raises what its value raises", try { raising_text() as int?; "converted" } catch e { e.message }, "no text")

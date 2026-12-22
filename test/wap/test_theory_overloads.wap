@@ -1,0 +1,13 @@
+# declarations through `wap verify`'s door: a name declared again is an overload, chosen by the types given, and a
+# program's call finds the binders the letters rule finds. Source: wiki/operator.md
+use test.check
+use test.wap.scripted
+
+check("an operator declared for two types is chosen by the values given: nat", elaborated("overload_nat", "type of 2 + 3"), "nat")
+check("an operator declared for two types is chosen by the values given: a list", elaborated("overload_list", "f(xs: list<nat>): list<nat> := xs + xs\ntype of f"), "list<nat> -> list<nat>")
+check("a prelude function finds the type of the list it is given", elaborated("found_count", "type of count(list.empty(nat))"), "nat")
+check("a prelude function given every binder finds none", elaborated("all_count", "type of count(nat, list.empty(nat))"), "nat")
+check("an operator's second declaration is chosen by the values given: int", elaborated("overload_int", "type of int.of_nat(2) + int.of_nat(3)"), "int")
+check("a conversion's second declaration is chosen by the type wanted", elaborated("convert_any", "c: any := convert(int.of_nat(1))\ntype of c"), "any")
+check("a call giving every binder, the found ones too, leaves a function result alone", elaborated("arrow_result", "g(x: T): nat -> nat := n => n\ntype of g(nat, 0)"), "nat -> nat")
+check("a chain of twelve overloaded operators is read as the one type they keep", elaborated("overload_chain", "f(t: nat): nat := t + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1\ntype of f"), "nat -> nat")

@@ -1,0 +1,83 @@
+# the lists of a subtype wiki/subtype.md "A list of a subtype" shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+type positive = int where it > 0
+
+# a list of a subtype where a list of its parent is wanted (wiki/subtype.md "A list of a subtype"): shared when the function only reads it, `as` copies for one that changes it
+total(xs: list<int>): int := xs.sum
+check("a function that only reads takes a list of a subtype as it is", total([1, 2] as list<positive>), 3)
+grow(xs: list<int>) := xs.add(0)
+shared: list<positive> = [1, 2]
+grow(shared as list<int>)
+check("a function that changes the list takes a copy: the list of the subtype stays", shared, [1, 2])
+grown_by(xs: list<int>) := { ys = xs; ys.add(0) }
+grown_by(shared as list<int>)
+check("a change through a local name of the parameter takes a copy too", shared, [1, 2])
+same_list(xs: list<int>): list<int> := xs
+grown_back(xs: list<int>) := same_list(xs).add(0)
+grown_back(shared as list<int>)
+check("a change through the returned parameter takes a copy too", shared, [1, 2])
+down(xs: list<int>, n: int) := if n > 0 { up(xs, n - 1) }
+up(xs: list<int>, n: int) := { xs.add(0); down(xs, n) }
+down(shared as list<int>, 2)
+check("a change inside two functions that call each other takes a copy", shared, [1, 2])
+first_of(xs: list<T>): T := xs#1
+check("a generic function reading a list of a subtype shares it", first_of(shared), 1)
+checked = [1, 2, 3] as list<int> as list<positive>
+check("a list of ints as a list of a subtype is checked and copied", checked, [1, 2, 3])
+check("a list written out in place is a list of a subtype or of ints, as the place wants", [total([1, 2]), total(checked)], [3, 6])
+class Animal { name: text }
+class Cat extends Animal {}
+name_count(xs: list<Animal>) := #xs
+rename_all(xs: list<Animal>) := xs.add(Animal("x"))
+cats: list<Cat> = [Cat("Tom")]
+check("a list of a subclass is shared where a list of its parent is only read", name_count(cats), 1)
+rename_all(cats as list<Animal>)
+check("a list of a subclass written as a list of its parent is a copy for a function that changes it", #cats, 1)
+shouted = ["a", "b"].map(word => word + "!")
+maybe_shouted: list<text?> = shouted
+check("a list of texts fits where a list of optional texts is read: text is a subtype of text?", maybe_shouted, ["a!", "b!"])
+joined: list<text?> = shouted + maybe_shouted
+check("a list of texts joined with a list of optional texts is a list of optional texts", #joined, 4)
+ps: list<positive> = [1, 2]
+zs = ps as list<int>
+zs.add(0)
+check("a copy written as a list of ints takes the 0 and the list of the subtype stays as it was", [#zs, #ps], [3, 2])
+
+three: any = 3
+check("an any's value as an optional subtype is the value", three as positive?, 3)
+
+# a list of a subtype changes only by a copy: an int added to it is checked, its filtered copy is a list of ints
+positives: list<positive> = [1, 2]
+k: int = 3
+positives.add(k)
+check("an int added to a list of a subtype is checked and added", positives, [1, 2, 3])
+widened: list<int> = positives.filter(each => each > 1)
+check("a filtered list of a subtype is a list of ints where one is wanted", widened, [2, 3])
+original: list<positive> = [4, 5]
+plain = original as list<int>
+plain.add(-1)
+check("a list of a subtype written as a list of ints is a copy: the copy takes -1", plain, [4, 5, -1])
+check("and the list of the subtype stays as it was", original, [4, 5])
+boxed: any = original
+unboxed = boxed as list<int>
+unboxed.add(-2)
+check("a list of a subtype put in an any and taken out as ints is a copy too", original, [4, 5])
+copied: list<int> = positives.filter(each => each > 1) as list<int>
+check("a filtered list of a subtype written as a list of ints is a copy", copied, [2, 3])
+anything: any = [1, 2]
+check("a list out of an any as a list of a subtype is checked and positives", anything as list<positive>, [1, 2])
+nested: any = [[1], [2]]
+check("a list of lists out of an any as lists of a subtype is checked level by level", nested as list<list<positive>>, [[1], [2]])
+inner: list<list<positive>> = [[1]]
+wide = inner as list<list<int>>
+wide#1.add(-5)
+check("a list of lists of a subtype written as ints is a copy all the way down", inner, [[1]])
+raw: list<list<int>> = [[1]]
+held: any = raw
+checked = held as list<list<positive>>
+raw#1.add(-1)
+check("a list of lists out of an any is a copy all the way down", checked, [[1]])
+
+zero_held: any = [0]
+check("a list out of an any whose item its subtype refuses is refused as a list of the subtype", try "${zero_held as list<positive>}" else "refused", "refused")

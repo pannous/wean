@@ -1,0 +1,6 @@
+# These names identify the custom sections of a compiled module that more than one program reads or writes.
+
+/* The custom section of a module compiled for others by wap build --wasm contains its laws' verdicts, one per line,
+   as wap verify prints them, and each proved law's statement as written, `law <name>: <function>`. */
+LAWS_SECTION := "wap.laws"
+# todo use `embedded wap.laws`  syntax word Wherever this data is used, and completely get rid of this file

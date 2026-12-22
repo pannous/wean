@@ -1,0 +1,43 @@
+# the refusals and verdicts wiki/proof.md shows that wap does not build yet: each red line is a to-do, fixed by
+# building the form
+use test.check
+use test.wap.scripted
+
+double = "double(n: nat): nat := match n { zero => 0; successor(k) => double(k) + 2 }\nenum Even: nat -> Prop { zero: Even(0), step(e: Even(n)): Even(n + 2) }\n"
+proved = double + "law double_even(n: nat): Even(double(n)) :=\n\tmatch n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }\n"
+check("wap verify: a law with its proof is Proved", wap_verified([written("proved", proved)]), "double_even: Proved")
+check("wap verify: a law nobody proved is Tested", wap_verified([written("tested", "law tested(x: float): x * 1.0 == x")]), "tested: Tested")
+check("wap verify: a broken law shows its counterexample", wap_verified([written("broken", "law broken(n: nat): n * n > n")]), "broken: FAILED, counterexample n = 0")
+check("wap verify: an unproven law shows as Unproven", wap_verified([written("assumed", "law hard(n: nat): n * n >= n := unproven")]), "hard: Unproven")
+check("wap verify: a law over nat is proved by induction", wap_verified([written("doubled", double + "law doubled(n: nat): double(n) == n + n\n")]), "doubled: Proved")
+check("a wrong proof is refused", refused_by(verified("wrong", double + "law wrong(n: nat): Even(double(n)) := Even.zero")), "refused by value type")
+check("a match that misses a case proves nothing", refused_by(verified("missing", double + "law partial(n: nat): Even(double(n)) := match n { zero => Even.zero }")), "refused by covering")
+check("a loop is no proof", refused_by(verified("loop", "loop(): False := loop()\nlaw oops: False := loop()")), "refused by effect")
+check("a raise is no proof", refused_by(verified("raise", "law oops: False := raise \"no\"")), "refused by effect")
+check("a tested law proves nothing", refused_by(verified("tested_used", "law guess(x: float): x * 1.0 == x\nlaw use(x: float): x * 1.0 == x := guess(x)")), "refused by unproved law")
+check("an axiom is reported", ran("axiom", "axiom twin_primes:\n\tfor n: nat\n\texists p: nat where p > n and prime(p) and prime(p + 2)\nprint axioms of twin_primes"), "[twin_primes]")
+check("wap verify: a by in a recursive proof's arm is answered", wap_verified([written("recursive_by", double + "law step_twice(k: nat): double(k + 1) == double(k) + 2\nlaw again(n: nat): double(n) == n + n :=\n\tmatch n { zero => refl; successor(k) => { below = again(k); by step_twice } }\n")]).contains("again: Proved"), yes)
+check("a proof for every type that may not end is no proof", refused_by(verified("generic_loop", "loop(): False := loop()\ntheorem oops(T: Sort(u), a: T): False := loop()")), "refused by effect")
+# wiki/proof.md "Computing in a proof" and "Chains": a fold and a function value compute in a law, a chain of steps proves
+check("a fold computes in a law as in a run", verified("folded", "law folded: [1, 2, 3].fold(0, (total, x) => total * 10 + x) == 123 := refl"), "folded: Proved")
+check("a function value written in a law computes", verified("twice_law", "twice(f: int -> int, x: int) := f(f(x))\ninc(x: int) := x + 1\nlaw t: twice(inc, 3) == 5 := refl"), "t: Proved")
+check("a theorem proved by a chain of steps is Proved", verified("chained", "theorem swap_steps(a: int, b: int): a + b + 0 == b + a := chain\n\ta + b + 0 ==\n\t\ta + b       by add_zero ==\n\t\tb + a       by add_commutes"), "swap_steps: Proved")
+# wiki/law.md: a proof apart from its law, `proof k: …`, found by the law's name, in the program or a module it uses
+proved_apart = "proof double_even:\n\tmatch n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }\n"
+stated = double + "law double_even(n: nat): Even(double(n))\n"
+check("a proof apart from its law proves it", verified("apart", stated + proved_apart), "double_even: Proved")
+check("a proof in a module the program uses proves its law", verified("apart_used", "use \"${written("double_even_proofs", proved_apart)}\"\n" + stated), "double_even: Proved")
+check("a law whose proof module is left out is Tested", verified("apart_left_out", stated), "double_even: Tested")
+check("reflexivity is another name for refl", verified("reflexivity", "law k: 2 + 2 == 4\nproof k: reflexivity"), "k: Proved")
+check("a proof naming no law is refused, naming the law", lines_with(verified("orphan", "proof missing_law: refl"), "missing_law"), 1)
+check("two proofs of one law are refused", refused_by(verified("proved_twice", "law k: 2 + 2 == 4\nproof k: refl\nproof k: reflexivity")).contains("refused by"), yes)
+check("a proof in a module the program uses is the proof of its law, an unproven one there Unproven", verified("assumed_used", "use \"${written("kept_proofs", "proof kept: unproven\n")}\"\nlaw kept(s: text): s + \"\" == s\n"), "kept: Unproven")
+check("a law calling a refused function is one refused verdict, naming that function", lines_with(verified("refused_callee", "broken(n: nat): nat := \"text\"\nlaw kept(n: nat): broken(n) == n"), "kept: "), 1)
+check("a law whose proof is refused proves no later law", lines_with(verified("refused_reuse", "law square(a: int): 0 <= a * a\nlaw t1(a: int): 1 <= a * a + 1 := by square\nlaw t3(c: int): 1 <= c * c + 1"), "rests on t1"), 0)
+# a law whose type calls a function typing refused stops wap verify, the function's own reason said first
+check("a law stopped by a refused function it calls names that function's reason", lines_with(verified("stopped_callee", "broken(n: nat): nat := \"text\"\nenum Holds: nat -> Prop { held: Holds(0) }\nlaw always(n: nat): Holds(broken(n)) := Holds.held\n"), "the function says it gives nat"), 1)
+# wap verify keeps an enum's word and a case's field read: a law over them is proved by refl and rests on nothing
+SIGNAL := "enum Signal { stop, go }\nsignal_code(s: Signal): int := match s { stop => 1; go => 2 }\n"
+check("axioms of a law over a program's enum", verified("stop_code", SIGNAL + "law stop_code: signal_code(Signal.stop) == 1 := refl\naxioms of stop_code"), "[]\nstop_code: Proved")
+FIGURE := "enum Figure { Circle(radius: int), Square(side: int) }\n"
+check("a law over a case's shape reading its field is proved by refl", verified("radius_kept", FIGURE + "law radius_kept(c: Circle): c.radius == c.radius := refl\naxioms of radius_kept"), "[]\nradius_kept: Proved")

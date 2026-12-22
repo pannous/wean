@@ -1,0 +1,3 @@
+# `use classical`: every proposition holds or does not (wiki/proposition.md), the axiom a proof of it rests on
+use logic
+axiom excluded_middle(a: Prop): Or(a, not a)

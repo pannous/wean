@@ -1,0 +1,17 @@
+# the refusals and reports wiki/type.md shows that wap does not build yet: each red line is a to-do, fixed by building
+# the form
+use test.check
+use test.wap.scripted
+
+check("two vectors of different lengths", refused_by(ran("dot_lengths", "dot(a: vector(number, n), b: vector(number, n)): number := sum(a .* b)\ndot([1, 2, 3], [4, 5])")), "refused by argument type")
+check("a unit mismatch is found when compiling", refused_by(ran("units", "use units\n3m + 2s")), "refused by argument type")
+check("a type depends only on values computed without acting", refused_by(ran("world_type", "v: vector(int, read_number()) = []")), "refused by effect")
+check("a condition reading a global that a second function writes is refused while compiling", refused_by(ran("shared_condition", "shared = 0\nset_shared(n: int) := {\n\tglobal shared\n\tshared = n\n}\nlow(n: int): bool := {\n\tglobal shared\n\tn < shared\n}\ntype small = int where low(it)\nx: small = 3")), "refused by effect")
+check("a list is no int or text", refused_by(ran("union_refuses", "p: int | text = [1]")), "refused by value type")
+check("in debug mode wap check lists the obligations left to the run", wap_said(["check", written("obligations", "line = read_line()\nf = line as char")]), "line 2:5: #line == 1 is checked when the program runs: line as char")
+check("wap check --strict refuses what is not proved", refused_by(wap_said(["check", "--strict", written("strict", "line = read_line()\nf = line as char")])), "refused by unproved condition")
+# a name given a value of another type holds that type from there on
+check("a name given another type holds that type from there on", ran("retyped", "x = 1\nprint \"\${x + 1}\"\nx = \"ab\"\nprint x\nprint \"\${type of x}\"").split("\n").filter(line => not line.contains("x is now")).join("\n"), "2\nab\ntext")
+check("where an if joins two types, the name holds their union", ran("joined", "x = 1\nif read_line() == \"t\" { x = \"a\" }\nprint \"\${type of x}\"", input: "t").split("\n").filter(line => not line.contains("x is now")).join("\n"), "int or text")
+check("a loop that gives a name another type: each round reads what the round before gave it", ran("loop_rebound", "y = 1\nfor i in 1 to 2 { print \"\${y}\"; y = \"c\" }\nprint y"), "1\nc\nc")
+check("a type with a length in brackets is a vector of it", ran("char_brackets", "letters: char[3] = [\"a\", \"b\", \"c\"]\nprint \"\${#letters}\""), "3")

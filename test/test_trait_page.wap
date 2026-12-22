@@ -1,0 +1,17 @@
+# the examples of wiki/trait.md, each as the page writes it
+use test.check
+
+check("sort orders Comparable values", sort ["b" "a"], ["a", "b"])
+class person {name:text}
+text(p:person) := "P " + p.name
+x = person{name:"a"}
+check("a type's own text serves interpolation", "is \(x)", "is P a")
+# a type's own operator comes before its trait's (wiki/trait.md "Conforming")
+class reversed {n:int}
+compare(a:reversed, b:reversed) := a.n - b.n
+<(a:reversed, b:reversed) := a.n > b.n
+check("a type's own < comes before its trait's", reversed(2) < reversed(1), yes)
+# interface, protocol, typeclass … are other languages' words for trait (wiki/trait.md)
+protocol summed { terms: list<int>; sum_of(): int := self.terms.sum }
+class Sum { terms: list<int> }
+check("a protocol is a trait: sum_of(Sum([1, 2, 3]))", sum_of(Sum([1, 2, 3])), 6)

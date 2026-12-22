@@ -1,0 +1,6 @@
+# the forms wiki/agnostic.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+example:
+ field: 1
+check("an indented block after a colon is the braced one", example.field, 1)

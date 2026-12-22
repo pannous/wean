@@ -1,0 +1,13 @@
+# the examples of wiki/variant.md, each as the page writes it
+use test.check
+
+enum Shape { Dot(size: int), Line(parts: list<Shape>) }
+first_size(d: Dot) := d.size
+check("a case with fields is a type of its own", first_size(Dot(3)), 3)
+# a function of a case given where a function of its enum is wanted takes the enum's values, each checked as a call checks it
+dots: list<Shape> = [Dot(1), Dot(2)]
+check("a function of a case maps a list of its enum's values", dots.map(first_size), [1, 2])
+mixed: list<Shape> = [Dot(1), Line([])]
+raised(run: () -> any) as text := try { run(); "" } catch (e: text) { e.message }
+check("a function of a case raises on another case as a call with it does", raised(() => mixed.map(first_size)), raised(() => first_size(mixed#2)))
+check("a call of a function of a case with another case raises", raised(() => first_size(mixed#2)).contains("another shape than the Dot wanted"), yes)

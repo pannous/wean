@@ -1,0 +1,83 @@
+/* What another run leaves for this one: constants named so every run reads them as its own, and theorems vouched for
+   there, let in here unchecked (a certificate, certificates.wap; kept declarations, typed_cache.wap). */
+use kernel.terms
+use kernel.environment
+use kernel.typing
+use core.stage
+use core.errors
+use extensions.warm
+
+/* The wap folder a name holds, written as WAP_FOLDER_MARK so another tree reads it as its own (certificates.wap
+   certificates_taken sets it). */
+class Lasting { folder: text = "" }
+LASTING: Lasting = Lasting()
+# A constant whose name alone means another in the scope read is written after the name of the scope it is seen from.
+CORE_SCOPE := "@core "
+OUTER_SCOPE := "@outer "
+/* The word stating every proposition a given certificate accepts, and the theorems it proves (certificates.wap): no law
+   of a search, so a run with certificates searches what a run without them does. */
+CERTIFIED_WORD := "·certified"
+/* The theorem of a statement a certificate accepts comes in unchecked, resting on the axioms the certificate's proof
+   rested on, never on `certified`, so `axioms of` says the same with certificates and without. */
+taken(e: Environment, name: text, statement: Term, axioms: list<text>) := {
+	certified(e, Declaration(name, [], statement, Theorem(certified_proof(e, statement))))
+	rests_on(e, place(e, name), [statement] + axioms.map(axiom => constant_lasting(e, axiom)), no)
+}
+# `certified(p)`, the proof of p a certificate gives: an axiom no theorem it proves rests on (taken_if_given).
+certified_proof(e: Environment, statement: Term) as Term := {
+	if declaration(e, CERTIFIED_WORD) == ø { certified(e, Declaration(CERTIFIED_WORD, [], pi("p", PROP, bound(0)), Axiom)) }
+	apply(constant(named_id(e, CERTIFIED_WORD)!, CERTIFIED_WORD, []), statement)
+}
+constant_lasting(e: Environment, lasting: text) as Term := {
+	id = running_id(e, lasting) ?? raise "${lasting} is declared no more"
+	constant(id, e.log#id.name, [])
+}
+/* A constant's name as every run reads it: a function's file by its path below the wap folder, in place of the
+   file's number in this run, and the scope it is seen from where its name alone means another; and back. */
+lasting(e: Environment) as ((text, int) -> text) := (name, id) => lasting_name(e, name, id)
+lasting_name(e: Environment, name: text, id: int) as text := {
+	# a constant its name no longer finds, a library's `Bracket` under core's, is named by its declaration's own key
+	own = e.log#id.name
+	name_found = named_id(e, name)
+	if name_found != id and named_id(e, own) == id { return place_lasting(own) }
+	scope = if name_found == id then "" else if e.core.get(name) == id then CORE_SCOPE else if e.outer.get(name) == id then OUTER_SCOPE else raise "${name} names another constant in every scope: no certificate names it"
+	scope + file_lasting(name)
+}
+running_id(e: Environment, lasting: text) as int? := {
+	for scope in [CORE_SCOPE, OUTER_SCOPE] {
+		if lasting.starts_with(scope) {
+			name = running_name(lasting[byte_count(scope) ..])
+			return scoped_id(if scope == CORE_SCOPE then e.core else e.outer, name)
+		}
+	}
+	name = place_running(running_name(lasting))
+	scoped_id(e.ids, name) ?? named_id(e, name)
+}
+# a scope's definition a lasting name names, whatever id the compile gives it (core/stage.wap unplaced)
+scoped_id(scope: map<text, int>, name: text) as int? := scope.get(numbered_in(name, scope.keys) ?? return ø)
+file_lasting(name: text) as text := unplaced(name).replace(LASTING.folder, WAP_FOLDER_MARK)
+/* A declaration's key, `Bracket 171 37:6`, as every run reads it: its file by its path in place of the file's number in
+   this run (core/stage.wap declaration_place); and back. */
+place_lasting(key: text) as text := file_lasting(placed_file(key, number => sources_read.keys#int(number)))
+place_running(key: text) as text := placed_file(key, path => if path.starts_with("/") then text(file_number(path)) else path)
+# a declaration key with its file, the word after its name, written by `written`; any other name as it is
+placed_file(key: text, written: (text) -> text) as text := {
+	words = key.split(" ")
+	if #words == 3 and words#3.contains(":") then [words#1, written(words#2), words#3].join(" ") else key
+}
+running_name(lasting: text) as text := lasting.replace(WAP_FOLDER_MARK, LASTING.folder)
+listed(items: list<Node>) as Node := List(items, Square, Comma)
+# A declaration's kind as it is written down, the words a reader tells them by.
+AXIOM_WORD := "axiom"
+DEFINED_WORD := "defined"
+THEOREM_WORD := "theorem"
+OPAQUE_WORD := "opaque"
+ROW_WORD := "row"
+kind_word(kind: DeclarationKind) as text := match kind {
+	Axiom => AXIOM_WORD
+	Row(operation) => "${ROW_WORD} ${operation}"
+	Defined(value) => DEFINED_WORD
+	Theorem(value) => THEOREM_WORD
+	Opaque(value) => OPAQUE_WORD
+	_ => "block"
+}

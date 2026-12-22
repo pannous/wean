@@ -1,0 +1,10 @@
+/* interpret runs data or a block fully as code (lib/interpret.wap; wiki/full-evaluation.md); eval of a text, which it
+   stands on, is not in the compiler yet. Each red line is a to-do, fixed by building the form */
+use interpret
+use test.check
+
+check("interpret runs a text as code", interpret("3 * 4"), 12)
+x = 5
+check("with: names the values the code sees", interpret("x * 2", with: { x: x }), 10)
+check("interpret runs a block fully", interpret({ 6 * 7 }), 42)
+

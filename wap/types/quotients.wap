@@ -1,0 +1,32 @@
+/* Quotients in the library (wiki/quotient.md, notes/OLD/coc-q1.md): the types made of `quotient(T, same)`, the axiom they
+   rest on, and what follows from it. The word `quotient(T, same)` as a type and `quotient.of`/`lift` as calls are the
+   kernel's (kernel/quotients.wap), reached through the core reading Q1's plan names; this file is plain wap over them,
+   and is included by types.wap once that reading is in. */
+
+# a pair of whole numbers read as a ratio, equal when their cross products are
+class fraction { top: int; bottom: int where it != 0 }
+same_value(a: fraction, b: fraction) := a.top * b.bottom == b.top * a.bottom
+type rational = quotient(fraction, same_value)
+
+# a list up to order and repeats: two lists hold the same items when each item is in both
+same_items(a: list<T>, b: list<T>) := a.all(item => b.contains(item)) and b.all(item => a.contains(item))
+type set(T) = quotient(list<T>, same_items)
+/* a value of T as the quotient's, `quotient.of(a)`: the relation R found from the type wanted (wiki/quotient.md); it is
+   stored as the T it is made of */
+@kernel(quotient.of) of(a: T) as quotient(T, R) := prim as_is(a)
+# a T where the quotient is wanted becomes its value on its own, `half: rational = fraction(1, 2)`; never back
+@read quotient(a: T) as quotient(T, R) := of(a)
+/* a function of the quotient made from one of T that gives equal results for the values R joins, which the compiler
+   proves (wiki/quotient.md "Functions out of a quotient"); when the program runs the value is the T it is made of, given
+   to f as it is, and nothing else reads it, or `top` would tell 1/2 and 2/4 apart */
+@kernel(quotient.lift) lift(q: quotient(T, R), f: (T) -> B) as B := f(carrier(q))
+/* two values of a quotient are equal where the relation joins what they are made of, through which `==`, `!=` and
+   `contains` compare them (traits.wap): `half == fraction(2, 4)` */
+equals(a: quotient(T, R), b: quotient(T, R)) as bool := R(carrier(a), carrier(b))
+# the T a quotient's value is made of, as the program holds it
+carrier(q: quotient(T, R)) as T := prim as_is(q)
+
+/* Waiting on the core reading of quotients (notes/OLD/coc-q1.md): `quotient.of` and `lift` as calls, `==` of a quotient's
+   values, `lift` with its respect obligation, and the i64 case; with it come the axiom quotient_sound (values the
+   relation joins are equal) and pointwise_equal, a proposition over `for a: A`, which need that reading and a `for`
+   binder in a proposition's body. */

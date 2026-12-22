@@ -1,0 +1,89 @@
+/* `wap usage <word> [file|folder]` and `wap rename <word> <new> [file|folder]` (wiki/cli.md "Uses and renames") run as
+   `usage.wasm --seed <seed folder> [--rename <new>] [--at <file:line:col>] <word> <file>…` through the native wap (its
+   driver lists a folder's files) or with `--tree <root>` (options.wap). They find every place a file writes the word.
+   The compiler's own binding tells overloads and same-named locals apart by what each name binds to. A definition
+   and its uses form one group, with one `file:line:col: definition` or `use` per line and a blank line between groups.
+   `--at` keeps the group written at that place. With `--rename`, the group's spans are rewritten in place,
+   and the rest of the file stays untouched, including comments and layout. */
+use prove.laws
+use prove.options
+use extensions.usage.edits
+use core.stage
+use core.bindings
+use kernel.environment
+use extensions.options
+
+PLACE_SEPARATOR := ":"
+DEFINITION_WORD := "definition"
+USE_WORD := "use"
+USAGE := "usage.wasm ${CommandOption.Seed} <seed folder> [${CommandOption.Rename} <new>] [${CommandOption.At} <file:line:col>] <word> <file>…"
+
+# A span records where a word is written and the group of the definition it binds to.
+class Span { file: text; line: int; column: int; definition: bool; group: text }
+# `file:line:col`
+place_text(file: text, line: int, column: int) as text := "${file}${PLACE_SEPARATOR}${line}${PLACE_SEPARATOR}${column}"
+placed(span: Span) as text := place_text(span.file, span.line, span.column)
+
+/* A word's spans in a file include each name the binding stage learned. Its definition is the definer it binds to;
+   a definer is its own group's definition. */
+spans_in(wap_folder: text, file: text, word: text) as list<Span> := {
+	typed = program_typed(wap_folder, file).typed
+	names = statements_in(typed).flat_map(nodes_in).filter(n => n is symbol and text(n) == word and file_of(n) == file and position_of(n) != ø)
+	names.map(n => {
+		at = position_of(n)!
+		definer = fact_of(n, DEFINED_AT) ?? n
+		Span(file, at.line, at.column, same_declaration(definer, n), declaration_place(definer))
+	})
+}
+# Each span appears once, even when a name at one place is typed again for another type.
+spans_unique(spans: list<Span>) as list<Span> := {
+	seen: map<text, bool> = {}
+	spans.filter(span => if seen.has(placed(span)) then no else { seen[placed(span)] = yes; yes })
+}
+# The span at `file:line:col`, or within a word's length of it, names its group.
+group_at(spans: list<Span>, word: text, place: text) as text := {
+	parts = place.split(PLACE_SEPARATOR)
+	if #parts != 3 or not is_digits(parts#2) or not is_digits(parts#3) {
+		raise "${place} is no place, which is file${PLACE_SEPARATOR}line${PLACE_SEPARATOR}column"
+	}
+	hit = spans.find(span => span.file == parts#1 and span.line == int(parts#2) and span.column <= int(parts#3) and int(parts#3) < span.column + #word)
+	if hit == ø { raise "${word} is not written at ${place}" }
+	(hit!).group
+}
+# A fix replaces the word at a span with the new word.
+rename_fix(span: Span, word: text, new: text) as Fix := Fix(span.line, span.column, span.line, span.column + #word, new)
+
+try {
+	taken_at = option_taken(args, [At])
+	taken_new = option_taken(taken_at.rest, [CommandOption.Rename])
+	folder = wap_folder_taken(taken_new.rest, USAGE)
+	if #folder.rest < 2 { raise "usage needs a word and a file: ${USAGE}" }
+	wap_folder = folder.value
+	word = folder.rest#1
+	files = folder.rest.drop(1)
+	found: list<Span> = []
+	unread: list<text> = []
+	for file in files {
+		try { found += spans_in(wap_folder, file, word) } catch (refusal: text) {
+			refusal_only(refusal)
+			eprint "${file}: ${refusal.message}"
+			unread += [file]
+		}
+	}
+	spans = spans_unique(found)
+	wanted = if taken_at.value == "" then spans else spans.filter(span => span.group == group_at(spans, word, taken_at.value))
+	if wanted is empty { raise "${word} is not written in ${files.join(" ")}" }
+	if taken_new.value == "" {
+		groups = wanted.map(span => span.group).unique
+		print groups.map(group => wanted.filter(span => span.group == group).map(span => "${placed(span)}: ${if span.definition then DEFINITION_WORD else USE_WORD}").join("\n")).join("\n\n")
+	} else {
+		if unread is not empty { raise "nothing renamed, as ${unread.join(" ")} could not be read" }
+		for file in wanted.map(span => span.file).unique {
+			write(file, fixed_text(read(file).split("\n"), wanted.filter(span => span.file == file).map(span => rename_fix(span, word, taken_new.value))))
+		}
+	}
+	if unread is not empty { exit(FAILED_EXIT) }
+} catch (refusal: text) {
+	eprint refusal.message
+	exit(FAILED_EXIT)
+}

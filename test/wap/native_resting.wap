@@ -1,0 +1,3 @@
+axiom fact: Prop
+axiom given: fact
+law uses_given: fact := given

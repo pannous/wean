@@ -1,0 +1,12 @@
+# lib/os.wap's words, as wiki/script.md and wiki/standard-library.md (os) show them
+use test.check
+use os
+
+check("command gives what a sh line printed", command("echo hi | tr h H"), "Hi")
+check("exec gives what the command printed", exec(["echo", "x  y"]), "x  y")
+check("a failing command raises its status", try { command("exit 2") } catch e { e.message.starts_with("sh -c exit 2 failed (exit status: 2)") }, yes)
+check("setenv sets what env reads", setenv("WAP_OS_CHECK", "fast") and env("WAP_OS_CHECK") == "fast", yes)
+check("the commands a program runs see what setenv set", command("echo $WAP_OS_CHECK"), "fast")
+check("an unset variable is missing", env("WAP_OS_CHECK_UNSET") ?? "none", "none")
+check("cd changes the folder commands start in", [cd("/"), cwd(), command("pwd")].join(" "), "/ / /")
+check("exec sh runs a command written as sh writes it", exec sh "echo hi", "hi")

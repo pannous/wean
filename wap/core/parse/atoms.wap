@@ -1,0 +1,301 @@
+# Pass 1 of the reader (core/parse/reader.wap) reads text → atom tokens: names, URLs, operator glyphs, numbers and texts
+# with their holes of code, and defines the character classes that tell a word from an operator.
+
+use folder
+use core.stage
+use core.paths
+# The reader reads a text's holes as code, token by token (reader.wap read_token).
+
+QUOTES := "\"'`“‘«"
+QUOTE_CLOSERS := "\"'`”’»"
+# This quote takes text as written, including escapes.
+RAW_QUOTE := '«'
+# This fact keeps a signed number's sign and digits apart when the sign is an operator: `x²+1` (core/parse/tokens.wap).
+SIGNED := "signed"
+# These escapes read as the character after the backslash or as another character.
+ESCAPED_AS_IS := "\\\"'`/" + «$(»
+ESCAPE_LETTERS := "ntre0"
+ESCAPE_CHARACTERS := ["\n", "\t", "\r", "\e", "\u{0}"]
+# These escapes keep their backslash for later rules to read.
+LATER_ESCAPES := «{»
+# `\:` and a name is uniscript's entity of that name, `"\:world"` is "🌍" (wiki/uniscript.md), from this library file.
+ENTITIES_FILE := "entities.tsv"
+# These quotes allow holes of code in their texts, `"a ${x} b"`, `"a \(x) b"` (wiki/string.md), and these marks
+# open and close each hole.
+INTERPOLATING_QUOTES := "\"`"
+HOLE_OPENERS := [«${», "\\("]
+HOLE_CLOSERS := ["}", ")"]
+# This function takes a hole's value and turns it into text that joins the text's pieces.
+TEXT_WORD := "text"
+# the type of a path written without quotes (path_read)
+PATH_WORD := "path"
+# Operator glyphs beyond ASCII include the symbol blocks, punctuation to arrows, math, technical, shapes and dingbats,
+# and Latin-1's symbols; the letterlike block in between (ℕ ℝ ⅈ) and `∞` `∅` `€` are name characters.
+SYMBOL_BLOCKS := ['\u{2000}', '\u{2bff}']
+LETTERLIKE_BLOCK := ['\u{2100}', '\u{214f}']
+LATIN_SYMBOLS := "¬±×÷·¹²³"
+SYMBOL_NAMES := "∞∅€"
+# This is the largest int; an int's digits never pass it.
+LARGEST_INT := "9223372036854775807"
+SMALLEST_INT_DIGITS := "9223372036854775808"
+# A blank, a bracket, a separator or a quote ends a URL.
+URL_ENDS := " \t\n\r()[]{},;\"'`"
+# A name ending in `!` glued to its `(` calls a function that changes its argument (wiki/function.md).
+CHANGING_CALL := "!("
+
+# ── atoms ──
+
+# Name characters form a word, including `$hole`, `π`, `successor⁻¹` and `$items...`, whose dots are not glyphs.
+name_read(r: Reader) := {
+	end = name_end(r, r.at)
+	if spelled_at(r, end, CHANGING_CALL) { end += 1 }
+	if spelled_at(r, end, INVERSE_MARK) { end += #INVERSE_MARK }
+	after = slice_of(r, end, min(end + 3, r.n))
+	if after == "://" { return url_read(r, end + 3) }
+	if r.code[r.at] == '$' and after == REST_MARK { end += 3 }
+	taking = r.unparsed.get(slice_of(r, r.at, end))
+	symbol_token(r, end)
+	if taking == RAW_TYPE { raw_block(r) } else if taking != ø { phrase_text(r, taking == WORD_TYPE) }
+}
+
+# The symbol from the reader's place up to `end` forms one token.
+symbol_token(r: Reader, end: int) := atom_token(r, Symbol(slice_of(r, r.at, end)), end)
+# An atom from the reader's place up to `end` forms one token; one ending at the reader's place takes no characters.
+atom_token(r: Reader, atom: Node, end: int) := token(r, LexemeKind.Atom, atom, end - r.at)
+
+# A word glued to `://` begins a URL, `http://x.com/a?b=1`, any scheme alike: one Text up to the next blank,
+# bracket or separator.
+url_read(r: Reader, from: int) := atom_token(r, Text(slice_of(r, r.at, url_end(r, from))), url_end(r, from))
+url_end(r: Reader, from: int) as int := {
+	end = from
+	while end < r.n and not URL_ENDS.contains(r.code[end]) { end += 1 }
+	end
+}
+# `./a.txt`, `../b` and `~/notes.txt` where an item starts are a path up to the next blank, bracket or separator, read as
+# `("./a.txt" as path)` (wiki/script.md)
+PATH_STARTS := ["./", "../", "~/"]
+# alone, `../` and `~/` are folders, `ls ~/`, where `./` is the operator `a ./ b`
+LONE_PATHS := ["../", "~/"]
+path_starts(r: Reader) as bool := item_starts(r) and PATH_STARTS.any(start => spelled_at(r, r.at, start) and (LONE_PATHS.contains(start) or not URL_ENDS.contains(peek(r, #start))))
+path_read(r: Reader) := atom_token(r, List([Text(slice_of(r, r.at, url_end(r, r.at))), Symbol("as"), Symbol(PATH_WORD)], Bracket.Round, Separator.Space), url_end(r, r.at))
+
+# operator glyphs: one glyph, joined with its repeats and the `=`s after them (`==` `<=` `...` `**=` `!==`), Q5
+glyphs_read(r: Reader, c: text) := {
+	end = r.at + 1
+	while end < r.n and r.code[end] == c { end += 1 }
+	while end < r.n and r.code[end] == '=' { end += 1 }
+	symbol_token(r, end)
+}
+
+# `12`, `-3`, `1_000`, `3.5`, `3.`, `1e-3`, `0xFF`, `0b101`: an int, or a float when it has a point or a negative exponent
+# DEBT: a decimal literal is a binary float (f64), not exact: `0.1 + 0.2` is 0.30000000000000004, and `1e21` shows 1e21
+#   where warp gives 1000000000000000000000. Fix: an exact number kind (see types/floats.wap).
+number_read(r: Reader) := {
+	end = r.at
+	sign = ""
+	if r.code[end] == '-' or r.code[end] == '+' { sign = slice_of(r, end, end + 1); end += 1 }
+	base = radix(peek_at(r, end + 1).lower())
+	if r.code[end] == '0' and base > 0 { return radix_read(r, sign, end + 2, base) }
+	digits = digits_end(r, end)
+	written = if digits > end then slice_of(r, end, digits) else "0"
+	end = digits
+	is_float = no
+	after = peek_at(r, end + 1)
+	if peek_at(r, end) == '.' and (is_digit(after) or after != '.' and not is_name_char(after)) {
+		end += 1
+		fraction = digits_end(r, end)
+		written += "." + (if fraction > end then slice_of(r, end, fraction) else "0")
+		end = fraction
+		is_float = yes
+	}
+	if end + 1 < r.n and (r.code[end] == 'e' or r.code[end] == 'E') {
+		exponent_sign = r.code[end + 1]
+		signed = (exponent_sign == '-' or exponent_sign == '+') and end + 2 < r.n and is_digit(r.code[end + 2])
+		if is_digit(exponent_sign) or signed {
+			start = end + (if signed then 2 else 1)
+			exponent = digits_end(r, start)
+			# 1e3 is the int 1000, as written out; 1e-3 and 1.5e3 are floats.
+			is_float = is_float or exponent_sign == '-'
+			magnitude = slice_of(r, start, exponent)
+			written += if is_float then "e" + (if signed then exponent_sign else "") + magnitude else "0" * int(magnitude)
+			end = exponent
+		}
+	}
+	unsigned = written.replace("_", "")
+	value = number_written((if sign == "-" then sign else "") + unsigned, is_float)
+	number_token(r, if sign == "" then value else with_fact(value, SIGNED, sign_phrase(sign, number_written(unsigned, is_float))), end)
+}
+# a sign glued to the number it signs, `-3` as written
+sign_phrase(sign: text, magnitude: Node) as Node := List([symbol(sign), magnitude], Bracket.None, Separator.None)
+# a number's token, the spelling the program wrote kept where its value prints another, `0xFF`, `1_000` (format.wap)
+number_token(r: Reader, value: Node, end: int) := {
+	written = slice_of(r, r.at, end)
+	atom_token(r, if written == "${value}" then value else with_fact(value, WRITTEN, Text(written)), end)
+}
+number_written(written: text, is_float: bool) as Node := if is_float then Number(float(written)) else whole(written)
+
+# This returns the position after the digits from `at` on, including `_` between two digits.
+digits_end(r: Reader, at: int) as int := {
+	while at < r.n and (is_digit(r.code[at]) or r.code[at] == '_' and is_digit(peek_at(r, at + 1))) { at += 1 }
+	at
+}
+
+# the base the letter after a leading 0 writes an int in, `0xFF` and `0b101` (wiki/hex.md); 0 for any other letter
+radix(letter: text) as int := if letter == 'x' then 16 else if letter == 'b' then 2 else 0
+radix_read(r: Reader, sign: text, from: int, base: int) := {
+	end = from
+	while end < r.n and (is_hex_digit(r.code[end]) or r.code[end] == '_') { end += 1 }
+	value = digits_value(slice_of(r, from, end).replace("_", ""), base)
+	number_token(r, Number(if sign == "-" then 0 - value else value), end)
+}
+
+# an int as written; past the largest int's digits (compared as texts of one length), which no i64 holds, an int
+# that carries its digits, its value the float nearest them, so code that reads no digits never meets a wrong whole
+whole(written: text) as Node := {
+	digits = written.replace("-", "").replace("+", "")
+	largest = if written.starts_with("-") then SMALLEST_INT_DIGITS else LARGEST_INT
+	fits = digits.length < largest.length or (digits.length == largest.length and digits <= largest)
+	if fits then Number(int(written)) else with_fact(Number(number(written)), WHOLE_DIGITS, Text(written))
+}
+
+# A text in quotes, its escapes read (`«…»` holds everything as written), whatever its quotes. In a text that
+# takes holes, each hole is code the reader reads in place, and the text is its pieces joined: `"a ${x} b"` reads as
+# `("a " + text(x) + " b")`, so every later stage reads the hole as the code it is
+quoted(r: Reader, quote: text) := {
+	closer = QUOTE_CLOSERS[QUOTES.find(quote) - 1]
+	start = r.at
+	start_line = r.line
+	start_column = column(r)
+	at = r.at + 1
+	parts: list<text> = []
+	copied = at
+	pieces = -1
+	while at < r.n and r.code[at] != closer {
+		hole_closer = if INTERPOLATING_QUOTES.contains(quote) then hole_closer_at(r, at) else ø
+		if hole_closer != ø {
+			if pieces < 0 { bracket_opened(r, "(", 0); pieces = 0 }
+			r.at = at
+			pieces = piece_added(r, Text((parts + [slice_of(r, copied, at)]).join("")), pieces)
+			at = hole_read(r, hole_closer, pieces)
+			if r.error != "" { return ø }
+			pieces += 1
+			parts = []
+			copied = at
+		} else if r.code[at] == '\n' {
+			r.line += 1
+			r.line_start = at + 1
+			at += 1
+		} else if r.code[at] == '\\' and quote != RAW_QUOTE {
+			escape = escaped(r, at)
+			if escape == ø { r.at = at; return failed(r, "a backslash escape the reader does not know") }
+			parts.add(slice_of(r, copied, at))
+			parts.add(escape.reads)
+			at += escape.taken
+			copied = at
+		} else { at += 1 }
+	}
+	if at >= r.n { return failed_at(r, "this text is never closed", start_line, start_column) }
+	content = (parts + [slice_of(r, copied, at)]).join("")
+	if pieces >= 0 {
+		r.opened.last.written = slice_of(r, start, at + 1)
+		r.at = at
+		piece_added(r, Text(content), pieces)
+		return bracket_closed(r, ")")
+	}
+	added(r, LexemeKind.Atom, Text(content), start_line, start_column, at + 1)
+}
+# This returns what closes the hole that opens at `at`, or ø if none opens there.
+hole_closer_at(r: Reader, at: int) as text? := {
+	for i in 1 to HOLE_OPENERS.length { if spelled_at(r, at, HOLE_OPENERS#i) { return HOLE_CLOSERS#i } }
+	ø
+}
+# This begins a piece of a text with holes, joining it by `+` to the pieces before it, if any.
+piece_begun(r: Reader, pieces: int) := {
+	if pieces > 0 { r.blank = yes; atom_token(r, Symbol("+"), r.at) }
+	r.blank = yes
+}
+# This joins a nonempty piece by `+` to earlier pieces of text with holes and returns the number of pieces so far.
+piece_added(r: Reader, piece: Node, pieces: int) as int := {
+	if piece == Text("") { return pieces }
+	piece_begun(r, pieces)
+	atom_token(r, piece, r.at)
+	pieces + 1
+}
+# This reads the hole at the reader's place as `text(…)`, reading its code up to its closer as any code is read;
+# it returns where the text goes on after the hole.
+hole_read(r: Reader, hole_closer: text, pieces: int) as int := {
+	piece_begun(r, pieces)
+	atom_token(r, Symbol(TEXT_WORD), r.at)
+	bracket_opened(r, "(", 2)
+	depth = r.opened.length
+	while r.at < r.n and r.error == "" and not (r.code[r.at] == hole_closer and r.opened.length == depth) { read_token(r) }
+	if r.at >= r.n { failed(r, "this hole of a text is never closed") }
+	if r.error != "" { return r.at }
+	bracket_closed(r, ")")
+	r.at
+}
+
+# A backslash escape holds the text it reads as and how many characters it takes, including the backslash.
+class Escape { reads: text; taken: int }
+# This reads the escape at the backslash `at`, or returns ø for an unknown escape.
+escaped(r: Reader, at: int) as Escape? := {
+	c = if at + 1 < r.n then text(r.code[at + 1]) else ""
+	if ESCAPED_AS_IS.contains(c) { return Escape(c, 2) }
+	if ESCAPE_LETTERS.contains(c) { return Escape(ESCAPE_CHARACTERS[ESCAPE_LETTERS.find(c) - 1], 2) }
+	if LATER_ESCAPES.contains(c) { return Escape("\\" + c, 2) }
+	if c == ':' { return entity_escaped(r, at) }
+	if c == 'x' and at + 3 < r.n and is_hex_digit(r.code[at + 2]) and is_hex_digit(r.code[at + 3]) {
+		return Escape(text(digits_value(slice_of(r, at + 2, at + 4)) as codepoint), 4)
+	}
+	if c == 'u' and peek_at(r, at + 2) == '{' {
+		end = at + 3
+		while end < r.n and is_hex_digit(r.code[end]) { end += 1 }
+		if end > at + 3 and peek_at(r, end) == '}' {
+			return Escape(text(digits_value(slice_of(r, at + 3, end)) as codepoint), end + 1 - at)
+		}
+	}
+	ø
+}
+
+# uniscript's entities by name, each line of the library's table a name, a tab and its characters, read at a compile's first `\:`
+entities: map<text, text> = {}
+# This reads `\:name` at the backslash `at` as the entity's characters; an unknown name fails.
+entity_escaped(r: Reader, at: int) as Escape? := {
+	if entities is empty { for line in read(library_of(program.folder) + "/" + ENTITIES_FILE).split("\n") { cells = line.split("\t"); if #cells == 2 { entities[cells#1] = cells#2 } } }
+	end = name_end(r, at + 2)
+	name = slice_of(r, at + 2, end)
+	if not entities.has(name) { r.at = at; failed(r, "no uniscript entity \\:${name}: lib/${ENTITIES_FILE} names none such"); return ø }
+	Escape(entities[name], end - at)
+}
+
+digits_value(digits: text, base: int = 16) as int := {
+	value = 0
+	for digit in digits {
+		place = "0123456789abcdef".find(digit.lower()) - 1
+		value = if place < base then value * base + place else raise "${digit} is no digit of base ${base}: 0b takes 0 and 1, 0x 0 to f"
+	}
+	value
+}
+
+# ── character classes: the only thing that tells a word from an operator ──
+
+# Glyphs include ASCII punctuation except brackets, quotes, separators and `_` `$`, and glyphs beyond ASCII.
+is_glyph(c: text) as bool := {
+	if c <= '~' { return c > ' ' and not is_alpha(c) and not is_digit(c) and not «_$()[]{}"'`,;».contains(c) }
+	symbol_block = in_block(c, SYMBOL_BLOCKS) and not in_block(c, LETTERLIKE_BLOCK) and not SYMBOL_NAMES.contains(c)
+	LATIN_SYMBOLS.contains(c) or symbol_block
+}
+
+in_block(c: text, block: list<text>) as bool := c >= block#1 and c <= block#2
+
+# where the name that starts at `at` ends
+name_end(r: Reader, at: int) as int := {
+	end = at
+	while end < r.n and is_name_char(r.code[end]) { end += 1 }
+	end
+}
+# letters, digits, `_`, `$`, and every character beyond ASCII that is no glyph, quote or blank
+is_name_char(c: text) as bool := {
+	if c <= '~' { return is_alpha(c) or is_digit(c) or c == '_' or c == '$' }
+	not is_glyph(c) and not QUOTES.contains(c) and not QUOTE_CLOSERS.contains(c) and c != '\u{a0}'
+}

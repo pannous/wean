@@ -1,0 +1,3 @@
+axiom commuting(a: int, b: int): a + b == b + a
+law assumed(a: int, b: int): a + b == b + a := by commuting
+law itself(n: int): n == n := refl

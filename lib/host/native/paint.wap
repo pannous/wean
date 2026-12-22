@@ -1,0 +1,10 @@
+# paint of a shader, a part of lib/host/native.wap (wiki/graphics.md "Pixels and shaders"): a WGSL shader shown in
+# the window; where none can open, its pixels are painted as a picture is, into a PNG (lib/image.wap paint)
+use image
+use lib.host.native.gpu
+use lib.host.native.window
+
+paint(shader: text, width: int, height: int, values: map<text, any> = {}) := {
+	if window_possible() and host_shader_shown(shader, width, height, values) == 1 { return }
+	paint(host_gpu_render(shader, width, height, values), width, height)
+}

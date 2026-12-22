@@ -1,0 +1,187 @@
+/* A name has bindings along the paths of a function (wiki/type.md "Writing a type", notes/coc-plan.md 9.5): an
+   assignment of another type creates its own binding from that point, with its place as the definer for later reads and
+   sets of the name (REBOUND, which the emitter uses to key their storage). Where paths meet with unlike bindings, each
+   path gives its value to one binding of the type they join in. A name declared by a let, a const or a written
+   type keeps its type. */
+
+use folder
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+
+/* A name with its own binding on this path has a bound name (its first definer `defined_at(name)`) and the
+   place of its binding, keyed by the first definer. */
+class Bound { key: text; name: Node; definer: Node }
+# A name that holds unlike types where paths meet says this.
+HOLDS_ANY := "so it holds any from here on: write `let` for a name that keeps its type"
+
+/* The definer of a name's binding on a path is its first definer unless an assignment created another one, which
+   rebound_definer gives, or ø if there is none (the usual path, which looks at nothing). */
+definer_in(name: Node, bindings: list<Bound>) as Node := rebound_definer(name, bindings) ?? defined_at(name)
+rebound_definer(name: Node, bindings: list<Bound>) as Node? := {
+	if bindings is empty { return ø }
+	key = place_key(defined_at(name))
+	for bound in bindings { if bound.key == key { return bound.definer } }
+	ø
+}
+# A name holds its first definer's binding without a mark.
+first_held(name: Node, definer: Node) as bool := place_key(definer) == place_key(defined_at(name))
+# A read or set of a name is marked with its binding's definer when that definer is not its first.
+bound_named(name: Node, definer: Node) as Node := if first_held(name, definer) then name else with_fact(name, REBOUND, definer)
+read_bound(name: Node, f: TypeFrame) as Node := bound_named(name, rebound_definer(name, f.bound) ?? return name)
+# A place is set as the binding its name holds, `x` or `x: int`.
+bound_place(place: Node, name: Node, f: TypeFrame) as Node := {
+	definer = rebound_definer(name, f.bound) ?? return place
+	if first_held(name, definer) then place else with_name_fact(place, REBOUND, definer)
+}
+# A name on this path holds the binding of this definer from this point on.
+bound_to(name: Node, definer: Node, f: TypeFrame) := {
+	key = place_key(defined_at(name))
+	others = f.bound.filter(bound => bound.key != key)
+	f.bound = if first_held(name, definer) then others else others + [Bound(key, name, definer)]
+}
+/* An assignment of another type creates its own binding, with the name as its definer. A global has one storage
+   location for every function, so only the program may give it another type, and no function may read it. */
+rebound(name: Node, s: TypingState, f: TypeFrame) := {
+	if is_bound(name, Global) {
+		if f.typed_function != ø {
+			refused(name, "a function gives ${name} a value of another type than the program gives it: write `${name}: any` where the program first gives it one")
+		}
+		s.rebound_globals += [place_key(defined_at(name))]
+	}
+	bound_to(name, name, f)
+}
+/* Functions may not read a global that the program gives values of other types: they read one storage location of one
+   type, which differs at their calls. */
+global_reads_checked(s: TypingState) := if s.rebound_globals is not empty {
+	for read in s.function_globals {
+		if place_key(defined_at(read)) in s.rebound_globals {
+			refused(read, "a function reads ${read}, which the program gives values of other types: write `${read}: any` where the program first gives it one")
+		}
+	}
+}
+
+/* The parts of a choice are typed in turn from the bindings before it, then joined: each part whose binding of a
+   name differs from the others' ends by giving its value to the binding where they meet; a part that never finishes
+   leaves no binding (an If's arms, a match's). Each reads Γ as it stood before the choice, and what any gave anew is
+   entered again after them all. */
+parts_met(n: Node, count: int, typing: (int) -> Node, s: TypingState, f: TypeFrame, expected: Term?) as list := {
+	entry = f.bound
+	before = f.gamma
+	typed: list = []
+	ends: list<list<Bound>> = []
+	given: list<text> = []
+	rebinding = entry is not empty
+	for at in 1 to count {
+		f.bound = entry
+		f.gamma = before
+		typed += [scoped(f, typing, at)]
+		ends += [f.bound]
+		if f.bound is not empty { rebinding = yes }
+		if before != ø { given += entered_since(f.gamma!, before!) }
+	}
+	if before != ø { f.gamma = again(before!, given) }
+	f.bound = entry
+	if rebinding { met(n, typed, ends, entry, s, f, expected) } else { typed }
+}
+met(n: Node, typed: list, ends: list<list<Bound>>, entry: list<Bound>, s: TypingState, f: TypeFrame, expected: Term?) as list := {
+	finishing = (1 to #typed).filter(at => not jumps(typed#at))
+	f.bound = entry
+	if finishing is empty { return typed }
+	if #finishing == 1 { f.bound = ends#(finishing#1); return typed }
+	met_bound = finishing.flat_map(at => ends#at)
+	for key in met_bound.map(bound => bound.key).unique() {
+		name = (met_bound.find(bound => bound.key == key)!).name
+		definers = finishing.map(at => definer_in(name, ends#at))
+		if definers.all(definer => place_key(definer) == place_key(definers#1)) { bound_to(name, definers#1, f) } else {
+			types = definers.map(definer => type_keyed(place_key(definer), variables_of(name, s, f)))
+			joined = joined_all(types, s) ?? any_joined(name, types, n, s)
+			target = definers.find(definer => definer_type(name, definer, s, f) == joined) ?? met_definer(name, n, joined, s, f)
+			for at in finishing.filter(at => place_key(definer_in(name, ends#at)) != place_key(target)) {
+				typed#at = ended(typed#at, copied(name, definer_in(name, ends#at), target, joined, s, f, n), s, expected)
+			}
+			bound_to(name, target, f)
+		}
+	}
+	typed
+}
+# This is the type of a name's binding.
+definer_type(name: Node, definer: Node, s: TypingState, f: TypeFrame) as Term := type_keyed(place_key(definer), variables_of(name, s, f)) ?? refused(definer, "a binding met without its type")
+# Unlike types where paths meet join as any, with a message after typing is done.
+any_joined(name: Node, types: list<Term?>, n: Node, s: TypingState) as Term := {
+	s.retypings.add(place_of(n) + "${name} holds ${types.map(type => type_text(type)).join(" or ")} where these paths meet, ${HOLDS_ANY}")
+	ANY_TERM
+}
+# This creates a binding for where paths meet, with the type they join in.
+met_definer(name: Node, n: Node, joined: Term, s: TypingState, f: TypeFrame) as Node := {
+	definer = identified(placed_like(with_fact(with_fact(symbol(text(name)), BINDING, fact_of(name, BINDING) ?? refused(name, "a name without its binding")), DEFINED_AT, defined_at(name)), n), s.ids)
+	variables_added(name, Binding(place_key(definer), joined), s, f)
+	definer
+}
+# This statement gives a name's binding the value of another binding, converted to the receiving binding's type.
+copied(name: Node, from: Node, to: Node, type: Term, s: TypingState, f: TypeFrame, at: Node) as Node := {
+	read = with_type_of(bound_named(name, from), definer_type(name, from, s, f))
+	place = with_name_fact(bound_named(name, to), TYPE, type_fact(type))
+	with_type_of(placed_like(Set(place, converted(read, type, s, at, NAME_HOLDS, f)), at), type)
+}
+/* A statement ends a part while keeping its value: an Arm keeps its result, and a part whose value may be wanted holds
+   it while the statement runs. */
+ended(part: Node, statement: Node, s: TypingState, expected: Term?) as Node := match part {
+	Arm(pattern, result) => refitted(Arm(pattern, ended(result, statement, s, expected)), part)
+	_ => {
+		if expected == EMPTY_TERM or not gives_value(part) {
+			return with_type_of(placed_like(Block([part, statement]), part), EMPTY_TERM)
+		}
+		kept = held_value(part, s)
+		typed_like(placed_like(Block([kept#1, statement, kept#2]), part), kept#2)
+	}
+}
+/* A value held in its own local is computed once even if code reads it more than once: the statement gives the
+   local the value, then the local is read. */
+held_value(part: Node, s: TypingState) as list<Node> := {
+	held = held_name(part, s)
+	type = value_type(part)!
+	[with_type_of(placed_like(Set(with_name_fact(held, TYPE, type_fact(type)), part), part), type), with_type_of(held, type)]
+}
+HELD_PART := "held_part"
+# A local is placed at the part and defined where it is first set.
+held_name(part: Node, s: TypingState) as Node := {
+	held = identified(with_binding(placed_like(symbol(HELD_PART), part), DefinitionKind.Local), s.ids)
+	with_fact(held, DEFINED_AT, held)
+}
+
+/* A loop's body is typed from the bindings before the loop: a name given its own binding of the same type gives
+   its value to the binding before the loop at the end, so the next round reads it; a name given another type or a
+   break or continue after such a binding, is refused. */
+looped(body: Node, s: TypingState, f: TypeFrame) as Node := {
+	entry = f.bound
+	outer = f.loop_entry
+	f.loop_entry = entry
+	typed = present_typed(body, [], s, f, EMPTY_TERM)
+	ends = f.bound
+	f.loop_entry = outer
+	f.bound = entry
+	if ends is empty { return typed }
+	for bound in ends.filter(bound => rebound_since(bound, entry)) {
+		before = definer_in(bound.name, entry)
+		type = definer_type(bound.name, before, s, f)
+		if definer_type(bound.name, bound.definer, s, f) != type {
+			refused(bound.definer, "${bound.name} is given a value of another type in this loop than it holds before it: give it that type before the loop, or use another name")
+		}
+		typed = ended(typed, copied(bound.name, bound.definer, before, type, s, f, bound.definer), s, EMPTY_TERM)
+	}
+	typed
+}
+# This path creates a binding that its starting bindings do not hold.
+rebound_since(bound: Bound, entry: list<Bound>) as bool := place_key(definer_in(bound.name, entry)) != place_key(bound.definer)
+# A break or continue leaves the round with the bindings the loop began it with.
+jump_checked(n: Node, f: TypeFrame) := bindings_kept(n, f.loop_entry, f, "before this jump out of the loop's round")
+# A try's body can raise anywhere, so its handler and the code after it read the bindings it began with.
+try_checked(n: Node, entry: list<Bound>, f: TypeFrame) := bindings_kept(n, entry, f, "inside this try")
+bindings_kept(n: Node, entry: list<Bound>, f: TypeFrame, place: text) := for bound in f.bound {
+	if rebound_since(bound, entry) {
+		refused(n, "${bound.name} is given a value of another type ${place}: give it that type before, or use another name")
+	}
+}

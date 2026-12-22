@@ -1,0 +1,17 @@
+# The algebraic laws of the types module's whole numbers (wap/types), which every program uses, read by `wap verify`.
+
+# addition and multiplication
+law add_commutes(a: int, b: int): a + b == b + a
+law add_associative(a: int, b: int, c: int): (a + b) + c == a + (b + c)
+law add_zero(a: int): a + 0 == a
+law add_negative(a: int): a + -a == 0
+law multiply_commutes(a: int, b: int): a * b == b * a
+law multiply_one(a: int): a * 1 == a
+law multiply_over_add(a: int, b: int, c: int): a * (b + c) == a * b + a * c
+
+# comparisons and absolute value
+law order_total(a: int, b: int): a <= b or b <= a
+law order_antisymmetric(a: int, b: int): a <= b and b <= a implies a == b
+law abs_nonnegative(a: int): abs(a) >= 0
+law abs_negative(a: int): abs(-a) == abs(a)
+law min_max_sum(a: int, b: int): min(a, b) + max(a, b) == a + b

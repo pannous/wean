@@ -1,0 +1,82 @@
+/* The standard module os (wiki/script.md, part of `use script`): the environment, the command line, the commands a
+   program runs and its standard input, in plain wap over C's libc and WASI. Programs start through process's run, a
+   command line through sh.
+   It goes through the adapter std_io; the browser has no environment (env gives ø) and no command line (args gives []).
+   - env(name)
+   - args: the command line arguments after the program file: `wap run prog.wap a b` gives ["a" "b"]
+   - exec(words): `exec sh "crontab -l"`: the command (a sh template, its argument vector) run without a shell, what
+     it printed; natively only, the browser runs no processes */
+use foreign
+use file
+use path
+use process
+use c
+
+chdir(folder: text): i32 from "c"
+
+# `env("HOME")`: the variable as the program set it (setenv), else as its environment started with it
+global variables_set: map<text, text> = {}
+env(name: text) as text? := variables_set.get(name) ?? started_env(name)
+# `setenv("MODE", "fast")`: the variable set for env and for the commands the program runs, yes when it was
+setenv(name: text, value: text) as bool := {
+	variables_set[name] = value
+	setenv(name, value, 1) == 0
+}
+
+/* `run_option("no-window")`: an option given to the run before the program (`wap --no-window paint.wap`), as the
+   native wap that runs it tells it, a `name=value` line each (wap/extensions/native/main.c); ø for one not given */
+wap_run_options(): text from "c"
+run_option(name: text) as text? := {
+	for line in wap_run_options().split("\n") {
+		if line.starts_with(name + "=") { return bytes_between(line, byte_count(name) + 1, byte_count(line)) }
+	}
+	ø
+}
+# no window opens (`--no-window`): a program that paints runs headless
+windowless() as bool := run_option("no-window") != ø
+# no sound plays (`--mute`)
+muted() as bool := run_option("mute") != ø
+
+# a path, or any text, as one word of a sh line: in single quotes, each ' in it as '\''
+quoted_path(path: text) as text := "'" + path.replace("'", "'\\''") + "'"
+
+/* `command("ls | wc -l")`: a sh line run, what it printed; the explicit opt-in to text as shell. A failing line raises
+   its exit status and what it said on stderr */
+command(line: text) as text := printed(run(["sh", "-c", line]), "sh -c " + line)
+# `sh "crontab -l"`: a command written as sh writes it, its words split at blanks, as exec takes them
+sh(line: text) as list<text> := line.split(" ").filter(word => word != "")
+# `exec(["crontab", "-l"])`: the argument vector run without a shell's expansions, what it printed; a failure raises
+exec(words: list<text>) as text := printed(run(words), words.join(" "))
+# `wap_command("--no-window app.wap")`: the sh line that runs the wap command with these words, for `command`
+WAP_COMMAND := "wap"
+wap_command(words: text) as text := WAP_COMMAND + " " + words
+printed(answer: Ran, named: text) as text := {
+	if answer.status != 0 { raise "${named} failed (exit status: ${answer.status}): ${answer.err}" }
+	answer.out
+}
+
+# `cd("~/notes")`: the folder the commands the program runs start in, which $PWD names too; the new folder
+cd(folder: text = "~") as text := {
+	if chdir(home_expanded(folder)) != 0 { raise "cd: no folder ${folder}" }
+	now = cwd()
+	setenv("PWD", now)
+	now
+}
+
+# a line typed on standard input without its line end, ø at the input's end; input("name? ") shows the prompt first
+input() as text? := {
+	line = ""
+	typed = standard_input(1)
+	while typed != "" and typed != "\n" {
+		line += typed
+		typed = standard_input(1)
+	}
+	if typed == "" and line is empty then ø else line
+}
+input(prompt: text) as text? := {
+	prompted(prompt)
+	input()
+}
+# all of standard input as one text: `cat notes.txt | wap count.wap`
+stdin() as text := input_rest()
+

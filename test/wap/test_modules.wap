@@ -1,0 +1,231 @@
+# wap's modules: `use "file"` brings in a file's definitions and runs its statements first (wap/compiler.wap, the
+# declare stage; core/analyze/declarations.wap)
+use file
+use path
+use process
+use test.check
+use test.wap.scripted
+
+RESET_PROBES = path_join(script.tree, "probes/reset")
+
+write(staged("speak.wap"), "say(t: text) := print(t)\nsay(\"loaded\")\n")
+write(staged("greet.wap"), "use \"speak.wap\"\ngreeting = \"hi\"\nwelcome() := say(greeting)\n")
+check("a used module's function, its statements run first", ran("use_one", "use \"speak.wap\"\nsay(\"Hello\")"), "loaded\nHello")
+check("a module uses its own modules and variables", ran("use_nested", "use \"greet.wap\"\nwelcome()"), "loaded\nhi")
+check("a module used twice runs once", ran("use_twice", "use \"greet.wap\"\nuse \"speak.wap\"\nwelcome()\nsay(\"both\")"), "loaded\nhi\nboth")
+write(staged("ping.wap"), "use \"pong.wap\"\nping() := print(\"ping\")\nserve() := rally()\n")
+write(staged("pong.wap"), "use \"ping.wap\"\npong() := print(\"pong\")\nrally() := {\n	ping()\n	pong()\n}\n")
+check("modules may use each other", ran("use_each_other", "use \"ping.wap\"\nserve()"), "ping\npong")
+# a module may hold only rules
+write(staged("doubling.wap"), "rule twice $x => $x + $x\n")
+check("a module of rules only", ran("use_rules", "use \"doubling.wap\"\nprint \"used\""), "used")
+# a used module's rules build the language the program is written in (wiki kernel.md)
+check("a used module's rule", ran("use_rule", "use \"doubling.wap\"\ntwice 4"), "8")
+# a module's rules reach the files that use it, and those that use them in turn, never a file that does not (wiki/use.md)
+write(staged("doubled.wap"), "use \"doubling.wap\"\n")
+check("a rule reaches the files using a module that uses it", ran("use_rule_through", "use \"doubled.wap\"\ntwice 4"), "8")
+write(staged("shouting.wap"), "rule shouted $t => $t + \"!\"\n")
+write(staged("asking.wap"), "shouted(t: text) as text := t + \"?\"\nasked() as text := shouted \"hi\"\n")
+check("a rule does not fire in a file that does not use its module", ran("use_rule_apart", "use \"shouting.wap\"\nuse \"asking.wap\"\nprint asked()"), "hi?")
+# a used module's enums and classes are the program's to use; a program's own case hides the module's
+write(staged("trees.wap"), "enum Tree { Leaf(value: int), Named(name: text), Nothing }\nclass Box { n: int }\n")
+check("a used module's case with fields", ran("use_cases", "use \"trees.wap\"\nprint match Named(\"x\") { Named(name) => name; _ => \"o\" }"), "x")
+check("a used module's class and bare case", ran("use_class", "use \"trees.wap\"\nb = Box(2)\nt = Tree.Nothing\nprint text(b.n + 3)"), "5")
+check("a program's own case hides the module's", ran("use_hidden_case", "use \"trees.wap\"\nenum Side { Leaf, Root }\nprint text(Side.Leaf == Leaf)"), "yes")
+check("a used module's case matched with its field", ran("use_case_field", "use \"trees.wap\"\nleaf = Leaf(3)\nprint match leaf { Leaf(v) => text(v + 1); _ => \"o\" }"), "4")
+write(staged("pairs.wap"), "pattern Pair = (Pair $left: Node $right: Node)\n")
+check("a used module's pattern builds its shape", ran("use_pattern", "use \"pairs.wap\"\nn = Pair(Text(\"a\"), Number(1))\nprint text(match n { List(items, bracket, separator) => #items; _ => 0 })"), "3")
+check("a pattern builds its shape, a rest hole taking a list", ran("pattern_rest", "pattern Run = (Run $first: Node $rest...: Node)\nn = Run(Text(\"a\"), [Text(\"b\"), Text(\"c\")])\nprint text(match n { List(items, bracket, separator) => #items; _ => 0 })"), "4")
+check("a pattern held in a map is a Node wherever one is wanted", ran("pattern_in_map", "pattern Pair = (Pair $a: Node $b: Node)\nshown(n: Node) as text := text(n)\nheld: map<text, Pair> = {}\nheld[\"p\"] = Pair(Text(\"x\"), Text(\"y\"))\nfor each in held.values { print shown(each) }"), "(Pair \"x\" \"y\")")
+check("a pattern's rest hole read as its part", ran("pattern_rest_part", "pattern Run = (Run $first: Node $rest...: Node)\ncount_rest(r: Run) as int := #r.rest\nprint text(count_rest(Run(Text(\"a\"), [Text(\"b\"), Text(\"c\")])))"), "2")
+check("a used module's pattern takes its shape apart in an arm", ran("use_pattern_arm", "use \"pairs.wap\"\nn = Pair(Text(\"a\"), Number(1))\nprint text(match n { Pair(Text(t), right) => t; _ => \"no\" })"), "a")
+check("a pattern's rest hole takes the rest of its shape in an arm", ran("pattern_rest_arm", "pattern Run = (Run $first: Node $rest...: Node)\nn = Run(Text(\"a\"), [Text(\"b\"), Text(\"c\")])\nprint text(match n { Run(first, rest) => #rest; _ => 0 })"), "2")
+ensured_folder(staged("inner"))
+write(staged("inner/loud.wap"), "use \"../speak.wap\"\nshout() := say(\"HEY\")\n")
+check("a module in a folder uses one beside its folder, loaded once", ran("use_up", "use \"inner/loud.wap\"\nuse \"speak.wap\"\nshout()"), "loaded\nHEY")
+# a name means local > parameter > program > used module > types; two used modules defining one name clash
+write(staged("a.wap"), "twice(n: int) as int := n * 2\nshow(n: int) as text := \"a \" + text(n)\n")
+write(staged("b.wap"), "twice(n: int) as int := n + n\n")
+check("a used module's word hides the types module's of the same parameters", ran("module_over_types", "use \"a.wap\"\nprint(show(3))"), "a 3")
+check("a.twice is the used module a's word, beside the program's own twice", ran("module_named", "use \"a.wap\"\ntwice(n: int) as int := n * 10\nprint(text(a.twice(3)))\nprint(text(twice(3)))"), "6\n30")
+check("two used modules defining one name are refused naming both, even where nothing calls it", matches_of(ran("module_clash", "use \"a.wap\"\nuse \"b.wap\"\nprint(\"x\")"), "a.wap line [0-9]* and b.wap line [0-9]* both define twice").join("\n"), "a.wap line 1 and b.wap line 1 both define twice")
+write(staged("c.wap"), "twice(n: int) as int := n * 2\n")
+check("two used modules defining one word identically are no clash", ran("module_identical", "use \"a.wap\"\nuse \"c.wap\"\nprint(text(twice(4)))"), "8")
+write(staged("env_a.wap"), "use foreign\ngetenv(name: text): text from 'c'\nfa() := 1\n")
+write(staged("env_b.wap"), "use foreign\ngetenv(name: text): text from 'c'\nfb() := 2\n")
+check("two used modules taking one C function identically are no clash", ran("module_identical_c", "use \"env_a.wap\"\nuse \"env_b.wap\"\nprint(text(fa() + fb()))"), "3")
+check("a variable named like a used module is the variable: a.twice() is twice(a)", ran("module_hidden", "use \"a.wap\"\na = 7\nprint(text(a.twice()))"), "14")
+# a type's name means the record its code sees: a used module's class beside the program's own of that name
+write(staged("boxes.wap"), "class Box { n: int }\nboxed(n: int) as text := text(Box(n).n)\n")
+check("a used module's code keeps its own class where the program declares another of that name", ran("module_class", "use \"boxes.wap\"\nclass Box { name: text }\nprint(boxed(3))\nprint(Box(\"x\").name)"), "3\nx")
+# a case name two enums share: the case taking as many values as the call gives, though another hides it by scope
+write(staged("tokens.wap"), "enum Token { Atom, Key }\n")
+check("a call of a case name picks the case taking its values: Key(a, op, b) is Node's beside a used module's fieldless Key", ran("case_by_count", "use \"tokens.wap\"\nshown(n: Node) as text := match n { Key(left, op, right) => \"key\"; _ => \"other\" }\ntoken = Key\nprint(shown(Key(symbol(\"a\"), Op.Colon, Number(1))))\nprint(if token == Token.Key then \"token\" else \"other\")"), "key\ntoken")
+check("a module is one module however often a program names it", ran("use_named_twice", "use \"speak.wap\"\nuse \"speak.wap\"\nsay(\"once\")"), "loaded\nonce")
+# include (wiki/use.md): a file's text in place, as it is, so its words are the program's own, and a use inside it
+# is read beside the included file
+ensured_folder(staged("parts"))
+write(staged("parts/twice.wap"), "use \"../speak.wap\"\ntwice(x: int) as int := x * 2\n")
+check("an included file's definitions are the program's own; its use is found beside it", ran("included", "include \"parts/twice.wap\"\nsay(text(twice(21)))"), "loaded\n42")
+# a module exports each function under its header line (wiki/wasm-representation.md "Export names"), so a host calls
+# one overload by that name
+check("a host calls an exported overload by its header line", called_export("overloads", "add(a: int, b: int = 1) as int := a + b\nadd(a: text, b: text) as text := a + b", "add(a: int, b: int = 1) → int", ["2", "3"]), "5")
+check("a program uses a compiled module as it uses its source", ran_using("compiled", "add(a: int, b: int = 1) as int := a + b\ntwice(t: text) as text := t + t", "uses_compiled", "print text(add(2, 3) + add(4))\nprint twice(\"ab\")"), "10\nabab")
+check("a compiled module that exports no function declares nothing", ran_using("no_functions", "x = 1", "uses_no_functions", "print(\"ok\")"), "ok")
+# a module compiled once carries what wasm erases as source in its wap section (wiki/wasm-representation.md): a class,
+# a generic function and a value travel along, the functions compiled once are called through its exports
+check("a compiled module's classes, generic functions and values work in the program using it", ran_using("carried", "class P { n: int, name: text }\nnames(ps: list<P>) as text := ps.map(p => p.name).join(\",\")\nmade(n: int) as P := P(n, \"p\" + text(n))\nsecond(xs: list<T>) as T := xs#2\nLIMIT = 7", "uses_carried", "print names([made(1), P(2, \"q\")])\nprint second([\"a\", \"b\"])\nprint text(LIMIT)"), "p1,q\nb\n7")
+# a value assigned twice is one global, exported once
+check("a value a compiled module assigns twice is one value in the program using it", ran_using("twice", "LIMIT = 7\nLIMIT = 8", "uses_twice", "print text(LIMIT)"), "8")
+# the program changes a used module's variable, which the module's own functions then read
+check("a program changes a used module's variable", ran("reassign_used", "use \"greet.wap\"\ngreeting = greeting + \"!\"\nwelcome()"), "loaded\nhi!")
+# a word's one function is exported under its plain word too
+check("a host calls a word's one function by its plain word", called_export("plain", "twice(x: int) as int := x * 2\nadd(a: int, b: int) as int := a + b\nadd(a: text, b: text) as text := a + b", "twice", ["21"]), "42")
+check("a program uses a compiled module whose one function is exported by its plain word too", ran_using("plain_twice", "twice(x: int) as int := x * 2", "uses_plain_twice", "print(text(twice(21)))"), "42")
+# a word's overloads are exported under their plain word too, as their dispatcher, a function of any values
+check("a module exports a word's overloads under their plain word, as the dispatcher", then_ran(compiled("dispatched", "add(a: int, b: int) as int := a + b\nadd(a: text, b: text) as text := a + b"), () => text(lines_with(said(["wasm-objdump", "-x", "-j", "Export", module_of("dispatched")]), "\"add\""))), "1")
+# a recursive record's recursion group holds only the types that refer to it, so a list or text the module shares
+# with the program is the program's own type
+check("a program calls a list and a text function of a module declaring a recursive record", ran_using("recursive_module", "class Tree { kids: list<Tree>; name: text }\ntotal(xs: list<int>) as int := xs.sum()\nshout(t: text) as text := t + \"!\"\nsize(t: Tree) as int := 1 + t.kids.map(size).sum()", "uses_recursive_module", "print(text(total([1, 2, 3])))\nprint(shout(\"hi\"))\nprint(text(size(Tree([Tree([], \"b\")], \"a\"))))"), "6\nhi!\n2")
+# a used module raises by the library's tag, so the program's main catches it though it calls nothing of the library
+check("a raise in a used compiled module is caught by the program", ran_using("raising", "positive(x: int) as int := if x > 0 then x else raise \"not positive\"", "uses_raising", "print(text(positive(-1)))"), "not positive")
+# a used compiled module's top level runs once before the program, so a value it computes is set when the program reads it
+check("a value a used compiled module computes at its top level is set for the program", ran_using("answering", "answer = [40, 2].sum()", "uses_answering", "print(text(answer))"), "42")
+# wiki/use.md "folder, package and project scope": use folder brings in every source file beside the using one
+ensured_folder(staged("shapes"))
+write(staged("shapes/square.wap"), "area(side: int) as int := side * side\n")
+check("use folder brings in a word of a file beside it", ran("shapes/main", "use folder\nprint(text(area(3)))"), "9")
+# wiki/use.md "Library folders": use name brings in the module of that name, here the one beside the program
+check("use name brings in the module of that name beside the program", ran("use_name", "use speak\nsay(\"by name\")"), "loaded\nby name")
+check("use name brings in a standard module from the library beside the compiler", ran("use_library", "use ordering\nprint(text(natural_compare(\"a2\", \"a10\") < 0))"), "yes")
+# the library's own module comes before one of that name in its folders (wiki/use.md): a copy of the compiler under
+# test beside a library of its own, lib/clash.wap and lib/folder/clash.wap
+library_root = staged("library_root")
+run(["cp", "-R", dirname(script.compiler), library_root])
+run(["rm", "-rf", path_join(library_root, "lib")])
+run(["mkdir", "-p", path_join(library_root, "lib/folder")])
+write(path_join(library_root, "lib/clash.wap"), "which() := \"root\"\n")
+write(path_join(library_root, "lib/folder/clash.wap"), "which() := \"folder\"\n")
+check("use name finds the library's own module before its folders'", ran("use_library_root", "use clash\nprint(which())", compiler: path_join(library_root, basename(script.compiler))), "root")
+# a folder right in the library holds modules too, lib/native's C bindings among them; import is use
+check("import name brings in a module from a folder of the library", ran("use_library_folder", "import z\nprint(text(compressBound(100)))"), "113")
+# ini: keys before any section stay at the top level beside the sections (lib/ini.wap, card lib-ini-toml)
+check("ini keeps the keys before any section", ran("use_ini", "use ini\nprint to_ini(parse_ini(\"top = 1\n[db]\nhost = x\"))"), "top = 1\n\n[db]\nhost = x")
+# list: the standard list words beyond the types module's, typed (lib/list.wap)
+check("the list module's words take typed lists", ran("use_list", "use list\nprint text(chunk([1, 2, 3, 4, 5], 2))\nprint text(median([3, 1, 2, 4]))\nprint text(combinations([1, 2, 3], 2))"), "[[1, 2], [3, 4], [5]]\n2.5\n[[1, 2], [1, 3], [2, 3]]")
+# path's glob classes and machine_math's powers of two (lib/path.wap, lib/machine_math.wap)
+check("path globs a class of letters, machine_math raises two", ran("use_path_math", "use path\nuse machine_math\nprint text(path_matches(\"b.txt\", \"[a-c].txt\"))\nprint text(round(two_to(10.0)))"), "yes\n1024")
+# a library word given an any reaches its definition for the type the any holds (decision any-values, warp-reviewer)
+check("a library word takes an any holding its type", ran("use_any", "use ini\na: any = parse_ini(\"top = 1\")\nprint to_ini(a)"), "top = 1")
+# a module's alias lines name its words other ways, in the module and in the files using it (wiki/alias.md)
+write(staged("trig.wap"), "sine(x: int) := x * 2\nalias sin => sine\nalias magnitude <= mag\nmagnitude(x: int) := x + 1\ntwice_sin(x: int) := sin(x) * 2\n")
+check("a module's alias reads in the module and the file using it", ran("use_alias", "use \"trig.wap\"\nprint(sin(3))\nprint(mag(3))\nprint(twice_sin(1))"), "6\n4\n4")
+# an alias of a rule's word starts that rule's phrase too (wiki/alias.md, wiki/declaration.md)
+check("an alias of a rule's word starts its phrase", ran("alias_rule", "alias fun => def\nfun halved(n: float) { n / 2 }\nprint halved(3.0)"), "1.5")
+# a module's alias reaches the files using it, never a file that does not (wiki/alias.md)
+write(staged("plain.wap"), "plain_sin(x: float) := sin(x)\n")
+check("a module's alias stays out of a file not using it", ran("alias_scoped", "use \"trig.wap\"\nuse \"plain.wap\"\nprint(sin(3))\nprint(plain_sin(3.0))"), "6\n0.1411200080598671")
+# a word whose definition takes a raw parameter, in a used file, takes its braced block verbatim (wiki/dsl.md)
+write(staged("pages.wap"), "html(page: raw): text := page.trim()\n")
+check("a used file's raw word takes its block verbatim", ran("raw_used", "use \"pages.wap\"\npage = html { <p>it's {here}</p> }\nprint page"), "<p>it's {here}</p>")
+# a used module's global is a name of the files using it, as its other variables, typed ones too (wiki/use.md)
+write(staged("counting.wap"), "class Counter { n: int = 0 }\nglobal counter = Counter()\n")
+write(staged("next_count.wap"), "use \"counting.wap\"\nnext_count(): int := counter.n + 1\n")
+check("a global declared with its type is written and read", ran("typed_global", "global n: int = 0\nn = 3\nprint n"), "3")
+write(staged("tally.wap"), "global tally: int = 0\ntallied() := { tally = tally + 3 }\n")
+check("a used module's global declared with its type is written and read", ran("use_typed_global", "use \"tally.wap\"\ntallied()\nprint(tally)"), "3")
+check("a used module's global reads in the modules using it", ran("use_global", "use \"counting.wap\"\nuse \"next_count.wap\"\ncounter.n = 4\nprint(next_count())"), "5")
+# a standard module's word named without its `use` brings the module in, the hint naming the module (wiki/use.md "Library folders")
+check("a standard word without its use runs, the hint naming its module's use", ran("unused_standard", "print(text(is_prime(7)))").split(": ").drop(2).join(": "), "is_prime comes from math: write use math\nyes")
+# a used module's global keeps its place among the module's globals, whatever the module using it adds of its own
+ensured_folder(staged("kept"))
+write(staged("kept/names.wap"), "global names: list<text> = []\nnamed(t: text) := names.add(t)\n")
+write(staged("kept/socket.wap"), "use \"names.wap\"\nsetsockopt(fd: i32, level: i32, name: i32, value: bytes, size: length): i32 from 'c'\n")
+check("a module runs whose used module's module has a global, beside a C binding of its own", ran("kept_global", "use \"kept/socket.wap\"\nprint 1"), "1")
+# the words of list, text and map are every program's: no hint (wiki/standard-library.md "list")
+check("a word of a module every program has runs without its use and without a hint", ran("prelude_standard", "print(text(#zip([1, 2], [3, 4])))"), "2")
+# a module's operators reach the files that use it, never a file that does not (wiki/use.md, wiki/operator.md)
+write(staged("modulo_low.wap"), "operator % has precedence below +\n")
+write(staged("modulo_apart.wap"), "apart() as int := 1 + 7 % 4\n")
+check("an operator a used module places binds by its place", ran("use_placed", "use \"modulo_low.wap\"\nprint(text(1 + 7 % 4))"), "0")
+check("an operator reads as before in a file that does not use the module placing it", ran("use_placed_apart", "use \"modulo_low.wap\"\nuse \"modulo_apart.wap\"\nprint(text(apart()))"), "4")
+# a case word written as a type means the enum its own module sees, though another used module's enum has a case so
+# named (wiki/enum.md)
+write(staged("shape.wap"), "enum Shape { Circle(r: int), Square(side: int) }\nradius(c: Circle): int := c.r\ncircle(r: int): Shape := Circle(r)\n")
+write(staged("figure.wap"), "enum Figure { Circle(name: text), Dot }\n")
+check("a case word as a type means its own module's enum beside another module's case of that name", ran("case_beside_module", "use \"shape.wap\"\nuse \"figure.wap\"\nprint radius(circle(3))"), "3")
+# a word of a module the file does not use is refused with the use that reaches it, as a program writes it; a word of a
+# module no use reaches gets no use (a fix-it offers only what a program can write, wap-supervisor 2026-11-27)
+check("a module's word the file does not use names the use that reaches it", matches_of(ran("use_unused", "use \"greet.wap\"\nsay(\"x\")"), "say is defined in speak, which this file does not use: add use speak").join("\n"), "say is defined in speak, which this file does not use: add use speak")
+check("a word no use of the file reaches offers no use", matches_of(ran("use_unreached", "print(text(clock_nanos(1, 1) > 0))"), "clock_nanos is defined in host, which no use of this file reaches").join("\n"), "clock_nanos is defined in host, which no use of this file reaches")
+# a compiled module carries its code as read (wiki/wasm-representation.md "Format"): its rules, classes and functions
+# work in a program using it after its source is gone
+check("a program uses a compiled module whose source is gone, its rule among its words", then_ran(compiled("sourceless", "rule twice $x => $x + $x\nadd(a: int, b: int) as int := a + b\nclass P { n: int }"), () => {
+	delete(staged("sourceless.wap"))
+	ran("uses_sourceless", "use \"${module_of("sourceless")}\"\nprint(text(add(1, twice 2)) + text(P(3).n))")
+}), "53")
+# a file of definitions only is a library: compiled alone it may replace a word every program has, as a module the
+# program uses may
+check("a library replacing a word every program has compiles as a module, and its word serves the program", ran_using("replacing", "abs(n: int) as int := 7", "uses_replacing", "print(text(abs(-3)))"), "7")
+# an enum of plain cases writes its words as groups of definitions, so a file holding one is a library still
+check("a library with an enum of plain cases may replace a word every program has", ran_using("replacing_enum", "enum Mood { calm, keen }\nabs(n: int) as int := 7", "uses_replacing_enum", "print(text(abs(-3)))"), "7")
+# one whose types are wider than the word's would lose its own calls to it (wiki/use.md "which word a name means")
+check("a module's function taking more than a word every program has is refused, naming both places", matches_of(ran_using("widening", "items_tagged(t, name) := 7\nown(n) := items_tagged(n, \"x\")", "uses_widening", "print(own(cat{x{a: 1}}))"), "widening.wap line 1:1: items_tagged is a function every program has, line [0-9]+ of [a-z.]+").length, 1)
+# Source: wiki/trait.md (equality is field by field unless the type defines equals)
+write(staged("tag.wap"), "class tag {id: int; name: text}\n")
+write(staged("tag_equals.wap"), "use \"tag.wap\"\nequals(a: tag, b: tag) as bool := a.id == b.id\n")
+check("a type's own equals from another module is what == and != compare by", ran("use_equals", "use \"tag.wap\"\nuse \"tag_equals.wap\"\nprint tag(1, \"a\") == tag(1, \"b\")\nprint tag(1, \"a\") != tag(1, \"b\")"), "yes\nno")
+
+check("a constant a compiled module defines is a value in the program using it", ran_using("constant", "top: int := 7", "uses_constant", "print(text(top + 1))"), "8")
+check("a constant of a function type a compiled module defines is a value the program using it calls", ran_using("function_constant", "double: (int) -> int := x => x * 2", "uses_function_constant", "print(text(double(4)))"), "8")
+# wiki/use.md "folders written with dots": the words of a dotted name are folders ending in the module, the first word
+# found in the nearest folder holding it, the program's own or one above it
+for folder in ["solids", "solids/round", "solids/app"] { ensured_folder(staged(folder)) }
+write(staged("solids/round/ball.wap"), "volume(r: int) as int := 4 * r * r * r\n")
+check("use with dots brings in the module its folders name, the first one found above the program", ran("solids/app/main", "use solids.round.ball\nprint(text(volume(2)))"), "32")
+# a module used by its dotted name is read before the lines below its use, as one used by its path: its operator
+# reads there (wiki/use.md "folders written with dots", wiki/operator.md)
+write(staged("solids/round/marks.wap"), "twice(n: int) as int := 2 * n\ncircumfix operator ⟪ ⟫ := twice\n")
+check("an operator of a module used by its dotted name reads in the lines below the use", ran("solids/app/marked", "use solids.round.marks\nprint(text(⟪4⟫))"), "8")
+# a compiled module and the program using it read one value of a file both use, and tag an enum's cases alike
+write(staged("tally.wap"), "class Tally { n: int }\nTALLY = Tally(0)\n")
+check("a compiled module and the program using it share the values of a file both use", ran_using("bumping", "use \"tally.wap\"\nbump() as int := { TALLY.n = TALLY.n + 1; TALLY.n }", "uses_bumping", "use \"tally.wap\"\nbump()\nbump()\nprint(text(TALLY.n))"), "2")
+write(staged("shapes.wap"), "enum Shape { dot, box(side: int) }\n")
+check("a case a compiled module makes is matched by the program using it", ran_using("boxing", "use \"shapes.wap\"\nBOXED: Shape = box(3)", "uses_boxing", "enum Color { red, green }\nuse \"shapes.wap\"\nprint(match BOXED { box(side) => text(side); _ => \"dot\" })"), "3")
+# a type's own word, its record's module's, is chosen for x.f without parentheses as for f(x)
+write(staged("plot.wap"), "class Plot { x: int }\ndescribe(p: Plot) as text := \"home\"\n")
+write(staged("plotting.wap"), "use \"plot.wap\"\ndescribe(p: Plot, loud: bool = no) as text := \"other\"\n")
+check("p.describe takes its type's own word, as describe(p) does", ran("own_dot", "use \"plot.wap\"\nuse \"plotting.wap\"\np = Plot(3)\nprint(p.describe)"), "home")
+# a program's own class hides the standard language's of its name, its maker too where a field's condition is checked (wiki/use.md "which word a name means")
+check("a program's class fraction beside the library's makes the program's fractions", ran("own_fraction", "class fraction { top: int; bottom: int where it != 0 }\nsame_ratio(a: fraction, b: fraction) := a.top * b.bottom == b.top * a.bottom\ntype ratio = quotient(fraction, same_ratio)\nhalf: ratio = fraction(1, 2)\nprint 1"), "1")
+# a compiled module's function returning the statement of its bool parameter decides it in the program using it (wiki/decidability.md "Data from a proof")
+check("a compiled module's decision is called as its source's is", ran_using("decided", "sured(holds: bool, message: text): holds := if holds then refl else raise message\nsured(holds: bool): holds := sured(holds, \"failed\")", "uses_decided", "x = 3\nsured(x > 0)\nprint \"on\""), "on")
+# a program named like a module it uses reaches that module, never itself (wiki/use.md)
+check("a program named json.wap that uses json reaches the library's json", ran("json", "use json\nprint to_json([1, 2])"), "[1,2]")
+# a dotted name's module is found in the nearest folder holding its whole path (wiki/use.md "folders written with
+# dots"): a nearer folder of the first word's name that holds no such module hides none
+ensured_folder(staged("solids/app/solids"))
+check("a nearer folder named as a dotted use's first word, holding no such module, hides none", ran("solids/app/shadowed", "use solids.round.ball\nprint(text(volume(1)))"), "4")
+# a file is one module however a use names it and the compile names the program (wiki/use.md)
+ensured_folder(staged("one_path/core"))
+write(staged("one_path/core/lang.wap"), "use core.table\nclass Lang { n: int }\nbase() as Lang := {\n	l = Lang(3)\n	related(l)\n	l\n}\n")
+write(staged("one_path/core/table.wap"), "use core.lang\nrelated(l: Lang) := { l.n += 1 }\n")
+written("one_path/main", "use \"core/lang.wap\"\nprint base().n")
+check("a file used by its path and by its dotted name is one module, the program named from its folder", said([absolute_path(script.wap), absolute_path(script.compiler), "main.wap", "main.wasm"], folder: staged("one_path")) + said(run_words("one_path/main")), "4")
+# a program named from its folder names the modules it uses from there, so the folder may move
+ensured_folder(staged("movable/inside"))
+write(staged("movable/main.wap"), "use \"inside/words.wasm\"\nprint two()\n")
+write(staged("movable/inside/words.wap"), "two() as int := 2\n")
+in_movable(words: list<text>) as text := said([absolute_path(script.wap), absolute_path(script.compiler)] + words, folder: staged("movable"))
+check("a program and the module it uses run after their folder is moved", in_movable(["inside/words.wap", "inside/words.wasm"]) + in_movable(["main.wap", "main.wasm"]) + said(["mv", staged("movable"), staged("moved")]) + said(run_words("moved/main")), "2")
+# a path no folder above holds is read as a written path is: in the compiler's folder, its types module's files too
+ensured_folder(staged("mirror/types"))
+check("a dotted use no folder above holds reads the compiler's own file", ran("mirror/types/floored", "use types.floats\nprint(text(truncated_quotient(-7, 2)))"), "-3")
+# a text writing `\:` holds uniscript's entity, read while compiling: the program carries only its character (wiki/uniscript.md)
+check("an unknown uniscript entity is refused, naming it", lines_with(ran("unknown_entity", "print \"\\:wrold\""), "no uniscript entity \\:wrold"), 1)
+compiled("character_hello", "print \"Hello, 🌍\"")
+compiled("entity_hello", "print \"Hello, \\:world\"")
+check("a program writing \\:world is the program writing 🌍", file_length(module_of("entity_hello")), file_length(module_of("character_hello")))
+
+for file in ["hooks.wap", "consumer.wap"] { write(staged(file), read(path_join(RESET_PROBES, file))) }
+check("a saved consumer reads replacement callback state across modules", ran("reset_lifecycle", read(path_join(RESET_PROBES, "lifecycle.wap"))), "7\n3\n12")

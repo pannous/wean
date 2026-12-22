@@ -1,0 +1,24 @@
+# The standard module mouse (wiki/graphics.md, Input and frames): the pointer over the window's painting, in its pixels,
+# whether its button is down and the wheel steps turned since the start. The window's events are taken in as a frame is
+# painted or window_open is read
+use lib.host.native.window
+
+# a pointer position in the window's points as a pixel of the painting the window shows as large as fits, centered
+# (gpu.wap letterboxed); across or down
+in_painting(point: float, across: bool): int := {
+	wide = window_side(yes)
+	high = window_side(no)
+	if window.painted_width <= 0 or window.painted_height <= 0 or wide <= 0 or high <= 0 { return floor(point) as int }
+	scale = min(wide / window.painted_width, high / window.painted_height) as float
+	margin = if across then (wide - window.painted_width * scale) / 2 else (high - window.painted_height * scale) / 2
+	floor((point - margin) / scale) as int
+}
+# where the pointer is, and where its button last went down (a stroke starts there), in the painting's pixels; 0
+# without a window
+pointed(point: float, across: bool): int := if window.open_now then in_painting(point, across) else 0
+mouse_x(): int := pointed(window.mouse_x, yes)
+mouse_y(): int := pointed(window.mouse_y, no)
+mouse_down_x(): int := pointed(window.down_x, yes)
+mouse_down_y(): int := pointed(window.down_y, no)
+mouse_down(): bool := window.open_now and window.mouse_down
+mouse_wheel(): int := if window.open_now then window.wheel as int else 0

@@ -1,0 +1,5 @@
+use "../../data/provenance/library.wasm"
+law borrowed(a: int, b: int): a + b == b + a := by library.assumed
+law independent(n: int): n == n := by library.itself
+axioms of borrowed
+axioms of independent

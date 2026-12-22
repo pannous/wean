@@ -1,0 +1,19 @@
+# The native host module (decisions window-in-warp, native-host-modules): what the playground answers in JavaScript,
+# natively in wap over C libraries by plain FFI, used as source by the library words that need it: the window's system
+# values, its painting's layer and text_coverage (native/window.wap), the GPU (native/gpu.wap), paint (native/paint.wap), sound and
+# MIDI (native/sound.wap), the web view (native/webview.wap); finished() at the run's end and waited() while
+# the console waits for a line
+use lib.host.native.platform
+use lib.host.native.window
+use lib.host.native.sound
+use lib.host.native.webview
+use lib.host.native.gpu
+use lib.host.native.paint
+
+# the run's end: a still picture stays shown till its window is closed, the sounds play out
+finished() := {
+	window_run_ended()
+	sounds_heard_out()
+}
+# the console waiting for its next line: the window a line painted takes its events in
+waited() := window_waited()

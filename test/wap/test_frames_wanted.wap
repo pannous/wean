@@ -1,0 +1,6 @@
+# the forms of the standard module frames (wiki/graphics.md "Input and frames") that wap does not build yet
+use test.check
+use test.wap.scripted
+
+# on exit runs once as the run ends, after main (wiki/signal.md)
+check("on exit runs once the run ends", ran("on_exit", "use frames\non exit { print \"bye\" }\nprint \"run\""), "run\nbye")

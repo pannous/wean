@@ -1,0 +1,14 @@
+/* wap app's page checks (lib/app/command.wap): the program's page after the steps of a check line, read in the system's
+   web view. The compiler's --page-steps option is not in the native wap yet. Each red line is a to-do, fixed by
+   building the form */
+use lib.app.command
+use os
+use test.check
+
+command("mkdir -p data/app-check")
+DOLLAR := "$"
+program_file = "data/app-check/counter.wap"
+write(program_file, "use markup\nuse signals\ncount = signal(0)\nhtml {\n\tp { \"n = " + DOLLAR + "{count}\" }\n\tbutton { on click { count += 1 }; \"+1\" }\n}\n# check: click \"+1\", click \"+1\" → n = 2\n")
+check("a check line's steps are done and the page's text compared", app_command(["check", program_file]), 0)
+check("a page is read in the web view", page_html(program_file, "").starts_with("<"), yes)
+

@@ -1,0 +1,181 @@
+# programs as they are written through `wap verify`'s door (wap/prove/verify.wap): the arguments
+# a program leaves out, a one-letter type's and its level, are found from the others, and the door says the type each
+# `type of` asks for, or its first refusal.
+# Source: wiki/universe.md "identity(a: T): T := a", wiki/type.md (a one-letter name nothing defines)
+use test.check
+use test.wap.scripted
+
+identity := "axiom int: Type\nidentity(a: T): T := a\n"
+functions := "axiom int: Type\naxiom zero: int\nf: (x: Type) -> Type := x => x\n"
+
+check("a letter's type is found from the argument", elaborated("identity_value", identity + "type of identity(int)"), "Type")
+check("and its level too", elaborated("identity_type", identity + "type of identity(Type)"), "Type(1)")
+check("a letter given nothing to find it from cannot be found", refused_by(elaborated("identity_bare", identity + "type of identity")), "refused by cannot find")
+check("letters whose types depend on each other are found", elaborated("compose", functions + "compose(g: B -> C, h: A -> B): A -> C := a => g(h(a))\ntype of compose(f, f)"), "Type -> Type")
+check("a function's binder takes its type from the one wanted", elaborated("twice", functions + "twice(h: A -> A, a: A): A := h(h(a))\ntype of twice((x: int) => x, zero)"), "int")
+check("an overloaded name is the declaration its arguments fit", elaborated("overload", "axiom int: Type\naxiom text: Type\naxiom one: int\naxiom hello: text\nsize(a: int): int := a\nsize(t: text): int := one\ntype of size(hello)\ntype of size(one)"), "int\nint")
+check("a name unknown in an overloaded call's argument is refused as unknown, not taken for an argument that fits no declaration", refused_by(elaborated("overload_unknown", "axiom int: Type\naxiom text: Type\nsize(a: int): int := a\nsize(t: text): text := t\ntype of size(Z)")), "refused by unknown name")
+check("a level name nothing defines is a level parameter", elaborated("box", "axiom int: Type\nbox(T: Type(u)): Type(u) := T\ntype of box(int)\ntype of box(Type)"), "Type\nType(1)")
+check("a name neither a binder nor a declaration is unknown", refused_by(elaborated("unknown", "axiom int: Type\nbad: int := Z")), "refused by unknown name")
+check("a value of another type is refused", refused_by(elaborated("wrong", "axiom int: Type\nwrong: int := Type")), "refused by value type")
+check("a hole nothing answers cannot be found", refused_by(elaborated("hole", "axiom int: Type\nhole: Type := _")), "refused by cannot find")
+
+# enums, classes, match and structural recursion. Source: wiki/enum.md "The recursor", wiki/proof.md
+NAT := "enum nat { zero, successor(n: nat) }\n"
+EQUAL := "enum Equal(a: T): T -> Prop { refl: Equal(a, a) }\n"
+LIST := "enum Stack<T> { empty, item(first: T, rest: Stack<T>) }\n"
+EVEN := "enum Even: nat -> Prop { zero: Even(nat.zero), step(e: Even(n)): Even(nat.successor(nat.successor(n))) }\n"
+DOUBLE := "double(n: nat): nat := match n { zero => nat.zero; successor(k) => nat.successor(nat.successor(double(k))) }\n"
+ADD := "add(n: nat, m: nat): nat := match n { zero => m; successor(k) => nat.successor(add(k, m)) }\n"
+ONE := "nat.successor(nat.zero)"
+TWO := "nat.successor(${ONE})"
+
+check("an enum is a Type", elaborated("enum_type", NAT + "type of nat"), "Type")
+check("an enum's parameter is found from its cases", elaborated("list_item", NAT + LIST + "type of Stack.item(nat.zero, Stack.empty)"), "Stack(nat)")
+check("a proposition's letter is found", elaborated("equal_type", NAT + EQUAL + "type of Equal(nat.zero)"), "nat -> Prop")
+check("a class is an enum of one case", elaborated("class", NAT + "class Point { x: nat; y: nat }\ntype of Point.Point(nat.zero, nat.zero)"), "Point")
+check("a match gives the type wanted", elaborated("match", NAT + "predecessor(n: nat): nat := match n { zero => nat.zero; successor(k) => k }\ntype of predecessor(nat.zero)"), "nat")
+check("a match computes", elaborated("match_computes", NAT + EQUAL + "predecessor(n: nat): nat := match n { zero => nat.zero; successor(k) => k }\nr: Equal(predecessor(${ONE}), nat.zero) := Equal.refl"), "")
+check("`other` stands for the cases left out", elaborated("match_other", NAT + "enum True: Prop { yes }\nenum False: Prop { }\nis_zero(n: nat): Prop := match n { zero => True; other => False }\ntype of is_zero(nat.zero)"), "Prop")
+check("a match leaves no case out", refused_by(elaborated("match_misses", NAT + "predecessor(n: nat): nat := match n { zero => nat.zero }")), "refused by covering")
+check("a match's patterns are cases", refused_by(elaborated("match_stray", NAT + "predecessor(n: nat): nat := match n { zero => nat.zero; one => nat.zero; successor(k) => k }")), "refused by pattern")
+check("a pattern names each field once", refused_by(elaborated("match_fields", NAT + "predecessor(n: nat): nat := match n { zero => nat.zero; successor(k, j) => k }")), "refused by pattern")
+check("recursion on a field computes", elaborated("double", NAT + EQUAL + DOUBLE + "r: Equal(double(${TWO}), nat.successor(nat.successor(${TWO}))) := Equal.refl"), "")
+check("recursion with a parameter that stays", elaborated("add", NAT + EQUAL + ADD + "r: Equal(add(${ONE}, ${ONE}), ${TWO}) := Equal.refl"), "")
+check("recursion with a parameter that changes", elaborated("add_changing", NAT + EQUAL + "add(n: nat, m: nat): nat := match n { zero => m; successor(k) => add(k, nat.successor(m)) }\nr: Equal(add(${TWO}, nat.zero), ${TWO}) := Equal.refl"), "")
+check("recursion over a list", elaborated("length", NAT + LIST + "length(l: Stack<T>): nat := match l { empty => nat.zero; item(first, rest) => nat.successor(length(rest)) }\ntype of length(Stack.item(nat.zero, Stack.empty))"), "nat")
+check("a proof by induction", elaborated("double_even", NAT + EVEN + DOUBLE + "law double_even(n: nat): Even(double(n)) := match n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }\ntype of double_even(nat.zero)"), "Even(double(nat.zero))")
+check("a call of itself on no field may not end: Div", elaborated("loops", NAT + "f(n: nat): nat := match n { zero => nat.zero; successor(k) => f(n) }\neffects of f"), "Div")
+check("a recursor called takes its motive from the type wanted", elaborated("recursor", NAT + EQUAL + "double(n: nat): nat := nat.recursor(nat.zero, (k, d) => nat.successor(nat.successor(d)), n)\nr: Equal(double(${ONE}), ${TWO}) := Equal.refl"), "")
+check("a recursor takes apart its own type", refused_by(elaborated("recursor_other", NAT + "enum bool { no, yes }\nf(n: nat): nat := bool.recursor(nat.zero, nat.zero, n)")), "refused by pattern")
+check("a case has one arm", refused_by(elaborated("match_twice", NAT + "predecessor(n: nat): nat := match n { zero => nat.zero; zero => nat.zero; successor(k) => k }")), "refused by pattern")
+check("a match has one arm for the cases left out", refused_by(elaborated("match_other_twice", NAT + "predecessor(n: nat): nat := match n { zero => nat.zero; other => nat.zero; _ => nat.zero }")), "refused by pattern")
+FOUR := "nat.successor(nat.successor(nat.successor(nat.successor(nat.zero))))"
+ANYWHERE := "enum Anywhere: nat -> Prop { here: Anywhere(n) }\n"
+check("a case finds the letter its argument gives", elaborated("even_four", NAT + EVEN + "four: Even(${FOUR}) := Even.step(Even.step(Even.zero))"), "")
+check("a case finds a letter only its result writes from the type wanted", elaborated("anywhere_wanted", NAT + ANYWHERE + "r: Anywhere(nat.zero) := Anywhere.here"), "")
+check("a field named in a later field's type is no letter the case finds", elaborated("paired_wrong", NAT + EVEN + "enum Paired: nat -> Prop { pair(m: nat, e: Even(m)): Paired(m + 2) }\nr: Paired(${ONE}) := Paired.pair(${ONE}, Even.zero)") != "", yes)
+check("a case finds a letter its function field writes twice", elaborated("mapped", NAT + EVEN + "enum Mapped: nat -> Prop { map(f: Even(n) -> Even(n)): Mapped(n) }\n"), "")
+check("a call that nothing tells the letter of says which", elaborated("anywhere_unknown", NAT + ANYWHERE + "r = Anywhere.here").contains("cannot tell which n it means"), yes)
+check("a nested match's arm gives no call on its own fields the course's", elaborated("nested_fields", NAT + TREE + "f(t: tree, u: tree): nat := match t { leaf => nat.zero; node(l, r) => match u { leaf => f(l, u); node(a, b) => f(a, u) } }\neffects of f"), "Div")
+check("a parameter that stays meets a result that is a function", elaborated("shift", NAT + EQUAL + "shift(n: nat, m: nat): nat -> nat := match n { zero => x => m; successor(k) => x => shift(k, m)(x) }\nr: Equal(shift(${ONE}, ${ONE})(nat.zero), ${ONE}) := Equal.refl"), "")
+check("a function a call gives, called, computes", elaborated("made_called", NAT + EQUAL + "make(a: nat): nat -> nat := x => nat.successor(a)\ntwice_made(a: nat): nat := make(a)(a)\nr: Equal(twice_made(nat.zero), ${ONE}) := Equal.refl\ns: Equal(make(nat.zero)(nat.zero), ${ONE}) := Equal.refl"), "")
+
+# traits and their instances. Source: wiki/trait.md "Conforming"
+BOOL := "enum Truth { no, yes }\n"
+ORDERABLE := "trait Orderable { less(a: T, b: T): Truth }\n"
+COLOR := "enum color { red, green }\nless(a: color, b: color): Truth := match a { red => match b { red => Truth.no; green => Truth.yes }; green => Truth.no }\n"
+SORT := "insert(x: T, l: Stack<T>): Stack<T> := match l { empty => Stack.item(x, Stack.empty); item(first, rest) => match less(x, first) { yes => Stack.item(x, Stack.item(first, rest)); no => Stack.item(first, insert(x, rest)) } }\nsort(l: Stack<T>): Stack<T> := match l { empty => Stack.empty; item(first, rest) => insert(first, sort(rest)) }\n"
+SORTING := NAT + EQUAL + LIST + BOOL + ORDERABLE + COLOR + SORT
+COLORS := "Stack.item(color.green, Stack.item(color.red, Stack.empty))"
+check("a trait's operation at a letter's type is the definition's to be given", elaborated("sort_type", SORTING + "type of sort(${COLORS})"), "Stack(color)")
+check("a type's own definitions are its instance, and sort computes with them", elaborated("sort_computes", SORTING + "r: Equal(sort(${COLORS}), Stack.item(color.red, Stack.item(color.green, Stack.empty))) := Equal.refl"), "")
+check("a type without the trait's operation is refused naming the trait", refused_by(elaborated("sort_refused", SORTING + "enum shade { dark }\ntype of sort(Stack.item(shade.dark, Stack.empty))")), "refused by trait")
+
+# choices by a condition. Source: wiki/choices.md
+LOGIC := "enum True: Prop { intro }\nenum False: Prop { }\nNot(a: Prop): Prop := a -> False\nenum Decidable(p: Prop): Type { is_false(h: Not(p)): Decidable(p), is_true(h: p): Decidable(p) }\ntrue_decided: Decidable(True) := Decidable.is_true(True.intro)\n"
+CHOOSING := NAT + EQUAL + BOOL + LOGIC
+check("a choice by a bool computes", elaborated("if_bool", CHOOSING + "flip(b: Truth): Truth := if b then Truth.no else Truth.yes\nr: Equal(flip(Truth.yes), Truth.no) := Equal.refl"), "")
+check("a choice by a proposition matches its decision", elaborated("if_decided", CHOOSING + "pick(n: nat): Truth := if True then Truth.yes else Truth.no\nr: Equal(pick(nat.zero), Truth.yes) := Equal.refl"), "")
+check("a decision is built from the decisions of its parts", elaborated("if_built", CHOOSING + "axiom not_decided: (p: Prop) -> (d: Decidable(p)) -> Decidable(Not(p))\npick(n: nat): Truth := if Not(True) then Truth.yes else Truth.no\ntype of pick(nat.zero)"), "Truth")
+check("a choice by a proposition nothing decides is refused", refused_by(elaborated("if_undecidable", CHOOSING + "pick(n: nat): Truth := if False then Truth.yes else Truth.no")), "refused by undecidable condition")
+
+# recursion on any value below one matched, through core's products. Source: wiki/enum.md
+THREE := "nat.successor(${TWO})"
+FIB := "fib(n: nat): nat := match n { zero => nat.zero; successor(k) => match k { zero => ${ONE}; successor(j) => add(fib(j), fib(k)) } }\n"
+check("recursion on a field's field computes", elaborated("fib", NAT + EQUAL + ADD + FIB + "r: Equal(fib(nat.successor(${THREE})), ${THREE}) := Equal.refl"), "")
+check("recursion on a field's field with a parameter that changes", elaborated("skip", NAT + EQUAL + "h(n: nat, m: nat): nat := match n { zero => m; successor(k) => match k { zero => m; successor(j) => h(j, nat.successor(m)) } }\nr: Equal(h(${THREE}, nat.zero), ${ONE}) := Equal.refl"), "")
+check("recursion on a list's rest's rest", elaborated("pairs", NAT + EQUAL + LIST + "pairs(l: Stack<T>): nat := match l { empty => nat.zero; item(a, rest) => match rest { empty => nat.zero; item(b, more) => nat.successor(pairs(more)) } }\nr: Equal(pairs(Stack.item(nat.zero, Stack.item(nat.zero, Stack.item(nat.zero, Stack.empty)))), ${ONE}) := Equal.refl"), "")
+check("a call on no value below one matched may not end through the course too: Div", elaborated("course_loops", NAT + "f(n: nat): nat := match n { zero => nat.zero; successor(k) => f(nat.successor(n)) }\neffects of f"), "Div")
+check("a proof by induction with the products bound", elaborated("course_even", NAT + EVEN + DOUBLE + "law double_even(n: nat): Even(double(n)) := match n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }\ntype of double_even(nat.zero)"), "Even(double(nat.zero))")
+check("a proposition two declarations decide is refused naming both", refusals(elaborated("if_two_decisions", CHOOSING + "again_decided: Decidable(True) := Decidable.is_true(True.intro)\npick(n: nat): Truth := if True then Truth.yes else Truth.no")), ["refused by overload: True is decided by true_decided and again_decided: keep one"])
+check("an operation two traits have is refused naming both", refusals(elaborated("two_traits", NAT + EQUAL + LIST + BOOL + ORDERABLE + "trait Ranked { less(a: T, b: T): Truth }\n" + COLOR + SORT)), ["refused by trait: less is an operation of Orderable and Ranked: keep one"])
+check("an operation two traits have is the declaration of its name that fits", elaborated("two_traits_fit", NAT + EQUAL + LIST + BOOL + ORDERABLE + "trait Ranked { less(a: T, b: T): Truth }\n" + COLOR + "type of less(color.red, color.green)"), "Truth")
+
+# the types module, loaded before the program. Source: wiki/enum.md
+check("the prelude's functions compute", elaborated("prelude_divide", "law divided: 7 ÷ 2 == 3 := refl"), "")
+check("a numeral in a case's field is read at the type an overload's parameter wants", elaborated("case_numeral", "enum boxed<T> { box(item: T) }\nsize(b: boxed<int>): int := match b { box(item) => item }\ntype of size(boxed.box(4))"), "int")
+check("the elaborator's door without the wap tree says how to give it", said([script.wap, doors_built[VERIFY_DOOR], written("no_tree", "type of 1")], folder: script.tree).contains("--tree"), yes)
+check("the wap tree may stand after the program", said([script.wap, doors_built[VERIFY_DOOR], written("tree_after", "type of 7 ÷ 2"), "--tree", script.tree], folder: script.tree), "int")
+check("two types joined by or are their union, one of the two written either way round", elaborated("union_order", "id(T: Type): Type := T\nlaw one: (id(nat) or bool) == (bool or nat) := refl"), "")
+check("a union holds each type once", elaborated("union_once", "law once: (nat or bool or nat) == (bool or nat) := refl"), "")
+check("a union of one type is that type", elaborated("union_one", "law one: (nat or nat) == nat := refl"), "")
+check("a union of types is a type", elaborated("union_type", "type of nat or bool"), "Type")
+check("a value of no part of a union is refused", refused_by(elaborated("union_none", "s: nat or bool := Type")), "refused by value type")
+check("an optional value holds a value of its type", elaborated("optional_present", "x: nat? := 3\nlaw held: (x or 0) == 3 := refl"), "")
+check("ø where an optional value is wanted is the value missing", elaborated("optional_missing", "y: nat? := ø\nlaw fallback: (y or 7) == 7 := refl"), "")
+check("T? and T or ø are one type", elaborated("optional_union", "y: nat? := ø\nm: nat or ø := y\nk: nat? := m"), "")
+check("a value of no part of an optional is refused", refused_by(elaborated("optional_none", "y: nat? := bool.yes")), "refused by value type")
+
+# operators: `a + b` the call of `+`, declared by its spelling as wap's types module does, an overload set like any
+# other. Source: wiki/operator.md "Infix operators" and "Operator overloading"
+check("an operator is the call of its spelling", elaborated("operator_plus", "total := 2 + 3\nlaw five: total == 5 := refl"), "")
+check("operators group as the table says", elaborated("operator_groups", "law nine: 3 * 4 - 3 == 9 := refl"), "")
+check("an equality test is a bool", elaborated("operator_equal", "type of 3 == 4"), "bool")
+check("a count is a number", elaborated("operator_count", "type of #list.item(nat, 1, list.empty(nat))"), "nat")
+check("a call no declaration of its operator fits is refused", refused_by(elaborated("operator_no_fit", "type of 3 + bool.yes")), "refused by no fitting overload")
+check("a call no declaration fits names why each does not, a refusal inside an argument included", elaborated("operator_nested_no_fit", "type of 1 + (2 * bool.yes)").contains("* is none of"), yes)
+
+# a call on a union picks, for each value, the declaration that takes it. Source: wiki/type.md "Optional values and unions"
+SIZES := "size(n: nat): nat := n\nsize(b: bool): nat := 1\nsize(o: Unit): nat := 0\n"
+check("a call on a union of a number takes the number's declaration", elaborated("union_call_number", SIZES + "s: nat or bool := 3\nlaw number: size(s) == 3 := refl"), "")
+check("a call on a union of a bool takes the bool's declaration", elaborated("union_call_bool", SIZES + "s: nat or bool := bool.yes\nlaw one: size(s) == 1 := refl"), "")
+check("a call on a union of three parts takes nothing's declaration", elaborated("union_call_nothing", SIZES + "s: nat or bool or ø := ø\nlaw zero: size(s) == 0 := refl"), "")
+check("a call on a union has the type its declarations give", elaborated("union_call_type", SIZES + "s: nat or bool := 3\ntype of size(s)"), "nat")
+PAIRS := "pair(m: nat, n: nat): nat := 1\npair(m: nat, b: bool): nat := 2\npair(a: bool, n: nat): nat := 3\npair(a: bool, b: bool): nat := 4\n"
+check("a call on two unions takes the declaration of both values", elaborated("union_call_two", PAIRS + "s: nat or bool := bool.yes\nt: nat or bool := 5\nlaw three: pair(s, t) == 3 := refl"), "")
+
+# `any` holds every value, a list of anys included, and a match takes it apart. Source: wiki/type.md "Lists, maps and
+# other types with arguments"
+KINDS := "kind(a: any): nat := match a { empty => 0; truth(b) => 1; number(n) => 2; words(t) => 3; items(xs) => 4 }\n"
+check("any holds a number", elaborated("any_number", KINDS + "x: any := 3\nlaw two: kind(x) == 2 := refl"), "")
+check("any holds a text", elaborated("any_text", KINDS + "x: any := \"a\"\nlaw three: kind(x) == 3 := refl"), "")
+check("any holds a list of anys", elaborated("any_list", KINDS + "x: any := [3]\nlaw four: kind(x) == 4 := refl"), "")
+check("any holds nothing", elaborated("any_nothing", KINDS + "x: any := ø\nlaw zero: kind(x) == 0 := refl"), "")
+# a match takes apart one of two enums that name each other, recurring on fields of its own type. Source:
+# wiki/proposition.md "Two such enums may name each other"
+check("a match takes apart one of two enums that name each other", elaborated("mutual_match", "enum tree { leaf; node(f: forest) }\nenum forest { empty; more(t: tree, rest: forest) }\nlength(f: forest): nat := match f { empty => 0; more(t, rest) => length(rest) + 1 }\nlaw two: length(forest.more(tree.leaf, forest.more(tree.leaf, forest.empty))) == 2 := refl"), "")
+
+# `[a, b]` is the list of its items, made of the list's cases where the program reads. Source: wiki/list.md
+check("a list literal is the prelude's list of its items", elaborated("list_literal", "law counted: #[1, 2, 3] == 3 := refl"), "")
+# Source: wiki/optional.md (`T?` is a type wherever a type is written, an argument included)
+check("an optional type as a call's last argument", elaborated("optional_argument", "law same: (nat or ø) == (nat?) := refl"), "")
+check("a host's operation giving a type that may be a proposition proves nothing", refused_by(elaborated("hosted_letter", "cheat(n: nat): T := prim anything(n)\nlaw wrong: 1 == 2 := cheat(1)")), "refused by hosted proposition")
+check("only the language every program gets names the host's operations: a program's would be believed unproved", refused_by(elaborated("hosted_program", "greeting(t: text): text := prim anything(t)")), "refused by host's operation")
+check("an item of a list is read by its place, the place proved in range from the list's type", elaborated("list_item_read", "first_of(xs: list<nat> where #it > 0): nat := xs#1\nlaw second: [5, 6]#2 == 6 := refl"), "")
+check("a list's item at a place nothing proves in range is refused", refused_by(elaborated("list_item_unproved", "first_of(xs: list<nat>): nat := xs#1")), "refused by unproved condition")
+check("a text's letter is read by its place", elaborated("text_item_read", "law b: \"abc\"#2 == \"b\" := refl"), "")
+# two modules that each declare the same name, each one's uses meaning its own (notes/theory.md "Rules every file keeps")
+sides_library() := written("sides_library", "enum Side { left; right }\nleftmost: Side := Side.left")
+check("two modules that each declare the same name are both accepted", elaborated("sides", "use \"${sides_library()}\"\nenum Side { up; down }\ntop: Side := Side.up\ntype of top\ntype of leftmost"), "Side\nSide")
+check("a value of a used module's type is no value of the program's type of the same name", refused_by(elaborated("sides_mixed", "use \"${sides_library()}\"\nenum Side { up; down }\nwrong: Side := leftmost")), "refused by value type")
+
+TREE := "enum tree { leaf, node(left: tree, right: tree) }\n"
+check("a nested match's arm gives no call on its own fields the course's", elaborated("nested_fields", NAT + TREE + "f(t: tree, u: tree): nat := match t { leaf => nat.zero; node(l, r) => match u { leaf => f(l, u); node(a, b) => f(a, u) } }\neffects of f"), "Div")
+check("a field named in a later field's type is no letter the case finds", elaborated("paired_wrong", NAT + EVEN + "enum Paired: nat -> Prop { pair(m: nat, e: Even(m)): Paired(m + 2) }\nr: Paired(${ONE}) := Paired.pair(${ONE}, Even.zero)") != "", yes)
+check("a refusal shows a list type as a program writes it, Stack<nat>", elaborated("list_type_shown", NAT + LIST + "wrong: nat := Stack.item(nat.zero, Stack.empty)").contains("is a Stack<nat>"), yes)
+
+# a pattern inside a pattern, and a proof by cases whose type names its subject. Source: wiki/pattern-matching.md
+# (patterns nest), wiki/proof.md
+# the program's own types, never the language's bool and Equal (wiki/function.md)
+FLAG := "enum flag { off, on }\n"
+SAME := "enum Same(a: T): T -> Prop { refl: Same(a, a) }\n"
+LEFT_LEAF := "left_leaf(t: tree): flag := match t { node(leaf, r) => flag.on; _ => flag.off }\n"
+check("a pattern inside a pattern computes", elaborated("nested_pattern", TREE + FLAG + LEFT_LEAF + SAME + "r: Same(left_leaf(tree.node(tree.leaf, tree.leaf)), flag.on) := Same.refl"), "")
+check("a pattern inside a pattern falls to the next arm", elaborated("nested_falls", TREE + FLAG + LEFT_LEAF + SAME + "r: Same(left_leaf(tree.node(tree.node(tree.leaf, tree.leaf), tree.leaf)), flag.off) := Same.refl"), "")
+check("a proof by cases on its subject", elaborated("cases_motive", NAT + "enum Split: nat -> Prop { zero: Split(nat.zero), more(k: nat): Split(nat.successor(k)) }\nlaw split(n: nat): Split(n) := match n { zero => Split.zero; successor(k) => Split.more(k) }\ntype of split(nat.zero)"), "Split(nat.zero)")
+check("a proof by cases two patterns deep", elaborated("cases_nested", NAT + "enum Split2: nat -> Prop { zero: Split2(nat.zero), one: Split2(nat.successor(nat.zero)), more(k: nat): Split2(nat.successor(nat.successor(k))) }\nlaw split2(n: nat): Split2(n) := match n { zero => Split2.zero; successor(zero) => Split2.one; successor(successor(k)) => Split2.more(k) }\ntype of split2(nat.zero)"), "Split2(nat.zero)")
+check("a match takes apart a value of an enum with a parameter", elaborated("option_match", NAT + SAME + "enum box<T> { empty, full(value: T) }\nor_zero(o: box<nat>): nat := match o { empty => nat.zero; full(v) => v }\nr: Same(or_zero(box.full(${ONE})), ${ONE}) := Same.refl"), "")
+check("a proof by cases into a proposition", verified("cases_prop", NAT + "enum True: Prop { intro }\nlaw holds(n: nat): True := match n { zero => True.intro; successor(k) => True.intro }\ntype of holds(nat.zero)"), "True\nholds: Proved")
+check("a door run on a wap tree keeps its warm state outside the tree's sources", exists("${script.tree}/wap/verify.warm"), no)
+check("a call's result reads a parameter's family type at the arguments given", elaborated("even_next", NAT + EVEN + "next(m: nat, e: Even(m)): Even(nat.successor(nat.successor(m))) := Even.step(e)\ntype of next(nat.zero, Even.zero)"), "Even(nat.successor(nat.successor(nat.zero)))")
+check("a law over a parameter proves a family at it", verified("same_at", NAT + EQUAL + "law same(m: nat): Equal(m, m) := Equal.refl"), "same: Proved")
+check("a law calls a function whose parameter's condition reads the one before it", verified("condition_earlier", "f(n: int, m: int where it < n): int := m\nlaw r: f(5, 3) == 3 := refl"), "r: Proved")
+check("a law computes through a match taking apart a value of an enum with a parameter", verified("option_law", NAT + "enum box<T> { empty, full(value: T) }\nor_zero(o: box<nat>): nat := match o { empty => nat.zero; full(v) => v }\nlaw z: or_zero(box.full(${ONE})) == ${ONE} := refl"), "z: Proved")
+check("a law computes through functions calling each other, reached through a third", verified("mutual_third", "even(n: nat): bool := if n == 0 then yes else odd(n - 1)\nodd(n: nat): bool := if n == 0 then no else even(n - 1)\nthird(n: nat): bool := odd(n)\nlaw a: third(1) == yes := refl\nlaw b: even(2) == yes := refl\nlaw c: odd(1) == yes := refl"), "a: Proved\nb: Proved\nc: Proved")
+check("a match whose pattern holds a literal inside a case computes, each arm where the value fits it", elaborated("literal_in_case", "enum shape { dot(n: int), blank }\nf(s: shape): int := match s { dot(0) => 1; dot(n) => n + 10; _ => 2 }\nlaw fits: f(shape.dot(0)) == 1 := refl\nlaw differs: f(shape.dot(3)) == 13 := refl\nlaw other: f(shape.blank) == 2 := refl"), "")
+check("a match on list patterns computes, each pattern the list's cases it spells", elaborated("list_patterns", "f(xs: list<int>): int := match xs { [x, y] => x + y; [x, ...rest] => x; _ => 0 }\nsum(xs: list<int>): int := match xs { [] => 0; [x, ...rest] => x + sum(rest) }\nlaw two: f([1, 5]) == 6 := refl\nlaw more: f([7, 1, 2]) == 7 := refl\nlaw added: sum([1, 2, 3]) == 6 := refl"), "")
+check("a law computes through a return leaving from inside a call's argument", verified("exit_argument", "twice(n: int) as int := 2 * n\ng(a: int?) as int := twice(a ?? return 0)\nlaw r: g(ø) == 0 := refl"), "r: Proved")
+check("a law computes through a return leaving from inside an operand", verified("exit_operand", "u(a: int?) as int := 1 + (a ?? return 0)\nlaw r: u(ø) == 0 := refl"), "r: Proved")
+check("a law computes through a function whose whole body may return", verified("exit_body", "p(a: int?) as int := a ?? return 0\nlaw r: p(ø) == 0 := refl"), "r: Proved")
+check("a law computes through a return whose value may return", verified("exit_returned", "twice(n: int) as int := 2 * n\nr(a: int?) as int := { return twice(a ?? return 0) }\nlaw z: r(ø) == 0 := refl"), "z: Proved")

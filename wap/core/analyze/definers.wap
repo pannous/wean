@@ -1,0 +1,65 @@
+/* Names that define something receive ids (core/stage.wap DEFINER) before any stage defines them.
+   The declaration prescan gives ids to top-level names (core/analyze/declarations.wap); the binding analysis gives
+   ids to a function's names (core/analyze/scope.wap). Each continues its module's count. */
+
+use core.stage
+use core.bindings
+use kernel.forms
+use kernel.surface
+
+/* The statement receives an id on each name it defines (core/stage.wap DEFINER), where declaration_of finds them:
+   a class's or an enum's name, its fields and its cases, and the name before := or =. */
+names_identified(statement: Node, ids: Definers) as Node := match statement {
+	Record(name, fields, variants) => refitted(Record(identified(name, ids), heads_identified(fields, ids), heads_identified(variants, ids)), statement)
+	Call(called, arguments) => if Op.Define == text(called) or Op.Assign == text(called) then refitted(Call(called, [head_identified(arguments#1, ids)] + arguments.drop(1)), statement) else statement
+	_ => statement
+}
+# Each head in the list, a class's fields or an enum's cases, receives an id.
+heads_identified(heads: Node, ids: Definers) as Node := with_items(heads, items_of(heads).map(head => head_identified(head, ids)))
+# The head of a definition receives an id on its name: `f(a)`, `f(a): int`, `x`, `let x`, a case `Leaf(value: int)`.
+head_identified(head: Node, ids: Definers) as Node := match head {
+	Key(name, Colon, type) => refitted(Key(head_identified(name, ids), Colon, type), head)
+	Key(name, Op.None, group) => refitted(Key(head_identified(name, ids), Op.None, group), head)
+	Symbol(word) => identified(head, ids)
+	Variable(name, kind) => refitted(Variable(head_identified(name, ids), kind), head)
+	List(items, Bracket.None, Space) => if #items == 2 then refitted(phrase_list([items#1, head_identified(items#2, ids)]), head) else head
+	_ => head
+}
+/* Each name in the code that defines something receives an id before it is defined (core/stage.wap DEFINER):
+   a function's name and parameters, a function value, which defines its λ, an assignment's name, a loop's place, a
+   pattern's names, and a block's variables named without a value. A name that defines nothing, a case in a
+   pattern or a variable assigned again, carries an unused id. */
+definers_identified(n: Node, ids: Definers) as Node := if typed_already(n) then n else match n {
+	Define(name, parameters, body) => refitted(Define(written_identified(name, ids), parameters_identified(parameters, ids), definers_identified(body, ids)), n)
+	Fn(parameters, body) => identified(refitted(Fn(parameters_identified(parameters, ids), definers_identified(body, ids)), n), ids)
+	Set(place, value) => refitted(Set(written_identified(place, ids), definers_identified(value, ids)), n)
+	For(place, count, body) => refitted(For(written_identified(place, ids), definers_identified(count, ids), definers_identified(body, ids)), n)
+	Arm(pattern, result) => refitted(Arm(pattern_identified(pattern, ids), definers_identified(result, ids)), n)
+	Block(statements) => variables_identified(refitted(Block(statements.map(statement => definers_identified(statement, ids))), n), ids)
+	_ => rebuilt(n, part => definers_identified(part, ids))
+}
+# The block's variables named without a value, `let x`, receive ids.
+variables_identified(block: Node, ids: Definers) as Node := if fact_of(block, VARIABLES) == ø then block else with_fact(block, VARIABLES, data_list(fact_items(block, VARIABLES).map(naming => written_identified(naming, ids))))
+/* A written name, `x` or `x: int`, receives an id, as do names in its type when read as code, such as a law's
+   statement `map(xs, x => x * 2) == ys`; any other place, `xs#i`, receives ids for what it holds. */
+written_identified(written: Node, ids: Definers) as Node := match written {
+	Key(name, Colon, type) => refitted(Key(written_identified(name, ids), Colon, code_identified(type, ids)), written)
+	Symbol(word) => identified(written, ids)
+	_ => definers_identified(written, ids)
+}
+code_identified(type: Node, ids: Definers) as Node := if fact_of(type, AS_CODE) == ø then type else with_fact(type, AS_CODE, definers_identified(fact_of(type, AS_CODE)!, ids))
+# Each parameter's name receives an id, as do the names in its default value.
+parameters_identified(parameters: List, ids: Definers) as Node := match parameters {
+	List(items, bracket, separator) => with_items(parameters, items.map(parameter => defaults_identified(written_identified(parameter, ids), ids)))
+}
+defaults_identified(parameter: Node, ids: Definers) as Node := {
+	given = fact_of(parameter, DEFAULT) ?? return parameter
+	with_fact(parameter, DEFAULT, definers_identified(given, ids))
+}
+# The names in a pattern receive ids: the variables it fills, `Circle(r)`, `[first, ...rest]`; `_` names none.
+pattern_identified(pattern: Node, ids: Definers) as Node := match pattern {
+	Symbol(name) => if name == WILDCARD then pattern else identified(pattern, ids)
+	Call(called, fields) => refitted(Call(called, fields.map(field => pattern_identified(field, ids))), pattern)
+	List(items, Square, separator) => refitted(List(items.map(item => pattern_identified(item, ids)), Square, separator), pattern)
+	_ => pattern
+}

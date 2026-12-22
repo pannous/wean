@@ -1,0 +1,11 @@
+# what lib/sound.wap does not build yet, each red line a to-do (wiki/sound.md); nothing here plays a sound
+use test.check
+use sound
+use units
+
+check("a flat note by name", note_name(Eb4), "D#4")
+check("a note by a flat name", hertz(Bb3), hertz(A#3))
+check("a chord kind by its bare word", text(chord(C4, major)), "C4+E4+G4")
+# a generic letter is its own, whatever a used module names the same: sound names the note B, and `B` here is still the letter
+same(x: B): B := x
+check("a generic letter named like a note stays a letter", same(3), 3)

@@ -1,0 +1,431 @@
+/* Generic letters and unknown item types in the typing stage (core/analyze/calls.wap): what a call binds a definition's
+   letters to, and the item type of an empty list that a later use settles. */
+
+use folder
+use core.errors
+use core.stage
+use core.type_notation
+use kernel.forms
+use kernel.terms
+use core.bindings
+
+# (a level letter, the u of Sort(u), is one too)
+has_letters(type: Term?) as bool := type != ø and ((type!).holds_parameter or #letters_in(type) > 0)
+/* An empty list's item type before a use settles it, α1, α2 … (data.wap list_typed): a hole of the typing state's
+   elaboration (holes.wap), bound like a letter by the calls that use the list and answered so, `xs + [1]` settles it
+   to int; filled in everywhere once the program is typed, any where nothing answered it */
+UNSETTLED := "this value's type is not settled yet where a function without a written result type takes it: write its type, `xs: list<int> = []`"
+unknown_type(s: TypingState, letter: text = UNKNOWN_MARK, domain: Term = DATA_TERM) as Term := {
+	unknown_hole = hole(s.el, letter, domain)
+	s.unknowns[variable_id(unknown_hole)] = unknown_hole
+	unknown_hole
+}
+is_unknown(type: Term?) as bool := type != ø and variable_id(type!) != 0
+has_unknowns(type: Term?, el: Elaboration) as bool := type != ø and (type!).holds_free and free_variables(type!).any(id => el.holes.has(id))
+/* a parameter of a bare `list` or `enum` takes any list or enum alike, so an unknown item type it is given forces no
+   instance of its own: `#[]` is 0 (a typed instance found again once its unknowns settle) */
+takes_any_item(written: Term?) as bool := is_word(written) and CONTAINER_KINDS.contains(type_text(written!))
+# A given type fits a wanted type if its unknowns can be settled; this also settles them.
+settles(given: Term, wanted: Term, s: TypingState) as bool := (has_unknowns(given, s.el) or has_unknowns(wanted, s.el)) and settled_if(s, () => bound_into(wanted, given, s))
+# a call made for the wanted type, its own letters settled by it: `U` of `list(xs: list<T>): list<U>` where a list<positive> is
+settled_for(call: Node, wanted: Term, s: TypingState) as Node := {
+	settles(value_type(call)!, wanted, s)
+	call
+}
+# A successful typing step settles its unknowns for every later use; a failed step settles nothing.
+settled_if(s: TypingState, step: () -> bool) as bool := {
+	since = #s.el.trail
+	if not kept_if(s.el, step) { return no }
+	settled_since(since, s)
+	yes
+}
+# Settle the unknowns answered since a place on the trail for every later use.
+settled_since(since: int, s: TypingState) := for given in s.el.trail[since ..] {
+	if given.before == ø and s.unknowns.has(given.id) and not s.el.holes[given.id].kept { unknown_kept(given.id, s) }
+}
+# the letters a call binds, the unknowns it answers settled; none where the arguments don't fit
+letters_settled(definition: Signature, types: list, s: TypingState, denoted: list<Term?> = []) as list<Binding> := {
+	kept = found_so_far(s.el)
+	letters = letters_bound(definition, types, s, denoted)
+	if letters == ø {
+		back_to(s.el, kept)
+		return []
+	}
+	settled_since(kept.trail, s)
+	letters!
+}
+/* an unknown settled to a type: what an unknown nothing answered settles to once the program is typed is any, as an
+   empty list's item type, a letter's too, which no definition holds there: `Seq.empty` of an `enum Seq<T>` given to a
+   function of its own `T`
+   why an unknown item type cannot take the type it settles to */
+unheld(unknown_hole: Term, type: Term) as text := "the unknown item type ${type_text(unknown_hole)} settles to ${type_text(type)}, which it cannot hold"
+unknown_settled(unknown_hole: Term, type: Term, s: TypingState) := if not settled_if(s, () => bound_into(unknown_hole, type, s)) {
+	raise(unheld(unknown_hole, type))
+}
+/* an unknown's answer kept for every later use; one holding function values takes a further one in instead, and
+   settles only to their signature (core/analyze/function_values.wap member_settled) */
+unknown_kept(key: int, s: TypingState) := {
+	unknown_hole = s.unknowns[key]
+	type = filled(s.el, unknown_hole)
+	if functions_joined(unknown_hole, type, s) != ø {
+		s.el.holes[key].answer = ø
+		return
+	}
+	# each value it holds typed for the signature now, while typing still settles what the instance asks
+	if s.members.has(key) and function_parts(type) != ø { for own in s.members[key] { adapted_name(own, type, s) } }
+	# A call's letter holes belong to that call, so an answer kept for good cannot hold one.
+	if has_letter_holes(type, s) { raise(unheld(unknown_hole, type)) }
+	answer_kept(s.el, key)
+}
+/* A call of a function for types an unknown still holds: typed once the unknowns settle, so no instance is made for a
+   guess; meanwhile of its written result type, which a function typed later must write */
+deferred_typed(definition: Signature, types: list, letters: list<Binding>, s: TypingState, at: Node, waiting: list<Binding>) as TypedFunction := {
+	typed = TypedFunction(definition, types)
+	typed.result = opened_result(definition, letters, s) ?? refused(at, UNSETTLED)
+	s.deferred += [Deferred(at, typed, waiting)]
+	typed
+}
+/* every unknown settled, one nothing settled as any (it held no item that mattered), then the deferred calls' functions
+   typed for the settled types; a function's own deferred calls are typed in turn */
+all_settled(s: TypingState) := {
+	while s.deferred or s.unknowns.values().any(unknown_hole => is_unknown(filled(s.el, unknown_hole))) {
+		for unknown_hole in s.unknowns.values() {
+			if is_unknown(filled(s.el, unknown_hole)) { unknown_settled(unknown_hole, ANY_TERM, s) }
+		}
+		waiting = s.deferred
+		s.deferred = []
+		for call in waiting {
+			settled = function_typed(call.given.function, call.given.arguments.map(type => filled(s.el, type)), s, call.at, call.letters.map(letter => Binding(letter.key, filled(s.el, letter.type))))
+			s.settled_calls[called_key(call.given, s)] = declared_name(signed_name(settled, s))
+		}
+	}
+}
+# The key of the instance a call names has its unknowns settled.
+called_key(typed: TypedFunction, s: TypingState) as text := place_key(facts_settled(declared_name(signed_name(typed, s)), s))
+/* instances of a function its unknowns settled alike are one, the first kept: `empty` typed for a list<α7> and then
+   for the list<Definition> α7 settles to */
+distinct_instances(s: TypingState) := {
+	functions = s.functions
+	s.functions = []
+	s.instances = {}
+	# each instance's settled argument types, found once per instance, by its function's key
+	kept: map<text, list<list<Term>>> = {}
+	for typed in functions {
+		key = typed.function.key
+		# and its result's, which a letter only the result writes tells apart, `items` giving list<float> and list<text>
+		types = settled_arguments(typed, s) + (if typed.result == ø then [] else [filled(s.el, typed.result!)])
+		alike = kept.get(key) ?? []
+		if not types in alike {
+			kept[key] = alike + [types]
+			signature_settled(typed, s)
+			instance_added(typed, s)
+		}
+	}
+}
+# an instance named by its signature with its unknowns settled, the key its calls settle to (definer_settled)
+signature_settled(typed: TypedFunction, s: TypingState) := match typed.define {
+	Define(name, parameters, body) => if has_unknowns(instance_type(typed), s.el) { typed.define = refitted(Define(with_name_fact(name, SIGNATURE, type_fact(filled(s.el, instance_type(typed)))), parameters, body), typed.define) }
+	_ => ø
+}
+/* A typed function is an instance of this key if its settled argument types match, a hypothesis's place aside: its
+   proof tells nothing the function computes with, so every proof of it is one */
+same_instance(typed: TypedFunction, key: text, types: list<Term>, s: TypingState) as bool := {
+	if typed.function.key != key { return no }
+	settled = settled_arguments(typed, s)
+	parameters = parameters_in(typed.function, s)
+	#settled == #types and (1 to #types).all(at => settled#at == types#at or is_held_place(parameters, at))
+}
+settled_arguments(typed: TypedFunction, s: TypingState) as list<Term> := typed.arguments.map(type => filled(s.el, type))
+/* typed code with every unknown settled, the names its calls name too, its terms as written; a node of none holds
+   its term read under the frame's Γ (termed), the one that typed it, as is one whose term waited on a local still open */
+settled_everywhere(n: Node, s: TypingState, f: TypeFrame? = ø) as Node := {
+	built = rebuilt(n, part => settled_everywhere(part, s, f))
+	whole = facts_settled(if f != ø and waits_open(term_written(n), s) then term_dropped(built) else term_converted(built, n), s)
+	definer = fact_of(whole, DEFINED_AT) ?? return termed(whole, s, f)
+	termed(with_fact(whole, DEFINED_AT, definer_settled(definer, s)), s, f)
+}
+# the name a call names with its unknowns settled: the instance typed for the settled types, when the call was deferred
+definer_settled(definer: Node, s: TypingState) as Node := {
+	settled = facts_settled(definer, s)
+	s.settled_calls.get(place_key(settled)) ?? settled
+}
+# Settle the unknowns in a node's type and signature.
+facts_settled(n: Node, s: TypingState) as Node := {
+	for fact in [TYPE, SIGNATURE] {
+		type = fact_type(fact_of(n, fact))
+		if type != ø and has_unknowns(type, s.el) { n = with_fact(n, fact, type_fact(filled(s.el, type!))) }
+	}
+	member_settled(n, s, ø)
+}
+
+/* What a definition's parameters bind for these argument types, its letters by name, the unknowns the argument types
+   hold answered in the typing state's elaboration; ø when the arguments don't fit them (a T bound to two types).
+   Signature types come last: a function value's function is typed for parameter types the other parameters bound,
+   `map(xs: list<T>, f: (T) -> U)` binds U by typing f for T. A call that only tries a definition takes its answers back
+   (taken_back); one that keeps them settles the unknowns (settled_if) */
+letters_bound(definition: Signature, types: list, s: TypingState, denoted: list<Term?> = [], written: Written = UNWRITTEN) as list<Binding>? := {
+	letters = letters_unbounded(definition, types, s, denoted, written) ?? return ø
+	if bound_lacking(definition, letters, s) is empty then letters else ø
+}
+# the words the class a call binds a trait-bound letter to lacks, `where T is minting`: none where it does the trait
+bound_lacking(definition: Signature, letters: list<Binding>, s: TypingState) as list<Lack> := {
+	bound = annotated_all(s.defines.get(definition.key) ?? definition.definer, Bound)
+	if bound is empty { return [] }
+	given = filled(s.el, type_keyed(text(bound#1), letters) ?? return [])
+	if conforms(given, type_term(bound#2), s) then [] else words_lacking(given, protocol_named(s.records, type_term(bound#2)) ?? return [], s)
+}
+letters_unbounded(definition: Signature, types: list, s: TypingState, denoted: list<Term?> = [], said: Written = UNWRITTEN) as list<Binding>? := {
+	levels = level_letters(definition, s, said.levels) ?? return ø
+	holes = letter_holes(definition, s)
+	letters = holes + levels
+	# a parameter named by a letter, the T of `identity(T: Sort(u), a: T)`, binds it to the type it is given
+	for at in 1 to #denoted {
+		if denoted#at != ø and not letter_named(definition, at, s, letters, denoted#at!) { return ø }
+	}
+	# and a letter the call gives a type in front, `identity[1](text, "a")` (calls.wap implicit_typed)
+	for given in said.letters {
+		if not bound_into(type_keyed(given.key, letters)!, given.type, s) { return ø }
+	}
+	written = opened(definition, letters, s)
+	in_order = (1 to #types).filter(at => function_parts(written#at) == ø) + (1 to #types).filter(at => function_parts(written#at) != ø)
+	for at in in_order {
+		wanted = written#at
+		/* a letter an earlier argument bound, wanted of a value that wraps into it, is checked by conversion as the call
+		   fits its arguments, not bound again: `add(xs, 3)` of a list<int?> takes the 3 as an int?. Other bound letters
+		   are bound again, which settles unknown item types */
+		held = if is_unknown(wanted) then answer_of(s.el, variable_id(wanted!)) else ø
+		wraps = held != ø and conversion(types#at, filled(s.el, held!), s) == Wrapped
+		if wanted != ø and not wraps and (has_letter_holes(wanted, s) or (wanted!).holds_parameter or function_parts(wanted) != ø or has_unknowns(types#at, s.el) and not takes_own_type(wanted, s.records)) and not bound_into(wanted!, types#at, s) {
+			return ø
+		}
+	}
+	called_as(letters, s)
+}
+/* each letter as its hole is answered; a letter no argument answers, `R` of `of(a: T): quotient(T, R)`, an unknown of
+   the call's own, which the type wanted settles (wiki/quotient.md `quotient.of(a)`) */
+called_as(letters: list<Binding>, s: TypingState) as list<Binding> := letters.map(letter => Binding(letter.key, filled(s.el, letter.type))).map(letter => if is_hole(s.el, letter.type) and not s.unknowns.has(variable_id(letter.type)) then Binding(letter.key, unknown_type(s, letter.key, own_domain(variable_type_in(s.el, letter.type), s))) else letter)
+# an unknown's type where its letter's type is a letter itself, an unknown of its own: `a: T` of `enum Same(a: T)`
+own_domain(type: Term, s: TypingState) as Term := if has_letters(type) then unknown_type(s) else type
+# The level letters in a definition's parameters appear in the order they first occur.
+level_names(definition: Signature) as list<text> := definition.parameters.compact().flat_map(term_levels).unique().filter(name => not is_level_hole(name))
+/* the letter a definition's parameter at that place is named by, bound to the type it is given; as bound where it is
+   named otherwise */
+letter_named(definition: Signature, at: int, s: TypingState, letters: list<Binding>, given: Term) as bool := {
+	hole = type_keyed(text(declared_name(parameters_in(definition, s)#at)), letters) ?? return yes
+	bound_into(hole, given, s)
+}
+/* the level letters a definition's parameters write, `u` of `T: Sort(u)`, each a level hole of the call's own (two
+   calls find two levels) or the level it writes; ø where it writes another count */
+level_letters(definition: Signature, s: TypingState, written: list<Level>) as list<Binding>? := {
+	names = level_names(definition)
+	# levels the call writes, `identity[1](…)`, are the letters' in the order they first appear, as many as there are
+	if written is empty { return names.map(name => Binding(name, universe(level_hole(s.el)))) }
+	if #written != #names { return ø }
+	levels_bound(names, written)
+}
+# Bind the level letters to the universes of these levels, in order.
+levels_bound(names: list<text>, levels: list<Level>) as list<Binding> := (1 to #names).map(at => Binding(names#at, universe(levels#at)))
+/* The letters a definition's parameters and result write, each a hole of the call's own, by its letter: two calls of
+   `first(xs: list<T>)` bind two Ts, and the definition's body reads its letters as the names they are */
+letter_holes(definition: Signature, s: TypingState) as list<Binding> := {
+	bound = lettered(definition, s)
+	holes: list<Term> = []
+	for at in 1 to #bound.names { holes += [hole(s.el, bound.names#at, instantiated_all(bound.domains#at, holes))] }
+	(1 to #holes).map(at => Binding(bound.names#at, holes#at))
+}
+/* A definition's parameter types, and its result, for the letters a call bound, as letters_bound gives them: the types
+   of its letters, then the levels of its level letters; as written where the call bound none */
+opened(definition: Signature, letters: list<Binding>, s: TypingState) as list<Term?> := if letters is empty then definition.parameters else lettered(definition, s).parameters.map(type => letters_filled(definition, type, letters, s))
+opened_result(definition: Signature, letters: list<Binding>, s: TypingState) as Term? := if letters is empty then definition.result else letters_filled(definition, lettered(definition, s).result, letters, s)
+letters_filled(definition: Signature, type: Term?, letters: list<Binding>, s: TypingState) as Term? := if type == ø then ø else {
+	count = #lettered(definition, s).names
+	levels = letters.drop(count)
+	# rebuilt from its parts, so a letter given an optional or an any reads as if written: `T?` given an any is any
+	at_levels(type_remade(instantiated_all(type!, letters.take(count).map(letter => letter.type))), levels.map(level => level.key), levels.map(level => universe_level(level.type)!))
+}
+# a type at these levels of its level letters, a universe of a known level written plainly
+at_levels(type: Term, names: list<text>, levels: list<Level>) as Term := {
+	levelled = with_levels(type, names, levels)
+	universe_plain(universe_level(levelled) ?? return levelled)
+}
+# a type with each letter given its type, by the kernel's instantiation of the letters' binders
+letters_given(type: Term, given: list<Binding>) as Term := instantiated_all(under_letters(given.map(letter => letter.key), type), given.map(letter => letter.type))
+/* a definition's letters as the kernel's binders, found once, at its first call: a family's found letters, those its
+   parameters name, then those its types write, each letter's word made its binder's variable by the kernel */
+lettered(definition: Signature, s: TypingState) as Lettered := {
+	if definition.lettered != ø { return definition.lettered! }
+	names: list<text> = []
+	domains: list<Term> = []
+	for letter in letters_found(definition, s) {
+		if not names.contains(letter.key) {
+			domains += [under_letters(names, letter.type)]
+			names += [letter.key]
+		}
+	}
+	opening = (type: Term?) => if type == ø then ø else under_letters(names, type!)
+	definition.lettered = Lettered(names, domains, definition.parameters.map(opening), opening(definition.result))
+	definition.lettered!
+}
+/* A type under these letters' binders, each letter's word a loose variable, the first outermost. A word the program
+   declared is its own type, never a letter of the same name */
+under_letters(names: list<text>, type: Term) as Term := {
+	letter = (body: Term, at: int) => constants_in(type).filter(word => type_text(word) == names#at and declared_by(word) == ø).fold(body, (inner, word) => bound_from(inner, #names - at, constant_id(word), yes))
+	(1 to #names).list().fold(type, letter)
+}
+# A type under the letters' variables, each a loose variable again, the first outermost.
+under(letters: list<Binding>, type: Term) as Term := body_under(pis(letters.map(letter => Local(letter.key, DATA_TERM, letter.type)), type), #letters)
+letters_found(definition: Signature, s: TypingState) as list<Binding> := {
+	if definition.record == ø and not (definition.parameters + [definition.result]).any(has_letters) {
+		return []
+	}
+	found_letters(definition).map(each => Binding(type_text(each.word), each.domain)) + named_letters(definition, s) + (definition.parameters + [definition.result]).flat_map(letters_in).map(letter => Binding(letter, DATA_TERM))
+}
+/* the parameters a definition names its letters by, each of its declared type: a record's, `a` of `enum And(a: Prop,
+   b: Prop)` too, and a function's that hold a type, `a` of `given(a: Type, p: a)`, whatever their names' spelling; a used
+   module's function, whose parameters typing does not hold, names its letters by its types alone */
+named_letters(definition: Signature, s: TypingState) as list<Binding> := (if definition.record != ø then record_parameters(record_declared(definition.record!)) else if s.defines.has(definition.key) then parameters_in(definition, s).filter(is_type_parameter) else []).map(parameter_letter)
+# a definition's parameter types with its letters as holes of their own, as a call binds them
+parameters_holed(definition: Signature, s: TypingState) as list<Term?> := {
+	names = level_names(definition)
+	levels = names.map(name => level_hole(s.el))
+	opened(definition, letter_holes(definition, s), s).map(type => if type == ø then ø else with_levels(type!, names, levels))
+}
+# a record's parameter as a letter and what it holds: a value of its type, `a: nat`, or a type, `T: Type`, `T`
+parameter_letter(parameter: Node) as Binding := match parameter {
+	Key(letter, Colon, type) => Binding(text(letter), if universe_written(type) == ø then written_type(type) ?? DATA_TERM else DATA_TERM)
+	_ => Binding(text(parameter), DATA_TERM)
+}
+# Find the letters in a case of a family (inductives.wap found_written).
+found_letters(definition: Signature) as list<LetterFound> := if definition.member != ø then case_letters(definition.member!, record_letter_terms(definition.record!)) else []
+# Check whether a type holds the hole of a call's letter, rather than an unknown item type or a parameter's variable.
+has_letter_holes(type: Term?, s: TypingState) as bool := type != ø and free_variables(type!).any(id => s.el.holes.has(id) and not s.unknowns.has(id))
+/* whether a wanted type binds against a given one: the given one adapted where a conversion takes it in, then made one
+   with it by the unifier, which answers the letters and unknowns either holds; code that never gives a value, `return
+   0`, binds none */
+bound_into(wanted: Term, given: Term?, s: TypingState) as bool := unified(s.el, wanted, adapted(wanted, given ?? return no, s) ?? return no)
+/* the given type as the wanted one takes it, part by part: as it is where the unifier makes the two one, a letter or
+   an unknown not answered yet among them; the wanted part where a conversion takes the given one into it; ø where
+   none does */
+adapted(wanted: Term, given: Term, s: TypingState) as Term? := {
+	# a bare ø binds as the optional of a type its uses settle, as a name given only ø holds one
+	if given == EMPTY_TERM { return adapted(wanted, optional_type(unknown_type(s)), s) }
+	letter = if is_unknown(wanted) then wanted else if is_unknown(given) then given else ø
+	if letter != ø {
+		other = if letter == wanted then given else wanted
+		if answer_of(s.el, variable_id(letter!)) == ø and not holes_in(s.el, filled(s.el, other)).contains(variable_id(letter!)) {
+			return given
+		}
+		return if bound_as(letter!, other, s) then wanted else ø
+	}
+	# a value binds an optional's type as its own, `T?` given an int binds T to int, given an any or ø binds T to any
+	if wraps(wanted, given) { return apply_all(OPTIONAL_TERM, [adapted(base_of_optional(wanted)!, given, s) ?? return ø]) }
+	wanted_function = function_parts(wanted)
+	if wanted_function != ø and function_value_parts(given) != ø {
+		return if function_value_bound(wanted_function!, given, s) then wanted else ø
+	}
+	# a value binds as the type it reads as, a range's `T` of a list<T> an int
+	read = read_type(given, wanted, s)
+	if read != ø and type_parts(read) != ø and type_parts(wanted) != ø { return adapted(wanted, read!, s) }
+	wanted_parts = type_parts(wanted)
+	given_parts = type_parts(given)
+	# a subtype binds as the type it narrows: a `pair = list<int> where #it == 2` as its list<int>
+	if given != wanted and given_parts == ø and narrowed_type(given) != ø {
+		return adapted(wanted, narrowed_type(given)!, s)
+	}
+	# a subtype wanted takes a value of the type it narrows by a check, binding as that type: an int as a `position(xs)`
+	if narrowed_type(wanted) != ø and narrowed_type(given) == ø { return if adapted(narrowed_type(wanted)!, given, s) == ø then ø else wanted }
+	# a type that fits as it is binds nothing: a shape's value where its type is wanted, a Call where a Node is
+	if wanted_parts == ø or given_parts == ø or #wanted_parts != #given_parts { return given }
+	parts: list<Term> = []
+	for at in 1 to #wanted_parts { parts += [adapted(wanted_parts#at, given_parts#at, s) ?? return ø] }
+	type_built(parts#1, parts.drop(1))
+}
+# Check whether a wanted type binds against a given type, then take back the answers, as when choosing an overload.
+binds(wanted: Term, given: Term?, s: TypingState) as bool := taken_back(s.el, () => bound_into(wanted, given, s))
+/* whether a value not written as an optional is given where the written type is one: wrapped into it, never taken as it is, an
+   any too, whose optional is itself */
+wraps(written: Term?, given: Term?) as bool := base_of_optional(written) != ø and base_of_optional(given) == ø
+# whether a letter or an unknown binds to a type: as it is answered already, or answered now
+bound_as(letter: Term, type: Term, s: TypingState) as bool := {
+	hole = variable_id(letter)
+	answer = answer_of(s.el, hole)
+	# not answered yet, the letter is in the type: the unifier answers every other one
+	if answer == ø { return type == letter or itself_bound(letter, s) }
+	held = filled(s.el, answer!)
+	# a letter bound to any, or to number, takes each value that boxes into it: a map as a map<text, any>'s value
+	if held == type or conversion(type, held, s) == Conversion.Read or boxed_fit(type, held, s.reads) { return yes }
+	if has_unknowns(held, s.el) or has_unknowns(type, s.el) { return bound_into(held, type, s) }
+	# a letter bound to a function type takes a function value of that type: `xs.add(a => f(a))`
+	if function_parts(held) != ø and function_value_parts(type) != ø { return bound_into(held, type, s) }
+	/* bound to a type and to one it reads as, boxes into or is as it is, the letter is that one: `same(["/"], paths)` of
+	   chars and texts, `m["a"] = 7` of a map<any, any>, `check(v: T, e: T)` of a list<bool or char> and a list<bool or
+	   text>, a text and a text? (fits.wap held_as_it_is); an unknown settled for good stays as it is */
+	if boxed_fit(held, type, s.reads) or conversion(held, type, s) in [Conversion.Same, Conversion.Read] or held_as_it_is(held, type, s) {
+		return not s.el.holes[hole].kept and answered_now(hole, type, s)
+	}
+	/* bound to a shape and to the type it narrows, the letter is that type: `[Call(…)] + inner` of a list<Node> adds
+	   two list<Node>s */
+	conversion(type, held, s) == Conversion.Same
+}
+answered_now(hole: int, type: Term, s: TypingState) as bool := answered(s.el, s.el.holes[hole], type)
+/* a type holding the letter itself, `α1` for map<text, α1>: no type is that, so a generic letter binds none, while an
+   unknown, a value's type a use settles, settles as any: `out = {}; section = out; section = {}; out["a"] = section`
+   makes out a map<text, any>, as untyped nested maps are (decision untyped-nested-maps) */
+itself_bound(letter: Term, s: TypingState) as bool := s.unknowns.has(variable_id(letter)) and answered_now(variable_id(letter), ANY_TERM, s)
+/* the type a value of the given type reads as where the wanted one is, by that type's word (calls.wap as_read): an
+   atom as its case where a Node is (nodes.wap Node(…)), an enum's case as the Symbol of its text, a char as its text, a range as its list of ints
+   (wiki/conversion.md "a range is a list of its numbers"); ø for others */
+read_type(given: Term?, wanted: Term?, s: TypingState) as Term? := {
+	if wanted == NODE_TERM and given != ø and given != NODE_TERM and bare_fit(given, ENUM_TERM, s) {
+		return wanted
+	}
+	read_of(given, wanted, s.reads)
+}
+/* whether a value of the given type is read as one of the held type: an atom as a Node, a char as its text, a range as
+   a list */
+reads_as(held: Term, given: Term, s: TypingState) as bool := {
+	read = read_type(given, held, s) ?? return no
+	held == read or held == word_term(type_word(read))
+}
+/* whether a function value binds against a function type, [parameter types, result type]: its function typed for the
+   parameter types, its result the type's result; no when it takes others or gives another */
+function_value_bound(wanted: FunctionType, value: Term, s: TypingState) as bool := {
+	/* a letter only the value's written parameter types bind, `f: (A) -> B` given double_it(x: int), bound so first; a
+	   letter bound already stays, `(value: any)` where `(T)` of a list<text> is takes texts */
+	own = written_parameters(value, #wanted.parameters, s)
+	for at in 1 to #own {
+		if own#at != ø and has_letter_holes(filled(s.el, wanted.parameters#at), s) {
+			kept_if(s.el, () => bound_into(wanted.parameters#at, own#at!, s))
+		}
+	}
+	parameters = wanted.parameters.map(type => filled(s.el, type))
+	if parameters.any(type => has_letter_holes(type, s)) { return no }
+	result = result_given(value_function_typed(parameters, value, s) ?? return no) ?? return no
+	kept_if(s.el, () => bound_into(wanted.result, result, s)) or converts_freely(result, wanted.result, s)
+}
+/* the parameter types a function value's definition writes, the last count of them (a function value's own takes its
+   value first), ø where one is untyped or holds a letter; none for a value taking fewer, which takes others */
+written_parameters(value: Term, count: int, s: TypingState) as list<Term?> := {
+	definition = definition_keyed(function_value_key(value) ?? return [], s) ?? return []
+	if #definition.parameters < count { return [] }
+	definition.parameters.drop(#definition.parameters - count).map(type => if has_letters(type) then ø else type)
+}
+/* the function of a value of this type, typed for these parameter types, a function value's own one taking the value
+   first; ø when its parameters take others */
+value_function_typed(parameters: list<Term>, type: Term?, s: TypingState, result: Term? = ø) as TypedFunction? := {
+	given = type ?? return ø
+	key = function_value_key(given) ?? return ø
+	definition = definition_keyed(key, s) ?? return ø
+	closure = if is_lambda_key(key, s) then [given] else []
+	if #definition.parameters != #closure + #parameters { return ø }
+	typed = function_typed(definition, closure + parameters, s, define_of(definition, s), result: result)
+	/* its parameters take the wanted ones as a call would: converted, `(x: float)` where `(int)` is, `(value: any)` where
+	   `(text)` is, or a shape of it, `(pair: Pair)` where `(Node)` is; the adapter (adapted_name) makes the call */
+	taken = typed.arguments[#closure ..]
+	if (1 to #parameters).all(at => conversion(parameters#at, taken#at, s) in STATIC_CONVERSIONS + [Conversion.Narrowed]) then typed else ø
+}
+is_lambda_key(key: text, s: TypingState) as bool := s.lambdas.has(key)
+# A type with its unknowns filled in, or ø for no type.
+settled_optional(type: Term?, s: TypingState) as Term? := filled(s.el, type ?? return ø)
+# Rebuild a type from its parts, so a part answered after it was built reads as if written: `?<any>` becomes any.
+type_remade(type: Term) as Term := { parts = type_parts(type) ?? return type; type_built(parts#1, parts.drop(1).map(type_remade)) }

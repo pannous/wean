@@ -1,0 +1,18 @@
+# wap's language server (lib/lsp/lsp.wap): a message is answered as the protocol says and framed with its length.
+use lib.lsp.lsp
+use json
+use test.check
+
+initialize: map<text, any> = { "method": "initialize" }
+answer_text = to_json(answer(initialize)!)
+check("the server says what it can do", answer_text.contains("\"definitionProvider\":true"), yes)
+check("and that it is wap", answer_text.contains("\"name\":\"wap\""), yes)
+check("a message's frame counts the line break print adds", framed({ "a": 1 }), "Content-Length: 8\r\n\r\n{\"a\":1}")
+check("a message that asks nothing is answered with nothing", answer({
+	"method": "workspace/didChangeConfiguration"
+}), ø)
+check("the name at a column is the word around it", name_at("square(x) := x * x", 1, 3), "square")
+check("a column past a word's end still finds it", name_at("a + count", 1, 10), "count")
+check("a file uri is a path", path_of("file:///a%20b/c.wap"), "/a b/c.wap")
+check("and a path a file uri", uri_of("/a b/c.wap"), "file:///a%20b/c.wap")
+

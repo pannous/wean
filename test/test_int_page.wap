@@ -1,0 +1,5 @@
+# the examples of wiki/int.md: whole is another word for int
+use test.check
+
+half(n: whole): whole := n ÷ 2
+check("a whole number is an int", half(7), 3)

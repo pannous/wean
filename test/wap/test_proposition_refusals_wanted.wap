@@ -1,0 +1,20 @@
+# the refusals and verdicts wiki/proposition.md shows that wap does not build yet: each red line is a to-do, fixed by
+# building the form
+use test.check
+use test.wap.scripted
+
+check("refl proves what computes to the same", wap_verified([written("four", "law four: 2 + 2 == 4 := refl")]), "four: Proved")
+check("refl refuses what computes to different values", refused_by(verified("five", "law five: 2 + 2 == 5 := refl")), "refused by value type")
+check("an if on a proposition nobody can decide is refused", refused_by(ran("undecided", "if exists n: nat where n * n == 2 { print 1 }")), "refused by undecidable condition")
+check("a while on a proposition nobody can decide is refused too", refused_by(ran("while_undecided", "use logic\nwhile exists n: nat where n * n == 2 { print 1 }")), "refused by undecidable condition")
+check("a proof decides no data", refused_by(ran("which", "which(p: A or B): bool := match p { left(a) => yes; right(b) => no }")), "refused by elimination")
+check("Even(3) has no proof", refused_by(verified("three_even", "enum Even: nat -> Prop { zero: Even(0), step(e: Even(n)): Even(n + 2) }\nlaw three: Even(3) := Even.step(Even.zero)")), "refused by value type")
+mutual = "enum Even: nat -> Prop { zero: Even(0), next(o: Odd(n)): Even(n + 1) }\nenum Odd: nat -> Prop { next(e: Even(n)): Odd(n + 1) }\n"
+check("two propositions defined together", ran("mutual", mutual + "law two: Even(2) := Even.next(Odd.next(Even.zero))\nprint 2"), "2")
+# wiki/proposition.md "Proofs": refl proves a == a for any n, and False has no proof
+check("refl proves a == a for any number", verified("same", "law same(n: nat): n == n := refl"), "same: Proved")
+check("False has no proof", lines_with(verified("no_false", "law nope: False := True.intro"), "refused by"), 1)
+
+# wiki/proposition.md "Logic with excluded middle": logic is classical without a `use`
+check("excluded middle needs no use", wap_verified([written("classical_default", "use logic\nlaw either(A: Prop): A or not A := excluded_middle(A)")]), "either: Proved, rests on excluded_middle")
+check("use constructive refuses a proof resting on excluded middle", wap_verified([written("constructive", "use constructive\nuse logic\nlaw either(A: Prop): A or not A := excluded_middle(A)")]), "either: refused by constructive logic: it rests on excluded_middle, a classical axiom, which `use constructive` refuses")

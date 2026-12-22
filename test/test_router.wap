@@ -1,0 +1,31 @@
+# lib/router.wap: routes answer requests by method and path, with parameters, status, headers and JSON
+use router
+use test.check
+
+get "/teapot" {
+	status 418
+	header "X-Wap" "brewed"
+	"short and stout"
+}
+get "/users/:id:int" { "user " + (parameter("id") ?? "none") }
+get "/files/:path*" { parameter("path") ?? "" }
+get "/data" { {n: 1} }
+post "/todos" { "got " + (request().form.get("item") ?? request().body) }
+get "/fail" { raise "broken" }
+check("a route answers its path with its body's text", answer_of(Request("GET", "/teapot")).body, "short and stout")
+check("a route's body sets the answer's status", answer_of(Request("GET", "/teapot")).status, 418)
+check("a route's body adds a header", answer_of(Request("GET", "/teapot")).header_lines, ["X-Wap: brewed"])
+check("a text answers as plain text", answer_of(Request("GET", "/teapot")).content_type, "text/plain; charset=utf-8")
+check("an :id:int parameter takes digits", answer_of(Request("GET", "/users/7")).body, "user 7")
+check("an :id:int parameter refuses a word: no route answers", answer_of(Request("GET", "/users/ann")).status, 404)
+check("a :path* parameter takes the rest of the path", answer_of(Request("GET", "/files/a/b/c.txt")).body, "a/b/c.txt")
+check("a map answers as JSON", answer_of(Request("GET", "/data")).body, "{\"n\":1}")
+check("a map's answer is typed JSON", answer_of(Request("GET", "/data")).content_type, "application/json")
+check("a post reads the form's field", answer_of(Request("POST", "/todos", form: {item: "milk"})).body, "got milk")
+check("a path no route takes is 404", answer_of(Request("GET", "/nowhere")).status, 404)
+check("a route that fails answers 500 with why", answer_of(Request("GET", "/fail")).status, 500)
+check("a method no route takes is 404", answer_of(Request("DELETE", "/teapot")).status, 404)
+check("route patterns match paths", [route_matches("/users/:id", "/users/7"), route_matches("/users/:id", "/posts/7"), route_matches("*", "/any/thing")], [yes, no, yes])
+check("an optional last part matches without it", [route_matches("/a/:tab?", "/a"), route_matches("/a/:tab?", "/a/x")], [yes, yes])
+check("a :path+ part needs one part at least", [route_matches("/f/:path+", "/f"), route_matches("/f/:path+", "/f/x/y")], [no, yes])
+check("a :price:float part takes a decimal number", [route_matches("/p/:price:float", "/p/2.5"), route_matches("/p/:price:float", "/p/x")], [yes, no])

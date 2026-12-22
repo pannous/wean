@@ -1,0 +1,27 @@
+# the standard module channels (wiki/async.md "Channels"): values handed from one task to another
+use test.check
+use channels
+use tasks
+
+ch = channel()
+go { for i in 1 to 3 { ch.send(i) }; ch.close() }
+check("a receive runs the tasks until one sent a value", ch.receive(), 1)
+check("the values come in the order they were sent", ch.receive(), 2)
+check("the last value sent before the close is received too", ch.receive(), 3)
+check("receiving on a closed, empty channel is an error", try ch.receive() catch e { "refused" }, "refused")
+check("sending on a closed channel is an error", try { ch.send(4); "sent" } catch e { "refused" }, "refused")
+# `for v in ch` receives until the channel is closed and empty
+numbers = channel()
+go { for i in 1 to 3 { numbers.send(i) }; numbers.close() }
+total = 0
+for v in numbers { total += v }
+check("a loop over a channel receives until it is closed and empty", total, 6)
+pairs_sent = channel()
+go { pairs_sent.send([1, 2]); pairs_sent.send([3]); pairs_sent.close() }
+sizes = []
+for pair in pairs_sent { sizes.add(#pair) }
+check("a list sent through a channel is received whole", sizes, [2, 1])
+grown = []
+held: any = 3
+grown += held
+check("an empty list grows by a value held as any", grown, [3])

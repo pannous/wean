@@ -1,0 +1,4 @@
+# the forms wiki/each.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("each used as a value maps", each [1, 2, 3] {it * 10}, [10, 20, 30])

@@ -1,0 +1,2 @@
+# `use constructive`: the program's proofs are constructive (wiki/proposition.md "Logic with excluded middle"); wap
+# verify refuses a proof resting on an axiom of lib/classical.wap, naming it, and its other proofs stand

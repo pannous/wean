@@ -1,0 +1,45 @@
+# wap's guardrail exceptions of 2026-11-18 (test_guardrails.wap): <rule> <key> <count>. Lower or drop a line when its
+# count falls; never raise one or add one
+one-fit all_fit 1
+one-fit bare_fit 1
+one-fit boxed_fit 1
+one-fit conforms 1
+one-fit fits 1
+one-fit fits_exactly 1
+one-fit fits_type 1
+one-fit reads_as 1
+one-fit same_type 1
+one-fit same_types 1
+one-fit settles 1
+one-fit tested_fit 1
+long-file wap/core/analyze/calls.wap 1
+long-file wap/core/analyze/types.wap 1
+repeated-code wap/core/analyze/data.wap 1
+# a refused call's nearest definitions are no dispatch ranking: calls.wap nearest names them by how many of its
+# arguments they take (wiki/function.md), the definitions no ranking holds as fitting
+one-ranking wap/core/analyze/calls.wap 1
+same-shape wap/core/analyze/scope.wap 1
+same-shape wap/core/parse/operators.wap 1
+same-shape wap/nodes.wap 1
+# a rewrite-engine debt (2026-11-21, OK warp-interviewer): the as and : typed-method rules, until a template's output has
+# the shape its text parses to (card wap-matching)
+same-shape wap/sugar/records.wap 1
+# copied growth (2026-11-21, warp-lead): each a list grown by copying it whole for one more item, in its owner's file
+copied-growth wap/core/analyze/calls.wap 3
+copied-growth wap/core/analyze/data.wap 4
+copied-growth wap/core/analyze/declarations.wap 3
+copied-growth wap/core/analyze/dispatch.wap 1
+copied-growth wap/core/analyze/function_values.wap 1
+copied-growth wap/core/analyze/letters.wap 2
+copied-growth wap/core/analyze/matching.wap 2
+copied-growth wap/core/analyze/names.wap 1
+copied-growth wap/core/analyze/scope.wap 1
+copied-growth wap/core/analyze/types.wap 6
+copied-growth wap/core/emit/emitter.wap 1
+copied-growth wap/core/emit/functions.wap 2
+copied-growth wap/core/emit/host.wap 1
+copied-growth wap/core/emit/places.wap 1
+copied-growth wap/core/emit/wasm.wap 19
+copied-growth wap/core/format.wap 1
+copied-growth wap/core/paths.wap 2
+copied-growth wap/types/system.wap 1

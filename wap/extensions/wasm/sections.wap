@@ -1,0 +1,63 @@
+/* Programs reading a compiled module use LEB128 numbers to size its sections, find its custom sections by name,
+   and read the lines of its laws' stamp (core/sections.wap names the stamp's section). */
+use kernel.opcodes
+
+# A wasm file starts with its magic and version before its sections.
+WASM_HEADER_BYTES := 8
+# A LEB128 byte at or above this value has more bytes after it; below it, the payload is the number's last 7 bits.
+LEB_MORE := 0x80
+# This bit in a signed LEB128 number's last byte holds its sign.
+LEB_SIGN := 0x40
+# A law's line in a module's stamp (core/sections.wap LAWS_SECTION) gives its verdict, `<name>: Proved`.
+LAW_SEPARATOR := ": "
+# This custom section names the folder of the held modules a module imports by their file names.
+LIBRARY_SECTION := "wap.library"
+# This custom section holds what a run says of a program with laws wap verify has not certified (extensions/certified.wap).
+UNCERTIFIED_SECTION := "wap.uncertified"
+# A module's hash has this range, a prime below 2^56, so a hash times 31 stays an int.
+HASH_RANGE := 72057594037927931
+
+# A module's bytes are read from a position onward.
+class BytesRead { bytes: text; at: int = 0 }
+byte_read(r: BytesRead) as int := {
+	if r.at >= byte_count(r.bytes) { raise "the bytes end at byte ${r.at}, inside what they hold" }
+	r.at += 1
+	byte_at(r.bytes, r.at - 1)
+}
+# A LEB128 number has 7 bits per byte, low bits first; a signed number's last byte has its sign in LEB_SIGN.
+leb_read(r: BytesRead, signed: bool = no) as int := {
+	value = 0
+	scale = 1
+	byte = byte_read(r)
+	while byte >= LEB_MORE {
+		value += (byte - LEB_MORE) * scale
+		scale *= LEB_MORE
+		byte = byte_read(r)
+	}
+	if signed and byte >= LEB_SIGN then value + (byte - LEB_MORE) * scale else value + byte * scale
+}
+# A name consists of its byte count followed by its bytes.
+name_read(r: BytesRead) as text := {
+	count = leb_read(r)
+	r.at += count
+	bytes_between(r.bytes, r.at - count, r.at)
+}
+# A custom section's place gives the positions of its id byte, its content past the name, and its end.
+class SectionPlace { start: int; content: int; end: int }
+custom_place(bytes: text, name: text) as SectionPlace? := {
+	r = BytesRead(bytes, WASM_HEADER_BYTES)
+	while r.at < byte_count(bytes) {
+		start = r.at
+		id = byte_read(r)
+		size = leb_read(r)
+		end = r.at + size
+		if id == CUSTOM_SECTION and name_read(r) == name { return SectionPlace(start, r.at, end) }
+		r.at = end
+	}
+	ø
+}
+# A module's custom section has this text, or "" if the module has no section with that name.
+custom_text(bytes: text, name: text) as text := {
+	place = custom_place(bytes, name) ?? return ""
+	bytes_between(bytes, place.content, place.end)
+}

@@ -1,0 +1,28 @@
+# A named law's `for` lines are its binders: `law doubled:` then `for n: nat` is `law doubled(n: nat): …`.
+# Laws are part of the language: every program and library file reads them, then each build's own law rules
+# (extensions/laws.wap, law_runs.wap, law_statements.wap)
+rule law ($name: {for $binder {$type}; $lines...}) => law_for $name [$binder: $type] {$lines...}
+rule law_for $name [$binders...] {for $binder {$type}; $lines...} => law_for $name [$binders..., $binder: $type] {$lines...}
+rule law_for $name [$binders...] {$statement} => law($name: (($binders...) -> $statement))
+# A law's or a theorem's statement may write = for ==, as Lean does: `law k: 2 + 2 = 4`; its proof after it is kept
+rule (law $name: $statement = $value := $proof) => (law $name: ==($statement, $value) := $proof)
+rule (theorem $name: $statement = $value := $proof) => (theorem $name: ==($statement, $value) := $proof)
+rule (law $name: $statement = $value) => (law $name: ==($statement, $value))
+rule (theorem $name: $statement = $value) => (theorem $name: ==($statement, $value))
+/* `assume h: A` in a proof takes A as given, its proof named h, for the lines after it: the proof is `(h: A) => …`
+   (wiki/proof.md "From a hypothesis"). A rule, as a function cannot bind a name for the lines that follow its call. */
+rule {assume $hypothesis: $type
+$lines...} => (($hypothesis: $type) => {$lines...})
+# A law or a theorem with a proof is a function that gives the proof (wiki/proof.md), in every build. A program
+# may call it: its result is the statement, read as its truth, and its body is the proof checked by the kernel
+# (core/analyze/terms.wap). It claims only to compute its value, rejecting a proof that may loop, raise or act
+# (core/analyze/effects.wap claims_checked), including at its letters (@proof, core/analyze/types.wap typed_alone).
+# DONE (card rule-word-set, theorem → law below) one rule each `where $word in [theorem, law]` once a rule's where takes more than one word
+# The rule separates the proof from the head first, the two parts of a definition, so a law written by a rule
+# meets these rules as a law written by the program does. A theorem is a law that must be proved.
+rule theorem($head := $proof) => law($head := $proof)
+rule law($head := $proof) => law_proof $proof ($head)
+rule (theorem $head := $proof) => law($head := $proof)
+rule (law $head := $proof) => law_proof $proof ($head)
+rule law_proof $proof ($name($parameters...): $statement) => (@proof $name($parameters...): $statement := $proof ! Pure)
+rule law_proof $proof ($name: $statement) => (@proof $name(): $statement := $proof ! Pure)

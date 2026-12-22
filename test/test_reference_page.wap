@@ -1,0 +1,15 @@
+# the examples of wiki/reference.md, each as the page writes it
+use test.check
+
+held = [1]
+sharing = held
+sharing.add(2)
+check("b = a shares a list", #held, 2)
+class Holder { name: text; items: list<text> }
+kept = Holder("a", ["x"])
+deep = copy(kept)
+deep.items.add("y")
+shared = copy(kept, shallow: yes)
+shared.name = "b"
+shared.items.add("z")
+check("copy makes a new instance, deep unless shallow", [kept.name, "${kept.items}", "${deep.items}"], ["a", "[\"x\", \"z\"]", "[\"x\", \"y\"]"])

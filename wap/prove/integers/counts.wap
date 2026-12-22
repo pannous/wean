@@ -1,0 +1,298 @@
+/* The count, wap's unary natural (kernel/counting.wap): its sums regrouped as a commutative monoid, its products
+   expanded, its laws each by induction, its division, and its `(m == n) == yes` as `Equal(count, m, n)`. */
+
+use kernel.terms
+use kernel.levels
+use kernel.environment
+use kernel.typing
+use kernel.compute
+use kernel.equal
+use kernel.show
+use kernel.numbers
+use kernel.recursors
+use kernel.equality
+use kernel.logic
+use kernel.counting
+use prove.integers.proofs
+use prove.integers.monoid
+
+# The laws of count support the laws of int.
+SUCCESSOR_ADD := "·count_successor_add"
+COUNT_COMMUTATIVE := "·count_add_commutative"
+COUNT_ASSOCIATIVE := "·count_add_associative"
+ZERO_MULTIPLY := "·count_zero_multiply"
+SUCCESSOR_MULTIPLY := "·count_successor_multiply"
+MULTIPLY_COMMUTATIVE := "·count_multiply_commutative"
+MULTIPLY_DISTRIBUTIVE := "·count_multiply_distributive"
+MULTIPLY_DISTRIBUTIVE_RIGHT := "·count_multiply_distributive_right"
+AT_MOST_SHIFTED := "·at_most_shifted"
+AT_MOST_ADD := "·at_most_add"
+AT_MOST_SPLIT := "·at_most_split"
+AT_MOST_BEYOND := "·at_most_beyond"
+# the count's division laws: (m ÷ k)·k + m % k == m, m ÷ 0 == 0, m % (k + 1) <= k, and the step they rest on
+COUNT_DIVISION := "·count_division"
+DIVIDED_BY_ZERO := "·divided_by_zero"
+REMAINDER_BOUND := "·remainder_bound"
+AT_MOST_STEP := "·at_most_step"
+# the bridge's theorems, between `(m == n) == yes` and `Equal(count, m, n)`, and the zero's add they rest on
+COUNT_EQUALS_ITSELF := "·count_equals_itself"
+COUNT_ZERO_ADD := "·count_zero_add"
+COUNT_EQUALS_SOUND := "·count_equals_sound"
+
+# --- the count's sums
+
+count_of(b: Building) as Term := named(b, COUNT)
+add(b: Building, left: Term, right: Term) as Term := called(b, ADD, [left, right])
+# Counts form a monoid under addition.
+count_sums(b: Building) as Monoid := {
+	count = count_of(b)
+	Monoid(b.c, count, named(b, COUNT_ZERO), named(b, ADD), t => zero_added(b, t), (x, y, z) => applied(b, COUNT_ASSOCIATIVE, [x, y, z]), (x, y) => applied(b, COUNT_COMMUTATIVE, [x, y]), hash_rank)
+}
+# `from == to` through known equations: from regrouped to their left sides' sum, then to their right sides'
+through(b: Building, from: Term, knowns: list<Identity>, to: Term) as Identity := {
+	known = knowns.drop(1).fold(knowns#1, (sum, i) => both_added(count_sums(b), sum, i))
+	followed(b.c, [distributed(b, from, known.left), known, distributed(b, known.right, to)])
+}
+
+# --- the count's products
+
+multiply(b: Building, left: Term, right: Term) as Term := called(b, MULTIPLY, [left, right])
+# `from == to` of two sums of counts with the same products of atoms once each is expanded
+distributed(b: Building, from: Term, to: Term) as Identity := {
+	there = expanded(b, from)
+	back = expanded(b, to)
+	followed(b.c, [there, rearranged(count_sums(b), there.right, back.right), flipped(b.c, back)])
+}
+# a sum of counts as a sum of products of atoms, each product in it expanded
+expanded(b: Building, t: Term) as Identity := {
+	summed = operands(b, t, ADD)
+	if summed != ø {
+		sides = summed!
+		return both_added(count_sums(b), expanded(b, sides#1), expanded(b, sides#2))
+	}
+	factors = operands(b, t, MULTIPLY) ?? return itself(b.c, count_of(b), t)
+	product_expanded(b, factors#1, factors#2)
+}
+/* `m·n` as a sum of products of atoms: a factor computing to zero gives zero, which a sum drops; a sum in either factor
+   is distributed and a factor computing to a successor taken one off, by the product's laws; a product of two atoms
+   has its factors in rank order */
+product_expanded(b: Building, m: Term, n: Term) as Identity := {
+	count = count_of(b)
+	zero = named(b, COUNT_ZERO)
+	product = multiply(b, m, n)
+	by_law = (name: text, given: list<Term>) => {
+		law = applied(b, name, given)
+		followed(b.c, [Identity(count, product, law.right, law.proof), expanded(b, law.right)])
+	}
+	if equal(b.c, n, zero) { return itself(b.c, count, product) }
+	if equal(b.c, m, zero) { return Identity(count, product, zero, called(b, ZERO_MULTIPLY, [n])) }
+	left_sum = operands(b, m, ADD)
+	if left_sum != ø {
+		sides = left_sum!
+		return by_law(MULTIPLY_DISTRIBUTIVE, [sides#1, sides#2, n])
+	}
+	right_sum = operands(b, n, ADD)
+	if right_sum != ø {
+		sides = right_sum!
+		return by_law(MULTIPLY_DISTRIBUTIVE_RIGHT, [m, sides#1, sides#2])
+	}
+	before_n = called(b, PREDECESSOR, [n])
+	if equal(b.c, n, successor(b, before_n)) {
+		sum = add(b, multiply(b, m, before_n), m)
+		return followed(b.c, [Identity(count, product, sum, reflexive(b.e, TYPE_LEVEL, count, sum)), expanded(b, sum)])
+	}
+	before_m = called(b, PREDECESSOR, [m])
+	if equal(b.c, m, successor(b, before_m)) {
+		return by_law(SUCCESSOR_MULTIPLY, [before_m, n])
+	}
+	if computed_rank(b, m) > computed_rank(b, n) {
+		return applied(b, MULTIPLY_COMMUTATIVE, [m, n])
+	}
+	itself(b.c, count, product)
+}
+# An atom's rank depends on its computed value, so `ups(natural(d))` and `d` take one place.
+computed_rank(b: Building, atom: Term) as int := hash_rank(computed(b.c, atom))
+
+# --- the count's laws
+
+# The count recursor produces a Prop by cases or by induction.
+induced(b: Building, motive: (Term) -> Term, base: Term, step: (Term, Term) -> Term, major: Term) as Term := counted(b, Zero, motive, base, step, major)
+# a theorem by the count's induction on one binder: its statement the motive at that binder's variable
+inducted(b: Building, name: text, binders: list<Local>, motive: (Term) -> Term, base: Term, step: (Term, Term) -> Term, major: Term) := theorem(b, name, binders, motive(major), () => induced(b, motive, base, step, major))
+count_laws_declared(b: Building) := {
+	count = count_of(b)
+	m = entered(b.c, "m", count)
+	n = entered(b.c, "n", count)
+	k = entered(b.c, "k", count)
+	# successor(m) + n == successor(m + n), by n
+	equation_inducted(b, SUCCESSOR_ADD, [m, n], j => add(b, successor(b, m.variable), j), j => successor(b, add(b, m.variable, j)), reflexive(b.e, TYPE_LEVEL, count, successor(b, m.variable)), (j, h) => successors(b, h))
+	# m + n == n + m, by n
+	equation_inducted(b, COUNT_COMMUTATIVE, [m, n], j => add(b, m.variable, j), j => add(b, j, m.variable), flipped(b.c, zero_added(b, m.variable)).proof, (j, h) => followed(b.c, [successors(b, h), flipped(b.c, successor_added(b, j, m.variable))]))
+	# (m + n) + k == m + (n + k), by k
+	both = add(b, m.variable, n.variable)
+	equation_inducted(b, COUNT_ASSOCIATIVE, [m, n, k], j => add(b, both, j), j => add(b, m.variable, add(b, n.variable, j)), reflexive(b.e, TYPE_LEVEL, count, both), (j, h) => successors(b, h))
+	at_most_laws_declared(b, m, n, k)
+	multiply_laws_declared(b, m, n, k)
+}
+/* a count equation by induction on its last binder, `left(j) == right(j)`: its base by computing, each step made from
+   the equation at the count before */
+equation_inducted(b: Building, name: text, binders: list<Local>, left: (Term) -> Term, right: (Term) -> Term, base: Term, step: (Term, Identity) -> Identity) := {
+	count = count_of(b)
+	inducted(b, name, binders, j => counts_equal(b, left(j), right(j)), base, (j, h) => step(j, Identity(count, left(j), right(j), h)).proof, binders.last().variable)
+}
+# `h.left + x == to`: x added to both sides of h, the sum regrouped
+added_to(b: Building, h: Identity, x: Term, to: Term) as Identity := followed(b.c, [mapped(b.c, count_of(b), z => add(b, z, x), h), rearranged(count_sums(b), add(b, h.right, x), to)])
+/* the count's product laws, each by induction on its last binder: a product by a successor is the product by the
+   count before plus the other factor */
+multiply_laws_declared(b: Building, m: Local, n: Local, k: Local) := {
+	count = count_of(b)
+	zero = named(b, COUNT_ZERO)
+	zero_same = reflexive(b.e, TYPE_LEVEL, count, zero)
+	mv = m.variable
+	nv = n.variable
+	# 0·n == 0
+	equation_inducted(b, ZERO_MULTIPLY, [n], j => multiply(b, zero, j), j => zero, zero_same, (j, h) => h)
+	# successor(m)·n == m·n + n: successor(m)·successor(j) is successor(successor(m)·j + m)
+	equation_inducted(b, SUCCESSOR_MULTIPLY, [m, n], j => multiply(b, successor(b, mv), j), j => add(b, multiply(b, mv, j), j), zero_same, (j, h) => successors(b, added_to(b, h, mv, add(b, add(b, multiply(b, mv, j), mv), j))))
+	# m·n == n·m
+	equation_inducted(b, MULTIPLY_COMMUTATIVE, [m, n], j => multiply(b, mv, j), j => multiply(b, j, mv), flipped(b.c, applied(b, ZERO_MULTIPLY, [mv])).proof, (j, h) => {
+		successor_product = applied(b, SUCCESSOR_MULTIPLY, [j, mv])
+		followed(b.c, [added_to(b, h, mv, successor_product.right), flipped(b.c, successor_product)])
+	})
+	# (m + n)·k == m·k + n·k
+	both = add(b, mv, nv)
+	equation_inducted(b, MULTIPLY_DISTRIBUTIVE, [m, n, k], j => multiply(b, both, j), j => add(b, multiply(b, mv, j), multiply(b, nv, j)), zero_same, (j, h) => added_to(b, h, both, add(b, add(b, multiply(b, mv, j), mv), add(b, multiply(b, nv, j), nv))))
+	# m·(n + k) == m·n + m·k
+	first = multiply(b, mv, nv)
+	equation_inducted(b, MULTIPLY_DISTRIBUTIVE_RIGHT, [m, n, k], j => multiply(b, mv, add(b, nv, j)), j => add(b, first, multiply(b, mv, j)), reflexive(b.e, TYPE_LEVEL, count, first), (j, h) => added_to(b, h, mv, add(b, first, add(b, multiply(b, mv, j), mv))))
+}
+at_most(b: Building, left: Term, right: Term) as Term := called(b, AT_MOST, [left, right])
+# `at_most(l + j, r + j) == at_most(l, r)`
+at_most_shifted(b: Building, l: Term, r: Term, j: Term) as Identity := applied(b, AT_MOST_SHIFTED, [l, r, j])
+# `at_most(a, c) == at_most(b, d)` from `a == b` and `c == d`
+at_most_both(b: Building, first: Identity, second: Identity) as Identity := mapped_both(b.c, truth_of(b), (l, r) => at_most(b, l, r), first, second)
+# `successor(m) + n == successor(m + n)`
+successor_added(b: Building, m: Term, n: Term) as Identity := applied(b, SUCCESSOR_ADD, [m, n])
+at_most_laws_declared(b: Building, m: Local, n: Local, k: Local) := {
+	count = count_of(b)
+	truth = truth_of(b)
+	zero = named(b, COUNT_ZERO)
+	# at_most(m + k, n + k) == at_most(m, n), by k: two successors compare as the counts before them
+	shifted = (j: Term) => truths_equal(b.e, at_most(b, add(b, m.variable, j), add(b, n.variable, j)), at_most(b, m.variable, n.variable))
+	inducted(b, AT_MOST_SHIFTED, [m, n, k], shifted, reflexive(b.e, TYPE_LEVEL, truth, at_most(b, m.variable, n.variable)), (j, h) => h, k.variable)
+	# at_most(m, m + k) == yes: as at_most(0 + m, k + m), which is at_most(0, k)
+	widened = at_most_both(b, flipped(b.c, zero_added(b, m.variable)), count_sums(b).order_law(m.variable, k.variable))
+	theorem(b, AT_MOST_ADD, [m, k], truth_stated(b.e, at_most(b, m.variable, add(b, m.variable, k.variable))), () => followed(b.c, [widened, at_most_shifted(b, zero, k.variable, m.variable)]).proof)
+	# at_most(m, n) == yes -> n == m + (n - m), by m for every n, each by n's cases
+	refilled = (i: Term, j: Term) => add(b, i, called(b, SUBTRACT, [j, i]))
+	split_at = (i: Term, j: Term) => counts_equal(b, j, refilled(i, j))
+	paired_law(b, AT_MOST_SPLIT, (i, j) => [truth_stated(b.e, at_most(b, i, j))], split_at, (j, proofs) => flipped(b.c, zero_added(b, j)).proof, (i, proofs) => refuted(b, split_at(successor(b, i), zero), proofs#1), (i, l, before, proofs) => {
+		fixed = applied(b, SUCCESSORS_SUBTRACT, [l, i])
+		followed(b.c, [successors(b, Identity(count, l, refilled(i, l), apply_all(before, proofs))), flipped(b.c, successor_added(b, i, fixed.right)), mapped(b.c, count, z => add(b, successor(b, i), z), flipped(b.c, fixed))]).proof
+	})
+	# not at_most(m, n) -> at_most(n + 1, m), by m for every n, each by n's cases
+	one = successor(b, zero)
+	beyond_at = (i: Term, j: Term) => truth_stated(b.e, at_most(b, add(b, j, one), i))
+	paired_law(b, AT_MOST_BEYOND, (i, j) => [truth_stated(b.e, called(b, NEGATED, [at_most(b, i, j)]))], beyond_at, (j, proofs) => refuted(b, beyond_at(zero, j), proofs#1), (i, proofs) => yes_holds(b), (i, j, before, proofs) => apply_all(before, proofs))
+}
+/* `at_most(m + p, n + q) == yes` from `at_most(m, n) == yes` and `at_most(p, q) == yes`: n is m + (n - m) and q is
+   p + (q - p), so n + q is (m + p) plus both differences */
+at_most_summed(b: Building, first: Identity, second: Identity) as Identity := {
+	count = count_of(b)
+	split = (known: Identity) => {
+		applied(b, AT_MOST_SPLIT, arguments(known.left) + [known.proof])
+	}
+	lower = add(b, arguments(first.left)#1, arguments(second.left)#1)
+	splits = [split(first), split(second)]
+	parts = both_added(count_sums(b), splits#1, splits#2)
+	differences = add(b, arguments(splits#1.right)#2, arguments(splits#2.right)#2)
+	upper = followed(b.c, [parts, rearranged(count_sums(b), parts.right, add(b, lower, differences))])
+	widened = mapped(b.c, truth_of(b), x => at_most(b, lower, x), upper)
+	followed(b.c, [widened, applied(b, AT_MOST_ADD, [lower, differences])])
+}
+/* a theorem of two counts m and n under premises, by both counts at once (counting.wap paired): each arm given the
+   premises' proofs */
+paired_law(b: Building, name: text, premised: (Term, Term) -> list<Term>, concluded: (Term, Term) -> Term, at_zero: (Term, list<Term>) -> Term, at_first: (Term, list<Term>) -> Term, at_both: (Term, Term, Term, list<Term>) -> Term) := {
+	count = count_of(b)
+	zero = named(b, COUNT_ZERO)
+	motive = (i: Term, j: Term) => pis(premise_locals(b, premised(i, j)), concluded(i, j))
+	zero_arm = function_of(b, "n", count, j => assuming_all(b, premised(zero, j), proofs => at_zero(j, proofs)))
+	first_arm = (i: Term) => assuming_all(b, premised(successor(b, i), zero), proofs => at_first(i, proofs))
+	both_arm = (i: Term, j: Term, before: Term) => assuming_all(b, premised(successor(b, i), successor(b, j)), proofs => at_both(i, j, before, proofs))
+	m = entered(b.c, "m", count)
+	n = entered(b.c, "n", count)
+	premises = premise_locals(b, premised(m.variable, n.variable))
+	every = paired(b, Zero, motive, zero_arm, first_arm, both_arm, m.variable)
+	theorem(b, name, [m, n] + premises, concluded(m.variable, n.variable), () => apply_all(every, [n.variable] + variables(premises)))
+}
+
+# --- the count's division
+
+/* the count's division laws, each by induction on its dividend: what the Divide shortcut's recursion equations
+   (kernel/counting.wap) give for every count, not only for numerals */
+division_laws_declared(b: Building) := {
+	count = count_of(b)
+	m = entered(b.c, "m", count)
+	k = entered(b.c, "k", count)
+	at_most_step_declared(b)
+	quotient = (dividend: Term, divisor: Term) => called(b, DIVIDE, [dividend, divisor])
+	remainder = (dividend: Term, divisor: Term) => called(b, REMAINDER, [dividend, divisor])
+	theorem(b, COUNT_DIVISION, [m, k], counts_equal(b, add(b, multiply(b, quotient(m.variable, k.variable), k.variable), remainder(m.variable, k.variable)), m.variable), () => division_identity_proof(b, m.variable, k.variable))
+	theorem(b, DIVIDED_BY_ZERO, [m], counts_equal(b, quotient(m.variable, named(b, COUNT_ZERO)), named(b, COUNT_ZERO)), () => induced(b, j => counts_equal(b, quotient(j, named(b, COUNT_ZERO)), named(b, COUNT_ZERO)), reflexive(b.e, TYPE_LEVEL, count, named(b, COUNT_ZERO)), unchanged, m.variable))
+	theorem(b, REMAINDER_BOUND, [m, k], truth_stated(b.e, at_most(b, remainder(m.variable, successor(b, k.variable)), k.variable)), () => remainder_bound_proof(b, m.variable, k.variable))
+}
+/* a proof of `stated(r)`, r the remainder by k at m's successor, by whether m % k returns there: at_no given the
+   proof that it does not, at_yes that it does */
+remainder_step(b: Building, m: Term, k: Term, stated: (Term) -> Term, at_no: (Term) -> Term, at_yes: (Term) -> Term) as Term := truth_cases(b, returns_at(b, m, k), y => stated(remainder_after(b, y, called(b, REMAINDER, [m, k]))), at_no, at_yes)
+# `(m ÷ k)·k + m % k == m`, by m: at a return the quotient's successor adds k, the remainder's successor
+division_identity_proof(b: Building, dividend: Term, divisor: Term) as Term := {
+	count = count_of(b)
+	quotient = (j: Term) => called(b, DIVIDE, [j, divisor])
+	remainder = (j: Term) => called(b, REMAINDER, [j, divisor])
+	identity = (j: Term) => counts_equal(b, add(b, multiply(b, quotient(j), divisor), remainder(j)), j)
+	induced(b, identity, called(b, ZERO_MULTIPLY, [divisor]), (j, h) => {
+		product = multiply(b, quotient(j), divisor)
+		grown = successors(b, Identity(count, add(b, product, remainder(j)), j, h))
+		stated = (y: Term) => counts_equal(b, add(b, multiply(b, branched(b, count, y, successor(b, quotient(j)), quotient(j)), divisor), remainder_after(b, y, remainder(j))), successor(b, j))
+		returned = (known: Term) => {
+			reached = applied(b, COUNT_EQUALS_SOUND, [successor(b, remainder(j)), divisor, known])
+			followed(b.c, [applied(b, SUCCESSOR_MULTIPLY, [quotient(j), divisor]), mapped(b.c, count, z => add(b, product, z), flipped(b.c, reached)), grown]).proof
+		}
+		truth_cases(b, returns_at(b, j, divisor), stated, known => grown.proof, returned)
+	}, dividend)
+}
+# `m % (k + 1) <= k`, by m: a remainder that does not return is no k, so its successor is at most k
+remainder_bound_proof(b: Building, dividend: Term, bound: Term) as Term := {
+	divisor = successor(b, bound)
+	remainder = (j: Term) => called(b, REMAINDER, [j, divisor])
+	induced(b, j => truth_stated(b.e, at_most(b, remainder(j), bound)), yes_holds(b), (j, h) => remainder_step(b, j, divisor, r => truth_stated(b.e, at_most(b, r, bound)), short => called(b, AT_MOST_STEP, [remainder(j), bound, h, short]), reached => yes_holds(b)), dividend)
+}
+/* at_most(r, k) == yes -> equals(r, k) == no -> at_most(r + 1, k) == yes. At zero, zero equals zero, and one is at
+   most every successor */
+at_most_step_declared(b: Building) := {
+	truths = b.e.literals!
+	zero = named(b, COUNT_ZERO)
+	unequal = (i: Term, j: Term) => truths_equal(b.e, called(b, EQUALS, [i, j]), truths.no_case)
+	stepped = (i: Term, j: Term) => truth_stated(b.e, at_most(b, successor(b, i), j))
+	same = assuming(b, unequal(zero, zero), d => refuted(b, stepped(zero, zero), flipped(b.c, Identity(truths.truth, truths.yes_case, truths.no_case, d)).proof))
+	at_zero = (k: Term, proofs: list<Term>) => apply(induced(b, j => pis(premise_locals(b, [unequal(zero, j)]), stepped(zero, j)), same, (j, r) => assuming(b, unequal(zero, successor(b, j)), d => yes_holds(b)), k), proofs#2)
+	paired_law(b, AT_MOST_STEP, (i, j) => [truth_stated(b.e, at_most(b, i, j)), unequal(i, j)], stepped, at_zero, (i, proofs) => refuted(b, stepped(successor(b, i), zero), proofs#1), (i, j, before, proofs) => apply_all(before, proofs))
+}
+
+# --- the bridge between `(m == n) == yes` and `Equal(count, m, n)`
+
+# `successor(left) == successor(right)` from `left == right`
+successors(b: Building, i: Identity) as Identity := mapped(b.c, named(b, COUNT), t => successor(b, t), i)
+# `zero + t == t`
+zero_added(b: Building, t: Term) as Identity := applied(b, COUNT_ZERO_ADD, [t])
+count_bridge_declared(b: Building) := {
+	count = named(b, COUNT)
+	zero = named(b, COUNT_ZERO)
+	n = entered(b.c, "n", count)
+	theorem(b, COUNT_EQUALS_ITSELF, [n], told_equal(b, EQUALS, n.variable, n.variable), () => induced(b, k => told_equal(b, EQUALS, k, k), yes_holds(b), (k, h) => h, n.variable))
+	equation_inducted(b, COUNT_ZERO_ADD, [n], k => add(b, zero, k), k => k, reflexive(b.e, TYPE_LEVEL, count, zero), (k, h) => successors(b, h))
+	# Counts that equals says yes to are equal, by induction on m for every n and by cases on n.
+	told_at = (i: Term, j: Term) => told_equal(b, EQUALS, i, j)
+	at_zero = (k: Term, proofs: list<Term>) => apply_all(induced(b, j => pis(premise_locals(b, [told_at(zero, j)]), counts_equal(b, zero, j)), assuming(b, told_at(zero, zero), h => reflexive(b.e, TYPE_LEVEL, count, zero)), (j, r) => assuming(b, told_at(zero, successor(b, j)), h => refuted(b, counts_equal(b, zero, successor(b, j)), h)), k), proofs)
+	paired_law(b, COUNT_EQUALS_SOUND, (i, j) => [told_at(i, j)], (i, j) => counts_equal(b, i, j), at_zero, (i, proofs) => refuted(b, counts_equal(b, successor(b, i), zero), proofs#1), (i, j, before, proofs) => successors(b, Identity(count, i, j, apply_all(before, proofs))).proof)
+}

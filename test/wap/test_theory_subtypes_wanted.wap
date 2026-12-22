@@ -1,0 +1,34 @@
+# subtypes through the elaborator's door, as wiki/subtype.md writes them: with operators
+# Source: wiki/subtype.md, wiki/type.md "Proved or checked"
+use test.check
+use test.wap.scripted
+
+CHAR := "type char = text where #it == 1\n"
+VECTOR := "type vector(T, n: nat) = list<T> where #it == n\n"
+check("a parameter's condition proves the value made of it", elaborated("initial", CHAR + "initial(name: text where #it > 0): char := name#1\ntype of initial"), "(name: text where #it > 0) -> char")
+DOT := VECTOR + "dot(a: vector(nat, n), b: vector(nat, n)): nat := sum(a .* b)\n"
+check("two vectors of one length", elaborated("dot", DOT + "law dot_is: dot([1, 2, 3], [4, 5, 6]) == 32 := refl"), "")
+check("two vectors of two lengths are refused", refused_by(elaborated("dot_lengths", DOT + "x := dot([1, 2, 3], [4, 5])")), "refused by condition")
+
+# a result type is filled with the arguments as written (wiki/type.md "Dependent Types": append's `vector(T, m + n)`)
+APPEND := VECTOR + "two() := [1, 2]\nthree() := [3]\nappend(a: vector(T, m), b: vector(T, n)): vector(T, m + n) := a + b\n"
+check("an append of two vectors is a vector of the two lengths' sum", elaborated("append_sized", APPEND + "x: vector(int, 3) = append(two(), three())"), "")
+check("an append of two vectors is no vector of another length", refused_by(elaborated("append_unsized", APPEND + "x: vector(int, 2) = append(two(), three())")), "refused by condition")
+# a vector is a list where a list<T> is wanted, its T found from the vector's items
+check("a vector goes where a list of its items' type is wanted", elaborated("vector_as_list", VECTOR + "total(a: vector(number, n)): number := sum(a)\nheaded(xs: list<T>): T := xs#1\ny: number = headed([1.5, 2.5])\n" + "headed_of(a: vector(number, n)): number := headed(a)"), "")
+# wiki/function-kinds.md: ↣ ↠ ⤖ name the injections, surjections and bijections, subtypes of a function type; ≃ the equivalences
+check("a function giving different results for different arguments is an injection", elaborated("injection", "next: nat ↣ nat := x -> x + 1\ntype of next"), "injection(nat, nat)")
+check("a function that is not injective is refused, naming injective", grepped(elaborated("not_injective", "zero: nat ↣ nat := x -> 0"), "refused").contains("injective"), yes)
+check("a function that undoes itself is a bijection", elaborated("bijection", "flip: bool ⤖ bool := b -> not b\ntype of flip"), "bijection(bool, bool)")
+check("a function reaching every value is a surjection", elaborated("surjection", "halve: nat ↠ nat := n -> n ÷ 2\ntype of halve"), "surjection(nat, nat)")
+check("an equivalence holds a function and the function back", elaborated("equivalence", "flipped: bool ≃ bool := equivalence(to: b -> not b, from: b -> not b)\nprint flipped.from(no)"), "yes")
+
+# a function over a subtype's values computes in a law, never assumed. Source: wiki/subtype.md (a value of a subtype is a
+# value of its parent)
+check("a function over a subtype whose condition the kernel only assumes computes", verified("strip_assumed_condition", "axiom odd(n: int): bool\ntype odd_number = int where odd(it)\nf(n: odd_number): int := n + 1\nlaw r(n: odd_number): f(n) == n + 1"), "r: Proved")
+check("a function value over a subtype computes", verified("strip_lambda", "run_on(f: (nat) -> int, n: nat): int := f(n)\nlaw r: run_on(m => m + 1, 2) == 3 := refl"), "r: Proved")
+check("a value narrowed by an if computes where the subtype is wanted", verified("strip_flow", "g(n: nat): int := n\nf(x: int): int := if x >= 0 then g(x) else 0\nlaw r: f(3) == 3 := refl"), "r: Proved")
+check("an overload chosen by a condition computes", verified("strip_overload", "pick(n: nat where it == 1): int := 10\npick(n: int): int := 20\nlaw r: pick(1) == 10 := refl"), "r: Proved")
+check("a name given a subtype's value in a block computes", verified("strip_let", "f(n: nat): int := { m: nat = n; m + 1 }\nlaw r: f(2) == 3 := refl"), "r: Proved")
+check("a recursive function over a subtype computes", verified("strip_recursive", "down(n: nat): int := if n == 0 then 0 else down(n - 1)\nlaw r: down(3) == 0 := refl"), "r: Proved")
+check("a value narrowed by an if statement computes where a return gives it to the subtype", verified("strip_return", "g(n: nat): int := n\nf(x: int): int := {\n\tif x >= 0 { return g(x) }\n\t0\n}\nlaw r: f(3) == 3 := refl"), "r: Proved")

@@ -1,0 +1,10 @@
+# The laws of the math module (math.wap), read by `wap verify`.
+use math
+
+law lcm_zero(a: int): lcm(a, 0) == 0
+
+# clamp keeps a value between its bounds
+law clamp_above_low(x: int, low: int, high: int): low <= high implies low <= clamp(x, low, high)
+law clamp_below_high(x: int, low: int, high: int): low <= high implies clamp(x, low, high) <= high
+
+law sign_bounded(x: float): abs(sign(x)) <= 1

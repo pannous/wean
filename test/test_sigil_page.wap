@@ -1,0 +1,4 @@
+# the examples of wiki/sigil.md, each as the page writes it
+use test.check
+
+check("× is *, and binds tighter than +", 2+3×4==14, yes)

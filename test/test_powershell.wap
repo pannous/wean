@@ -1,0 +1,33 @@
+# PowerShell's object pipeline over lists of records (lib/powershell.wap): cmdlets are words chained by dots.
+use powershell
+use test.check
+
+processes = [{
+	name: "init"
+	cpu: 0.5
+}, {
+	name: "chrome"
+	cpu: 12.5
+}, {
+	name: "code"
+	cpu: 7.5
+}, {
+	name: "idle"
+	cpu: 99.0
+}]
+busy = processes.where_object(p => p["cpu"] > 5.0)
+check("Where-Object keeps the records the condition holds for", busy.map(p => p["name"]), ["chrome", "code", "idle"])
+check("Sort-Object -Descending reverses the order", processes.sort_object_descending("cpu").select_first(2).map(p => p["name"]), ["idle", "chrome"])
+check("Select-Object keeps the named properties only", processes.select_object(["name"]).select_first(1), [{
+	name: "init"
+}])
+check("a missing property is ø", processes.select_object(["pid"]).select_first(1)[0]["pid"], ø)
+check("Select-Object -Last takes from the end", processes.select_last(1).map(p => p["name"]), ["idle"])
+check("Select-Object -Skip drops from the start", processes.select_skip(3).map(p => p["name"]), ["idle"])
+check("Group-Object gives name, count and group in order of appearance", processes.group_object("name").map(g => g["count"]), [1, 1, 1, 1])
+measured = processes.measure_object("cpu")
+check("Measure-Object counts, sums and averages", [measured["count"], measured["sum"], measured["average"]], [4, 119.5, 29.875])
+check("Measure-Object gives the extremes", [measured["minimum"], measured["maximum"]], [0.5, 99.0])
+check("Measure-Object of no records only counts", processes.where_object(p => no).measure_object("cpu"), { count: 0 })
+check("Format-List writes name : value, the names padded", [{ a: 1, bb: 2 }].format_list(), "a  : 1\nbb : 2")
+

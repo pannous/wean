@@ -1,0 +1,53 @@
+/* PowerShell's object pipeline over lists of records (maps): `use powershell`. A cmdlet Verb-Noun is the word
+   verb_noun, its parameters the arguments, and the pipe | a dot, as wap chains a list's words:
+     Get-Process | Where-Object CPU -gt 5 | Sort-Object CPU -Descending | Select-Object Name, CPU -First 3 | Format-Table
+     processes.where_object(p => p["cpu"] > 5).sort_object_descending("cpu").select_object(["name", "cpu"]).select_first(3).format_table()
+   A property is named by its key; PowerShell's case-insensitive names are wap's exact keys. */
+use tables
+
+# the way Format-List joins a property to its value, and the blank line between two records
+LIST_SEPARATOR := " : "
+RECORD_GAP := "\n\n"
+
+# Where-Object: the records the condition keeps
+where_object(records: list<map<text, any>>, condition: (map<text, any>) -> bool) as list<map<text, any>> := records.filter(condition)
+# ForEach-Object: each record made something else
+foreach_object(records: list<map<text, any>>, f: (map<text, any>) -> any) as list<any> := records.map(f)
+# Select-Object Name, CPU: each record with only these properties, in this order (a missing one ø, as PowerShell's $null)
+select_object(records: list<map<text, any>>, properties: list<text>) as list<map<text, any>> := records.map(record => selected(record, properties))
+selected(record: map<text, any>, properties: list<text>) as map<text, any> := {
+	kept: map<text, any> = {}
+	for property in properties { kept[property] = if record.has(property) then record[property] else ø }
+	kept
+}
+# Select-Object -First n, -Last n, -Skip n, -Unique
+select_first(records: list<map<text, any>>, n: int) as list<map<text, any>> := records[(0) .. min(n, #records)]
+select_last(records: list<map<text, any>>, n: int) as list<map<text, any>> := records[(max(0, #records - n)) .. #records]
+select_skip(records: list<map<text, any>>, n: int) as list<map<text, any>> := records[(min(n, #records)) .. #records]
+select_unique(records: list<map<text, any>>) as list<map<text, any>> := records.unique()
+# Sort-Object CPU [-Descending]: by a property's value, ties in their order (descending: reversed, as without -Stable)
+sort_object(records: list<map<text, any>>, property: text) as list<map<text, any>> := records.sorted(by: record => record[property])
+sort_object_descending(records: list<map<text, any>>, property: text) as list<map<text, any>> := sort_object(records, property).reverse()
+# Group-Object Country: one record a value, in order of appearance: {name, count, group}, as PowerShell's GroupInfo
+group_object(records: list<map<text, any>>, property: text) as list<map<text, any>> := {
+	names = records.map(record => record[property]).unique()
+	names.map(name => grouped(name, records.filter(record => record[property] == name)))
+}
+grouped(name: any, group: list<map<text, any>>) as map<text, any> := { name: name, count: #group, group: group }
+# Measure-Object CPU -Sum -Average -Minimum -Maximum: all four at once, with the count; no records, no sum
+measure_object(records: list<map<text, any>>, property: text) as map<text, any> := {
+	values: list<float> = records.map(record => record[property] as float)
+	if #values == 0 { return { count: 0 } }
+	total = values.sum()
+	{ count: #values, sum: total, average: total / #values, minimum: values.min(), maximum: values.max() }
+}
+# Format-Table: the records as an aligned table, the keys of the first its headers (lib/tables.wap)
+format_table(records: list<map<text, any>>) as text := table_text(records)
+/* Format-List: each record's properties one a line, `name : value`, the names padded to the longest; a blank line
+   between records */
+format_list(records: list<map<text, any>>) as text := records.map(listed).join(RECORD_GAP)
+listed(record: map<text, any>) as text := {
+	width = record.keys.map(key => display_width(key)).max()
+	record.keys.map(key => pad_display(key, width) + LIST_SEPARATOR + cell_text(record[key])).join("\n")
+}
+

@@ -1,0 +1,339 @@
+/* The types: the standard language every program gets, as whole definitions with their bodies (AGENTS.md
+   "Layers"). A built-in is declared here like any function; its body is a primitive, `prim`, where warp ends and wasm
+   or the host begins: a wasm instruction (`prim i64.add(a, b)`), a conversion, or a host word (`prim print_text(t)`),
+   so `a + b` is an ordinary call whose int overload happens to be one instruction. The compiler knows none of these
+   names: the declare stage reads their signatures from this file, the emitter their bodies. A module it uses holds words
+   programs do not see. */
+
+use types.floats
+use types.host
+use types.big
+
+/* `a ≈ b` holds within RELATIVE_TOLERANCE of either side, the looser `a ~ b` within ROUGH_TOLERANCE, both within
+   ABSOLUTE_TOLERANCE near zero */
+RELATIVE_TOLERANCE := 0.000000001
+ROUGH_TOLERANCE := 0.01
+ABSOLUTE_TOLERANCE := 0.000000000001
+# how many values a word of 32 bits holds, 2^32: its unsigned reading is its signed one plus this where negative
+WORD32_VALUES := 4294967296
+
+# a text written to the standard output, then a line end
+print(t: text) := write(t, STANDARD_OUTPUT, yes)
+# any other value printed as its text: `print 1 + 2` prints 3
+print(x: T) := print(text(x))
+# a text written to the standard output, no line end after it (wiki/Features.md)
+puts(t: text) := write(t, STANDARD_OUTPUT, no)
+# a text written to the standard error, then a line end; the program goes on
+eprint(t: text) := write(t, STANDARD_ERROR, yes)
+# a got-it note on the standard error: `hint "write a + b for a plus b"` prints "hint: write a + b for a plus b"
+hint(message: text) := eprint("hint: " + message)
+# the program stopped with a message on the standard error, then a line end; it never finishes
+raise(message: text) as never := prim raise_text(message)
+/* any other value raised, its text beside it for a raise no try catches: `try { raise 42 } catch e { e + 1 }` is 43; a
+   build keeping values in the memory holds no any and raises texts only (wiki/Error.md) */
+raise(value: any) as never := prim raise_value(value, text(value))
+# a raised value read as text, what `catch e { e.message }` gives for `raise "boom"`
+message(t: text) as text := t
+message(e: any) as text := text(e)
+/* the proof that the condition holds, computed when the program runs, else the message raised: the code after
+   `assert(n > 0)` knows n > 0 (wiki/decidability.md "Data from a proof") */
+assert(holds: bool, message: text): holds := if holds then refl else raise message
+# DEBT: two functions stand in for `assert(holds, message: text = "assertion failed")`, as the seed does not lower default parameters in the types module yet.
+assert(holds: bool): holds := assert(holds, "assertion failed")
+
+/* arithmetic and comparisons of ints and of floats, each one wasm instruction; a call picks the overload its
+   arguments' types fit
+   DEBT: an int and a float mixed are refused: `1 + 2.5` finds no `+` taking (int, float), since overloads are chosen
+     by exact types and no int-to-float conversion exists. Fix: that conversion, in typing, not mixed overloads. */
++(a: int, b: int) as int := prim int.add(a, b)
+-(a: int, b: int) as int := prim int.sub(a, b)
+*(a: int, b: int) as int := prim int.mul(a, b)
+/* the slow words of int's rows, called where an operand or the result is no small int: they compute on big ints
+   (types/big.wap), and the result is small again wherever it fits */
+carried_sum(a: int, b: int) as int := int_of(added(big(a), big(b)))
+carried_difference(a: int, b: int) as int := int_of(added(big(a), negated(big(b))))
+carried_product(a: int, b: int) as int := int_of(multiplied(big(a), big(b)))
+carried_quotient(a: int, b: int) as int := int_of(truncated(big(a), big(b))#1)
+carried_remainder(a: int, b: int) as int := int_of(truncated(big(a), big(b))#2)
+carried_below(a: int, b: int) as bool := order(big(a), big(b)) < 0
+carried_not_above(a: int, b: int) as bool := order(big(a), big(b)) <= 0
+carried_above(a: int, b: int) as bool := order(big(a), big(b)) > 0
+carried_not_below(a: int, b: int) as bool := order(big(a), big(b)) >= 0
+/* the bits of ints past the small ones, as in two's complement with the sign running on forever: two ints' bits
+   combined half word by half word; a shift a product or a floor quotient by a power of two; `>>>` reads a negative int
+   as the 64-bit word it is */
+carried_and(a: int, b: int) as int := by_halves(a, b, (x, y) => x & y)
+carried_or(a: int, b: int) as int := by_halves(a, b, (x, y) => x | y)
+carried_xor(a: int, b: int) as int := by_halves(a, b, (x, y) => x xor y)
+by_halves(a: int, b: int, bits: (int, int) -> int) as int := bits(a >> HALF_BITS, b >> HALF_BITS) * HALF + bits(a % HALF, b % HALF)
+carried_shifted(a: int, count: int) as int := if count < 0 then a >> -count else a * 2 ^ count
+carried_shifted_right(a: int, count: int) as int := if count < 0 then a << -count else a ÷ 2 ^ count
+carried_unsigned_shifted(a: int, count: int) as int := (if a < 0 then a % 2 ^ 64 else a) >> count
+# an int written past the small ints, made from its digits when the program runs (core/emit/values.wap)
+int_of_digits(written: text) as int := int_of_text(written)
+<<(a: int, b: int) as int := prim int.shl(a, b)
+# a shift right keeps the sign; >>> shifts zeros in, the bits read as unsigned: `-1 >>> 60` is 15
+>>(a: int, b: int) as int := prim int.shr(a, b)
+>>>(a: int, b: int) as int := prim int.shr_u(a, b)
+# the bits of two ints combined (wiki/function.md): `5 | 3` is 7, `5 & 3` is 1
+|(a: int, b: int) as int := prim int.or(a, b)
+&(a: int, b: int) as int := prim int.and(a, b)
+|>(x: T, f: (T) -> R) as R := f(x)
+|(x: T, f: (T) -> R) as R := x |> f
+# exclusive or: of two ints bit by bit, `5 xor 3` is 6; of two bools yes when they differ
+xor(a: int, b: int) as int := prim int.xor(a, b)
+xor(a: bool, b: bool) as bool := a != b
+nand(a: bool, b: bool) as bool := not (a and b)
+# an int's sign turned: `-x`
+-(x: int) as int := 0 - x
+# a number's distance from zero: `abs(-3)` is 3, `abs(-2.5)` 2.5
+abs(x: int) as int := if x < 0 then (-x) else x
+/* the Euclidean quotient and remainder of ints, warp's (wiki/Footguns.md "Negative modulo"): the remainder is never
+   negative, 0 ≤ r < |b|, and a == b * (a ÷ b) + a % b: `-7 % 3` is 2, `7 % -3` is 1, `-7 ÷ 2` is -4, `7 ÷ -3` is -2 */
+÷(a: int, b: int) as int := {
+	q = truncated_quotient(a, b)
+	euclidean(truncated_remainder(a, b), b, q, q - 1, q + 1)
+}
+%(a: int, b: int) as int := {
+	r = truncated_remainder(a, b)
+	euclidean(r, b, r, r + b, r - b)
+}
+/* the Euclidean value of a truncated division of remainder r by b: kept where r is not negative, else the one moved
+   by b's sign */
+euclidean(r: int, b: int, kept: int, at_positive: int, at_negative: int) as int := {
+	if r >= 0 then kept
+	else if b > 0 then at_positive
+	else at_negative
+}
+# the remainder of the truncated quotient, of the dividend's sign: `-7 rem 3` and `-7 ⦼ 3` are -1
+rem(a: int, b: int) as int := truncated_remainder(a, b)
+==(a: int, b: int) as bool := prim i64.eq(a, b)
+!=(a: int, b: int) as bool := prim i64.ne(a, b)
+<(a: int, b: int) as bool := prim int.lt(a, b)
+>(a: int, b: int) as bool := prim int.gt(a, b)
+<=(a: int, b: int) as bool := prim int.le(a, b)
+>=(a: int, b: int) as bool := prim int.ge(a, b)
++(a: float, b: float) as float := prim f64.add(a, b)
+-(a: float, b: float) as float := prim f64.sub(a, b)
+*(a: float, b: float) as float := prim f64.mul(a, b)
+/(a: float, b: float) as float := prim f64.div(a, b)
+# a float's remainder, never negative as an int's: `7.5 % 2.0` is 1.5, `-7.5 % 2.0` is 0.5
+%(a: float, b: float) as float := a - abs(b) * floor(a / abs(b))
+# a power by squaring, `2 ^ 10` is 1024, `1.5 ^ 2` is 2.25; a float's negative power is its inverse's, an int's is no int
+@kernel(int.power) ^(a: int, b: int) as int := if b < 0 then raise "an int's negative power is no int; write a float: 2.0 ^ -1" else powered(a, b, 1)
+^(a: float, b: int) as float := if b < 0 then 1.0 / powered(a, 0 - b, 1.0) else powered(a, b, 1.0)
+# a float to a power that is a float: 2.0 ^ 0.5 is √2
+^(a: float, b: float) as float := exp(b * log(a))
+# a power of a whole exponent, `2↑3` is 8, and a log to a base, `8↓2` is 3 (wiki/operator.md)
+↑(a: int, n: int) as int := a ^ n
+↑(a: float, n: int) as float := a ^ n
+↓(x: float, base: float) as float := log(x, base)
+==(a: float, b: float) as bool := prim f64.eq(a, b)
+!=(a: float, b: float) as bool := prim f64.ne(a, b)
+<(a: float, b: float) as bool := prim f64.lt(a, b)
+>(a: float, b: float) as bool := prim f64.gt(a, b)
+<=(a: float, b: float) as bool := prim f64.le(a, b)
+>=(a: float, b: float) as bool := prim f64.ge(a, b)
+
+# texts: equal when their bytes are, joined by +
+!=(a: text, b: text) as bool := not(a == b)
+/* any two values of one type are equal by that type's equals (traits.wap), field by field unless the type defines its
+   own; the overloads above are the plain values' own */
+==(a: T, b: T) as bool := equals(a, b)
+!=(a: T, b: T) as bool := not(a == b)
+# any two values of one type are ordered by that type's <: the other three orders follow from it
+>(a: T, b: T) as bool := b < a
+<=(a: T, b: T) as bool := not(b < a)
+>=(a: T, b: T) as bool := not(a < b)
+# a case's name, `Bracket.Round` is "Round", which shows it too where its cases have no fields (sugar/records.wap)
+text(e: enum) as text := prim case_name(e)
+show(e: enum) as text := prim case_name(e)
+# a type value is the text that shows it, `int`, a universe's too (wiki/universe.md)
+text(type: Sort(u)) as text := prim as_is(type)
+show(type: Sort(u)) as text := text(type)
+==(a: Sort(u), b: Sort(u)) as bool := text(a) == text(b)
+# a value's type as a value (wiki/function.md, wiki/value.md): `type(3)` is int
+type(x: T) := type of x
+# the plain case of a number among its enum's cases (sugar/records.wap indexed), one that is no case raising
+case_of(cases: list<T>, number: int, enum_name: text) as T := {
+	if number >= 0 and number < #cases then cases[number]
+	else raise("${number} is no " + enum_name + " case")
+}
+/* the number of the case at an index among cases written with numbers (sugar/records.wap numbered): its own, else one
+   more than the case before it, the first's 0; and the case a number gives, one giving none raising */
+case_value(numbers: list<int?>, index: int) as int := {
+	numbers[index] ?? (if index == 0 then 0 else case_value(numbers, index - 1) + 1)
+}
+valued_case(cases: list<T>, numbers: list<int?>, number: int, enum_name: text) as T := {
+	for index in (0) .. #cases { if case_value(numbers, index) == number { return cases[index] } }
+	raise("${number} is no " + enum_name + " case")
+}
+
+# the int a text of decimal digits writes, a leading - its sign: `int("-42")` is -42; any other text raises
+int(t: text) as int := {
+	negative = byte_count(t) > 1 and byte_at(t, 0) == MINUS_BYTE
+	if byte_count(t) == 0 { raise("int: an empty text writes no int") }
+	value = 0
+	for at in ((if negative then 1 else 0)) .. byte_count(t) {
+		digit = byte_at(t, at) - ZERO_BYTE
+		if digit < 0 or digit > 9 { raise("int: " + t + " is no decimal int") }
+		value = value * 10 + digit
+	}
+	if negative then (-value) else value
+}
+# the bytes of the characters - and 0
+MINUS_BYTE := 45
+ZERO_BYTE := 48
+
+/* a value's text, as a text's holes show it: `"n is ${n}"`
+   a value made into its own type is itself (wiki/conversion.md: T(x) makes a T), so `x as int` of an int is x; made of
+   nothing it is the type's default, `int()` is 0 (wiki/array.md) */
+text(t: text = "") as text := t
+int(n: int = 0) as int := n
+float(x: float = 0.0) as float := x
+bool(b: bool = no) as bool := b
+@read text(c: codepoint) as text := encoded(ord(c), 1, 1)
+text(b: bool) as text := if b then "yes" else "no"
+# an optional's text: its value's, or ø when it is missing
+text(x: T?) as text := if missing(x) then "ø" else text(x!)
+# any other value's text is its show: a list's, a map's, an instance's, `text([1, "a"])` is "[1, \"a\"]"
+text(x: T) as text := show(x)
+
+# the other truth value: `not yes` is no (`!` and `¬` are its aliases)
+not(x) as bool := if x then no else yes
+# not of a proposition is that it does not hold: a function from its proofs to False's (wiki/proposition.md)
+not(p: Prop) as Prop := p -> False
+/* A value as a condition reads it (wiki/truthiness.md): truthy when it is not empty, so one word decides both `if x`
+   and `x is empty`, and a class's own empty decides `if b`. 0, 0.0 and ø are empty here, a text and a list beside
+   their own words (types/texts.wap, lists.wap) */
+empty(n: int) as bool := n == 0
+empty(x: float) as bool := x == 0.0
+# an optional is empty when it is missing or its value is: `count: int? = 0` is falsy (wiki/truthiness.md)
+empty(x: T?) as bool := missing(x) or empty(x!)
+/* any other value, an instance whose class says nothing among them, is not empty, so it counts as yes; this least
+   specific empty yields to every typed one */
+empty(x: T) as bool := no
+truthy(x: T) as bool := not empty(x)
+# a bool is its own truth, the one each of its values holds where a union of it is read as a condition
+truthy(b: bool) as bool := b
+/* a value as a bool: `bool("no")` and `bool("0")` are no, as a text written for a yes or no reads; any other value is
+   its truth (wiki/conversion.md) */
+FALSE_SPELLINGS: list<text> := ["no", "0"]
+bool(t: text) as bool := not FALSE_SPELLINGS.contains(t) and truthy(t)
+bool(x: T) as bool := truthy(x)
+
+/* the ints from one to another, both included: `2 to 5` is Range(2, 5), `2 .. 5` stops before 5, Range(2, 4)
+   (sugar/ranges.wap) */
+class Range < list<int> { from: int; last: int }
+/* how many ints a range holds, and its int at a place counting from 1, so `for i in r` walks a range a name holds as
+   it walks a list */
+#(r: Range) as int := r.last - r.from + 1
+#(r: Range, at: int) as int := r.from + at - 1
+# the place after the last a range takes of a list, counting from 0, the list's count where the range runs past its end
+slice_end(xs: list<T>, r: Range) as int := if r.last < #xs then r.last + 1 else (#xs)
+# a range's ints as a list, which it is read as wherever a list is wanted: `(1 to 3).filter(odd)` (wiki/conversion.md)
+@read list(r: Range) as list<int> := {
+	out: list<int> = []
+	for at in r { out.add(at) }
+	out
+}
+/* a list as the list of another item type, a copy: each item as the wanted type (U is bound by the place that wants
+   the list), `chars as list<text>`, `[1, 2] as list<float>`, `ys as list<positive>` checking every item */
+list(xs: list<T>) as list<U> := xs.map(x => U(x))
+# a value as an any, the maker `x as any` calls as every type's: the value held boxed
+any(value: T) as any := value
+# the largest index an open range reaches, the largest small int (kernel/magnitude.wap SMALL_LIMIT), where a range left open ends: `xs[2 ..]` is Range(2, LAST_INT), every item from the place 2 on
+LAST_INT := word_difference(SMALL_WORD, 1)
+
+# a float's 64 bits as an int and back, and a code point's number: `ord('a')` is 97
+float_bits(x: float) as int := word_int(bits_of(x))
+bits_float(bits: int) as float := float_of_bits(int_word(bits))
+# a float's bits as the machine word they are, and back (types/big.wap word_int)
+bits_of(x: float) as int := prim int.reinterpret_i64(prim i64.reinterpret_f64(x))
+float_of_bits(machine: int) as float := prim f64.reinterpret_i64(machine)
+ord(c: codepoint) as int := prim i64.extend_i32_u(c)
+# a float's sign turned, its whole parts, an int as a float
+-(x: float) as float := prim f64.neg(x)
+abs(x: float) as float := if x < 0.0 then (-x) else x
+floor(x: float) as float := prim f64.floor(x)
+ceil(x: float) as float := prim f64.ceil(x)
+sqrt(x: float) as float := prim f64.sqrt(x)
+/* `√x`, the square root: a float's as sqrt gives it; an int's when it is a whole number, `√16` 4, else refused, as wap
+   has no exact roots yet (warp keeps `√2` exact) and gives no float in their place */
+√(x: float) as float := sqrt(x)
+√(n: int) as int := {
+	root = round(sqrt(float(n)))
+	if root * root == n then root else raise("√${n} is no whole number, and wap has no exact roots yet: write √${n}.0 for the float")
+}
+trunc(x: float) as int := prim i64.trunc_f64_s(x)
+# x's nearest whole number, a half away from zero: `round(2.5)` is 3, `round(-2.5)` is -3
+round(x: float) as int := if x < 0 then 0 - trunc(0.5 - x) else trunc(x + 0.5)
+/* x rounded to some places after the point, a half away from zero: `round_to(2.345, 2)` is 2.35. Of x's two
+   neighbours on that grid the nearer one wins, measured against x itself: x * 100 is 234.49999999999997 */
+round_to(x: float, places: int) as float := {
+	if x < 0 then 0.0 - round_to(0.0 - x, places)
+	else nearest_on_grid(x, 10.0 ^ places)
+}
+nearest_on_grid(x: float, scale: float) as float := {
+	steps = floor(x * scale)
+	below = steps / scale
+	above = (steps + 1.0) / scale
+	if above - x <= x - below then above else below
+}
+# an int is read as a float wherever a float is wanted, a new value, so no any's test for a float passes an int
+@read float(n: int) as float := if small(n) then word_float(n) else float(big_text(n))
+word_float(n: int) as float := prim f64.convert_i64_s(n)
+/* a float's whole part, toward zero: `int(2.7)` and `2.7 as int` are 2, `int(-2.7)` is -2, `int(1e30)` the int 10^30
+   is nearest; NaN and infinity have none and raise */
+int(x: float) as int := if abs(x) < SMALL_FLOAT then trunc(x) else if x - x == 0.0 then int_of_float(x) else raise("${x} has no int")
+# a number at a narrower width and back, as a list<float32> or a C float holds one: a float32 the float's nearest
+float32(x: float) as float32 := prim f32.demote_f64(x)
+float(x: float32) as float := prim f64.promote_f32(x)
+/* an i32 is read as an int wherever an int is wanted; an int is made an i32 only as written, `i32(n)`, raising where
+   its 32 bits hold neither it nor, as an address past 2^31 does, its unsigned reading */
+@read int(n: i32) as int := prim i64.extend_i32_s(n)
+i32(n: int) as i32 := {
+	word: i32 = prim i32.wrap_i64(n)
+	if int(word) == n or int(word) + WORD32_VALUES == n then word else raise("${n} does not fit an i32, a machine word of 32 bits")
+}
+
+# a float's text: its shortest digits that read back (types/floats.wap)
+text(x: float) as text := float_text(x)
+# a float other than ∞, -∞ and NaN
+is_finite(x: float) as bool := x == x and x != infinity() and x != -infinity()
+
+# `sin(π) ≈ 0` (wiki/operator.md, equality.md): two floats equal up to rounding; `100 ~ 100.5` within 1%
+≈(a: float, b: float) as bool := close_within(a, b, RELATIVE_TOLERANCE)
+~(a: float, b: float) as bool := close_within(a, b, ROUGH_TOLERANCE)
+close_within(a: float, b: float, tolerance: float) as bool := {
+	difference = abs(a - b)
+	difference <= tolerance * abs(a) or difference <= tolerance * abs(b) or difference <= ABSOLUTE_TOLERANCE
+}
+
+# bools compared: equal when both are yes or both no
+==(a: bool, b: bool) as bool := if a then b else not(b)
+/* identical: equal and of one type, so `3 === 3.0` is no where `3 == 3.0` is yes (wiki/equality.md)
+   DEBT: `===` is value equality here, where wiki/equality.md makes it identity: two separately built `[1]` are `===`.
+     Fix: `===` as ref.eq identity; the compiler compares definitions by DEFINER id instead. */
+===(a: T, b: T) as bool := a == b
+===(a, b) as bool := no
+!==(a, b) as bool := not(a === b)
+/* the one value, not an equal copy: a list, a record or a Node is only itself, so `a = [1]; same_object(a, [1])` is no
+   where `a == [1]` is yes; a plain value is one by its value (wiki/equality.md) */
+same_object(a: T, b: T) as bool := prim same_object(a, b)
+# optional values, T?: a T or ø (wiki/optional.md); `x!` is x's value, raising when x is missing
+missing(x: T?) as bool := prim ref.is_null(x)
+# a value there to take: neither missing nor failed, so `r or 0` and `r ?? 0` fall back for both (wiki/Error.md)
+present(x: T?) as bool := not missing(x) and not failed(x!)
+!(x: T?) as T := prim optional_value(x)
+==(a: T?, b: T?) as bool := if missing(a) then missing(b) else not missing(b) and a! == b!
+!=(a: T?, b: T?) as bool := not(a == b)
+# `a ?? b` is a rule (sugar/conditions.wap): b runs only when a is missing
+
+/* a value no show takes by its type, an any whose value none takes at run time (a call of show on an any tests each
+   show first, core/analyze/dispatch.wap) or a map: raised, naming the word; ø, which no type's show takes, shows as "ø" */
+show(x: any) as text := if x is ø then "ø" else raise("show: no show takes this value's type")
+# lists alike item by item, maps key by key in any order: `{x: 1, y: 2} ≈ {y: 2.0000000001, x: 1}` (wiki/operator.md)
+≈(a: list<T>, b: list<T>) as bool := #a == #b and (1 to #a).all(i => a#i ≈ b#i)
+≈(a: map<K, V>, b: map<K, W>) as bool := #a == #b and a.keys.all(key => b.has(key) and a[key] ≈ b[key])
+

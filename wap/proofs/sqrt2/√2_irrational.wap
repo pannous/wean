@@ -1,0 +1,21 @@
+# Paper-style proof that √2 is irrational, verified by wap's kernel.
+use logic
+use helpers
+
+law √2 ∉ ℚ :=
+    assume √2 ∈ ℚ
+    ∃a,b:int √2 = a/b ∧ coprime(a, b) by reduced_fraction
+    2 = a²/b² by squaring
+    a² = 2 * b² by multiplication of b²
+    even a² by two_x_is_even
+    even a by even_square
+    ∃k:int a = 2k by definition_of_even
+    4 * k² = 2 * b² by substitution
+    b² = 2 * k² by cancellation of 2
+    even b² by two_x_is_even
+    even b by even_square
+    2 ∣ a by even_divisor
+    2 ∣ b by even_divisor
+    false by common_factor
+    contradiction of assumption √2 ∈ ℚ
+    ☑

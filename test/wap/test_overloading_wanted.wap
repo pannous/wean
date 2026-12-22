@@ -1,0 +1,20 @@
+# the refusals wiki/function.md and wiki/overloading.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use test.wap.scripted
+
+# both fit summed(1000000, 0): the first with c's default, the second exactly
+TWO_SUMMED := "summed(a: int, b: int = 10, c: int = 100) := a + b + c\nsummed(n: int, total: int) := n + total\n"
+check("a call two functions fit equally is refused as ambiguous, naming both", lines_with(ran("ambiguous", TWO_SUMMED + "print summed(1000000, 0)"), "is ambiguous"), 1)
+
+# a program may not replace a word the language already has (wiki/function.md): the refusal names the word and says to choose another name
+refusal_names(name: text, program: text, word: text): bool := {
+	said = ran(name, program)
+	lines_with(said, "language word") > 0 and lines_with(said, word) > 0 and lines_with(said, "choose another name") > 0
+}
+check("a program's own refl() replacing the language's word is refused, naming refl", refusal_names("replace_refl", "refl(): int := 3\nprint refl()", "refl"), yes)
+check("a program's own True := 0 replacing the language's word is refused, naming True", refusal_names("replace_true", "True := 0\nprint True", "True"), yes)
+check("a program's own case none, a word for ø, is refused, naming none", refusal_names("replace_none", "enum choice<T> { none, some(value: T) }\nprint 1", "none"), yes)
+# a second braceless call inside a braceless argument reads two ways: refused, both readings the fix (wiki/Footguns.md "Braceless argument extent")
+check("a braceless call beside another is refused with both readings", ran("braceless_twice", "square(x) := x * x\nprint(square 3 + square 3)").contains("fix: square(3) + square(3) or square(3 + square(3))"), yes)
+# an untyped parameter fits both groupings of a comparison: refused, naming them (wiki/function.md)
+check("a braceless call before a comparison reads two ways with an untyped parameter", ran("braceless_compared", "sq(x) := x * x\nprint(sq 2 == 4)").contains("sq 2 == 4 reads two ways: sq(2) == 4 or sq(2 == 4)"), yes)

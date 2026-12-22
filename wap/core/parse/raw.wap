@@ -1,0 +1,75 @@
+/* A word with a `raw` parameter, `shader(wgsl: raw) := …`, takes the braced block after it as verbatim text
+   (wiki/dsl.md), including another language's operators, comments and lines. A word with a `phrase` parameter,
+   `sql(command: phrase)`, takes the rest of its argument as text; one with a `word` parameter, `version(v: word)`,
+   takes the next blank-free word. The reader is told these words; core/pipeline.wap reads them from the sources. */
+
+use folder
+use core.stage
+
+RAW_TYPE := "raw"
+PHRASE_TYPE := "phrase"
+WORD_TYPE := "word"
+UNPARSED_TYPES := [RAW_TYPE, PHRASE_TYPE, WORD_TYPE]
+BLANKS := " \t"
+# A line's end, a tab between columns or a block ends a phrase, as do separators and closers.
+PHRASE_STOPS := "\n\t{"
+
+line_told(r: Reader) := r.unparsed.update(r.told(r.lines#(r.line)))
+/* The words a source defines with a raw, phrase or word parameter, each with that type: for `shader(wgsl: raw, …) …`,
+   the word before the one `(` up to the first `)`. */
+unparsed_written(source: text) as map<text, text> := {
+	words: map<text, text> = {}
+	for line in source.split("\n").map(line => line.trim()).filter(line => line.split(")")#1.split("(").length == 2) {
+		typed = line.split(")")#1.split(",").filter(parameter => parameter.contains(":"))
+		taking = typed.map(parameter => parameter.split(":").last.trim()).find(type => UNPARSED_TYPES.contains(type))
+		if taking != ø { words[line.split("(")#1.split(" ").last] = taking! }
+	}
+	words
+}
+
+# The `{ … }` after a raw word is its text; a word with no block after it is plain.
+raw_block(r: Reader) := {
+	open = past_blanks(r, r.at)
+	if peek_at(r, open) == "{" { bracketed_text(r, open) }
+}
+/* The bracket at `open` gives one Text of what it holds up to its balancing closer; the reader does not know another
+   language's comments or quotes. Format writes it back as written. */
+bracketed_text(r: Reader, open: int) := {
+	close = bracket_end(r, open)
+	if close < 0 { return failed(r, "this bracket is never closed") }
+	r.blank = r.blank or open > r.at
+	r.at = open
+	atom_token(r, with_fact(Text(slice_of(r, open + 1, close)), WRITTEN, Text(slice_of(r, open, close + 1))), close + 1)
+	for at in (open) .. close { if r.code[at] == "\n" { r.line += 1; r.line_start = at + 1 } }
+}
+
+/* A phrase or word parameter's argument is one unread Text. Glued, `shout(a b)`, it is what the parentheses hold,
+   unless a `:` after them makes them the definition's parameters. After a blank, a phrase is the rest of a spaced
+   call's argument, up to a separator, a line comment, a bracket it did not open or a block's `{`; a word also ends
+   at a blank, and its call closes like a glued call: `version 1.9 < version 1.10.0` compares two versions. Format
+   writes it back as written. A word at its item's end is plain. */
+phrase_text(r: Reader, blank_ends: bool) := {
+	if peek_at(r, r.at) == "(" {
+		close = bracket_end(r, r.at)
+		if close >= 0 and peek_at(r, past_blank(r, close + 1)) != ":" { bracketed_text(r, r.at) }
+		return ø
+	}
+	start = past_blanks(r, r.at)
+	end = start
+	depth = 0
+	while end < r.n and not (depth == 0 and phrase_ends(r, end, blank_ends)) {
+		if OPENERS.contains(r.code[end]) { depth += 1 } else if CLOSERS.contains(r.code[end]) { depth -= 1 }
+		end += 1
+	}
+	while end > start and BLANKS.contains(r.code[end - 1]) { end -= 1 }
+	if start == r.at or end == start { return ø }
+	words = Text(slice_of(r, start, end))
+	written = if blank_ends then Text(slice_of(r, r.at, end)) else words
+	r.blank = not blank_ends
+	r.at = start
+	atom_token(r, with_fact(words, WRITTEN, written), end)
+}
+phrase_ends(r: Reader, at: int, blank_ends: bool) as bool := {
+	c = r.code[at]
+	SEPARATOR_CHARS.contains(c) or PHRASE_STOPS.contains(c) or CLOSERS.contains(c) or blank_ends and BLANKS.contains(c) or hash_comment_at(r, at, BLANKS.contains(r.code[at - 1]))
+}

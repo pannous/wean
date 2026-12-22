@@ -1,0 +1,14 @@
+# uniscript's full case mappings, lib/uniscript.wap (wiki/Footguns.md "Case mapping": locale-independent Unicode
+# default mapping)
+use uniscript
+use test.check
+
+check("upper case is full and locale-independent", unicode_upper("straße ı i é"), "STRASSE I I É")
+check("lower case is full", unicode_lower("İ ÀÉ Ж"), "i̇ àé ж")
+# uniscript's entities in a text, `\:` and a name, read without their module's use (wiki/uniscript.md "Representation",
+# wiki/Footguns.md "Names HTML and LaTeX spell differently"; the table is lib/entities.tsv)
+check("an entity in a text is its character: \"\\:infinity\"", "\:infinity", "∞")
+check("an entity inside a text: \"Hello, \\:world\"", "Hello, \:world", "Hello, 🌍")
+check("LaTeX's reading wins, but Latin letters with a diacritic take HTML's: \"\\:circ \\:ocirc \\:tilde \\:cdot\"", "\:circ \:ocirc \:tilde \:cdot", "∘ ô ~ ⋅")
+check("uniscript gives each entity and block its character", [uniscript("<:alpha> <:fracture A> <:infinity>"), uniscript("<:greek> a b g <:/greek>")], ["α 𝔄 ∞", " α β γ "])
+check("unicode_to_uniscript gives the names back", uniscript(unicode_to_uniscript("α 𝔄 ∞")), "α 𝔄 ∞")

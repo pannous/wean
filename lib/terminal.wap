@@ -1,0 +1,4 @@
+# The standard module terminal: `use terminal`. clear_screen() wipes the terminal and puts the cursor at the top left,
+# so a program redraws a frame in place (ANSI's erase-display and cursor-home sequences, then print's line end)
+ESCAPE := text(codepoint(27))
+clear_screen() := print(ESCAPE + "[2J" + ESCAPE + "[H")

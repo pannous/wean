@@ -1,0 +1,7 @@
+# the web's Crypto interface, lib/crypto.wap (its header)
+# Source: wiki/standard-library.md
+use crypto
+use uuid
+use test.check
+
+check("randomUUID is a version 4 UUID", [is_uuid(randomUUID()), randomUUID()[14:15]], [yes, "4"])

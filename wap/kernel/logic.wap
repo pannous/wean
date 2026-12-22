@@ -1,0 +1,97 @@
+/* The logic core declares beside Equal (notes/OLD/unify-provers.md "Logic support"): the proposition with no proof and
+   the one with exactly one, and the first laws of the truths that proofs by a bool's cases rest on. It checks each
+   declaration as it is made. Their names carry the mark `·`, so no program writes or meets them. */
+
+use folder
+
+# This mark separates the logic's names from a program's names; a program writes True and False without it.
+LOGIC_MARK := "·"
+FALSE := "${LOGIC_MARK}False"
+TRUE := "${LOGIC_MARK}True"
+TRUE_INTRO := "${LOGIC_MARK}True.intro"
+FALSE_ELIM := "${LOGIC_MARK}false_elim"
+NO_IS_NOT_YES := "${LOGIC_MARK}no_is_not_yes"
+BOOL_CASES := "${LOGIC_MARK}bool_cases"
+NEGATED := "${LOGIC_MARK}negated"
+# This is the level parameter of what false_elim gives.
+ELIM_LEVEL := "u"
+
+logic_declared(e: Environment) := {
+	inductive_declared(e, InductiveBlock([], 0, [BlockType(FALSE, PROP, [])]))
+	true_case = WrittenCase(TRUE_INTRO, pi(TRUE, PROP, bound(0)))
+	inductive_declared(e, InductiveBlock([], 0, [BlockType(TRUE, PROP, [true_case])]))
+	false_elim_declared(e)
+	no_is_not_yes_declared(e)
+	bool_cases_declared(e)
+	negated_declared(e)
+	for key in [FALSE, TRUE] { e.core[key.replace(LOGIC_MARK, "")] = place(e, key) }
+}
+/* The proposition a bool states, the one bool read where a proof is wanted (wiki/decidability.md): yes is True and no
+   False, a choice whose no arm is yes, `a implies b` and `not a`, the function from proofs of a to proofs of its yes
+   arm, `l == r` of a type with a bridge Equal at that type, any other truth `b == yes` */
+proposition_of(e: Environment, statement: Term) as Term := {
+	truths = e.literals!
+	said_yes = same(statement, truths.yes_case)
+	if said_yes or same(statement, truths.no_case) { return constant_of(e, if said_yes then TRUE else FALSE, []) }
+	split = arguments(statement)
+	if statement.loose == 0 and #split == 4 and constant_name(head(statement)) == recursor_name(constant_name(truths.truth)) and same(split#2, truths.yes_case) {
+		return pi("_", proposition_of(e, split#4), proposition_of(e, split#3))
+	}
+	equality_of(e, statement) ?? truth_stated(e, statement)
+}
+# a statement read again once values stand in it: `s == yes` of a truth as proposition_of reads s, any other as it is
+restated(e: Environment, statement: Term) as Term := {
+	split = arguments(statement)
+	if constant_name(head(statement)) == EQUAL and #split == 3 and same(split#1, (e.literals!).truth) and same(split#3, (e.literals!).yes_case) then proposition_of(e, split#2) else statement
+}
+# bool's recursor into a sort of this level takes the motive, the arm at no, the arm at yes, and the truth to split.
+truth_split(e: Environment, level: Level, motive: Term, at_no: Term, at_yes: Term, truth: Term) as Term := {
+	bool_recursor = constant_of(e, recursor_name(constant_name((e.literals!).truth)), [level])
+	apply_all(bool_recursor, [motive, at_no, at_yes, truth])
+}
+
+# `false_elim(c: Sort(u), h: False): c` derives anything from a proof of False using False's recursor.
+false_elim_declared(e: Environment) := {
+	b = Building(e, checker(e, [ELIM_LEVEL]))
+	into = entered(b.c, "c", universe(Parameter(ELIM_LEVEL)))
+	h = entered(b.c, "h", named(b, FALSE))
+	motive = function_of(b, "x", h.domain, x => into.variable)
+	false_recursor = constant_of(e, recursor_name(FALSE), [Parameter(ELIM_LEVEL)])
+	value = apply_all(false_recursor, [motive, h.variable])
+	definition_declared(e, FALSE_ELIM, [ELIM_LEVEL], [into, h], into.variable, value)
+}
+# `no_is_not_yes(h: Equal(bool, no, yes)): False` rewrites no to yes in a motive true at no and false at yes.
+no_is_not_yes_declared(e: Environment) := {
+	b = building(e)
+	truths = e.literals!
+	h = entered(b.c, "h", truths_equal(e, truths.no_case, truths.yes_case))
+	to_prop = () => function_of(b, "t", truths.truth, t => PROP)
+	told = (y: Term) => truth_split(e, TYPE_LEVEL, to_prop(), named(b, TRUE), named(b, FALSE), y)
+	theorem_declared(e, NO_IS_NOT_YES, [], [h], named(b, FALSE), rewritten(b.c, h.domain, h.variable, named(b, TRUE_INTRO), told))
+}
+/* `bool_cases(b, p: bool -> Prop, if_no: Equal(bool, b, no) -> p(no), if_yes: Equal(bool, b, yes) -> p(yes)): p(b)`:
+   This splits a truth into its two cases, each of which knows which case it is. */
+bool_cases_declared(e: Environment) := {
+	building_of = building(e)
+	c = building_of.c
+	truths = e.literals!
+	b = entered(c, "b", truths.truth)
+	p = entered(c, "p", pis([entered(c, "x", truths.truth)], PROP))
+	knowing = (y: Term) => pis([entered(c, "e", truths_equal(e, b.variable, y))], apply(p.variable, y))
+	if_no = entered(c, "if_no", knowing(truths.no_case))
+	if_yes = entered(c, "if_yes", knowing(truths.yes_case))
+	motive = function_of(building_of, "y", truths.truth, knowing)
+	split = truth_split(e, Zero, motive, if_no.variable, if_yes.variable, b.variable)
+	statement = apply(p.variable, b.variable)
+	proof = apply(split, reflexive(e, TYPE_LEVEL, truths.truth, b.variable))
+	theorem_declared(e, BOOL_CASES, [], [b, p, if_no, if_yes], statement, proof)
+}
+# `negated(b: bool): bool` gives yes at no and no at yes.
+negated_declared(e: Environment) := {
+	building_of = building(e)
+	truths = e.literals!
+	x = entered(building_of.c, "b", truths.truth)
+	to_truth = function_of(building_of, "t", truths.truth, t => truths.truth)
+	value = truth_split(e, TYPE_LEVEL, to_truth, truths.yes_case, truths.no_case, x.variable)
+	definition_declared(e, NEGATED, [], [x], truths.truth, value)
+}

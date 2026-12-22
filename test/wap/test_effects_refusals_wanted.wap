@@ -1,0 +1,34 @@
+# the effects wiki/effect.md names that wap does not tell yet: each red line is a to-do, fixed by building the form
+# Source: wiki/effect.md
+use test.check
+use test.wap.scripted
+
+check("a write into a field of a given record is State", ran("field_write", "class C { n: int }\nbump(c: C) := { c.n += 1 }\nprint(effects of bump)"), "State")
+check("a write into an index of a given list is State", ran("index_write", "zero(xs: list<int>) := { xs#1 = 0 }\nprint(effects of zero)"), "State")
+check("a write through another name is State", ran("alias_write", "grow(xs: list<int>) := { ys = xs; ys.add(1) }\nprint(effects of grow)"), "State")
+check("a recursion on a number divided by 2 under a guard ends", ran("halving", "bits(n: int): int := if n < 2 then 1 else 1 + bits(n ÷ 2)\nprint(effects of bits)"), "Pure")
+check("a list written in a function is Allocation", ran("allocating", "pair(a: int, b: int) := [a, b]\nprint(effects of pair)"), "Allocation")
+check("a head with no result type takes the limit alone", ran("claim_alone", "greet(name) ! IO := print(name)\ngreet(\"x\")\nprint(effects of greet)"), "x\nIO")
+
+check("a function value it is given is called with effects nothing knows: no Pure is claimed past it", lines_with(ran("unknown_callee", "apply(g: (int) -> int): int ! Pure := g(1)\nprint(apply(x => x))"), "g's effects are unknown: write them on its type"), 1)
+check("a function writing a field of what it is given has the effect State", ran("field_write", "class Counter { n: int }\nbump(c: Counter) := { c.n += 1 }\nprint(effects of bump)"), "State")
+check("a whole number divided by -1 written in place may fail, the smallest int's quotient", ran("minus_one_divisor", "flipped(n: int): int := n ÷ -1\nprint(effects of flipped)"), "Fail")
+check("a function adding to the list it is given has the effect State", ran("list_add", "push(xs: list<int>) := xs.add(1)\nprint(effects of push)"), "State")
+check("a function setting an item of the list it is given has the effect State", ran("item_write", "zeroed(xs: list<int>) := { xs#1 = 0 }\nprint(effects of zeroed)"), "State")
+check("a function changing what it is given through a name of its own has the effect State", ran("alias_write", "alias(xs: list<int>) := { ys = xs; ys.add(1) }\nprint(effects of alias)"), "State")
+# subtype.md: a block parameter's condition reads the arguments before it, so each gives its block only the list's items
+check("a block parameter's condition reads the list before it", ran("each_in_xs", "each(xs: list<T>, f: (x: T where x in xs) -> U): list<U> := xs.map(f)\nprint(each([1, 2, 3], x => x * 2))"), "[2, 4, 6]")
+# effects.md: a recursion ends where the measure @decreasing names falls at every call, its % under the guard b != 0
+check("gcd falls in the measure @decreasing names, so it ends", ran("gcd_measure", "@decreasing(b)\ngcd(a: nat, b: nat): nat := if b == 0 then a else gcd(b, a % b)\nprint(gcd(12, 8))\nprint(effects of gcd)"), "4\nPure")
+# wiki/effect.md "Host words carry their effects", the Eval and Async lines and the emit section: the page's results
+# that had no line
+check("exec runs a process: IO", ran("exec_io", "use os\nlisted() := exec([\"echo\", \"x\"])\nprint(effects of listed)"), "IO")
+check("a function of a C library brought in with use is FFI", ran("c_library", "use sqlite3\nopened() := sqlite3_open(\":memory:\")\nprint(effects of opened)"), "FFI")
+check("the math library is Pure", ran("math_library", "use math\nwave(x: float): float := sin(x)\nprint(effects of wave)"), "Pure")
+check("running code given at run time is Eval", ran("evaluating", "run_given(code: text) := interpret(code)\nprint(effects of run_given)"), "Eval")
+check("starting and awaiting a task is Async", ran("awaiting", "use tasks\ntwice(n: int): int := n * 2\nwaited(n: int): int := { job = go twice(n); await job }\nprint(effects of waited)"), "Async")
+check("a function names the events it emits", ran("asking", "price(net) := net * (1 + emit tax_rate)\non tax_rate { 0.2 }\nprint(effects of price)"), "tax_rate")
+check("an emit used as a value without a handler is refused", matches_of(ran("unhandled_value", "price(net) := net * (1 + emit tax_rate)\nprint(price(100))"), "no handler for event tax_rate"), ["no handler for event tax_rate"])
+check("an emit nobody handles does nothing and warns", lines_with(ran("unhandled_warned", "saved() := emit stored\nsaved()\nprint(\"on\")"), "no handler for event stored"), 1)
+check("a limit that names the event allows its emit", ran("emit_allowed", "price(net) ! IO, tax_rate := net * (1 + emit tax_rate)\non tax_rate { 0.2 }\nprint(price(100) == 120.0)"), "yes")
+check("a while stepping a machine word may wrap and run on: Div", ran("wrapping_loop", "climb(b: int): int := { i: i32 = 0; while i <= b { i += 1 }; 0 }\nprint(effects of climb)"), "Div")

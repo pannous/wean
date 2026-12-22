@@ -1,0 +1,10 @@
+# the forms of wiki/operator.md that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use test.wap.scripted
+
+# format writes the brackets of the reading typing took, inside a call's brackets too (wiki/operator.md "Operators in no order")
+check("format brackets the reading taken inside a call's brackets once", formatted("square(x: int): int := x * x\nprint(square of 3 + \"a\")"), "square(x: int): int := x * x\nprint((square of 3) + \"a\")")
+# wiki/operator.md: `type` is a parameter's kind, the universe `Type` written as a type
+check("a parameter of kind type takes a type, as one of Type does", ran("lower_type", "f(a: type): a -> a := (h: a) => h\nprint f(int)(3)"), "3")
+# wiki/alias.md: a name for a type is that type, a universe too
+check("a type named after a universe is that universe", ran("universe_alias", "type kind = Type\nf(a: kind): a -> a := (h: a) => h\nprint f(int)(3)"), "3")

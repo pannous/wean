@@ -1,0 +1,30 @@
+# `wap verify` laws the door does not prove yet. Source: wiki/Normalization.md "Proofs"
+use test.check
+use test.wap.scripted
+
+check("an implication in unicode proves a bound widened by one, as the named hypothesis does", verified("widened", "law widened(a∈ℕ, b∈ℕ): a < b ⇒ a < b + 1"), "widened: Proved")
+
+NAT := "enum nat { zero, successor(n: nat) }\n"
+EVEN := "enum Even: nat -> Prop { zero: Even(nat.zero), step(e: Even(n)): Even(nat.successor(nat.successor(n))) }\n"
+DOUBLE := "double(n: nat): nat := match n { zero => nat.zero; successor(k) => nat.successor(nat.successor(double(k))) }\n"
+DOUBLE_EVEN := "law double_even(n: nat): Even(double(n)) := match n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }\n"
+evens = NAT + EVEN + DOUBLE
+check("a by that names no laws proves nothing", lines_with(verified("bare_by", "law k: 1 == 2 := by"), "by names the laws it uses, as in by add_zero"), 1)
+check("a parameter of a family over a computed index reads its index with the program's functions", verified("family_parameter", evens + "law kept_even(n: nat, e: Even(double(n))): Even(double(n)) := e"), "kept_even: Proved")
+
+# by runs the steps it names (wiki/proof.md "By steps", user 2026-11-30)
+ADD_LAWS := "law add_zero(a: int): a + 0 == a\nlaw add_commutes(a: int, b: int): a + b == b + a\n"
+check("by runs the laws it names as steps, one after the other", lines_with(verified("by_steps", ADD_LAWS + "theorem swap(a: int, b: int): a + b + 0 == b + a := by add_zero, add_commutes"), "swap: Proved"), 1)
+check("a law's step rewrites, and what it leaves unproved refuses the proof", refused_by(verified("by_step_left", ADD_LAWS + "theorem swap(a: int, b: int): a + b + 0 == b + a := by add_zero")), "refused by proof")
+check("auto tries every step until the statement is proved", lines_with(verified("by_auto", ADD_LAWS + "theorem again(a: int): a + 0 + 0 == a := by auto"), "again: Proved"), 1)
+check("grind is another name of auto", verified("by_grind", "theorem four: 2 + 2 == 4 := by grind"), "four: Proved")
+check("a step of wap's own is named like a law", verified("by_computing", "theorem four: 2 + 2 == 4 := by computing"), "four: Proved")
+check("a bare by's fix-it writes by auto", lines_with(verified("bare_by_fix", "law k: 1 == 1 := by"), "by auto"), 1)
+# a case of a family over a value its enum takes, as Equal(a, a) of wiki/enum.md:88: made where its member is wanted
+check("a case whose result names its enum's value parameter proves that member", verified("value_parameter_case", "enum Two(a: int): Prop { one: Two(a) }\nlaw k: Two(1) := Two.one"), "k: Proved")
+# a case holding a value proves its enum, as `Exists.witness(2, refl)` holds its witness 2 (wiki/proposition.md:23)
+check("a case whose field is a value proves its enum", verified("value_field_case", "enum Box: Prop { one(b: nat): Box }\nlaw k: Box := Box.one(3)"), "k: Proved")
+# a refusal shows the statement as the program wrote it, its types and its operators (canonical output, wiki/proof.md:157)
+check("a refused proof shows its statement as written", lines_with(verified("statement_shown", "law bad: Equal(nat, 1 + 1, 3) := Equal.refl"), "gives Equal(nat, 1 + 1, 3)"), 1)
+# a case's field whose type names a field before it, as Exists.intro(w, h: p(w)) of wiki/proposition.md
+check("a case's field may name the fields before it", verified("field_names_field", "enum Some: Prop { witness(n: nat, e: Equal(nat, n + n, 4)): Some }\nlaw s: Some := Some.witness(2, Equal.refl(nat, 4))"), "s: Proved")

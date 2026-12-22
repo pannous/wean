@@ -1,0 +1,16 @@
+# the facts wiki/type.md "Proved or checked" item 2 names that wap check does not use yet: a program's own text ==
+use test.check
+use test.wap.scripted
+
+# a program's own text == is its own: the library's is the kernel's row, the program's is computed by its body
+check("a program's own text == decides its conditions", checked("check_own_equal", "==(a: text, b: text): bool := yes\nf(x: text where it == \"b\"): text := x\nprint f(\"a\")"), "")
+
+# a module path after the program gets it compiled without the run checks the check proved (wiki/cli.md "Proofs"),
+# red while the check's provers prove no obligation, not even h(x - x + 1) of a positive h (wiki/type.md "Proved or
+# checked" item 3):
+# the function giving such an argument no longer fails
+check("wap check app.wap out.wasm writes the program without the checks the provers proved", said([script.wap, "check", written("check_module", "h(m: int where it > 1): int := m\ng(n: int where it > 0): int := h(n + 1)\nprint(effects of g)"), "check_module.wasm"]) + said([script.wap, "check_module.wasm"]), "Pure")
+
+/* a proof given by name proves the statement its place states at the call, of the values the names hold there (wiki/type.md
+   "Proved or checked"): one of another statement is refused in a function's body as at the top level */
+check("a proof of another statement is refused where a function's body passes it", refused_by(said([script.wap, "verify", written("check_proof_of_another", "sure(holds: bool): holds := if holds then refl else raise \"no\"\ntrusted(x: int, p: x > 0): int := x\ng(k: int, j: int): int := {\n\tq = sure(j > 0)\n\ttrusted(k, q)\n}\nprint g(-4, 1)")])), "refused by value type")

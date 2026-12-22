@@ -1,0 +1,6 @@
+# the forms wiki/constant.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+var changing = [1 2]
+changing#1 = 3
+check("a var name may change inside", changing, [3, 2])

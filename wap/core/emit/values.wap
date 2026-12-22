@@ -1,0 +1,364 @@
+/* The value layout (warp's notes/self_hosting.md "Value layout"): which wasm type holds which kind of warp value.
+
+   Input: a literal of the kernel (Number, Text, True, False, Empty) or a type's name; output: the instructions that leave its
+   value on the stack, and that value's wasm type. Values stay plain where their kind is known: an int an i64, a float
+   an f64, yes/no and a code point an i32, a text a GC array of its UTF-8 bytes, ø a null reference. Boxing into a
+   $Node, where a kind is known only at run time, joins with the first form that needs it. */
+
+/* DEBT: its constants are read at the top of the files beside it, so it names its uses: `use folder` would run those first.
+     Fix: top-level statements run in the order their values need, or constants are read lazily. */
+use core.emit.wasm
+use kernel.opcodes
+use kernel.primitives
+use kernel.magnitude
+use kernel.terms
+use kernel.forms
+use core.stage
+use core.type_notation
+use core.errors
+
+# the refusals of a type the emitter lays out none of, the type named after them
+NO_LAYOUT := "the emitter has no value layout for the type"
+MEMORY_NO_LAYOUT := "a build keeping values in the memory has no layout for"
+# Code leaves one value of `type` on the stack; a form that leaves none has the type [].
+class Code {
+	type: list<int> = []
+	instructions: list<int> = []
+}
+
+# A value takes this many bytes in memory; a list's item uses its type's width (wap/types/memory_lists.wap).
+layout_bytes(layout: list<int>) as int := item_access(layout).bytes
+# the row of a value's layout in the memory, at its own width: a reference's an address, an i64
+item_access(type: list<int>) as NumberLayout := number_layout(type) ?? number_layout(I64)!
+# a case's tag, the first field of an enum's struct: its place among the cases, from 0
+TAG_FIELD = field_type(I32, IMMUTABLE)
+# a class tag's hash: its base and the largest i32 prime, so every tag is a positive i32
+TAG_BASE := 31
+TAG_RANGE := 2147483647
+
+/* A text is a view of UTF-8 bytes (wasp's String): the array holding them, where it starts in that array, its byte
+   count, how many texts share the array, so a write copies first. A slice is another view of the same array. */
+enum TextField { Bytes, Offset, Count, Shares }
+text_type(m: WasmModule) as int := {
+	fields = [nullable(bytes_type(m)), I32, I32, I32]
+	added_type(m, struct_type(fields.map(layout => field_type(layout, MUTABLE))))
+}
+# The array a text's bytes are held in.
+bytes_type(m: WasmModule) as int := added_type(m, array_type(field_type(I8, MUTABLE)))
+# A text made of a new array of bytes on the stack, from its start, `count` long, shared by no other text.
+text_of_bytes(m: WasmModule, count: list<int>) as list<int> := {
+	i32_const(0) + count + i32_const(0) + instruction(STRUCT_NEW, [text_type(m)])
+}
+/* the wasm type of a text's value: a reference to its bytes, null where it is missing; or the address of its bytes in
+   the memory */
+text_layout(m: WasmModule) as list<int> := memory_layout(m, TEXT_TYPE) ?? nullable(text_type(m))
+# A type word's values have this layout in memory, or ø when they are GC values.
+memory_layout(m: WasmModule, word: text) as list<int>? := if m.memory == ø then ø else (m.memory!).layouts.get(word)
+
+# A literal produces this code; a node that is not a literal produces ø.
+literal(n: Node, m: WasmModule) as Code? := match n {
+	Text(value) => text_literal(value, m)
+	_ => constant(n, m)
+}
+# A whole literal past the largest int does not fit in an i64, which `wap fast` and a machine word hold it in.
+too_big(n: Node, digits: text) := refused(n, "${digits} is too big for an i64: a law states it, or a float holds it nearly: ${digits}.0")
+# the digits of an int literal that runs as a big int, unless the build is fast; else ø
+big_digits(n: Node, m: WasmModule) as text? := if m.fast then ø else big_written(n)
+# a literal's code where it is a constant expression, which a global may start with: all but a text's
+constant(n: Node, m: WasmModule) as Code? := match n {
+	Number(value) => {
+		if big_digits(n, m) != ø then ø
+		else if has_fact(n, WHOLE_DIGITS) then too_big(n, text_of(fact_of(n, WHOLE_DIGITS))!)
+		else if not value is int then Code(F64, f64_const(value))
+		else if valued_type(n) != ø and WORD_LAYOUTS.get(type_text(type_of(n))) == I32 then Code(I32, i32_const(value))
+		else Code(I64, i64_const(value))
+	}
+	True => Code(I32, i32_const(1))
+	False => Code(I32, i32_const(0))
+	Empty => missing_value(m)
+	_ => ø
+}
+
+/* the wasm type of a declared type, `int` in `x: int`, or ø for one without a layout yet; a record's among these
+   records (core/stage.wap record_named)
+   a shape, `Record`, laid out as the type it narrows (core/analyze/shapes.wap), but a word of its own layout, i64 or
+   i32, as itself, so a machine word keeps its bits where int changes its layout; a list or a class's instance in the
+   memory its address */
+layout_of(written: Term, m: WasmModule, records: Records, at: Node? = ø) as list<int>? := {
+	type_name = unrefined(written)
+	# A type held as one of its arguments has that argument's layout (core/type_notation.wap held_part).
+	held = held_part(type_name)
+	if held != ø then layout_of(held!, m, records, at)
+	else memory_layout(m, type_word(type_name)) ?? memory_kept(type_name, at, m, own_layout(type_name, at, m, records))
+}
+/* a type's layout of its own, as a build keeping no values in the memory lays it out: a word's, a word it narrows or
+   a subtype's base, else its parts' */
+own_layout(type_name: Term, at: Node?, m: WasmModule, records: Records) as list<int>? := {
+	worded = WORD_LAYOUTS.has(type_word(type_name))
+	word_like = is_word(type_name) or worded or universe_level(type_name) != ø
+	if not word_like or function_value_key(type_name) != ø then compound_layout(type_name, at, m, records)
+	else if worded then word_layout(type_name, m, records)
+	else word_layout(narrowed_type(type_name) ?? subtype_base(type_name, records) ?? type_name, m, records)
+}
+/* a type without its conditions: a refinement is laid out as its parent, `list<int where it > 0>` as `list<int>`; a
+   condition exists for typing and proofs only, so every layout and every key built from a type reads it through this.
+   A word of its own layout, i64, is no refinement to a layout: it stays itself */
+unrefined(type: Term) as Term := {
+	parent = narrowed_type(type)
+	if parent != ø and subset_condition(type) != ø and not WORD_LAYOUTS.has(type_word(type)) {
+		return unrefined(parent!)
+	}
+	parts = arguments(type)
+	if parts is empty then type else apply_all(head(type), parts.map(unrefined))
+}
+word_layout(type: Term, m: WasmModule, records: Records) as list<int>? := {
+	name = type_text(type)
+	record = record_named(records, type)
+	word = type_word(type)
+	if WORD_LAYOUTS.has(word) then WORD_LAYOUTS[word]
+	else if name == TEXT_TYPE or universe_level(type) != ø then text_layout(m)
+	else if name == LIST_TYPE then nullable(list_base(m))
+	else if name == MAP_TYPE then nullable(map_base(m))
+	else if name == ENUM_TYPE then enum_layout(m)
+	else if record == ø then ø
+	else if plain_enums(m) and cases_of(record!).all(case => case_fields(case) is empty) then I32
+	else nullable(struct_of(record, m, records))
+}
+/* a compound type the memory lays out none of is refused whole, before its parts, which have no place of their own;
+   a function value in the memory is the address of what it captures, or of its function's table slot beside them;
+   an optional the address of its value or of the box holding it, 0 its ø */
+compound_layout(type: Term, at: Node?, m: WasmModule, records: Records) as list<int>? := {
+	if m.memory != ø {
+		addressed = function_value_parts(type) != ø or function_parts(type) != ø or base_of_optional(type) != ø
+		return if addressed then I32 else layout_refused(type, at, MEMORY_NO_LAYOUT)
+	}
+	list_or_function_index = list_index(type, m, records) ?? function_value_index(type, m, records)
+	index = list_or_function_index ?? signature_value_index(type, m, records) ?? map_index(type, m, records)
+	# a generic record's value, `Stack<int>`, is laid out as its record, its letters' fields any values
+	if index != ø then nullable(index)
+	else optional_layout(type, m, records) ?? (if declared_by(type) != ø then word_layout(head(type), m, records) else ø)
+}
+# a layout as a build keeping its values in the memory takes it: a number's; any other is refused, as its wasm2c takes no GC type
+memory_kept(type: Term, at: Node?, m: WasmModule, layout: list<int>?) as list<int>? := {
+	if m.memory == ø or layout == ø or layout in PLAIN_VALUES then layout
+	else layout_refused(type, at, MEMORY_NO_LAYOUT)
+}
+# a type the emitter lays out none of, refused at the code that has it
+layout_refused(type: Term?, at: Node?, why: text = NO_LAYOUT) as list<int> := {
+	said = "${why} ${type_text(type)}"
+	if at != ø { refused(at!, said) }
+	raise said
+}
+
+/* The GC type of a map, `map<text, int>`: a struct of three lists, its keys and its values of one count and its slots (lists.wap); ø
+   for a type that is no map. Every map's type extends the map base, so `x is map` tests any map at once */
+map_index(type: Term, m: WasmModule, records: Records) as int? := {
+	if key_type(type) == ø { return ø }
+	why = "the emitter has no value layout for this type yet"
+	field = part => field_type(nullable(items_list(part, m, records) ?? refused_type(part, why)), MUTABLE)
+	collection_type(type, map_base(m), map_parts(type).map(field), m, records)
+}
+# the GC type of a list or a map of these fields, kept for the equality of two values of any (equality.wap)
+collection_type(type: Term, base: int, fields: list<list<int>>, m: WasmModule, records: Records) as int := {
+	index = added_type(m, open_type([base], struct_type(fields)))
+	records.collections[index] = type
+	index
+}
+map_base(m: WasmModule) as int := made_once(m.named, MAP_TYPE, () => added_type(m, open_type([], struct_type([]))))
+/* a map type's parts, each held as a list: its keys (field 0), its values (field 1) and its slots (field 2), the places
+   of its keys by their hash (types/maps.wap key_place) */
+map_parts(type: Term) as list<Term> := {
+	why = "a map type names its key and value types, `map<text, int>`"
+	key_and_value = [key_type(type), held_type(type)].map(part => part ?? refused_type(type, why))
+	key_and_value + [word_term(INT_TYPE)]
+}
+MAP_KEYS := 0
+MAP_VALUES := 1
+MAP_SLOTS := 2
+
+/* The wasm type of an optional, `T?`, ø its null: a reference type's own layout; a plain value's (int, float, bool,
+   char) a reference to its box, a struct of the value. ø for a type that is no optional. */
+optional_layout(type: Term, m: WasmModule, records: Records) as list<int>? := {
+	base = base_of_optional(type) ?? return ø
+	word = boxed_word(base)
+	if word != ø then nullable(box_index(m, word!)) else known_layout(base, m, records)
+}
+# An optional's ø is GC's null or the memory address 0.
+missing_value(m: WasmModule) as Code := {
+	if m.memory != ø then Code(I32, i32_const(0))
+	else Code(ANYREF, null_of(ANY_HEAP))
+}
+# This tests an optional on the stack for ø.
+missing_tested(m: WasmModule) as list<int> := if m.memory != ø then I32_EQZ else REF_IS_NULL
+/* The box of a plain value of a type, `int`: a struct of the value, one type for each type word, so a value in an `any`
+   is told apart by its box at run time */
+box_index(m: WasmModule, word: text) as int := {
+	plain_typed(m, word, layout => struct_type([field_type(layout, IMMUTABLE)]))
+}
+/* A type made of a plain value's layout, one for each type word: the types of all the words are declared together in
+   one recursion group, which keeps a yes/no's apart from a character's though both hold an i32, and keeps them apart
+   from any other type of their shape */
+plain_typed(m: WasmModule, word: text, made: function) as int := {
+	added_group(m, BOXED_WORDS.map(each => made(WORD_LAYOUTS[each]))) + index_where(BOXED_WORDS, each => each == word) - 1
+}
+# Every form with a value that reaches the emitter has this type.
+type_of(n: Node) as Term := valued_type(n) ?? refused(n, "this reached the emitter untyped")
+/* the type word of a plain value's box, from its type: a subtype's value is boxed as its parent's, a nat as an int; ø
+   for a type whose values are no plain values, whatever layout a build gives them, or for no type */
+boxed_word(type: Term?) as text? := {
+	plain = erased(type ?? return ø)!
+	if is_word(plain) and type_text(plain) in BOXED_WORDS then type_text(plain) else ø
+}
+# A plain value's type word comes from the type the typing stage gave its form.
+plain_word(form: Node) as text := {
+	boxed_word(type_of(form)) ?? refused(form, "this plain value reached the emitter without its type")
+}
+
+/* The GC type of a function value: a struct of what it captures, in the order its type writes them; ø for a type that
+   is none. Its function is the one its type names, called directly. */
+function_value_index(type: Term, m: WasmModule, records: Records) as int? := {
+	parts = function_value_parts(type)
+	captured = capture => field_type(known_layout(capture, m, records), IMMUTABLE)
+	if parts == ø then ø else added_type(m, open_type([function_base(m)], struct_type((parts!).map(captured))))
+}
+
+/* The GC type of a function value of a signature, `(int) -> int`, chosen at run time: a struct of a reference to its
+   function and what it captures, ø for a type that is no signature. Every function of one signature has one wasm type,
+   its captures first as an anyref, then its parameters, giving its result. */
+enum SignaturePart { Function, Captures }
+signature_value_index(type: Term, m: WasmModule, records: Records) as int? := {
+	parts = function_parts(type)
+	if parts == ø then ø else signature_struct(m)
+}
+# A value of any signature holds a reference to its function beside what it captures.
+signature_struct(m: WasmModule) as int := function_base(m) + 1
+/* the type every function value's extends, so a test of an any tells a function value: declared in one recursion group
+   with a signature value's, which extends it, so it is no other empty struct (map_base); made once, kept by a name no
+   record's place key is, its group's types at #m.types in order (added_group), the signature value's next to it */
+function_base(m: WasmModule) as int := {
+	signature_fields = [field_type(I32, IMMUTABLE), field_type(ANYREF, IMMUTABLE)]
+	group = () => added_group(m, [open_type([], struct_type([])), open_type([#m.types], struct_type(signature_fields))])
+	made_once(m.named, FUNCTION_WORD, group)
+}
+# A signature value's function takes its captures, then the signature's parameters.
+signature_function_index(parts: FunctionType, m: WasmModule, records: Records) as int := {
+	parameter_layouts = [captures_layout(m)] + signature_parameters(parts, m, records)
+	added_type(m, function_type(parameter_layouts, signature_results(parts, m, records)))
+}
+# A signature value's captures are any struct, or its address in memory.
+captures_layout(m: WasmModule) as list<int> := if m.memory != ø then I32 else ANYREF
+signature_parameters(parts: FunctionType, m: WasmModule, records: Records) as list<list<int>> := {
+	parts.parameters.map(parameter => known_layout(parameter, m, records))
+}
+signature_results(parts: FunctionType, m: WasmModule, records: Records) as list<list<int>> := {
+	if parts.result == EMPTY_TERM then []
+	else [known_layout(parts.result, m, records)]
+}
+# A type's layout is refused when the emitter has none for it.
+known_layout(type: Term, m: WasmModule, records: Records, at: Node? = ø) as list<int> := {
+	layout_of(type, m, records, at) ?? layout_refused(type, at)
+}
+
+/* The GC type of a list, `list<int>`: a struct of its count, an array of its items, where in the array its items
+   start and how many other lists share the array, the array's places past the count spare (lists.wap); ø for a type
+   that is no list. A slice is a list of its own over the array it is cut from. Every list's type extends the list
+   base, its count alone, so `#` of any list reads it. */
+list_index(type: Term, m: WasmModule, records: Records) as int? := items_list(item_type(type) ?? return ø, m, records)
+/* the list of items of a type, its base built before its items: items of a record being built open a recursion group,
+   and a type that refers to none of its records stays out of it */
+items_list(item: Term, m: WasmModule, records: Records) as int? := {
+	base = list_base(m)
+	items = item_array(item, m, records) ?? return ø
+	fields = [LIST_WORD_FIELD, field_type(nullable(items), MUTABLE), LIST_WORD_FIELD, LIST_WORD_FIELD]
+	collection_type(list_type(item), base, fields, m, records)
+}
+list_base(m: WasmModule) as int := {
+	made_once(m.named, LIST_TYPE, () => added_type(m, open_type([], struct_type([LIST_WORD_FIELD]))))
+}
+# a list's count, start and share count are each an i32
+LIST_WORD_FIELD = field_type(I32, MUTABLE)
+enum ListField { Count, Items, Offset, Shares }
+# A list's items use this GC array; a type that is not a list returns ø.
+items_index(type: Term, m: WasmModule, records: Records) as int? := item_array(item_type(type) ?? return ø, m, records)
+# a plain value's array is its type word's own (plain_typed), so a list<bool> held as an any is told from a list<char>
+item_array(written: Term, m: WasmModule, records: Records) as int? := {
+	item = unrefined(written)
+	array = layout => array_type(field_type(layout, MUTABLE))
+	if type_text(item) in BOXED_WORDS then plain_typed(m, type_text(item), array)
+	else added_type(m, array(layout_of(item, m, records) ?? return ø))
+}
+/* The GC type of a record: its tag first, then a struct of its fields' layouts, in the order the class writes them.
+   An enum's is open to its cases, a case with fields extending it with them; a class is as an enum of one case, its
+   tag its name's (class_tag), so two classes of one shape stay apart, in every module. Records that refer to each
+   other are one recursion group. The base, the enum base or the struct of the class it extends, is built before the
+   record's own index is asked for, and the fields whose types name no record before the other fields, whose types may
+   reserve the record's index: a supertype comes before its subtypes, and the group holds only the
+   types that refer to its records, so a text or a list<int> is the same type in every module. */
+struct_of(record: Record, m: WasmModule, records: Records) as int := {
+	extended = class_extended(record)
+	below = declared_base(record_term(record), records)
+	if below != ø and not records.reads.any(read => same(read.given, record_term(record)) and same(read.read, below!)) {
+		refused(record_declared(record), "${record_name(record)} has fields, so it is seen as ${type_text(below!)} only through its read: declare @read ${type_word(below!)}(x: ${record_name(record)}): ${type_text(below!)}")
+	}
+	base = if extended == ø or below != ø then enum_base(m) else struct_of(record_named(records, type_term(extended!)) ?? refused(extended!, "a class extends a class the program declares"), m, records)
+	key = place_key(record_declared(record))
+	built = named_index(m, key)
+	if built != ø { return built }
+	for field in fields_of(record).filter(field => not names_record(field_declared(field, record), records)) {
+		known_layout(field_declared(field, record), m, records)
+	}
+	fields = field_layouts(record, fields_of(record), m, records)
+	at = named_added(m, key, open_type([base], struct_type([TAG_FIELD] + fields)))
+	if extended != ø { m.supertypes[at] = base }
+	at
+}
+# A type is a record or has one among its parts, as in `list<Tree>`.
+names_record(type: Term?, records: Records) as bool := {
+	record_named(records, type) != ø or (type_parts(type) ?? []).any(part => names_record(part, records))
+}
+# A class's tag is its name's hash, the same in every module declaring the class.
+class_tag(record: Record) as int := {
+	text(record_declared(record)).bytes.fold(0, (hash, byte) => (hash * TAG_BASE + byte) % TAG_RANGE)
+}
+/* the GC type every enum's extends: its case's tag, which the instructions of `tagged` read. In the memory (a native
+   build) a case of no fields is its tag alone, an i32, as a class's instance is its address */
+enum_base(m: WasmModule) as int := {
+	made_once(m.named, ENUM_TYPE, () => added_type(m, open_type([], struct_type([TAG_FIELD]))))
+}
+enum_layout(m: WasmModule) as list<int> := memory_layout(m, ENUM_TYPE) ?? nullable(enum_base(m))
+# An enum's case with no fields is its tag alone.
+plain_enums(m: WasmModule) as bool := memory_layout(m, ENUM_TYPE) != ø
+tagged(m: WasmModule) as list<int> := if plain_enums(m) then [] else instruction(STRUCT_GET, [enum_base(m), 0])
+# the field `at` of a case's own fields, after its record's, of the value on the stack cast to the case's struct
+case_field_read(cast: int, record: Record, at: int) as list<int> := {
+	heap_instruction(REF_CAST_NULL, cast) + instruction(STRUCT_GET, [cast, at + #fields_of(record)])
+}
+/* a field's type as its record lays it out: a field varying with the record's parameters, `item: T`, `items: list<T>`,
+   holds any value, whatever its uses fill the parameter with */
+field_declared(field: Node, record: Record) as Term := {
+	type = written_type(declared_type(field)) ?? refused(field, "a field is written name: type")
+	if varies_with(type, record) then ANY_TERM else type
+}
+field_layouts(record: Record, fields: list<Node>, m: WasmModule, records: Records) as list<list<int>> := {
+	fields.map(field => field_type(known_layout(field_declared(field, record), m, records), MUTABLE))
+}
+case_struct_of(record: Record, case: Node, m: WasmModule, records: Records) as int := {
+	base = struct_of(record, m, records)
+	fields = field_layouts(record, fields_of(record) + case_fields(case), m, records)
+	added_type(m, open_type([base], struct_type([TAG_FIELD] + fields)))
+}
+
+# a text literal's code, which a constant built at start may hold; ø for any other node
+fixed_text(n: Node, m: WasmModule) as Code? := match n {
+	Text(t) => text_literal(t, m)
+	_ => ø
+}
+# a text's bytes kept in a passive segment, copied into a new array where the program meets it
+text_literal(t: text, m: WasmModule) as Code := {
+	if m.memory != ø { return memory_text(t, m) }
+	count = i32_const(byte_count(t))
+	array_made = i32_const(0) + count + instruction(ARRAY_NEW_DATA, [bytes_type(m), added_text(m, t.bytes)])
+	Code(nullable(text_type(m)), array_made + text_of_bytes(m, count))
+}
+# A text in the module's data has this address; its bytes follow the memory layout for a text.
+memory_text(t: text, m: WasmModule) as Code := Code(I32, i32_const(data_placed(m, ((m.memory!).text_bytes)(t))))

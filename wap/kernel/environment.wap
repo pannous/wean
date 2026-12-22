@@ -1,0 +1,495 @@
+/* What the kernel holds while it checks (notes/coc-plan.md 6.6; this folder's files: notes/theory.md): the
+   declarations accepted so far, the binders it is inside of, its step count, and the one way it refuses. */
+
+use folder
+
+/* how many steps of computing a declaration's check may take before it is refused as "gave up": the same count on
+   every machine */
+STEP_BUDGET := 10000000
+/* how deep a case computed to find another's may nest, `x + 700000000` taking the numeral apart down to a stuck x:
+   past it the check gave up too, before the machine's stack does */
+DEPTH_BUDGET := 10000
+
+/* The rules a refusal names, in plain words: `refused by argument type: int is a Type, and box takes a Type(1)`. A
+   test pins the rule, never the message after it */
+REFUSED := "refused by "
+# A door exits with this code when it refuses a program.
+REFUSED_EXIT := 1
+UNKNOWN_NAME := "unknown name"
+LEVEL_COUNT := "level count"
+LEVEL_PARAMETER := "level parameter"
+NOT_A_FUNCTION := "not a function"
+ARGUMENT_TYPE := "argument type"
+NOT_A_TYPE := "not a type"
+VALUE_TYPE := "value type"
+CONDITION := "condition"
+NOT_A_PROPOSITION := "not a proposition"
+NAME_TAKEN := "name taken"
+NOT_CLOSED := "not closed"
+GAVE_UP := "gave up"
+ENUM_HEADER := "enum header"
+CASE_TYPE := "case type"
+PARAMETERS := "parameters"
+CASE_RESULT := "case result"
+FIELD_UNIVERSE := "field universe"
+STRICT_POSITIVITY := "strict positivity"
+NO_NUMBERS := "no numbers"
+NOT_A_STRUCTURE := "not a structure"
+DATA_FROM_PROOF := "data out of a proof"
+SHORTCUT := "shortcut"
+QUOTIENTS := "quotients"
+TEXTS := "texts"
+# a function that may do more than its claim says, a proof that may loop, raise or act (core/analyze/effects.wap)
+EFFECT := "effect"
+
+refused(rule: text, found: text) := raise refusal_text(rule, found)
+# A refusal names its rule first: `refused by value type: …`.
+refusal_text(rule: text, found: text) as text := REFUSED + rule + ": " + found
+# A door prints its first refusal on one line and exits with a failure.
+stopped_by(said: text) := {
+	print said
+	exit(REFUSED_EXIT)
+}
+/* the refusals of an ill-typed term: a value or an argument of another type than the one wanted, or a value whose
+   condition computes to no where a subtype is wanted */
+ILL_TYPED := [VALUE_TYPE, ARGUMENT_TYPE, CONDITION]
+/* An error a try reads as a refusal by one of these rules, by its text, any rule by default; any other error, a bug, is
+   raised again as it was */
+refusal_only(said: text, rules: list<text> = [""]) := if not rules.any(rule => said.starts_with(REFUSED + rule)) {
+	raise said
+}
+# what a search found, ø where it gave up past a budget; any other refusal is a bug and is raised
+found_within_budget(search: () -> Term?) as Term? := try { search() } catch (e: text) {
+	refusal_only(e.message, [GAVE_UP])
+	ø
+}
+# a refusal a try reads as no: an ill-typed term's by default
+mismatch(said: text, rules: list<text> = ILL_TYPED) as bool := {
+	refusal_only(said, rules)
+	no
+}
+
+# --- declarations
+
+/* What a declared name is: an axiom has its type alone; a definition and a theorem unfold to their value; an
+   opaque constant's value was checked and is never read again */
+enum DeclarationKind {
+	Axiom
+	Defined(value: Term)
+	Theorem(value: Term)
+	Opaque(value: Term)
+	/* a type of an inductive block, and one of its cases: its type's constant, its place among the type's cases, and
+	   how many fields it takes after the block's parameters */
+	Inductive(facts: InductiveFacts)
+	Constructor(of: Term, place: int, fields: int)
+	# the recursor of a type of a block (recursors.wap)
+	Recursor(facts: RecursorFacts)
+	# one of the quotient's four constants (quotients.wap)
+	Quotient(part: QuotientPart)
+	# a host operation, a row of primitives.wap, computing on literals by the row's fold (compute.wap)
+	Row(operation: text)
+}
+# the quotient type, the maker of its values, and the two ways out of it, which compute on a made value
+enum QuotientPart { Former, Of, Lift, Induct }
+
+/* An inductive block as it is written (7): its level parameters and the count of parameters all its types share,
+   and its types, each with its cases. Inside the block a type of it is written as its constant at the block's level
+   parameters */
+class WrittenCase { name: text; type: Term }
+class BlockType { name: text; type: Term; cases: list<WrittenCase> }
+class InductiveBlock { levels: list<text>; parameters: int; types: list<BlockType> }
+type_names(block: InductiveBlock) as list<text> := block.types.map(type => type.name)
+/* What checks 1 to 5 found of a block, so the recursors are made without finding it again: the block as declared and
+   its types' constants at its level parameters; the block made plain, its types first and then one for each container a type of it is nested in, each case over those
+   types as a block is written, as the added ones are never declared; each container as a function of the block's
+   parameters (nested.wap); the universe its types lie in; each type's count of indices; each case's count
+   of fields and the places of the fields that hold a type of the block, by type and then by case; whether its
+   recursors may compute into any universe or into Prop only; and the flags of check 7: a structure (one type, one
+   case, no indices, holding no value of itself) and K (a proposition of one type, one case without fields) */
+class InductiveFacts {
+	block: InductiveBlock
+	types: list<Term>
+	plain: InductiveBlock
+	nested: list<Term>
+	level: Level
+	indices: list<int>
+	fields: list<list<int>>
+	recursive: list<list<list<int>>>
+	any_motive: bool
+	structure: bool
+	k: bool
+	# Each type's case ids appear in order.
+	cases: list<list<int>> = []
+}
+
+/* What iota reads of a recursor: its type and that type's cases, each a constant at the block's level parameters, with each case's count of fields; the
+   counts of the binders it takes before the major premise; one computation rule per case, a closed function of the
+   parameters, the motives, the minor premises and the case's fields; and K (the block's flag) */
+class RecursorFacts {
+	of: Term
+	cases: list<Term>
+	fields: list<int>
+	parameters: int
+	motives: int
+	minors: int
+	indices: int
+	rules: list<Term>
+	k: bool
+}
+
+# a type's place in its block, 0 for a constant of none of its types
+type_place(facts: InductiveFacts, type: Term) as int := facts.types.index_where(own => is_constant(own, type))
+# a case of a block's type at the type's levels, by its place, at the id its block gave it
+block_case(facts: InductiveFacts, type: Term, place: int) as Term := {
+	own_place = type_place(facts, type)
+	constant(facts.cases#own_place#place, facts.block.types#own_place.cases#place.name, constant_levels(type))
+}
+
+# A declaration: its name, the names of its level parameters, its type, and what it is
+class Declaration { name: text; levels: list<text>; type: Term; kind: DeclarationKind }
+
+/* the facts of a structure a constant names (7, check 7: one type, one case, no indices, holding no value of
+   itself), ø for any other constant */
+structure_facts(e: Environment, constant: Term) as InductiveFacts? := {
+	facts = inductive_facts(e, constant) ?? return ø
+	if facts.structure and type_place(facts, constant) == 1 then facts else ø
+}
+/* the facts of the block a constant names a type of one case and no index in, alone in its block or not: a value of
+   it is that case's fields, which a projection reads by place, as the case's eliminator does; ø for any other constant */
+one_case_facts(e: Environment, constant: Term) as InductiveFacts? := {
+	facts = inductive_facts(e, constant) ?? return ø
+	at = type_place(facts, constant)
+	if at > 0 and #facts.block.types#at.cases == 1 and facts.indices#at == 0 then facts else ø
+}
+# the facts of the block a constant names a type of, ø for any other constant
+inductive_facts(e: Environment, constant: Term) as InductiveFacts? := match (declared_at(e, constant_id(constant)) ?? return ø).kind {
+	Inductive(facts) => facts
+	_ => ø
+}
+
+# the value a use of the declaration unfolds to (6.4 delta), ø for one that never unfolds
+unfolding(d: Declaration) as Term? := match d.kind {
+	Defined(value) => value
+	Theorem(value) => value
+	_ => ø
+}
+
+/* The declarations accepted so far, by id: the id is the place in the order of declaring, from 1, so of two
+   definitions the later one unfolds first (6.5). Ids are never given twice: a declaration taken back (`back_to`) keeps
+   its place in the log and is never found again. A promise is an axiom whose id waits for its declaration (`promise`):
+   the declaration of its name and type takes its place, so every term naming the promised word means it from then on */
+class Environment {
+	log: list<Declaration> = []
+	# The ids of declarations taken back.
+	taken_back: map<int, bool> = {}
+	/* the scope being read, the id each name means there: its own names, where a declaration added is named and no
+	   name is declared twice, and the names it sees from outside, which its own hide. Whoever reads a module sets the
+	   module's (two modules may declare one name) */
+	ids: map<text, int> = {}
+	outer: map<text, int> = {}
+	# the words core declares, whenever it first needs one: seen from every scope, below the scopes' own and outer names
+	core: map<text, int> = {}
+	# the axioms each declaration rests on, by id, through everything its type and its value name
+	axioms: map<int, list<int>> = {}
+	# the number type and the shortcuts, once the count is declared (counting.wap)
+	numbers: Numbers? = ø
+	# core's int, its functions and the bridge between its two equalities, once core declared them (counting.wap)
+	integers: Integers? = ø
+	# the pair and the unit types, as core declares them (core/type_notation.wap products_declared)
+	products: Products? = ø
+	# the types the literals are of and the truths, where no count is declared (core's words)
+	literals: Literals? = ø
+	# the types whose `==` decides Equal, each with its bridge, once core declared them
+	bridges: list<Bridge> = []
+	# the quotient and the maker of its values, once the quotients statement declared them (quotients.wap)
+	quotients: Quotients? = ø
+	/* a type former whose values are held as one of its arguments, erased around it, by id: the place of that argument
+	   (a quotient's values are its carrier's, quotients.wap) */
+	held_as: map<int, int> = {}
+	# whether a certificate vouches that this kernel checked a declaration, which then comes in unchecked (certified)
+	vouched: (Declaration) -> bool = declaration => no
+	# whether a certificate gives the theorem of a name and statement, which then comes in with no proof built
+	given: (text, Term) -> bool = (name, statement) => no
+	# the ids of the courses prove/courses.wap made, so a course of the same name the program declared is never taken for one
+	courses: list<int> = []
+	# the ids promised a declaration, each opaque until it comes, and the promises kept, in order, a take-back makes promises again
+	promised: map<int, bool> = {}
+	kept: list<int> = []
+	# the ids a call promised, kept only where a definition naming them is entered (core/analyze/terms.wap callee_constant)
+	called: map<int, bool> = {}
+	/* the provers' laws by the head constant of their trigger, and how far into the log they are read, so a proof
+	   meets the laws of its atoms without reading every declaration (prove/linear.wap) */
+	law_heads: map<int, list<int>> = {}
+	laws_read: int = 0
+}
+/* a type whose `==` decides Equal: its equality function, and once the provers declared them the two theorems joining
+   them, `(a == b) == yes -> Equal(T, a, b)` and back */
+class Bridge { type: Term; equality: Term; sound: Term? = ø; complete: Term? = ø }
+# the types a number, a text and a truth literal are of, and the two truths, each a constant
+class Literals { number: Term; text: Term; truth: Term; yes_case: Term; no_case: Term }
+# the pair type and its one case, the unit type and its one case, each a constant
+class Products { pair: Term; intro: Term; unit: Term; one: Term }
+# the quotient type and the maker of its values, each a constant
+class Quotients { former: Term; made: Term }
+declaration(e: Environment, name: text) as Declaration? := e.log#(named_id(e, name) ?? return ø)
+# A name resolves to this id in the scope being read.
+named_id(e: Environment, name: text) as int? := e.ids.get(name) ?? e.outer.get(name) ?? e.core.get(name)
+# A live id resolves to its declaration; an id taken back or never given resolves to ø.
+declared_at(e: Environment, id: int) as Declaration? := {
+	live = id >= 1 and id <= #e.log and not e.taken_back.has(id)
+	if live then e.log#id else ø
+}
+# a constant's declaration, refused where it is taken back
+declaration_of(e: Environment, constant: Term) as Declaration := match constant.shape {
+	Constant(name, levels, id) => declared_at(e, id) ?? refused(UNKNOWN_NAME, "nothing is named ${name} here")
+	_ => raise "only a constant names a declaration"
+}
+/* Declarations added together, made given the ids they take, so one may name another before it is added (a block's
+   types in its cases, a recursor in its rules, a quotient's former in its other parts); each checked once the ones
+   before it are added. Where making or a check refuses, none is added */
+declared_together(e: Environment, names: list<text>, made: (list<int>) -> list<Declaration>, checked: (Declaration) -> T, core: bool = no) as list<Declaration> := kept_if_given(e, () => {
+	size = #e.log
+	declarations = made(ids_given(e, names))
+	if #e.log != size or declarations.map(d => d.name) != names {
+		raise "declarations made together are added by declared_together alone, in the order of their names"
+	}
+	for d in declarations {
+		added(e, d, core)
+		checked(d)
+	}
+	declarations
+})!
+# the ids declarations of these names take: a promise's own where one waits for the name, else the next new ones
+ids_given(e: Environment, names: list<text>) as list<int> := {
+	ids: list<int> = []
+	for name in names { ids += [promise_of(e, name) ?? #e.log + #ids.filter(id => id > #e.log) + 1] }
+	ids
+}
+# A name resolves to its axiom's id, or ø when it names no axiom.
+assumed_id(e: Environment, name: text) as int? := {
+	id = named_id(e, name) ?? return ø
+	if (declared_at(e, id) ?? return ø).kind is Axiom then id else ø
+}
+# A name resolves to the id promised its declaration, or ø when no promise waits for it.
+promise_of(e: Environment, name: text) as int? := {
+	id = named_id(e, name) ?? return ø
+	if e.promised.has(id) then id else ø
+}
+# a compile keeps every promise it makes but a call's, which only an entered definition naming it needs (typing.wap promise)
+promises_kept(e: Environment) := {
+	unkept = e.promised.keys().filter(id => not e.called.has(id))
+	if unkept is not empty { raise "promised and never declared: ${unkept.map(id => e.log#id.name).join(", ")}" }
+}
+# a declaration by its name as a constant at these levels
+constant_of(e: Environment, name: text, levels: list<Level>) as Term := constant(place(e, name), name, levels)
+place(e: Environment, name: text) as int := named_id(e, name) ?? 0
+# The size counts all ids given so far, including those taken back.
+size(e: Environment) as int := #e.log
+# the names the scope being read sees, those from outside first
+declared_names(e: Environment) as list<text> := {
+	core_names = e.core.keys().filter(name => not e.ids.has(name) and not e.outer.has(name))
+	outer_names = e.outer.keys().filter(name => not e.ids.has(name))
+	core_names + outer_names + e.ids.keys()
+}
+/* Every axiom a declaration rests on (`axioms of name`): an axiom rests on itself, any other declaration on what the
+   names in its type and its value rest on, an opaque value's names too
+   the axioms a declaration of this name rests on, none for a name the kernel holds no declaration of */
+axioms_named(e: Environment, name: text) as list<text> := {
+	id = named_id(e, name) ?? return []
+	axioms_of(e, constant(id, name, []))
+}
+axioms_of(e: Environment, constant: Term) as list<text> := {
+	axioms_kept = e.axioms.get(constant_id(constant)) ?? []
+	axioms_kept.map(id => e.log#id.name)
+}
+# what the declaration of this id rests on, through the constants of these terms; `own` is yes for an axiom
+rests_on(e: Environment, id: int, terms: list<Term>, own: bool) := {
+	resting: list<int> = if own then [id] else []
+	for used in terms.flat_map(constants_in) {
+		for axiom in e.axioms.get(constant_id(used)) ?? [] { if not resting.contains(axiom) { resting += [axiom] } }
+	}
+	e.axioms[id] = resting
+}
+/* a declaration becomes part of the environment, checked first by typing.wap's `declared` or inductive.wap, its name
+   new in the scope being read, or in core's, under every other */
+added(e: Environment, d: Declaration, core: bool = no) := {
+	kept = if core then ø else promise_of(e, d.name)
+	if kept is not ø {
+		at = kept!
+		if not same(e.log#at.type, d.type) or e.log#at.levels != d.levels {
+			refused(NAME_TAKEN, "${key_word(d.name)} is promised another type than the one it is declared")
+		}
+		e.promised.remove(at)
+		e.kept += [at]
+		e.log#at = d
+	} else {
+		if (if core then e.core else e.ids).has(d.name) { refused(NAME_TAKEN, "${key_word(d.name)} is declared already") }
+		e.log += [d]
+	}
+	if core { e.core[d.name] = #e.log } else { e.ids[d.name] = kept ?? #e.log }
+}
+
+/* How far the environment reached, so what was declared after is taken back: a refused statement, a search that
+   found nothing, a block's types held as axioms while it is checked */
+class Reach {
+	size: int = 0
+	courses: int = 0
+	kept: int = 0
+}
+mark(e: Environment) as Reach := Reach(#e.log, #e.courses, #e.kept)
+/* the environment taken back to a reach: each declaration made since is taken back and loses its name, its id stays
+   given, so a term or a kept answer naming it finds nothing; the bindings and the courses are what they were then */
+back_to(e: Environment, reach: Reach) := {
+	for id in reach.size + 1 to #e.log {
+		e.taken_back[id] = yes
+		e.axioms.remove(id)
+		e.held_as.remove(id)
+		e.promised.remove(id)
+		name = e.log#id.name
+		if e.ids.get(name) == id { e.ids.remove(name) }
+		if e.core.get(name) == id { e.core.remove(name) }
+	}
+	e.courses = e.courses.take(reach.courses)
+	for at in e.kept.drop(reach.kept) {
+		d = e.log#at
+		e.log#at = Declaration(d.name, d.levels, d.type, DeclarationKind.Axiom)
+		e.promised[at] = yes
+		e.axioms[at] = [at]
+	}
+	e.kept = e.kept.take(reach.kept)
+}
+/* Every take-back is this: what an attempt gives, kept with what it declared; where it gives ø or refuses, the
+   environment taken back to where it was before it, never by hand */
+kept_if_given(e: Environment, attempt: () -> T?) as T? := {
+	reach = mark(e)
+	given = try { attempt() } catch (refusal: text) {
+		back_to(e, reach)
+		raise refusal.message
+	}
+	if given is ø { back_to(e, reach) }
+	given
+}
+
+/* The checks every declaration passes before its type is read, an inductive block's levels too: its level parameters
+   are distinct and its terms are closed; that its name is new, `added` checks */
+levels_distinct(levels: list<text>) := {
+	for at in 1 to #levels {
+		if levels.take(at - 1).contains(levels#at) {
+			refused(LEVEL_PARAMETER, "the level parameter ${levels#at} is named twice")
+		}
+	}
+}
+closed(t: Term, name: text) := {
+	if t.loose > 0 or t.holds_free { refused(NOT_CLOSED, "${name} holds a variable bound nowhere") }
+}
+
+# --- the state of one check
+
+# A binder in the kernel's scope has a name for display and a type.
+class Hypothesis { binder: text; type: Term }
+# A term and the result of a walk are kept so the walk need not run again.
+class Kept { of: Term; result: Term }
+# Results are stored by their term's hash; `same` distinguishes terms with the same hash.
+class Memory { kept: map<int, list<Kept>> = {} }
+remembered(memory: Memory, of: Term) as Term? := {
+	for kept in memory.kept.get(of.hash) ?? [] { if same(kept.of, of) { return kept.result } }
+	ø
+}
+remember(memory: Memory, of: Term, result: Term) := {
+	memory.kept[of.hash] = (memory.kept.get(of.hash) ?? []) + [Kept(of, result)]
+}
+# whether b was kept as a result of a: a pair kept, such as two terms found equal
+kept_pair(memory: Memory, a: Term, b: Term) as bool := {
+	kept_results = memory.kept.get(a.hash) ?? []
+	kept_results.any(kept => same(kept.of, a) and same(kept.result, b))
+}
+
+/* The state of the check of one declaration or one question: the environment, the declaration's level parameters,
+   the binders gone into, the steps taken, what compute.wap keeps of closed terms and typing.wap of any term, and the
+   pairs equal.wap found equal; what a type found is read with: nothing, or what an elaboration has found since */
+class Checker {
+	environment: Environment
+	levels: list<text> = []
+	hypotheses: list<Hypothesis> = []
+	filled_in: (Term) -> Term = (t: Term) => t
+	steps: int = 0
+	budget: int = STEP_BUDGET
+	depth: int = 0
+	heads: Memory = Memory()
+	equalities: Memory = Memory()
+	# the judgements the check made, numbered by their place (typing.wap), and each term's, by the term's hash
+	judgements: list<Checked> = []
+	judged: map<int, list<int>> = {}
+	/* the constants the check named, by id, kept where a certificate asks for them: yes where it computed by one's value
+	   or rules, which its verdict then rests on as much as on its type (notes/theory.md "Proof certificates") */
+	named: map<int, bool>? = ø
+	# whether a shortcut's function also computes by the statements that fix it (numbers.wap equation_fired)
+	by_equations: bool = no
+}
+# A judgement (6.3): a term has a type. Only typing.wap's rule functions make one
+class Checked { term: Term; type: Term }
+# a checker's levels its own: a hole's level it adds (core/analyze/holes.wap) leaves the declaration's levels as they are
+checker(e: Environment, levels: list<text>) as Checker := Checker(e, copy(levels))
+/* A checker of c's scope that computes a shortcut's function by its statements too, where its arguments' cases fit one
+   but its definition waits: Lean's subNatNat(m + 1, 1) is natural(m) by subtract's equations, though its definition
+   waits on m. The statements are theorems, so a reading that decides by them decides truly. Kernel typing never uses
+   them, so a term the reading makes checks only where it needs no equation by definition: a recursion into data, whose
+   motive is one type at every case, reads; a proof by recursion whose step stands at `n - 1` needs `n - 1` to be
+   natural(c) by definition, which subtract's definition does not give, and is refused. Its memories are its own */
+equating(c: Checker) as Checker := Checker(c.environment, c.levels, c.hypotheses, c.filled_in, by_equations: yes)
+
+/* The free variable of a binder the kernel goes into (terms.wap: locally nameless): `(x: A) => b` is checked as
+   `instantiated(b, hypothesis(c, "x", A))` */
+hypothesis(c: Checker, binder: text, type: Term) as Term := {
+	c.hypotheses.add(Hypothesis(binder, type))
+	free(#c.hypotheses)
+}
+# A binder's body read with a free variable for the binder, and closed over it again.
+body_read(c: Checker, binder: text, domain: Term, body: Term, read: (Term) -> Term) as Term := {
+	variable = hypothesis(c, binder, domain)
+	abstracted(read(instantiated(body, variable)), variable_id(variable))
+}
+# A term made again with each of its parts read, a binder's body under a free variable.
+rebuilt(c: Checker, t: Term, read: (Term) -> Term) as Term := rebuilt(t, read, (binder, domain, body) => body_read(c, binder, domain, body, read))
+# The checker records the type and name of each free variable it makes.
+hypothesis_of(c: Checker, id: int) as Hypothesis := c.hypotheses#id
+/* a term under the checker's free variables closed over them again, the first outermost: as a function type, or as a
+   function */
+closed_over(c: Checker, t: Term, variables: list<Term>, function: bool) as Term := {
+	hypothesis_type = (variable: Term) => hypothesis_of(c, variable_id(variable)).type
+	closed_typed(c, t, variables, function, hypothesis_type)
+}
+# the same, each binder's type as typed gives it
+closed_typed(c: Checker, t: Term, variables: list<Term>, function: bool, typed: (Term) -> Term) as Term := {
+	local_of = (variable: Term) => Local(hypothesis_of(c, variable_id(variable)).binder, typed(variable), variable)
+	abstracted_over(variables.map(local_of), t, function)
+}
+
+# Each computation step counts toward the budget; exceeding it refuses the check.
+stepped(c: Checker) := {
+	c.steps += 1
+	if c.steps > c.budget { refused(GAVE_UP, "the check took more than ${c.budget} steps") }
+}
+# a computation given at most this many more steps, refused as given up past them
+within_steps(c: Checker, steps: int, computation: () -> T) as T := {
+	budget = c.budget
+	c.budget = min(budget, c.steps + steps)
+	result = try { computation() } catch e {
+		c.budget = budget
+		raise e.message
+	}
+	c.budget = budget
+	result
+}
+# a computation one level deeper, refused as given up past the depth budget
+deeper(c: Checker, computation: () -> Term) as Term := {
+	if c.depth >= DEPTH_BUDGET { refused(GAVE_UP, "the check nested more than ${DEPTH_BUDGET} cases deep") }
+	c.depth += 1
+	result = try { computation() } catch (e: text) {
+		c.depth -= 1
+		raise e.message
+	}
+	c.depth -= 1
+	result
+}
+

@@ -1,0 +1,135 @@
+/* Erasure (wiki/proof.md): A proof has no run-time form. Code whose value is a proof, with a law's statement or a
+   proposition as its type, leaves the program before emission, whether it is a statement or a definition.
+   A function's proposition parameter leaves its definition, and its argument leaves each call; both follow the
+   callee's signature. An argument that is not a proof (a check, a bool), or a proof that may fail (a decision), still
+   runs as a statement before the call. The kernel checks each proof as typing enters it. A type parameter its
+   function never reads, T of `identity(T: Sort(u), a: T): T := a`, leaves the definition; its argument leaves each
+   call by name, as a proof does; a type parameter the body reads, `print(T)`, stays a value. */
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use types.effects
+
+/* What erasure knows of the whole program: each definition's type parameters its body never reads, and the
+   definitions that may fail. */
+class Erasing { unread: map<text, list<int>>; failing: list<text> }
+erased_program(program: Block) as Node := {
+	erased = erased_code(program, Erasing(unread_types(program), failing_keys(program)))
+	without_unused_axioms(erased, called_keys(statements_in(erased).filter(statement => not droppable(statement))))
+}
+without_unused_axioms(n: Node, used: list<text>) as Node := match n {
+	Block(statements) => refitted(Block(statements.filter(statement => not droppable(statement) or used.contains(function_key(statement))).map(statement => without_unused_axioms(statement, used))), n)
+	_ => n
+}
+# An axiom, or a lambda typed only for a type's term (an axiom's Exists, core/analyze/terms.wap fn_term), leaves when no kept code names it.
+droppable(statement: Node) as bool := is_axiom(statement) or statement is Define and TYPE_ONLY_LAMBDAS.has(function_key(statement))
+# the facts by which code names a definition: a call's, and a function value's that adapts one
+NAMING_FACTS := [DEFINED_AT, ADAPTED]
+# The definition keys called by non-axiom code after proof erasure, so proof-only axioms leave before emission.
+called_keys(statements: list<Node>) as list<text> := {
+	keys: list<text> = []
+	for statement in statements {
+		anywhere(statement, node => {
+			for name in NAMING_FACTS { if fact_of(node, name) != ø { keys.add(place_key(fact_of(node, name)!)) } }
+			# a pattern by inverse calls its inverse, held as a fact (core/analyze/matching.wap)
+			inverse = fact_of(node, INVERSE)
+			if inverse != ø { for key in called_keys([inverse!]) { keys.add(key) } }
+			no
+		})
+	}
+	keys
+}
+erased_code(n: Node, known: Erasing) as Node := if is_proof_only(n, known) then Empty else match n {
+	Block(statements) => {
+		statements_kept = statements.filter(statement => not proves(statement) or acts(statement, known.failing))
+		refitted(Block(statements_kept.map(statement => erased_code(if proves(statement) then proof_given(statement) else statement, known))), n)
+	}
+	Define(name, parameters, body) => {
+		definition_name = declared_name(name)
+		kept_parameters = kept(items_of(parameters), signature_parts(definition_name), unread_at(definition_name, known.unread))
+		refitted(Define(name, with_items(parameters, kept_parameters), erased_code(body, known)), n)
+	}
+	Fn(parameters, body) => {
+		kept_parameters = kept(items_of(parameters), signature_parts(n), [])
+		refitted(Fn(with_items(parameters, kept_parameters), erased_code(body, known)), n)
+	}
+	Call(called, arguments) => {
+		parts = signature_parts(called)
+		kept_arguments = kept(arguments, parts, unread_at(fact_of(called, DEFINED_AT) ?? called, known.unread))
+		call = refitted(Call(erased_code(called, known), kept_arguments.map(argument => erased_code(argument, known))), n)
+		run_at = (1 to #arguments).filter(at => erases(parts, at) and (not proves(arguments#at) or acts(arguments#at, known.failing)))
+		run = run_at.map(at => erased_code(arguments#at, known))
+		if run is empty then call else refitted(Block(run + (if proves(n) and not fails(n, known.failing) then [] else [call])), n)
+	}
+	/* A match on a proof, which has no run-time form, becomes its arm: only a one-case enum is matched into data
+	   (the kernel's elimination checks this), `match p { same => "kept" }`. */
+	Case(subject, arms) => if proves(subject) then erased_code(match arms#1 {
+		Arm(pattern, result) => result
+		_ => Empty
+	}, known) else rebuilt(n, part => erased_code(part, known))
+	_ => rebuilt(n, part => erased_code(part, known))
+}
+# A function's parameter types and result come from its definition's signature, its callee's signature, or its type.
+signature_parts(n: Node) as FunctionType? := {
+	function_parts(fact_type(fact_of(n, SIGNATURE) ?? fact_of(fact_of(n, DEFINED_AT) ?? n, SIGNATURE) ?? fact_of(n, TYPE)))
+}
+# A function's parameter at a place takes a proof if its type is a proposition.
+erases(parts: FunctionType?, at: int) as bool := in_prop(parameter_type(parts, at))
+# A function's parameter type at a place is ø past its parameters.
+parameter_type(parts: FunctionType?, at: int) as Term? := {
+	if parts != ø and at <= #((parts!).parameters) then (parts!).parameters#at
+	else ø
+}
+# A function keeps the parameters or arguments at places that take no proof and no unread type.
+kept(items: list<Node>, parts: FunctionType?, types: list<int>) as list<Node> := {
+	(1 to #items).filter(at => not erases(parts, at) and not types.contains(at)).map(at => items#at)
+}
+# Each definition's type parameters its body never names are indexed by the place of its name.
+unread_types(program: Block) as map<text, list<int>> := {
+	unread: map<text, list<int>> = {}
+	for statement in statements_in(program) {
+		match statement {
+			Define(name, parameters, body) => {
+				parts = signature_parts(declared_name(name))
+				items = items_of(parameters)
+				read = names_used(body)
+				unread_type = at => {
+					universe_level(parameter_type(parts, at)) != ø and not read.contains(text(declared_name(items#at)))
+				}
+				at = (1 to #items).filter(unread_type)
+				if at is not empty { unread[place_key(declared_name(name))] = at }
+			}
+			_ => ø
+		}
+	}
+	unread
+}
+# A name has unread type parameters; an undefined name, a type's `nat` or a value called has none.
+unread_at(name: Node, unread: map<text, list<int>>) as list<int> := {
+	if fact_of(name, DEFINER) == ø then []
+	else unread.get(place_key(name)) ?? []
+}
+/* A proof that may fail still runs, `assert(c)` (wiki/decidability.md "Data from a proof"): only its value has no
+   run-time form. Code acts where it may fail or a proof given to it acts. */
+acts(n: Node, failing: list<text>) as bool := fails(n, failing) or direct_parts(n).any(part => proves(part) and acts(part, failing))
+fails(n: Node, failing: list<text>) as bool := match n {
+	Define(name, parameters, body) => failing.contains(function_key(n))
+	# a callee naming no definition, `by` of `by turned`, calls no failing one
+	Call(called, arguments) => {
+		at = fact_of(called, DEFINED_AT) ?? called
+		has_fact(at, DEFINER) and failing.contains(place_key(at))
+	}
+	_ => no
+}
+# A proof given a name has no run-time form: the code that gives it still runs where it acts.
+proof_given(statement: Node) as Node := match statement { Set(place, value) => value; _ => statement }
+# A name or call whose value is a proof and which does not act has no run-time form, `refl` in a kept arm.
+is_proof_only(n: Node, known: Erasing) as bool := (n is symbol or n is Call) and proves(n) and not acts(n, known.failing)
+# The keys of the definitions whose effects hold Fail.
+failing_keys(program: Block) as list<text> := statements_in(program).filter(statement => statement is Define and (text_of(fact_of(statement, EFFECTS)) ?? "").contains(text(Effect.Fail))).map(function_key)
+# Code gives a proof according to its result type for a definition, or its value's type otherwise.
+proves(n: Node) as bool := match n {
+	Define(name, parameters, body) => in_prop((signature_parts(declared_name(name)) ?? return no).result)
+	_ => in_prop(fact_type(fact_of(n, TYPE)))
+}

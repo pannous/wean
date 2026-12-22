@@ -1,0 +1,115 @@
+/* The native wap's commands and options share one table (driver.wap acts on them): `wap help` lists it, and an unknown
+   option is refused with it. The words match warp's where they mean the same (core/commands, `warp help`). */
+use extensions.native.c
+use extensions.native.run
+use extensions.native.linking
+use extensions.options
+
+# A command's action tells driver.wap what to run: a case with no fields has only its tag in the native build.
+enum Action { Program, Proved, Module, Console, Build, Test, Verify, Format, Uses, Rename, Fix, Apply, Version, Help }
+/* Help shows how a command or option is written and what it does; any of a command's words picks it and its action.
+   A row without words is picked by the argument's form: a module by its suffix, otherwise a program; a build mode's row
+   hands its compile options to the program's compile. */
+class Usage { written: text, meaning: text, words: list<text> = [], action: Action = Action.Program, compiled_with: list<text> = [] }
+# This spelling of `wap format check` appears in its row and its refusal of other arguments.
+FORMAT_CHECK_WRITTEN := "wap format check [--since <ref>] <file.wap>"
+# These options show the whole help on their own or a command's usage after the command.
+HELP_OPTIONS := [CommandOption.Help as text, HelpShort as text]
+# wap's version appears on the first line of `wap version`, the console's start and the help.
+WAP_VERSION := "0.1.0" # todo increment minor on each compile
+/* scripts/refresh-seed.sh appends this stamp to the seed it installs, in a custom section with lines for wap's commit
+   and build time. */
+BUILD_SECTION := "wap.build"
+# Help's meanings start in this column, as in `warp help`.
+MEANING_COLUMN := 38
+
+commands() as list<Usage> := [
+	Usage("wap <file|code> [arguments…]", "Run a program: a .wap file, or code given in its place"),
+	Usage("wap run <file|code> [arguments…]", "The same", ["run"], Action.Program),
+	Usage("wap release <file|code> [arguments…]", "Run it in the release build mode: its errors name no place (wiki/cli.md)", ["release"], Action.Program),
+	Usage("wap fast <file|code> [arguments…]", "Run it in the fast build mode: every int a machine word wrapping at 64 bits, no run-time checks (wiki/fast.md)", ["fast"], Action.Program, [(Fast as text)]),
+	Usage("wap proved <file.wap> [arguments…]", "Run it in the proved build mode: only once every condition its types leave is proved, else refused naming the first left (wap verify --strict)", ["proved"], Action.Proved),
+	Usage("wap <module.wasm> [arguments…]", "Run a compiled module as it is", [], Action.Module),
+	Usage("wap repl", "The console: each line run, its value shown (wap alone too)", ["repl"], Console),
+	Usage("wap build <file.wap>", "The program as a native executable named as it (build.sh)", ["build"], Action.Build),
+	Usage("wap build --wasm [-g] [--trim=unused|none] <file.wap>", "The program as one WebAssembly module, app.wasm, the modules it uses linked in (app.full.wasm untrimmed, app.mod.wasm alone); -g: with the wap lines debuggers break and step at (wiki/debug.md)"),
+	Usage("wap test [<area>…]", "wap's tests, all or those of each area (test/wap/run.sh)", ["test"], Action.Test),
+	Usage("wap verify [--strict] [--all] [--again] [--lean <file.lean>] <file.wap> [out.wasm]", "Each law of the program Proved, Tested, FAILED, Untested, Unproven or an Axiom, a verdict a line; then the conditions its types leave to be checked when it runs; then what the verdicts rest on: their axioms and the kernel. --strict exits 1 on anything unproved; --all checks the laws of the modules it uses too; --again trusts no certificate; --lean writes what the kernel accepted as a Lean file; with out.wasm the program compiled there without the checks of the conditions proved", ["verify"], Verify),
+	Usage("wap format <file.wap|folder>", "The program in canonical spelling, each reading typing decided spelled out; a folder's .wap files rewritten in place", ["format"], Format),
+	Usage("wap usage [--at <file:line:col>] <word> [<file|folder>]", "Every definition and use of the word, file:line:col, as the compiler binds it: overloads and same-named locals apart, groups divided by a blank line; --at keeps the group written at that place", ["usage"], Uses),
+	Usage("wap rename [--at <file:line:col>] <word> <new> [<file|folder>]", "The same places rewritten to the new word, comments and layout kept", ["rename"], Action.Rename),
+	Usage(FORMAT_CHECK_WRITTEN, "Each line the format would change, with --since only the lines changed since the git ref; exit 1 if any would", [], Format),
+	Usage("wap format rules <rules.wap> [<file|folder>]", "The rule file's rules, then the whole layout", [], Format),
+	Usage("wap fix [<file|folder>]", "Like format, with the best-practice rewrites: the canonical words and the dotted names of used modules, then the layout", ["fix", "beautify"], Action.Fix),
+	Usage("wap fix check [<file|folder>]", "Each line the fix would change; exit 1 if any would", [], Action.Fix),
+	Usage("wap apply <rules.wap> [<file|folder>]", "Only the rule file's rules (rule <old> => <new>, canonical words, canonical uses), in place, comments and layout kept; without a place only the project's changes listed", ["apply"], Action.Apply),
+	Usage("wap apply check <rules.wap> [<file|folder>]", "Each line the rule file would change; exit 1 if any would", [], Action.Apply),
+	Usage("wap version", "Show version", ["version", CommandOption.Version as text], Action.Version),
+	Usage("wap help", "Show this help (also --help, -h); a command followed by --help or -h shows its own usage", ["help"] + HELP_OPTIONS, Action.Help)
+]
+# Each option comes before the command or file: `wap --seconds 5 slow.wap`.
+options() as list<Usage> := [
+	Usage("${CommandOption.MemoryGb} <n>", "The run's memory cap in GB (default ${memory_cap_gb})"),
+	Usage("${CommandOption.Seconds} <n>", "The time cap in seconds of a run and of each law a check runs (default ${time_cap_seconds})"),
+	Usage("${CommandOption.HeapMb} <n>", "The GC heap in MB, one size that never grows (default ${heap_mb}): a run whose live data outgrows half of it stops"),
+	Usage(NoGc as text, "No garbage collector: the run stops once it has allocated the whole heap"),
+	Usage(NoWindow as text, "No window opens: a program that paints runs headless, one that opens a window or a sound device itself is stopped"),
+	Usage(Mute as text, "No sound plays (also --muted)"),
+	Usage(StageCosts as text, "What each stage of the program's compile cost, the program compiled anew")
+]
+# Each alternative spelling of an option is accepted with a note naming the canonical spelling.
+OPTION_ALIASES := { (Muted as text): Mute as text }
+# Each alternative command word is accepted with a note: `wap check` and `wap trust` are `wap verify`.
+COMMAND_ALIASES := { "check": "verify", "trust": "verify" }
+is_cap_option(word: text) as bool := [(MemoryGb as text), (Seconds as text), (HeapMb as text)].contains(word)
+# The program can request a supplied option by name (lib/os.wap run_option).
+is_told_option(word: text) as bool := [(NoWindow as text), (Mute as text), (NoGc as text)].contains(canonical_option(word))
+# The program's compile is given the option.
+is_compile_option(word: text) as bool := [(StageCosts as text), (Fast as text)].contains(word)
+# Return an option's canonical spelling.
+canonical_option(word: text) as text := OPTION_ALIASES.get(word) ?? word
+/* The word picks the row naming it, or a module or program by its form; an option no row names
+   is refused, never run as code. */
+command_of(word: text) as Usage := {
+	canonical = COMMAND_ALIASES.get(word) ?? word
+	if canonical != word { eprint("got it: wap ${word} is wap ${canonical}") }
+	for usage in commands() { if usage.words.contains(canonical) { return usage } }
+	if is_option(word) { option_refused(word) }
+	row_doing(if word.ends_with(MODULE_SUFFIX) then Action.Module else Action.Program)
+}
+# Return the first row for the action.
+row_doing(action: Action) as Usage := {
+	rows = commands()
+	rows.find(usage => usage.action == action) ?? rows#1
+}
+
+# Help lists the commands, then the options.
+help() as text := version_line() + "\nits commands:\n" + listed(commands()) + "\noptions:\n" + listed(options())
+# List the usages one per line, with each meaning in the meaning column.
+listed(usages: list<Usage>) as text := usages.map(usage => "  " + spaced_to(usage.written, MEANING_COLUMN - 2) + usage.meaning).join("\n")
+# Pad the text with blanks to the given width, adding at least one blank.
+spaced_to(t: text, width: int) as text := t + " " * max(1, width - #t)
+# `wap version`, like `warp version`, shows wap's version, the executable's build time, its compiler and stamp.
+version() as text := version_line() + "\nthe native wap · built " + built_minute(wap_built()) + "\n" + compiler_stamp()
+version_line() as text := "🌀 Wap ${WAP_VERSION} (${compiler_path})"
+# The compiler's stamp looks like this: `wap.wasm of 1792a05d8a · built 2026-10-28 20:25`.
+compiler_stamp() as text := {
+	stamp = section_text(compiler_path, BUILD_SECTION)
+	line_end = find(stamp, "\n")
+	if line_end == 0 then "wap.wasm unstamped" else "wap.wasm of " + bytes_between(stamp, 0, min(line_end - 1, 10)) + " · built " + bytes_between(stamp, line_end, byte_count(stamp))
+}
+# Format C's build time, `Nov 22 2026 17:20:33`, as the stamps show it: `2026-11-22 17:20`.
+built_minute(said: text) as text := {
+	month = 1
+	MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec"
+	while month < 12 and bytes_between(MONTHS, 3 * month - 3, 3 * month) != bytes_between(said, 0, 3) { month += 1 }
+	day = bytes_between(said, 4, 6).replace(" ", "0")
+	bytes_between(said, 7, 11) + "-" + (if month < 10 then "0" else "") + text(month) + "-" + day + " " + bytes_between(said, 12, 17)
+}
+# An option is written like `-h` or `--seconds`; `-` alone names standard input.
+is_option(word: text) as bool := word.starts_with("-") and word != STANDARD_INPUT_PATH
+# Refuse an option no command takes, list the options and exit with status 2.
+option_refused(word: text) := {
+	eprint("wap: no option ${word}; the options, before the command or file:\n" + listed(options()) + "\nwap help lists the commands")
+	exit(2)
+}

@@ -1,0 +1,15 @@
+# lib/image.wap: pictures made, changed, saved as PNG or BMP and read back
+use image
+use color
+use file
+use collections
+use test.check
+pic := image(4, 2, (x, y) => if x < 2 then red else blue)
+check("a made picture has its size", [pic.width, pic.height], [4, 2])
+check("a made picture's pixel is its function's", pixel_at(pic, 0, 0) == red, yes)
+check("a mirrored picture swaps left and right", pixel_at(mirrored(pic), 0, 0) == blue, yes)
+check("a flipped picture keeps a column's colors", pixel_at(flipped(pic), 3, 0) == blue, yes)
+check("a cropped picture keeps its part", [pixel_at(cropped(pic, 2, 0, 2, 2), 0, 0) == blue, cropped(pic, 2, 0, 2, 2).width], [yes, 2])
+check("a grayed picture's red has equal channels", channels(pixel_at(grayed(pic), 0, 0)).distinct().count, 1)
+check("a picture saved as PNG reads back", { file = "${temp_folder()}/wap-image-test.png"; save(pic, file); pixel_at(image(file), 3, 1) == blue }, yes)
+check("a picture saved as BMP reads back", { file = "${temp_folder()}/wap-image-test.bmp"; save(pic, file); pixel_at(image(file), 0, 1) == red }, yes)

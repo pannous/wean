@@ -1,0 +1,9 @@
+# excluded middle as wiki/proposition.md states it: "A or not A" holds for every A, an axiom a proof may rest on; each
+# spelling of it a program may write is an Axiom, and a law resting on it is Proved
+# Source: wiki/proposition.md "Logic with excluded middle"
+use test.check
+use test.wap.scripted
+
+check("excluded middle written a or not a is an axiom", verified("middle_or", "axiom middle(a: Prop): a or not a"), "middle: Axiom")
+check("excluded middle written as Or of a and not a is an axiom", verified("middle_named", "use logic\naxiom middle(a: Prop): Or(a, not a)"), "middle: Axiom")
+check("a law resting on excluded middle is Proved", verified("middle_law", "use logic\naxiom middle(a: Prop): Or(a, not a)\nlaw either(p: Prop): Or(p, not p) := middle(p)"), "middle: Axiom\neither: Proved")

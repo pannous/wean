@@ -1,0 +1,67 @@
+/* The size of a value, the count a measured recursion falls in (notes/coc-t5c-measures.md): each enum that may be
+   taken apart into any universe gets `E·size(parameters, indices, v): ·count`, made from its recursor the first time a
+   measure asks, as prove/courses.wap makes below and course. A case's value is one plus the sizes of its fields: a field of
+   a type of the block by the recursor's hypothesis (a container's items through the nested motives, so a tree's
+   children count), a field of another enum by that enum's size, any other field and a function field zero:
+   `size(node(t))` computes to `successor(size(t))`, so a call on a field falls by `at_most_same`. A number's size is
+   the kernel's (kernel/counting.wap): a count's itself, an int's the sum of its two counts. */
+
+use kernel.terms
+use kernel.levels
+use kernel.environment
+use kernel.typing
+use kernel.inductive
+use kernel.recursors
+use kernel.counting
+
+/* Returns the name of a type's size, declaring it with the sizes of its block's other types when first requested;
+   returns ø if the type is not an enum that can be taken apart into any universe. */
+size_of(e: Environment, type: text) as text? := {
+	name = type + SIZE
+	if declaration(e, name) is not ø { return name }
+	facts = match (declaration(e, type) ?? return ø).kind {
+		Inductive(held) => held
+		_ => return ø
+	}
+	if not facts.any_motive { return ø }
+	m = making(e, facts)
+	count = constant_of(e, COUNT, [])
+	motives = (1 to #m.block.types).list().map(at => {
+		indices = indices_entered(m, at)
+		lambdas(indices + [major_local(m, at, indices)], count)
+	})
+	minors = m.cases.flat_map(cases => cases.map(case => {
+		hypotheses = case.inductions.map(induction => entered(m.c, INDUCTION, pis(induction.binders, count)))
+		lambdas(case.fields + hypotheses, successor_of(e, summed(e, fields_sized(e, case, hypotheses))))
+	}))
+	levels = [TYPE_LEVEL] + facts.block.levels.map(level => Parameter(level))
+	for at in 1 to #facts.block.types {
+		indices = indices_entered(m, at)
+		binders = m.parameters + indices + [major_local(m, at, indices)]
+		recursor = constant_of(e, recursor_name(facts.block.types#at.name), levels)
+		value = apply_all(recursor, variables(m.parameters) + motives + minors + variables(binders.drop(#m.parameters)))
+		declared(e, Declaration(facts.block.types#at.name + SIZE, facts.block.levels, contained(m, pis(binders, count)), Defined(contained(m, lambdas(binders, value)))))
+	}
+	name
+}
+
+/* Returns the sizes counted for a case's fields: each recursive field's hypothesis, unless the field is a function,
+   and the size of each other field whose type is an enum. */
+fields_sized(e: Environment, case: CaseMade, hypotheses: list<Local>) as list<Term> := {
+	recursive = (1 to #case.inductions).list().filter(at => case.inductions#at.binders is empty).map(at => hypotheses#at.variable)
+	others = case.fields.filter(field => not case.inductions.any(induction => induction.field == field.variable))
+	recursive + sizes_known(e, others)
+}
+# Returns the sizes of the values of these binders whose types are enums.
+sizes_known(e: Environment, values: list<Local>) as list<Term> := values.map(value => value_size(e, value.domain, value.variable)).compact()
+# Returns a value's size if its type is an enum: the enum's size at the type's levels, parameters and indices.
+value_size(e: Environment, type: Term, value: Term) as Term? := {
+	enum = head(type)
+	if constant_id(enum) == 0 { return ø }
+	# Uses the name declared for the id: a program's enum key, which may differ from the word used to write it.
+	name = size_of(e, (declared_at(e, constant_id(enum)) ?? return ø).name) ?? return ø
+	apply_all(constant_of(e, name, constant_levels(enum)), arguments(type) + [value])
+}
+# Adds the counts, or returns zero for none: a case with one field has the field's size plus one, which computes.
+summed(e: Environment, counts: list<Term>) as Term := if counts is empty then constant_of(e, COUNT_ZERO, []) else counts.drop(1).fold(counts#1, (sum, next) => apply_all(constant_of(e, ADD, []), [sum, next]))
+successor_of(e: Environment, t: Term) as Term := apply(constant_of(e, COUNT_SUCCESSOR, []), t)

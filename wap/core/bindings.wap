@@ -1,0 +1,164 @@
+/* Binding analysis (core/analyze/scope.wap) records facts about program names for every later stage: what a name
+   refers to, what an assignment assigns, a block's variables, a name's overloads and a function's captures. Its input
+   and output are facts on Nodes. Each top-level declaration also has one record (Signature), built by declare and held
+   by typing. A function's export name comes from its definition. */
+
+use core.type_notation
+use kernel.forms
+use core.stage
+
+# the facts binding reads, each named on a node by its spelling
+enum Fact {
+	/* ReadWith on a name read by a declaration rule (stage 2, core/rules/matcher.wap) names the declaration it was read
+	   as: the definition the name must bind to. */
+	ReadWith = "read with",
+	/* TypedHole marks code taken by a typed rule's hole (stage 3, core/rules/typed.wap). Binding leaves this code as
+	   it is because it is already bound, and typing too where the mark is True; False marks an If's arm the rule met
+	   before typing, which types such an arm where it is put. */
+	TypedHole = "typed hole",
+	/* Phrased on a call a phrase wrote, `x -1`: a list of its items where the word holds a value that is no function
+	   (core/analyze/function_values.wap value_call_typed, wiki/list.md) */
+	Phrased = "phrased",
+	/* Unbound marks a library function that binding leaves until typing reaches it (core/analyze/scope.wap
+	   library_bound). */
+	Unbound = "unbound",
+	/* Assigns on an assignment, the variable it assigns when the program said so: a local, a new one in its block
+	   (`let x = 1`), a global, the program's (`global x = 1`); without it, the variable the function sees, or a new one */
+	Assigns = "assigns",
+	# CallerWritten on an assignment in a block given as an argument: it writes the program's variable of the name
+	CallerWritten = "caller written",
+	# UnionPart on a case pattern on a union, `red` on a Light or int: the value is seen as its enum first
+	UnionPart = "union part"
+}
+with_fact(n: Node, fact: Fact, value: Node) as Node := with_fact(n, text(fact), value)
+fact_of(n: Node, fact: Fact) as Node? := fact_of(n, text(fact))
+# code a typed rule's hole took, bound, identified and typed already: every later walk leaves it as it is
+typed_already(n: Node) as bool := has_fact(n, Fact.TypedHole)
+has_fact(n: Node, fact: Fact) as bool := has_fact(n, text(fact))
+
+/* What a definition is, and so what a name bound to it refers to: a block's or the program's variable, a parameter, a
+   variable of the function around (captured), a function of the program or of the library (the types module's or a used
+   module's), a case of an enum (`Dime`, its Record defines it), a field of a method's receiver named bare (`c` for
+   `self.c` inside `inc(self: Counter)`, DEFINED_AT the self parameter), a type's record (a class or an enum), a used
+   module, a word of a standard module the code does not use (its DEFINED_AT the module's file: naming it brings the
+   module in, wiki/use.md "Library folders"). On a name its BINDING fact is the kind's word, `local`, `global` … */
+enum DefinitionKind { Local, Parameter, Capture, Global, Function, Library, Case, Field, Record, Module, Standard }
+kind_word(kind: DefinitionKind) as text := lower(text(kind))
+is_kind_word(word: Node?, kind: DefinitionKind) as bool := word == symbol(kind_word(kind))
+with_binding(n: Node, kind: DefinitionKind) as Node := with_fact(n, BINDING, symbol(kind_word(kind)))
+is_bound(n: Node, kind: DefinitionKind) as bool := is_kind_word(fact_of(n, BINDING), kind)
+# A name names a function when it refers to a function in the program or the library.
+names_function(n: Node) as bool := is_bound(n, DefinitionKind.Function) or is_bound(n, DefinitionKind.Library)
+# EXPORTED_AS on a dispatcher's name is the plain word a module exports it under, `add` (core/analyze/dispatch.wap).
+EXPORTED_AS := "exported_as"
+/* A Block's VARIABLES holds names its statements name without a value, each `name: binding word`: `global x` names
+   the program's variable throughout the block, and `let x` names a new variable of the block. */
+VARIABLES := "variables"
+# DATA_NODE on the making of a node of data that the data names, `a{ c{ parent: a } }`, holds that name (rules/lowering.wap linked)
+DATA_NODE := "data_node"
+# FUNCTIONS_BEYOND on a called name holds functions of that name beyond its nearest definition, which is a value.
+FUNCTIONS_BEYOND := "functions_beyond"
+/* A name of several overloads gets CANDIDATES instead of DEFINED_AT: a list of defining names per scope, innermost
+   first. The typing stage picks one and sets DEFINED_AT. */
+CANDIDATES := "candidates"
+# CLOSED_CHOICE on a called name: its CANDIDATES are all it may mean, no word of an argument's type joins them.
+CLOSED_CHOICE := "closed choice"
+# SHARED_CASE holds the refusal for a shared case name without an expected enum (analyze/scope.wap with_shared).
+SHARED_CASE := "shared case"
+# A function's CAPTURES holds the defining names it reads from enclosing functions (a closure's fields).
+CAPTURES := "captures"
+/* A function value read as a function type, `inc` in a list<(int) -> int>, keeps its own type as FUNCTION_VALUE:
+   its function's word applied to its capture types. ADAPTED names the function typed for that type. */
+FUNCTION_VALUE := "function_value"
+ADAPTED := "adapted"
+captures_of(function: Node) as list<Node> := fact_items(function, CAPTURES)
+
+# An export's name writes its result after this arrow, where a program writes `as`.
+EXPORT_ARROW := "→"
+# A declaration writes this word before its result, `f(x: int) as int` (wiki/function.md).
+RESULT_WORD := "as"
+
+/* What a program's top level declares, as every stage after declare knows it, its one record: its name, the key of its
+   place, its kind (a function, a value or a record), the name that defines it, its parameters' types, its written
+   result, its module's file, and whether typing has shaped its types. It holds no body: a stage finds the definition as
+   it is now by the key (core/analyze/types.wap define_of). record: a record's own Record node, held because its
+   readers take its fields and cases from it, never a second copy of its code */
+class Signature {
+	name: text
+	key: text
+	kind: DefinitionKind
+	definer: Node
+	parameters: list<Term?> = []
+	result: Term? = ø
+	module: text = ""
+	record: Node? = ø
+	shaped: bool = no
+	member: Node? = ø
+	lettered: Lettered? = ø
+}
+/* A definition's letters as the kernel's binders: their names, the types they hold, and its parameter and result types under
+   them, each letter a loose variable, the first outermost, which a call fills with holes of its own
+   (core/analyze/letters.wap lettered) */
+class Lettered { names: list<text>; domains: list<Term>; parameters: list<Term?>; result: Term? }
+/* This creates the record of a named function, with its parameters' types and its written result, each word naming a
+   parameter that parameter: a family applied to one is read under them (core/analyze/terms.wap held_read) */
+signature_from(name: Node, parameters: list<Node>, result: Node?, read: (Node?) -> Term? = written_type) as Signature := {
+	marked = (type: Node?) => read(if type == ø then ø else parameters_marked(type!, parameters))
+	Signature(text(name), place_key(name), DefinitionKind.Function, name, (1 to #parameters).map(at => type_given(depending(parameters#at, parameters.take(at - 1)), marked)), marked(type_depending(result, parameters)), file_of(name) ?? "")
+}
+/* A parameter whose subtype's condition names earlier parameters reads them by those words, each marked as that
+   parameter: they bind as the condition's own first parameters where it is read (core/rules/typed.wap written_bound). */
+depending(parameter: Node, earlier: list<Node>) as Node := match parameter {
+	Key(name, Colon, type) => refitted(Key(name, Colon, type_depending(type, earlier)!), parameter)
+	_ => parameter
+}
+# A parameter's or result's type marks the words of its condition that name earlier parameters.
+type_depending(written: Node?, earlier: list<Node>) as Node? := {
+	type = letters_marked(written ?? return ø, earlier)
+	if type is symbol and earlier.any(each => text(declared_name(each)) == text(type) and text(declared_type(each) ?? Empty) == BOOL_TYPE) { return with_fact(type, STATED, type) }
+	subset = subset_written(type) ?? return type
+	condition = parameters_marked(subset#2, earlier)
+	if condition_reads(condition) is empty then type else refitted(Call((call_written(type!)!)#1, [subset#1, condition]), type!)
+}
+/* This marks each word in a type that names an earlier parameter holding a type as that letter (core/type_notation.wap
+   word_named): `a` of `given(a: Type, p: a)`, whatever its spelling, its fact the sort the parameter declares. */
+letters_marked(type: Node, earlier: list<Node>) as Node := {
+	named = if type is symbol then earlier.find(each => is_type_parameter(each) and text(declared_name(each)) == text(type)) else ø
+	if named != ø then with_fact(type, LETTER, declared_type(named!)!) else rebuilt(type, part => letters_marked(part, earlier))
+}
+/* each word in a type that names an earlier parameter marked as it, as the body reads it: `m` of `e: Even(m)` that
+   parameter, a type parameter's word its letter (core/analyze/terms.wap held_read) */
+parameters_marked(type: Node, earlier: list<Node>) as Node := {
+	named = if type is symbol then earlier.find(each => text(declared_name(each)) == text(type)) else ø
+	if named == ø then rebuilt(type, part => parameters_marked(part, earlier)) else if is_type_parameter(named!) then letters_marked(type, earlier) else with_fact(with_fact(with_binding(type, DefinitionKind.Parameter), DEFINED_AT, declared_name(named!)), PARAMETER_TYPE, declared_type(named!) ?? Empty)
+}
+# A parameter holds a type when its declared type is a universe.
+is_type_parameter(parameter: Node) as bool := declared_type(parameter) != ø and universe_written(declared_type(parameter)!) != ø
+# This returns the name a definition declares, `f` of `f(x) := …`.
+defined_name(form: Define) as Node := match form { Define(name, parameters, body) => declared_name(name) }
+/* whether a definition names a value, `zero: nat := 0`, written without parentheses: a program's own one shadows it, a
+   module exports it by its value's header line */
+is_value_defined(definition: Node) as bool := match definition {
+	Define(name, List(items, Round, separator), body) => no
+	Define(name, parameters, body) => yes
+	_ => no
+}
+# An axiom, `@axiom f: A := …` (sugar/definitions.wap), is taken as given; its body is never read.
+is_axiom(form: Node) as bool := annotation(form, Axiomatic) != ø
+# the lambdas typed only so a type's term reads them (core/analyze/terms.wap fn_term), which erasure drops unless called
+TYPE_ONLY_LAMBDAS: map<text, bool> = {}
+function_key(form: Define) as text := place_key(defined_name(form))
+statements_in(block: Block) as list<Node> := match block { Block(statements) => statements }
+# This returns a list pattern's items without its rest.
+fixed_items(items: list) as list := items.filter(item => rest_named(item) == ø)
+/* A function's export is named by its header line (wiki/wasm-representation.md "Export names"): each parameter has
+   a name, type and default, and the result follows the arrow if present, as in `add(a: int, b: int = 1) → int`. */
+signature_text(name: Node, parameters: list<Node>, result: Term?, arrow: text) as text := "${name}(${parameters.map(parameter_text).join(", ")})${if result == ø then "" else " ${arrow} ${type_text(result)}"}"
+parameter_text(parameter: Node) as text := {
+	type = if type_given(parameter) == ø then (if declared_type(parameter) == ø then ø else code(declared_type(parameter)!)) else type_text(type_given(parameter)!)
+	default = fact_of(parameter, DEFAULT)
+	text(declared_name(parameter)) + (if type == ø then "" else ": " + type!) + (if default == ø then "" else " = " + code(default!))
+}
+/* A parameter's type comes from an earlier typing, or from the written type. A generic function's instance takes its
+   own types, and typing a typed program again changes nothing. */
+type_given(parameter: Node, read: (Node?) -> Term? = written_type) as Term? := fact_type(fact_of(declared_name(parameter), TYPE)) ?? read(declared_type(parameter) ?? block_named(parameter))

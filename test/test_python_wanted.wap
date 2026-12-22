@@ -1,0 +1,8 @@
+# what lib/native/python.wap promises that wap does not compile yet: each red line is a to-do
+use python
+use test.check
+
+check("a Python expression's value", python_eval("6 * 7"), 42)
+check("names python_exec defines python_eval sees", { python_exec("y = 5"); python_eval("y + 1") }, 6)
+check("a module's object shown as Python shows it", python_text(python_call(python_import("fractions"), "Fraction", [3, 4])), "3/4")
+check("a Python list comes back as a list", python_eval("[1, 2, 3]"), [1, 2, 3])

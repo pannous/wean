@@ -1,0 +1,296 @@
+/* The declaration prescan: surface → declared (wap/compiler.wap, the stages).
+
+   Before any phrase is decided (it reads operated code), the program's interface is known: the names its top level defines, each with its
+   signature. Signature rules (stage 2) ask it (`$f takes value`), a phrase is read by it (`print x` is a call because
+   print is a function), and so does a module that `use`s this one. It learns facts only, the program keeps its shape:
+     declares        on each top-level definition: name: signature
+     declarations    on the program: the list of them, in the order written
+     uses            on the program: the files its `use "path"` statements name, the path taken from its own folder
+
+     x := 3                  x: ø               a value
+     f(a: int, b) := a       f: [a: int, b]     a function and its parameters, as written
+     g() := 1                g: []              a function of no parameters
+     n := 1                  n: []              a constant, a function of no parameters as the kernel reads it
+
+   Only the top level declares: names inside a function belong to its scopes, which the binding analysis resolves
+   (core/analyze/scope.wap). A statement that defines nothing declares nothing. */
+
+use core.errors
+use core.rules.lowering
+use core.stage
+use core.type_notation
+use core.bindings
+use core.analyze.definers
+use kernel.forms
+use kernel.surface
+use core.parse.cascade
+use core.parse.operators
+
+use core.paths
+use kernel.levels
+use kernel.environment
+use kernel.show
+use kernel.terms
+
+# A program exports each name it defines with `export` and each exported name of a used module, as a Text.
+EXPORTS := "exports"
+# These words bring in or give out a module's words: `use name`, `include "path"`, `export f(…) := …`.
+enum ModuleWord {
+	Use = "use",
+	Include = "include",
+	Export = "export",
+	/* `use folder`: the source files beside the using file, by their endings; `use name`: the module of that name beside
+	   the using file, else in the standard library's folder beside the compiler, its source, else the module compiled from
+	   it (a seed folder holds no source) */
+	Folder = "folder"
+}
+SOURCE_ENDINGS := [".wap", ".warp"]
+MODULE_ENDINGS := SOURCE_ENDINGS + [".wasm"]
+# the scopes wiki/use.md names that are not built yet
+UNBUILT_SCOPES := ["package", "project"]
+# A top-level statement that declares nothing receives this message.
+NO_DECLARATION := "a module declares a name with its signature, or a type"
+
+declared_program(written: Node) as Node := costed(Stage.Declare, () => {
+	program = refitted(rebuilt_statements(written, top_level_statements(written).map(statement => unexported(statement) ?? statement)), written)
+	ids = definers_of(program)
+	statements = top_level_statements(program).map(statement => names_identified(statement, ids))
+	declared = with_fact(refitted(rebuilt_statements(program, statements), program), EXPORTS, data_list(exported_names(written)))
+	with_definers(with_fact(declared, USES, data_list(used_files(program).map(file => Text(file)))), ids)
+})
+/* `export f(…) := …`: the definition, which a program using its module exports too, under its plain name (wiki
+   keyword.md); ø for any other statement */
+unexported(statement: Node) as Node? := match statement {
+	Call(called, arguments) => if Op.Define == text(called) then refitted(Call(called, [export_stripped(arguments#1) ?? return ø, arguments#2]), statement) else ø
+	_ => ø
+}
+export_stripped(head: Node) as Node? := match head {
+	List(items, Bracket.None, Space) => if #items == 2 and items#1 == symbol(text(ModuleWord.Export)) then items#2 else ø
+	Key(left, op, right) => Key(export_stripped(left) ?? return ø, op, right)
+	_ => ø
+}
+exported_names(program: Node) as list<Node> := top_level_statements(program).map(unexported).compact().map(statement => Text(text(declaration_name(declaration_of(statement)!))))
+/* the files a program's `use` lines name, each once however often named, resolved against its own folder: plain
+   notation, readable before any stage */
+used_files(program: Node) as list := files_named(program, ModuleWord.Use).unique
+/* the files a program's statements `word "path"` name, in order, each resolved against the folder of its statement;
+   a name too stands for the file a build reads in its place (paths.wap in_place), as a path does */
+files_named(program: Node, word: ModuleWord) as list<text> := {
+	files = []
+	for statement in top_level_statements(program) {
+		file = file_of(statement) ?? file_of(program) ?? "."
+		named = phrase_part(statement, text(word))
+		if named is text { files += [used_path(file, text(named))] }
+		if named != ø and not named is text { files += words_named(dotted_words(named!)!, statement, file).map(in_place) }
+	}
+	files
+}
+/* the files the words after `use` name: `use folder` every source file beside the using one, `use os` the module os,
+   `use wap.kernel.terms` the module terms in the folder wap/kernel */
+words_named(words: list<text>, statement: Node, file: text) as list<text> := {
+	if #words > 1 { return [dotted_module(words, statement, file)] }
+	word = words#1
+	if UNBUILT_SCOPES.contains(word) {
+		refused(statement, "use ${word} is not built yet: write use folder, or use \"path\"")
+	}
+	if Folder == word then folder_sources(file) else [module_named(word, statement, file)]
+}
+/* every source file beside a file, by name, that file and hidden ones left out (wiki/use.md "folder, package and
+   project scope"); a file of inline code stands in the working folder */
+folder_sources(file: text) as list<text> := names_beside(file).filter(name => not name.starts_with(".") and SOURCE_ENDINGS.any(ending => name.ends_with(ending))).map(name => beside(file, name)).filter(source => source != normalized_path(file))
+/* the module a bare name names, `use os`: os.wap, else os.warp, beside the using file, else in the standard library
+   beside the compiler or a folder right in it (wiki/use.md "Library folders"), a name found in two of those refused */
+module_named(name: text, statement: Node, file: text) as text := {
+	found = modules_found(name, file)
+	library = library_of(program.folder)
+	if #found != 1 {
+		refused(statement, if not exists(library) then "no standard library: no folder ${LIBRARY_FOLDER} beside ${program.folder} or above it" else if found is empty then "no module ${name}: neither ${name}.wap nor ${name}.warp beside the program or in ${library} and its folders" else "two modules ${name}: ${found.join(" and ")}; use one by its path")
+	}
+	found#1
+}
+/* the module a dotted name names: its words a path of folders ending in the module's name, found in the nearest folder
+   holding that path, the using file's own or one above it (wiki/use.md), so a folder named as its first word that
+   holds no such module never hides one where another holds it; a path no folder above holds is the compiler's
+   (paths.wap compilers), which a seed's warm state holds even where its folder holds no source */
+dotted_module(words: list<text>, statement: Node, file: text) as text := {
+	path = words.take(#words - 1).join("/")
+	root = holding_above(file, folder => sources_named(words.last, folder + "/" + path) is not empty) ?? return compilers("${path}/${words.last}${SOURCE_ENDINGS#1}")
+	sources_named(words.last, "${root}/${path}")#1
+}
+/* the words of a name written with dots, wap, kernel and terms of `wap.kernel.terms`, read as the reader writes it, a
+   phrase of words and dots, and as lowered to field reads; a plain name's one word; ø for other code */
+dotted_words(n: Node) as list<text>? := match n {
+	List(items, Bracket.None, separator) => if #items % 2 == 1 and (1 to #items).all(at => items#at is symbol and (text(items#at) == text(Op.Dot)) == (at % 2 == 0)) then (1 to #items).filter(at => at % 2 == 1).map(at => text(items#at)) else ø
+	Call(called, items) => if text(called) == text(Op.Dot) and #items == 2 then (dotted_words(items#1) ?? return ø) + (dotted_words(items#2) ?? return ø) else ø
+	Get(subject, key) => if key is text then (dotted_words(subject) ?? return ø) + [text(key)] else ø
+	_ => if n is symbol then [text(n)] else ø
+}
+# The nearest place holding a module determines what `use name` could mean from a file.
+modules_found(name: text, file: text) as list<text> := {
+	beside = sources_named(name, folder_of(file)).filter(found => found != normalized_path(file))
+	if beside is not empty { return [beside#1] }
+	library = library_of(program.folder)
+	# The library's modules come first; its folders supply other names (wiki/use.md "Library folders").
+	at_root = sources_named(name, library)
+	if at_root is not empty { return [at_root#1] }
+	listed_in(library).filter(entry => not entry.contains(".")).flat_map(entry => sources_named(name, library + "/" + entry))
+}
+# the modules of that name in a folder, the first ending first; of the names listed in it, when they are known
+sources_named(name: text, folder: text) as list<text> := named_in(name, folder, listed_in(folder))
+named_in(name: text, folder: text, listed: list<text>) as list<text> := MODULE_ENDINGS.filter(ending => listed.contains(name + ending)).map(ending => normalized_path(folder + "/" + name + ending)).take(1)
+
+# `use "path"`: a statement that brings in a module, no code
+is_use(statement: Node) as bool := phrase_part(statement, text(ModuleWord.Use)) != ø
+# whether code runs a statement of its own, beside its declarations and uses: a file that runs none is a library
+# (a group of one, as an enum's rule writes `(f(x) := …)`, read as its item)
+runs_statements(code: Node) as bool := top_level_statements(code).any(statement => declaration_of(ungrouped(statement)) == ø and not is_use(statement))
+/* what follows the word of a phrase `word "text"` or `word name`: a use's path or name, an include's path, a rule's
+   refusal; ø for any other code */
+phrase_part(phrase: Node, word: text) as Node? := match phrase {
+	List(items, Bracket.None, Space) => if #items == 2 and items#1 == symbol(word) and (items#2 is text or dotted_words(items#2) != ø) then items#2 else ø
+	_ => ø
+}
+phrase_text(phrase: Node, word: text) as text? := if phrase_part(phrase, word) is text then text(phrase_part(phrase, word)!) else ø
+# A declared program uses these files in the order written.
+uses_of(program: Node) as list<text> := fact_items(program, USES).map(item => text(item))
+
+/* The modules a program uses, each file read once by read_file (text to operated code), the modules they use too,
+   every module after the ones it uses, so their rules are loaded before it is shaped. Modules may use each other: a
+   cycle is cut where it closes, so of two such modules the one reached first runs last, and a statement of the other
+   reading its value, itself or through a function, is refused as any read before a value is (core/analyze/types.wap). */
+class Reached { codes: list<Node>; files: list<text> }
+modules_used(program: Node, read_file: function) as list<Node> := {
+	reached = Reached([], [normalized_path(file_of(program) ?? ".")])
+	modules_reached(program, read_file, reached)
+	reached.codes
+}
+modules_reached(code: Node, read_file: function, reached: Reached) := {
+	for file in used_files(code) {
+		if not reached.files.contains(file) {
+			reached.files += [file]
+			module = read_file(file)
+			modules_reached(module, read_file, reached)
+			reached.codes += [module]
+		}
+	}
+}
+/* A declared module: its file, its code, the files its `use` lines name and the records of what it declares; the words
+   of standard modules it names without their `use`, which alone it sees of them (core/pipeline.wap standard_brought) */
+class Module { file: text; code: Node; uses: list<text>; signatures: list<Signature> = []; named: list<Node> = [] }
+# A declared program is represented as a module.
+module_declared(code: Node) as Module := Module(file_of(code) ?? "", code, uses_of(code), signatures_of(code))
+
+/* a written type as a declaration reads it before its names are bound: one holding a subtype is no type yet, its parent
+   known only where scope binds it, so the subtype the kernel holds is read once, of that parent */
+declared_read(written: Node?) as Term? := if written != ø and holds_subset(written!) then ø else written_type(written)
+# A record describes a top-level declaration: a function `f(a, b) := …`, a value `x = 1`, a class or an enum.
+signature_declared(declaration: Node) as Signature := match declaration {
+	Record(name, fields, variants) => Signature(text(name), place_key(name), DefinitionKind.Record, name, module: file_of(name) ?? "", record: fields_once(declaration))
+	Key(name, Colon, parts) => if declares_function(declaration) then signature_from(name, declared_parameters(declaration), declared_result(declaration), declared_read) else Signature(text(name), place_key(name), Global, name, module: file_of(name) ?? "")
+	_ => refused(declaration, NO_DECLARATION)
+}
+# A record names each field once, wherever its fields come from: `class B extends A { x: text }` where A has x.
+fields_once(record: Node) as Node := {
+	for field in fields_of(record) {
+		twins = fields_of(record).filter(other => same_name(other, field))
+		if #twins > 1 {
+			refused(twins#2, "${record_declared(record)} has the field ${declared_name(field)} twice, ${twins.map(twin => "`${twin}`").join(" and ")}: rename or drop one")
+		}
+	}
+	record
+}
+# These records describe what a declared program's top level declares, in the order written.
+signatures_of(program: Node) as list<Signature> := top_level_statements(program).map(statement => declaration_of(statement)).compact().map(signature_declared)
+# A record is a function's when its kind is Function.
+is_function(signature: Signature) as bool := signature.kind == DefinitionKind.Function
+is_value(signature: Signature) as bool := signature.kind == Global
+# The top-level statement of a program defines what a record describes.
+defining_statement(program: Node, signature: Signature) as Node? := top_level_statements(program).find(statement => declaration_of(statement) != ø and place_key(declaration_name(declaration_of(statement)!)) == signature.key)
+# A declaration declares a name.
+declaration_name(declaration: Node) as Node := match declaration {
+	Key(name, Colon, signature) => name
+	Record(name, fields, variants) => name
+	_ => refused(declaration, NO_DECLARATION)
+}
+/* the module of that file among the declared ones; a used file of no code, a compiled module exporting no function,
+   declares nothing */
+module_of(file: text, modules: list<Module>) as Module := modules.find(module => module.file == file) ?? Module(file, Empty, [])
+
+/* name: signature of a definition, ø of any other statement: `f(a, b) := …`, `n := 1`, `x = 1` as operated code reads
+   them, (Call := f(a, b) …), (Call = x 1); a class or an enum declares itself, its cases as lowering writes them */
+declaration_of(statement: Node) as Node? := match statement {
+	Record(name, fields, variants) => with_facts_of(Record(name, fields, cases_lowered(variants)), statement)
+	Call(called, arguments) => if Op.Define == text(called) then (if is_axiom(statement) then signature_of(arguments#1) else type_named(signature_of(arguments#1) ?? return ø, arguments#2)) else if Op.Assign == text(called) then value_named(arguments#1) else ø
+	_ => ø
+}
+/* a definition giving a type, `nat: Type := int where it >= 0` (sugar/definitions.wap `type nat = …`): its name holds
+   the type, which a type written by that name is (analyze/scope.wap type_bound) */
+type_named(signature: Node, body: Node) as Node := match signature {
+	Key(name, op, parts) => {
+		declared = universe_written(fact_of(signature, WRITTEN_RESULT) ?? return signature) ?? return signature
+		with_facts_of(Key(type_named_by(name, type_held(parts, held_in(body, declared))), op, parts), signature)
+	}
+	_ => signature
+}
+/* a type name's body lies in the universe the name says it gives: a universe lies one above itself, so
+   `bad: Type := Type` is refused */
+held_in(body: Node, declared: Level) as Node := {
+	above = level_above(universe_written(body) ?? return body, 1)
+	if level_at_most(above, declared) then body else rule_refused(body, VALUE_TYPE, "this gives ${sort_shown(above)}, the type name says it gives ${sort_shown(declared)}")
+}
+/* what a type's name holds: the type, or for a name with parameters, `vector(T, n: nat)`, the function of them each use
+   writes its arguments into (analyze/scope.wap applied_type) */
+type_held(parameters: Node, body: Node) as Node := if items_of(parameters) is empty then body else Fn(parameters, body)
+# A type's name holds the type it names; a name that names itself is refused because it never ends.
+type_named_by(name: Node, body: Node) as Node := if names_used(body).contains(text(name)) then refused(name, "a type name names itself: an enum or a class declares a recursive type") else with_fact(name, TYPE_NAMED, body)
+# a Record's cases as lowering writes them, each case's fields as written, `Run(f: (int) -> int)` a function type
+cases_lowered(variants: Node) as Node := match variants {
+	List(cases, bracket, separator) => List(cases.map(case_lowered), bracket, separator)
+	_ => variants
+}
+/* an enum's case as lowering writes it: `Leaf(value: int)` a call of its name with its fields, `Empty = "ø"` its name
+   keeping its spelling, a bare name as it is */
+case_lowered(case: Node) as Node := match case {
+	Key(name, Op.None, group) => Call(name, arguments_of(group))
+	# GUESS (T6a3's indices): a case written with the type it gives, `step(k: nat): Even(k + 2)`, lowers its shape (stage.wap case_shape)
+	Key(shape, Colon, result) => if is_spelling(result) then with_fact(shape, SPELLING, result) else Key(case_lowered(shape), Colon, result)
+	_ => case
+}
+/* what `f(a, b)` or `n` before := declares: a function with its parameters, or a value, with the result type written
+   after `:` or `as` (`f(a): bool`, `f(a) as bool`, one form here) as its fact WRITTEN_RESULT */
+signature_of(head: Node) as Node? := match head {
+	Key(name, Colon, type) => with_fact(signature_of(name) ?? return ø, WRITTEN_RESULT, type)
+	Key(name, Op.None, group) => match name { Symbol(word) => Key(name, Colon, data_list(arguments_of(group))); _ => ø }
+	Symbol(name) => Key(head, Colon, data_list([]))
+	_ => ø
+}
+WRITTEN_RESULT := "written result"
+# A definition's name holds the type it gives, where it gives a type: `nat: Type := int where it >= 0`.
+TYPE_NAMED := "type named"
+# a declaration's parameters as written, none of a value's; its written result type, ø where none is written
+declared_parameters(declaration: Node) as list<Node> := match declaration {
+	Key(name, Colon, List(items, bracket, separator)) => items
+	_ => []
+}
+declared_result(declaration: Node) as Node? := fact_of(declaration, WRITTEN_RESULT)
+# A function's declaration includes `f() :=`; a value's declaration is not a function's.
+declares_function(declaration: Node) as bool := match declaration {
+	Key(name, Colon, List(items, bracket, separator)) => yes
+	_ => no
+}
+# A name before = declares a value, as do `let x` and `global x`.
+value_named(place: Node) as Node? := match place {
+	Symbol(name) => Key(place, Colon, Empty)
+	List(items, Bracket.None, Space) => if #items == 2 then value_named(items#2) else ø
+	Key(name, Colon, type) => value_named(name)
+	Variable(name, kind) => value_named(name)
+	_ => ø
+}
+
+# The program is rebuilt from its statements (core/parse/cascade.wap top_level_statements).
+rebuilt_statements(program: Node, statements: list) as Node := match program {
+	List(items, Bracket.None, separator) => if is_run(separator) then List(statements, Bracket.None, separator) else alone_statement(statements)
+	_ => alone_statement(statements)
+}
+# A program of one statement keeps that statement; a program of none is Empty.
+alone_statement(statements: list) as Node := if statements is empty then Empty else statements#1

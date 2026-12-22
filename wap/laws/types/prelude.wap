@@ -1,0 +1,9 @@
+# The laws of the prelude (wap/types/prelude.wap), read by `wap verify` for every program, as each uses the types module.
+use types.floats
+/* the laws of division (wiki/Footguns.md "Negative modulo"), proved from the bodies when a proof names them: a is
+   its truncated quotient times b plus its truncated remainder, and its Euclidean ones alike, the Euclidean remainder
+   never negative and below b's distance from zero. By zero the quotient is 0 and the remainder a */
+law truncated_identity(a: int, b: int): a == truncated_quotient(a, b) * b + truncated_remainder(a, b)
+law euclidean_identity(a: int, b: int where it != 0): a == a ÷ b * b + a % b
+law remainder_nonnegative(a: int, b: int where it != 0): 0 <= a % b
+law remainder_below(a: int, b: int where it != 0): a % b < abs(b)

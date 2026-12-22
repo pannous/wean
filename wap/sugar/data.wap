@@ -1,0 +1,28 @@
+# todo: rename file to index / position merge with existing?
+# These spellings in wap's own source reach data through forms such as Get (wap/kernel/forms.wap Data).
+
+# `a of b` is b.a, a field, a key or a function named as a noun: `square of 3` is 3.square (wiki/possessive.md)
+rule $part of $whole => $whole.$part
+# A list's "position" counts from 1: `xs#1` selects an item (vs [0] index).
+rule ($subject#$key) => Get($subject, $key)
+# A quoted key selects the item with that key, never a word of the subject's type: `{count: 5}#"count"` is 5.
+rule ($subject#($key: Text)) => $subject[$key] # todo: why? Can we delete this edge case? use x.count or x["count"] or even x#count?
+# An assignment by place, `xs#2 = 5`, `m#"a" = 1`, calls the set of the subject's type, a list's or a map's,
+# with the value worked out first, then the subject and the place, as Python does.
+rule ($subject#$key = $value) => set($value, $subject, $key)
+# An item's own item, `xs#1[1 ..]`, takes the item first, then its index: the reader attaches the brackets to the
+# place, as it attaches them to a part's name (calls.wap `x.f[key]`).
+rule ($subject#$key[$index]) => Get($subject, $key)[$index]
+
+# A list's index counts from 0 (wiki/indexing.md): `xs[0]` is the first item, `xs#1`.
+rule $subject[$index] => Item($subject, $index)
+# A slice by indexes as in Python, `xs[1:3]` indexes 1 up to 3 (wiki/indexing.md), uses the range `xs[1 .. 3]`.
+rule $subject[$from: $to] => $subject[$from .. $to]
+# A spread written as in Python, `[0, *xs]`, is JavaScript's `...xs` (wiki/list.md "Spread"); a template spells
+# `...` as a word by its text, since a bare `...` repeats a part of the template.
+rule (*$xs) => Symbol("...")($xs)
+# A condition on `it`, `xs where it > 1` (wiki/list.md), `int where it > 0` (wiki/subtype.md), is the
+# function of `it` it writes, so a list keeps the items that meet it and a type the values that meet it; a type may name
+# the failure a value that does not meet it raises, `int where it >= 0 else "an age is never negative"`.
+rule $type where $condition... else $failure: Text => where($type, it => $condition, $failure)
+rule $xs where $condition => where($xs, it => $condition)

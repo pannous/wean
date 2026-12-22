@@ -1,0 +1,12 @@
+# wap verify has analyze type the laws (wiki/law.md, prove/laws.wap): each law with a statement written
+# in wap becomes a function of its binders that gives the statement. `law positive(x: int): x > 0` becomes
+# `law_positive(x: int) := x > 0`, with the statement's type, a bool or a proposition. A law with a proof, `law
+# nine: 3 * 4 - 3 == 9 := refl`, becomes the function of its proof that every build reads (sugar/laws.wap).
+# An untyped binder becomes an untyped parameter, whether it stands alone or among several binders.
+# A single binder stands alone; several binders form a tuple.
+rule law($name: (($binder: $type) -> $statement)) => (Symbol("law_$name")($binder: $type) := $statement)
+rule law($name: (($first, $second, $more...) -> $statement)) => (Symbol("law_$name")($first, $second, $more...) := $statement)
+# An untyped binder keeps its own brackets.
+rule law($name: ($binders -> $statement)) => (Symbol("law_$name")$binders := $statement)
+rule law ($name: $statement) => (Symbol("law_$name")() := $statement)
+rule law $statement... => ()

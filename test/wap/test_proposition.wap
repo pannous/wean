@@ -1,0 +1,18 @@
+# the refusals and propositions of wiki/proposition.md that a program reaches with its own enums, run as programs
+use test.check
+use test.wap.scripted
+
+check("an if on a proposition an enum declares is refused", refused_by(ran("undecided_enum", "enum Holds: Prop { proof }\nif Holds { print 1 }")), "refused by undecidable condition")
+check("a implies b over propositions is the function from a's proofs to b's", ran("implies_props", "enum Holds: Prop { proof }\nfollows(a: Prop, b: Prop): Prop := a implies b\nprint(type of follows(Holds, Holds))"), "Prop")
+check("a proposition implies itself", ran("implies_itself", "enum Holds: Prop { proof }\nitself(a: Prop): Prop := a implies a\nprint(type of itself(Holds))"), "Prop")
+check("a proof parameter whose proposition is written as a call without brackets leaves the run, as one written with them", ran("bare_proposition_call", "enum False: Prop { }\ndenied(p: Prop): Prop := p -> False\ng(p: Prop, h: denied p): Prop := p\nprint \"ok\""), "ok")
+check("a proposition's not needs no library: a proof parameter of not p leaves the run", ran("prelude_not", "g(p: Prop, h: not p): Prop := p\nprint \"ok\""), "ok")
+check("a parameter holding a proposition names it in the body too, whatever its spelling", ran("lower_proposition_body", "f(a: Prop): a -> a := (h: a) => h\nprint \"ok\""), "ok")
+check("a law over a proposition is proved by a function from its proofs", ran("law_arrow", "law itself(a: Prop): a -> a := (h: a) => h\nprint \"ok\""), "ok")
+# a theorem over a proposition, called at one, proves its statement there (wiki/proof.md doubly_negated)
+check("a law over a proposition called at one proves its statement there", ran("law_at_proposition", "law self_implied(a: Prop): a -> a := (h: a) => h\nprint type of self_implied(True)"), "(True) -> True")
+check("a proof held in a global has no run-time form, and the program runs on", ran("proof_global", "law self_implied(a: Prop): a -> a := (h: a) => h\nx = self_implied(True)\nprint 1"), "1")
+# a statement's type shows as the program writes it: its words, its operators between their sides, its variables by name
+check("type of a law shows its statement as written", ran("law_type_written", "law two: 1 + 1 == 2 := refl\nprint type of two"), "1 + 1 == 2")
+check("type of a decision's proof shows the condition it decided", ran("decision_type_written", "sure(holds: bool): holds := if holds then refl else raise \"no\"\nchecked(n: int) := { p = sure(n == 3); print type of p }\nchecked(3)"), "n == 3")
+check("type of a decision's proof at the top level shows the condition it decided", ran("top_decision_type_written", "sure(holds: bool): holds := if holds then refl else raise \"no\"\nn = 3\np = sure(n == 3)\nprint type of p"), "n == 3")

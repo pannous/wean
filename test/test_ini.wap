@@ -1,0 +1,7 @@
+# INI, lib/ini.wap (wiki/library-config-formats.md): configuration read into maps of texts and written back
+use ini
+use test.check
+
+check("INI sections and top-level keys, values kept as texts", show(parse_ini("debug = true\n[db]\nhost = localhost\nport = 5432\n")), "{debug: \"true\", db: {host: \"localhost\", port: \"5432\"}}")
+check("INI written", to_ini({db: {host: "localhost"}}), "[db]\nhost = localhost\n")
+check("INI comments are whole lines, quotes keep a value's spaces", show(parse_ini("; note\nurl: http://x/#top\npad = \" a \"")), "{url: \"http://x/#top\", pad: \" a \"}")

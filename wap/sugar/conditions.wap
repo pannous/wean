@@ -1,0 +1,72 @@
+# These spellings in wap's own source express conditions as If (notes/agents/wap-owner.md sugar/; wiki/keyword.md).
+# The condition runs to the first then or block, and the then part runs to the first else, so `else if …`
+# forms chains.
+
+# A block of code in braces, `{ print "a" }`, is a then part without then.
+pattern Braces = { $statements... }
+
+rule if $condition... then $then... else $else... => If($condition, $then, $else)
+rule if $condition... then $then... => If($condition, $then, ø)
+rule if $condition... $then: Braces else $else... => If($condition, $then, $else)
+rule if $condition... $then: Braces => If($condition, $then, ø)
+# `if xs is [a, b] then b else 0` tests a pattern and names its parts for the then branch, and `xs is [_, 2]` tests one
+# (wiki/pattern-matching.md "is"); written as Case, since a match in a rule is taken through every match rule
+rule if $x... is [$parts...] then $then... else $else... => Case($x, Arm([$parts...], $then), Arm(_, $else))
+rule if $x... is [$parts...] $then: Braces else $else... => if $x is [$parts...] then $then else $else
+rule if $x... is [$parts...] $then: Braces => if $x is [$parts...] then $then else ø
+rule $x is [$before..., _, $after...] => Case($x, Arm([$before..., _, $after...], yes), Arm(_, no))
+# `if a then if b then x else y` reads two ways: the else can belong to either if.
+rule if $condition... then if $inner... else $else... => refuse "this else may belong to either if: use elif or put the inner if in braces"
+
+rule unless $c $body => If($c, ø, $body)
+
+# A handler for a raised Error (wiki/Error.md) is a function of the caught error: `try parse(s) else 0`,
+# `try { raise "boom" } catch e { e.message }`; a handler that does not name the error ignores it.
+rule try $body... catch $error $handler: Braces => Try($body, $error => $handler)
+rule try $body... catch $handler: Braces => Try($body, _ => $handler)
+rule try $body... else $otherwise... => Try($body, _ => $otherwise)
+# `finally` runs after the try either way, the try's value kept (wiki/keyword.md); a bare `try` keeps the raised Error
+# as its value
+rule try $body... catch $error $handler: Braces finally $last: Braces => { held = try $body catch $error $handler; $last; held }
+rule try $body... finally $last... => { held = try $body; $last; held }
+rule try $body... => Try($body, error => error)
+
+# A choice follows its condition in `c ? a : b` (the operator table's choice, below every operator), and a
+# guard follows its statement in `print "a" if c`.
+rule ($c ? $then : $else) => If($c, $then, $else)
+rule $then... if $c => If($c, $then, ø)
+# `and` and `or` stop at the first part that decides: the second part runs only when needed, and a runs once.
+# `a or b` is chosen by a's type (wiki/optional.md "A value unless missing"): on an optional a unless it is missing,
+# so 0, "" and [] are values; on a bool? refused, as both readings fit; on a bool the logical or.
+rule $a and $b => If($a, $b, no)
+# (the typed rules fire once a is typed, before b, so what a finds holds in b: `x == ø or x.size == 0`)
+rule $a or $b => { held = $a; If(held, held, $b) }
+rule If(truthy($a: bool?), $a, $b) => refuse "or on a bool? reads two ways: write (flag ?? no) for its value, missing as no, or (flag ?? no) or other for the logical or"
+rule If(truthy($a: T?), $a, $b) => If(present($a), $a!, $b)
+# `a implies b` (wiki/law.md) is no only when a holds and b does not; b runs only when a holds, as with `and`.
+rule $a implies $b => If($a, $b, yes)
+# For propositions, these two mean that both hold and that one holds (lib/logic.wap And and Or).
+# `and` keeps its first part as the If's condition, so what it finds holds in the second: `x != ø and f(x)`; they fire
+# once the condition is typed, before the arms, so only the condition is guarded: And's and Or's parameters refuse a
+# second part that is no proposition.
+rule If($a: Prop, $b, False()) => And($a, $b)
+rule If($a: Prop, $a, $b) => Or($a, $b)
+# For propositions, it is the function from a's proofs to b's (wiki/proposition.md).
+rule If($a: Prop, $b, True()) => $a -> $b
+# An if on a proposition that is none of these is refused: nothing computes whether one holds (wiki/proposition.md,
+# core/analyze/conditions.wap UNDECIDABLE)
+# These are no words a program defines or calls: their second part runs only when needed, which no call's arguments do
+# (as ordinary words once a parameter can take a block)
+rule and($parts...) => refuse "and decides by truthiness and is not overloaded: write a and b"
+rule or($parts...) => refuse "or decides by truthiness and is not overloaded: write a or b"
+# `a ?? b` gives a's value when it holds one, neither missing nor failed, else b, which runs only then; a runs once, held under a fresh name.
+rule $a ?? $b => { held = $a; If(present(held), held!, $b) }
+# A chain of comparisons, `a < b < c` (core/parse/operators.wap chained_call), compares both neighbours and computes
+# the middle value once; a chain of truth values reads two ways, `p == q == r` a chain or `(p == q) == r`.
+rule comparison_chain($a, $op, $b, $next, $c) => { held = $b; comparison_chained(held, $op($a, held) and $next(held, $c)) }
+rule comparison_chained($middle: bool, $chain) => refuse "a chain of truth values reads two ways: write (p == q) == r or p == q and q == r"
+rule comparison_chained($middle: value, $chain) => $chain
+# A comparison with ø, `x == ø`, `x is ø`, `x != ø`, tests whether x is missing, whatever its type compares by.
+rule $a == ø => missing($a)
+rule $a is ø => missing($a)
+rule $a != ø => not missing($a)

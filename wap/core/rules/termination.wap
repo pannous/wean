@@ -1,0 +1,82 @@
+/* Once all rules in a stage are loaded (core/rules/stages.wap), the termination check ensures that no chain of
+   rules may rewrite forever. */
+use folder
+use core.parse.operators
+use core.stage
+use core.errors
+use core.language
+
+# the fingerprints a set of rules is known by: so many that two sets never share one, few enough that hashing stays in small ints
+SET_PRINTS := 1 << 56
+
+/* Every rule's template names heads that may fire again where it built. Following those from head to head must
+   never come back, unless each rule on the way writes less code than it matched (each hole counted once) or takes a
+   fact, or the cycle is one rule whose pattern fits no node of its own template: it fires again only where its holes
+   bring code of the shape it consumes, `rule $a is not $b => not ($a is $b)` once per `not` the program wrote.
+   rules once checked are checked again only from the heads of the rules that came since: a new cycle runs through a new
+   rule, and every program shaped takes in its rules, most none */
+terminating(language: Language, rules: Rules) := {
+	if rules.unchecked is empty { return }
+	/* each module read joins the rules it uses into a grammar of its own: a set of rules once checked holds in every one,
+	   and in every compile whose warm state carries it (extensions/warm.wap) */
+	set = text(hashed(rules.keys.keys.sorted().join("\n"), SET_PRINTS))
+	if not terminating_sets.has(set) { for head in rules.unchecked.unique { cycle_refused(language, rules, head, []) } }
+	terminating_sets[set] = yes
+	rules.unchecked = []
+}
+# the sets of rules found terminating, each by its fingerprint
+terminating_sets: map<text, bool> = {}
+
+cycle_refused(language: Language, rules: Rules, head: text, path: list) := {
+	if path.contains(head) {
+		closing = path[path.index_of(head) ..] + [head]
+		alone = #closing.unique == 1
+		cycle = rules_on(rules, closing)
+		growing = cycle.filter(rule => not shrinking(rule) and rule.fact == "" and (not alone or fires_on_itself(rule)))
+		if growing is not empty and cycle.all(rule => written_back(rule, cycle)) {
+			refused(growing#1.written, "these rules may rewrite forever: " + closing.join(" → "))
+		}
+		return
+	}
+	for next in rules_on(rules, [head]).flat_map(rule => template_heads(language, rule.template)).unique {
+		cycle_refused(language, rules, next, path + [head])
+	}
+}
+
+rules_on(rules: Rules, heads: list<text>) as list<Rule> := {
+	indexed = heads.filter(head => rules.by_head.has(head))
+	indexed.flat_map(head => rules.by_head[head])
+}
+
+# This function finds the heads of every node a template spells (not the code its holes bring).
+template_heads(language: Language, n: Node) as list<text> := match n {
+	List(items, bracket, separator) => heads_of(language, n) + items.flat_map(item => template_heads(language, item))
+	Key(left, op, right) => {
+		own = if op == Op.None and names_pattern(language, left) then [spelling_written(left)] else heads_of(language, n)
+		own + template_heads(language, left) + template_heads(language, right)
+	}
+	Symbol(name) => heads_of(language, n)
+	_ => []
+}
+
+shrinking(rule: Rule) as bool := {
+	smaller = size_of(rule.template) < matcher_size(rule.matcher)
+	smaller and repeats(holes_in(rule.template)) == 0
+}
+matcher_size(m: Matcher) as int := 1 + m.parts.map(matcher_size).sum()
+size_of(n: Node) as int := 1 + direct_parts(n).map(size_of).sum()
+/* whether the templates of a cycle spell every literal word of a rule's pattern; when they don't, the rule fires only on
+   copies of the program's own code, `rule ($f($p...): $r from $library) => …` once per `from` the program wrote, and
+   so the cycle runs as often */
+written_back(rule: Rule, cycle: list<Rule>) as bool := {
+	# the words the cycle's templates spell, in any spelling of them
+	words = cycle.flat_map(other => nodes_in(other.template)).filter(node => node is symbol)
+	spelled = words.map(node => canonical_word(text(node)))
+	literal_words(rule.matcher).all(word => spelled.contains(word))
+}
+literal_words(m: Matcher) as list<text> := {
+	own = if m.test == Test.Literal and m.literal is symbol then [m.spelled] else []
+	own + m.parts.flat_map(literal_words)
+}
+# This checks whether a rule's pattern fits a node of its own template, with its holes taken as the words they are.
+fires_on_itself(rule: Rule) as bool := anywhere(rule.template, node => matches(rule.matcher, node, {}))

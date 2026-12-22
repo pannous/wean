@@ -1,0 +1,42 @@
+# Types written in words take their bracketed form (wiki/type.md; the wiki's main spelling): `list of int` is list<int>.
+rule list of $item => list<$item>
+# A value's type is its static type (wiki/type.md "The type of a value"; core/analyze/calls.wap type_of_typed).
+rule type of $x => type_of($x)
+# A function's effects come from its body and its calls (wiki/effect.md; core/analyze/effects.wap).
+rule effects of $f => effects_of($f)
+rule axioms of $f => axioms_of($f)
+# `help(f)` is what f says of itself (wiki/reflection.md; extensions/reflection.wap)
+rule help($f) => $f.help
+rule dir($f: function) => $f.reflection_words
+# A list conversion calls its word to make a copy; an any holding a list is first read as a list of anys
+# (below). TODO the rule for every container word, `($value: $name) as $name<$parts...>`, needs the rule
+# engine to match one $name twice and a typed hole on a variable word: not known to work, so written for list alone
+rule ($value: list) as list<$item> => { converted: list<$item> = list($value); converted }
+# An any holding a list is read as a list of anys first, so each item is checked (`[0]` in an any is no list<positive>).
+rule ($value: any) as list<$item> => { items: list<any> = $value; converted: list<$item> = list(items); converted }
+# A type with parts names no function: the value has that type; `[] as list<text>` is an empty list of texts.
+# A converted list is a deep copy: `ps as list<int>` grows apart from ps (wiki/subtype.md
+# "Lists of a subtype")
+rule $value as list<$item> => { converted: list<$item> = $value; copy(converted) }
+rule $value as $name<$parts...> => { converted: $name<$parts...> = $value; converted }
+# An optional conversion gives a missing value if it raises: `"x" as int?` is a missing int (wiki/optional.md);
+# what the value itself raises is raised on, only the conversion is tried.
+rule $value as $type? => { given = $value; converted: $type? = try (given as $type) else ø; converted }
+# A conversion to a type calls the type's function: `op as text` is text(op), `97 as codepoint` is codepoint(97);
+# a value already of the type stays itself, as does a User held in an any (wiki/conversion.md).
+rule $value as $type => { converted: $type = if (given = $value) is $type then given else $type(given); converted }
+# `a is not b` is not (a is b), not a test of `not b` (wiki/ambiguity.md "is not").
+rule $a is not $b => not ($a is $b)
+# `x ∉ xs` is not (x in xs) (wiki/operator.md)
+rule $a ∉ $b => not ($a in $b)
+# A predicate after `is` is called on the value: `xs is empty` is empty(xs); a
+# type's name stays a type test. This declaration rule checks how the word after `is` is declared.
+rule $x is $p: predicate => $p($x)
+# `are` is the plural of `is` (wiki/all.md): `all xs are even` asks it of every item, `xs that are even` keeps the
+# items it holds for
+rule all $items... are $property... => all($items, item => item is $property...)
+rule $items... that are $property... => filter($items, item => item is $property...)
+# A type before a name declares its type (wiki/type.md): `int j = 7` is j: int = 7, `Point p = Point(1, 2)` too, and
+# `int j := 7` is j: int := 7; a word that names no type stays as written.
+rule ($type: type $name: Symbol = $value) => ($name: $type = $value)
+rule ($type: type $name: Symbol := $value) => ($name: $type := $value)

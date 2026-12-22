@@ -1,0 +1,16 @@
+# lib/pga_draw.wap: pga's objects, spheres and circles drawn in perspective; where they meet, how far apart
+use pga_draw
+use pga
+use test.check
+ball := sphere(point(0, 0, 0), 2.0)
+x_axis := join(point(0, 0, 0), point(1, 0, 0))
+check("a point's place is its coordinates", place(point(1, 2, 3)), [1.0, 2.0, 3.0])
+check("a sphere and a line through its center meet at two points", #meet(ball, x_axis), 2)
+check("a sphere and a plane through its center meet in one circle", #meet(ball, plane(0, 0, 1, 0)), 1)
+check("a sphere and a plane past it meet nowhere", #meet(ball, plane(0, 0, 1, 5)), 0)
+check("two lines through one point are coplanar", coplanar(x_axis, join(point(0, 0, 0), point(0, 1, 0))), yes)
+check("skew lines are not coplanar", coplanar(x_axis, join(point(0, 0, 1), point(0, 1, 1))), no)
+check("a point's distance from a line", distance(point(0, 3, 0), x_axis), 3.0)
+check("a point's distance from a plane", distance(point(0, 0, 4), plane(0, 0, 1, 0)), 4.0)
+check("the closest points of two skew lines", closest(x_axis, join(point(0, 0, 1), point(0, 1, 1))).map(p => place(p)), [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+check("a line turned by a rotor of space is still a line", grade(rotor(2 * pi / 36, 0, 0, 1).apply(join(point(2.0, -1.2, -2.0), point(2.0, 1.2, 2.0)))), 2)

@@ -1,0 +1,5 @@
+# A law (wiki/laws.md) is a hint that wap verify tests and proves. A build runs none, and the program's value is its
+# own. This applies to `law square(-x) == square(x)`, a named law with its `for` lines, and a law with binders,
+# which sugar/definitions.wap reads as `law(positive: ((x: int) -> x > 0))`
+rule law $statement... => ()
+rule law($statement) => ()

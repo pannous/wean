@@ -1,0 +1,48 @@
+# Named events, lib/events.wap (wiki/signal.md, wiki/keyword.md emit and listeners): listeners run in order with the
+# event's data, a once listener only the first time, a removed one never
+use lib.events
+use test.check
+
+said: list<text> = []
+listen("alarm", (data: any) => { global said = said + ["first ${data}"]; 1 }, no)
+second = listen("alarm", (data: any) => { global said = said + ["second ${data}"]; 2 }, no)
+listen("alarm", (data: any) => { global said = said + ["once ${data}"]; 3 }, yes)
+check("the last listener's value is the emit's", emitted("alarm", "a") as int, 3)
+check("every listener ran, in order", said, ["first a", "second a", "once a"])
+check("a once listener is gone after its run", listeners_of("alarm"), [1, 2])
+unlisten(second)
+said = []
+emitted("alarm", "b")
+check("a removed listener runs no more", said, ["first b"])
+check("an event nobody listens to gives ø", emitted("nobody", "x") == ø, yes)
+listeners_cleared("alarm")
+check("cleared, an event has no listeners", listeners_of("alarm"), [])
+heard: list<text> = []
+listen("tick", data => heard.add("tick ${data}"), no)
+emitted("tick", 1)
+check("a listener that gives no value runs", heard, ["tick 1"])
+# an event is sent by its name, unquoted, with its data in braces (wiki/signal.md)
+sent: list<text> = []
+listen("fire drill", (data: any) => { sent.add("drill ${data}") }, no)
+listen("stop the machine", (data: any) => { sent.add("stop ${data}") }, no)
+listen("tax_rate", (data: any) => 0.2, no)
+emit fire drill
+emit fire drill{level: 3}
+emit nobody
+emit stop the machine
+emit stop the machine{ reason: "x" }
+check("an event is sent by its name with its data, one nobody handles does nothing", sent, ["drill ø", "drill {level: 3}", "stop ø", "stop {reason: \"x\"}"])
+taxed(net: float) := net * (1 + emit tax_rate)
+check("an emit's value is its handler's answer", taxed(100.0), 120.0)
+trigger stop the machine
+check("trigger sends an event as emit does", sent.last, "stop ø")
+# `on` listens to an event by its name in quotes, `it` its data, beside the moments of a window (wiki/signal.md, wiki/keyword.md)
+rings = 0
+level = 0
+on "alarm" { rings += 1 }
+on "alarm" { level = it.level }
+on frame { rings += 100 }
+emit alarm{level: 3}
+emit alarm{level: 5}
+check("on an event's name runs at each such event, a frame's handler apart", rings, 2)
+check("it is the event's data in its handler", level, 5)

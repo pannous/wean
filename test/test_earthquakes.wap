@@ -1,0 +1,5 @@
+# lib/earthquakes.wap (wiki/world.md): the world's earthquakes from the USGS feeds
+use earthquakes
+use test.check
+
+check("a magnitude's feed is the highest floor below it", [feed_of(5.0), feed_of(2.7), feed_of(0.5)], ["4.5_day.geojson", "2.5_day.geojson", "all_day.geojson"])

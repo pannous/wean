@@ -1,0 +1,92 @@
+/* Refusals: a form wap does not take, reported where the program wrote it (the stages: wap/compiler.wap).
+
+   Every stage refuses through here, never with a bare `raise`, so every message has the same shape and points at the
+   user's code, whichever stage found it. Kernel forms carry the position of the code they were
+   lowered from (core/stage.wap):
+
+     hello.wap line 2:1: the emitter takes no call but print of a text yet: print 3 */
+
+use core.stage
+use core.parse.lexemes
+use kernel.environment
+
+# These messages describe the expected form when a different form reaches its place.
+NOT_A_FIELD := "a field is written name: value"
+NOT_AN_ENTRY := "a map's entry is written key: value"
+# A message quotes this much of the refused code; its position identifies the rest.
+QUOTED_LENGTH := 80
+QUOTE_CUT := " …"
+
+refused(code: Node, why: text) := raise warning_of(code, why)
+/* whether a refusal names the kernel's rule it breaks, `refused by value type: …`: wap verify's verdicts do, a
+   program's errors read plainly (prove/laws.wap); code no one wrote, a rule's template or a stage's, shown in
+   the canonical text of the language compiled (compiler.wap), as the compiler holds it before one is read; the folder
+   short_path leaves out, the current one where the program is named from it (compiler.wap source_file) */
+class RuleWords { said: bool = no; shown: ((Node) -> text)? = ø; folder: text = "" }
+RULE_WORDS: RuleWords = RuleWords()
+# A refusal names the kernel's rule in the kernel's words when wap verify asks (kernel/environment.wap).
+rule_refused(code: Node, rule: text, why: text) := refused(code, rule_text(rule, why))
+code_shown(code: Node) as text := (RULE_WORDS.shown ?? return "${code}")(code)
+rule_text(rule: text, why: text) as text := if RULE_WORDS.said then refusal_text(rule, why) else why
+/* A refusal of a call to a library function repeats the first reason in the chain with its place, so the user's line
+   explains why wap refuses the call even though the library's own refusal is hidden. */
+FIRST_REASON := "; first: "
+calling_refused(code: Node, called: text, first: text, library: bool) := refused(code, "this calls ${called}, which wap refuses" + (if library then FIRST_REASON + first else ""))
+# A refusal or warning describes the code in a message.
+warning_of(code: Node, why: text) as text := place_of(code) + why + ": " + quoted(code)
+
+/* Each file's text is kept as the reader gave it (core/pipeline.wap source_of) for messages to quote; its
+   order numbers the files (core/stage.wap file_number). */
+sources_read: map<text, text> = {}
+/* A quote shows the refused code's source line as written, cut short when it exceeds a line of a message.
+   Code read from no file appears in the language's canonical text (code_shown). */
+quoted(code: Node) as text := {
+	shown = written_line(code) ?? code_shown(code).replace("\n", " ")
+	if #shown > QUOTED_LENGTH then shown[(0) .. QUOTED_LENGTH] + QUOTE_CUT else shown
+}
+
+written_line(code: Node) as text? := (source_line(code) ?? return ø).trim()
+# The source line holds the code as written; ø means the line is past the end of its source.
+source_line(code: Node) as text? := {
+	at = position_of(code) ?? return ø
+	source = sources_read.get(file_of(code) ?? return ø) ?? return ø
+	lines = source.split("\n")
+	if source is empty or at.line > #lines { return ø }
+	lines#(at.line)
+}
+/* code as the program wrote it on its line, from where its first word starts to where its last ends; ø for code no
+   file holds, or a node a stage or a rule's template built (code written over several lines shows as the compiler
+   holds it) */
+written_span(code: Node) as text? := {
+	line = source_line(code) ?? return ø
+	r = Reader{ code: line.codepoints, n: #line.codepoints }
+	spans = nodes_in(code).map(n => word_span(r, n, (position_of(code)!).line)).filter(span => span is not empty)
+	if spans is empty { return ø }
+	line[(spans.map(span => span#1).min) .. spans.map(span => span#2).max]
+}
+/* where a word stands on the line, from its start to its end, a bracketed list or a word a bracket is glued to (a
+   call, an index) up to the closer the reader balances it with; none for a node whose spelling stands elsewhere: a kernel form's head at its operator, a template's word at
+   the code it rewrote */
+word_span(r: Reader, word: Node, line: int) as list<int> := {
+	at = position_of(word) ?? return []
+	start = at.column - 1
+	spelling = match word {
+		List(items, bracket, separator) => opening(bracket)
+		_ => code_written(word)
+	}
+	if at.line != line or spelling == "" or start + #spelling > r.n or slice_of(r, start, start + #spelling) != spelling {
+		return []
+	}
+	opener = if OPENERS.contains(spelling) then start else start + #spelling
+	[start, if opener < r.n and OPENERS.contains(slice_of(r, opener, opener + 1)) then bracket_end(r, opener) + 1 else start + #spelling]
+}
+# a file's path as messages and the compiled program name it: from the current folder where the program is named from it
+short_path(file: text) as text := if file.starts_with(RULE_WORDS.folder) then file[byte_count(RULE_WORDS.folder) ..] else file
+/* `hello.wap line 2:1: `, `line 2:1: ` for code no file holds or read from standard input, or nothing for code without
+   a position */
+place_of(code: Node) as text := {
+	at = position_of(code) ?? return ""
+	file = file_of(code) ?? STANDARD_INPUT_PATH
+	(if file == STANDARD_INPUT_PATH then "" else short_path(file) + " ") + "line ${at.line}:${at.column}: "
+}
+# DONE the types module's STANDARD_INPUT_PATH once the seed holds it

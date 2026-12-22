@@ -1,0 +1,68 @@
+/* The steps `by` runs (wiki/proof.md "By steps"): a step answers a goal's proof, whole or in part, and gives the goals
+   it leaves, none where it proves the goal, ø where it does not fit. A prover is a step proving a goal whole, a law a
+   step that applies or rewrites, and auto the step trying every prover */
+use prove.goals
+use kernel.terms
+use kernel.typing
+use prove.prove
+use prove.computing
+use prove.induction
+use prove.linear
+use prove.rewriting
+use prove.introduction
+use core.analyze.unify
+use core.analyze.holes
+
+# the name of the hole of a goal's equation by its type's bridge
+EQUAL_GOAL := "equal"
+# wap's own steps use the names `by` gives them; grind is another name for auto.
+STEPS: map<text, (Goal) -> list<Goal>?> := {
+	computing: proving(by_computing)
+	induction: proving(by_induction)
+	arithmetic: proving(by_linear_arithmetic)
+	auto: auto
+	grind: auto
+}
+
+# A prover as a step proves the whole goal or leaves it unproved.
+proving(prover: (Goal) -> Term?) as ((Goal) -> list<Goal>?) := goal => proved(goal, first_proof(goal, [prover]))
+# A proof that answers the goal's hole leaves no goals; no proof gives ø.
+proved(goal: Goal, proof: Term?) as list<Goal>? := if proof != ø and unified(goal.el, goal.proof!, proof!) then [] else ø
+# auto tries every prover, cheapest first.
+auto(goal: Goal) as list<Goal>? := proved(goal, first_proof(goal, PROVERS))
+/* a law as a step: it proves the goal where it states it, its premises answered; else it rewrites the goal's sides,
+   leaving what they become, proved at once where they compute to the same; else it bounds the goal's unknowns it meets,
+   `0 <= a * a` the product in `1 <= a * a + 1`, for linear arithmetic; otherwise the law takes back what it answered */
+law_step(law: Declaration, given: Term? = ø) as ((Goal) -> list<Goal>?) := goal => attempt(goal.el, () => {
+	named = Goal(goal.el, goal.parameters, goal.statement, [law], goal.depth, goal.proof)
+	applied = law_applied(named, () => with_given(goal.el, instance_of(goal.el, law), given))
+	if applied != ø { return applied }
+	bridged = attempt(goal.el, () => {
+		equal = equal_goal(named)
+		applied_equal = law_applied(equal, () => with_given(goal.el, equal_instance(goal.el, law), given))
+		if applied_equal != ø { return applied_equal }
+		rest = rewritten_goal(equal) ?? return ø
+		proved(rest, by_computing(rest)) ?? [rest]
+	})
+	bridged ?? proved(named, first_proof(named, [by_linear_arithmetic]))
+})
+# A law given a value with `of` (`multiplication of b²`) answers its first matching value parameter with it.
+with_given(el: Elaboration, instance: LawInstance, given: Term?) as LawInstance := {
+	if given == ø { return instance }
+	for premise in instance.holes {
+		if not is_proposition(el.c, filled(el, type_of(el.c, premise))) and unified(el, premise, given!) { return instance }
+	}
+	instance
+}
+# A law's instance leaves no goals if it concludes the goal with its premises answered; otherwise it gives ø.
+law_applied(goal: Goal, made: () -> LawInstance) as list<Goal>? := proved(goal, applied_instance(goal, made, instance => yes, premise => premise_answered(goal, premise)))
+# The type's bridge carries the proof from `Equal(T, a, b)` to `(a == b) == yes`; other goals stay as they are.
+equal_goal(goal: Goal) as Goal := {
+	el = goal.el
+	equation = bridged_equation(el, goal.statement) ?? return goal
+	wanted = equal_stated(el, equation)
+	inner = Goal(el, goal.parameters, wanted, goal.named, goal.depth, hole(el, EQUAL_GOAL, wanted))
+	if unified(el, goal.proof!, truth_proved(equation, inner.proof!)) then inner else goal
+}
+# The remaining goals are those left after a step runs on each goal it fits.
+remaining(goals: list<Goal>, step: (Goal) -> list<Goal>?) as list<Goal> := goals.flat_map(goal => step(goal) ?? [goal])

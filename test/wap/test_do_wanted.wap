@@ -1,0 +1,6 @@
+# the forms wiki/do.md shows that wap does not build yet: `do x` is `x()`, and a block named with a colon
+use test.check
+use test.wap.scripted
+
+check("do runs a block, as test() does", ran("do_block", "test := {print \"OK\"}\ndo test"), "OK")
+check("a block named with a colon is called by do", ran("do_colon", "test: {print \"OK\"}\ndo test"), "OK")

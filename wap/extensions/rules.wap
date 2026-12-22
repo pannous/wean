@@ -1,0 +1,4 @@
+/* The rules a build loads beyond every program's (wap/types/rules.wap), which wap verify does not: the foreign lines a
+   library binds C by, and the laws, which verify alone tests and proves */
+use extensions.c.foreign
+use extensions.laws

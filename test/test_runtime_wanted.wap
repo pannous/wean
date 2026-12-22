@@ -1,0 +1,4 @@
+# the forms wiki/runtime.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("a whole number past 64 bits stays exact", "${12345678901234567890 + 1}", "12345678901234567891")

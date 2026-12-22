@@ -1,0 +1,15 @@
+# A file's text with stretches replaced by new spellings: wap fix's fixes, wap rename's renames.
+
+/* An edit replaces a stretch of a file, from its first character to the one after its last, each `line:column`
+   (both counted from 1), with its new spelling. */
+class Fix { line: int; column: int; end_line: int; end_column: int; spelling: text }
+# The fixes are applied to the file's text, last first so none moves another.
+fixed_text(lines: list<text>, fixes: list<Fix>) as text := {
+	out = lines
+	for fix in fixes.sorted(by: fix => -(fix.line * 100000 + fix.column)) {
+		before = out#(fix.line)[.. fix.column - 1]
+		after = out#(fix.end_line)[fix.end_column - 1 ..]
+		out = out.take(fix.line - 1) + [before + fix.spelling + after] + out.drop(fix.end_line)
+	}
+	out.join("\n")
+}

@@ -1,0 +1,4 @@
+# the examples of wiki/Julia.md, each as the page writes it
+use test.check
+check(".* multiplies item by item", [1, 2] .* [3, 4], [3, 8])
+check(".+ adds item by item", [1, 2] .+ [3, 4], [4, 6])

@@ -1,0 +1,9 @@
+# the forms of lib/draw.wap that wiki/graphics.md shows and wap does not build yet: each red line is a to-do
+use test.check
+use draw
+
+# wiki/graphics.md "Sizes": writing a size makes a new, blank canvas of it
+canvas.width = 100
+canvas.height = 50
+check("writing canvas.width and canvas.height makes a canvas of that many pixels", #canvas.pixels, 5000)
+

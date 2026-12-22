@@ -1,0 +1,5 @@
+# the examples of wiki/return.md, each as the page writes it
+use test.check
+
+def calculated(a: int, b: float) as float { return a + b * 2.0 }
+check("the result type after the parameters is written with as", calculated(1, 2.0), 5.0)

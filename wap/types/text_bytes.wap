@@ -1,0 +1,29 @@
+/* How a text holds its UTF-8 bytes, the one file a build may swap: every other text word is plain wap over these
+   (texts.wap, prelude.wap, host.wap), equality, joining and writing too. Here a text is a view of a GC array of
+   bytes, so a slice shares them and a write to a shared text copies first, each word a primitive of the emitter
+   (core/emit/primitives.wap, values.wap text_type); a native build, whose wasm2c takes no GC type, takes
+   types/memory_texts.wap, a text in the module's memory. */
+use types.host
+
+# a text's byte count, a byte (from 0)
+byte_count(t: text) as int := prim array.len(t)
+byte_at(t: text, at: int) as int := prim array.get_u(t, at)
+# whether two texts are the one array: then equal without reading a byte
+one_text(a: text, b: text) as bool := prim ref.eq(a, b)
+# a text of `count` zero bytes, and one of them set: how a text is made from bytes
+text_made(count: int) as text := prim array.new_default(count)
+set_text_byte(t: text, at: int, b: int) := prim array.set(t, at, b)
+# the text of the bytes from `start` up to `stop`: a view sharing them, never a copy
+bytes_between(t: text, start: int, stop: int) as text := prim text.view(t, start, stop)
+# a text no longer shares the bytes of the text it was cut from: that text's count of sharers drops
+unshare(t: text) := prim text.unshare(t)
+# the bytes of a text from `start` up to `stop` set in another from `at`
+bytes_copied(source: text, start: int, stop: int, target: text, at: int) := prim array.copy(target, at, source, start, stop - start)
+# the address of a text's bytes in the memory, where the host reads them: placed from the Bytes cell (host.wap)
+bytes_placed(t: text) as int := {
+	place(t)
+	cell(HostCell.Bytes)
+}
+# whether a text is in the module's memory, and the address of its bytes there (C's view of it, c.wap): a GC one is not
+texts_in_memory() as bool := no
+text_address(t: text) as int := 0

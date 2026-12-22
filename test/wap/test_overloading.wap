@@ -1,0 +1,11 @@
+# Source: wiki/function.md (a program overloads a library word only for a type it defines)
+use test.check
+use test.wap.scripted
+
+check("a new overload of a library word for the program's own type is a method", ran("own_overload", "class Point { x: int, y: int }\nshow(p: Point) := \"a point\"\nprint show(Point(3, 4))"), "a point")
+# a name of several functions given where no function type is wanted names each one's own type to choose by
+check("a name of several functions as a value names each one's type", ran("overloads_named", "twice(x: int) as int := x * 2\ntwice(t: text) as text := t + t\ng = twice\nprint g(3)").contains("`f: (int) -> int = twice` or `f: (text) -> text = twice`"), yes)
+# a word of the program's own type whose any takes any value still leaves the more specific one to the value
+check("a type's own words are chosen by the value an any holds", ran("own_by_value", "class Pair { left: any, right: any }\njoin(p: Pair, x: any): text := \"any\"\njoin(p: Pair, x: int): text := \"int\"\nk: any = 3\nt: any = \"t\"\nprint Pair(1, 2).join(k)\nprint Pair(1, 2).join(t)"), "int\nany")
+check("an any's call keeps its overload where a list is held in an any later", ran("boxed_later", "put(k: any): int := 1\nput(k: list<T>) := { print \"list\" }\nraised(k: any): int := put(k) + 1\nprint raised(\"b\")\nprint [[\"b\"], yes]"), "2\n[[\"b\"], yes]")
+check("overloads giving unlike types are chosen by the value held", ran("unlike_results", "put(k: any) := 1\nput(k: map<text, T>) := \"map\"\nf(k: any) := put(k)\nprint f(\"b\")\nprint f({a: 1})\nprint [{a: 1}, yes]"), "1\nmap\n[{a: 1}, yes]")

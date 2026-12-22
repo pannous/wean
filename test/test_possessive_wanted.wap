@@ -1,0 +1,8 @@
+# the forms wiki/possessive.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+person = {name: "Joe", number: 12345}
+check("a property read with of", name of person, "Joe")
+check("of reads a key as it reads a field", a of {a: 1, b: 2}, 1)
+square(x: int) as int := x * x
+check("of calls a function named as a noun", square of 3, 9)

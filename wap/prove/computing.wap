@@ -1,0 +1,15 @@
+/* Proof by computing (wiki/proof.md "By computing"): `refl` proves an equation whose two sides compute to the same
+   value for every value of its parameters. A statement with holes is not such an equation. */
+use kernel.terms
+use kernel.inductive
+use kernel.equal
+use core.analyze.holes
+use core.analyze.unify
+use prove.goals
+
+by_computing(goal: Goal) as Term? := {
+	if open(goal.el, filled(goal.el, goal.statement)) { return ø }
+	equation = equation_of(goal.el.c, goal.statement) ?? return ø
+	if not equal(goal.el.c, equation.left, equation.right) { return ø }
+	reflexivity(goal.el.c, equation, equation.left)
+}

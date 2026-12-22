@@ -1,0 +1,9 @@
+# The machine words as refinements of int. Source: wiki/number.md ("`i32` and `i64` are the machine words … they wrap
+# as the machine does")
+use test.check
+
+check("i64 wraps as the machine does", "${(9223372036854775807 as i64) + 1}", "-9223372036854775808")
+check("a word's remainder is Euclidean", -7 as i64 % 3 == 2, yes)
+mixed(a: i64, b: int) := a * b
+check("a machine word with a plain int gives an exact int", "${mixed(4611686018427387904, 4)}", "18446744073709551616")
+check("i32 is an int, a refinement as i64 is", (5 as i32) is int, yes)

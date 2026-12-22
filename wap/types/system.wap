@@ -1,0 +1,216 @@
+/* The types module's words for the world around a program (AGENTS.md "Layers"): its files, its command line, its
+   environment and the wall clock, in plain wap over WASI's calls (host.wap). */
+
+use types.host
+
+# the path that names standard input, as Unix tools take it; the bytes standard input is read by at once
+STANDARD_INPUT_PATH := "-"
+INPUT_CHUNK := 4096
+# standard input once read whole, which a read of it gives again
+input_held: text? = ø
+# the file at a path, opened to read and seek
+opened_for_reading(path: text) as int := opened(path, 0, READ_AND_SEEK, "cannot read ")
+# the text of the file at a path, relative to the current folder or from the root (/…); `-` standard input, read whole
+read(path: text) as text := {
+	if path == STANDARD_INPUT_PATH { return input_whole() }
+	file = opened_for_reading(path)
+	size = bytes_in(file)
+	fd_seek(file, 0, FROM_START, cell(HostCell.Moved))
+	at = scratch(size)
+	got = bytes_read(file, at, size)
+	fd_close(file)
+	memory_text(at, got)
+}
+# the bytes of the file at a path, counted without reading them
+file_length(path: text) as int := {
+	file = opened_for_reading(path)
+	size = bytes_in(file)
+	fd_close(file)
+	size
+}
+# an open file's bytes, the place it is left at its end
+bytes_in(file: int) as int := {
+	fd_seek(file, 0, FROM_END, cell(HostCell.Moved))
+	memory_word(cell(HostCell.Moved))
+}
+# whether a file or folder is at the path; "" names none (python's os.path.exists)
+exists(path: text) as bool := {
+	if path == "" { return no }
+	file = opened_at(path, 0, 0) ?? return no
+	fd_close(file)
+	yes
+}
+/* whether the path opens as a folder, as list_files opens it (WASI's directory flag), so a plain file is none, in a
+   module and natively alike */
+is_folder(path: text) as bool := {
+	folder = opened_at(path, FOLDER_FLAG, 0) ?? return no
+	fd_close(folder)
+	yes
+}
+/* the names in the folder at a path, as the host lists them, its own `.` and `..` left out; read again from the entry a
+   read cut off */
+list_files(folder: text) as list<text> := {
+	listed = opened(folder, FOLDER_FLAG, READ_ENTRIES, "cannot list ")
+	names = []
+	cookie = 0
+	entries = scratch(ENTRIES_READ)
+	while yes {
+		fd_readdir(listed, entries, ENTRIES_READ, cookie, cell(HostCell.Moved))
+		end = entries + memory_word(cell(HostCell.Moved))
+		at = entries
+		while at + ENTRY_HEADER <= end {
+			length = memory_word(field_address(at, DirectoryEntry.NameLength, ENTRY_FIELD_BYTES))
+			if at + ENTRY_HEADER + length > end { break }
+			name = memory_text(at + ENTRY_HEADER, length)
+			if name != "." and name != ".." { names += [name] }
+			cookie = memory_word(field_address(at, DirectoryEntry.Next, ENTRY_FIELD_BYTES))
+			at += ENTRY_HEADER + length
+		}
+		if end < entries + ENTRIES_READ {
+			fd_close(listed)
+			return names
+		}
+	}
+	names
+}
+/* the command line: the program's file as it was named, then its arguments. WASI's args_sizes_get puts the count at 0
+   and the bytes' size at 4, args_get each one's address into scratch and their zero-ended bytes after them */
+arguments() as list<text> := {
+	args_sizes_get(0, 4)
+	count = memory_word(0)
+	addresses = scratch(4 * count + memory_word(4))
+	args_get(addresses, addresses + 4 * count)
+	((0) .. count).map(at => zero_ended(memory_word(addresses + 4 * at)))
+}
+# the run's environment, each `NAME=value` entry zero-ended, as WASI's environ_get writes them after their addresses
+wasi_environment() as text := {
+	environ_sizes_get(0, 4)
+	addresses = 4 * memory_word(0)
+	size = memory_word(4)
+	at = scratch(addresses + size)
+	environ_get(at, at + addresses)
+	memory_text(at + addresses, size)
+}
+# an environment variable as the run started with it, ø when unset: `started_env("HOME")`
+started_env(name: text) as text? := {
+	entry = name + "="
+	for line in wasi_environment().split(text_made(1)) { if line.starts_with(entry) { return line[#entry ..] } }
+	ø
+}
+/* `~/notes.txt`: a path's leading ~ is the home folder ($HOME), expanded where the path is used (wiki/script.md), so a
+   quoted "~/x" works too; a run without one is told so, never handed "ø/…" */
+home_expanded(path: text) as text := if path == "~" or path.starts_with("~/") then home_folder() + path[1 ..] else path
+home_folder() as text := started_env("HOME") ?? raise("~ is the home folder, and this run has none ($HOME is unset)")
+# milliseconds since 1970 by the wall clock
+wall_clock_ms() as int := clock_nanos(WALL_CLOCK, NANOS_PER_MILLI) ÷ NANOS_PER_MILLI
+# the same, by the name programs read it with: `t0 = clock()` (wiki/standard-library.md time)
+clock() as int := wall_clock_ms()
+# the program ended, its exit status the code (WASI proc_exit): nothing after it runs
+exit(code: int) as never := prim proc_exit(code)
+exit() as never := exit(0)
+# the program paused for ms milliseconds: WASI's poll_oneoff on one subscription to the monotonic clock
+sleep_ms(ms: int) := {
+	at = scratch(SUBSCRIPTION_BYTES + EVENT_BYTES + 8)
+	for word in (0) .. SUBSCRIPTION_BYTES ÷ 4 { set_memory_word(at + 4 * word, 0) }
+	set_memory_word(field_address(at, ClockSubscription.Clock, SUBSCRIPTION_FIELD_BYTES), MONOTONIC_CLOCK)
+	set_memory_int(field_address(at, ClockSubscription.Timeout, SUBSCRIPTION_FIELD_BYTES), ms * NANOS_PER_MILLI)
+	poll_oneoff(at, at + SUBSCRIPTION_BYTES, 1, at + SUBSCRIPTION_BYTES + EVENT_BYTES)
+}
+/* n bytes of the host's randomness (WASI random_get), for secrets: each XORed with a byte of the monotonic clock's
+   nanoseconds mixed by splitmix64, so a host whose random_get is weak does not make them reconstructable */
+random_bytes(n: int) as list<int> := {
+	at = scratch(n)
+	random_get(at, n)
+	nanos = clock_nanos(MONOTONIC_CLOCK, 1)
+	((0) .. n).map(offset => memory_byte(at + offset) xor word_and(splitmixed(word_sum(nanos, word_product(offset, GOLDEN_GAMMA))), BYTE_MASK))
+}
+/* splitmix64 on 64-bit words (types/big.wap): a generator's state stepped on by the golden gamma, and its mixer, a word
+   whose every bit depends on all of z's (lib/random.wap's generator) */
+splitmix_stepped(state: int) as int := word_sum(state, GOLDEN_GAMMA)
+splitmixed(z: int) as int := {
+	z = word_product(high_folded(z, 30), MIX_FIRST)
+	z = word_product(high_folded(z, 27), MIX_SECOND)
+	high_folded(z, 31)
+}
+# a word xor its own high bits shifted down by count
+high_folded(z: int, count: int) as int := word_xor(z, word_unsigned_shifted(z, count))
+# the arguments after the program's file: `warp prog.wasm a b` gives ["a", "b"]
+args := arguments().drop(1)
+/* the running program: its file, as the command line names it, and that file's folder from the root, so the paths of
+   the files beside it hold from any folder */
+class Program { file: text; folder: text }
+program := Program(arguments()#1, folder_of(absolute_path(arguments()#1)))
+/* a path from the root, its links kept: as it is when it starts there, else in the current folder; as given where the
+   host names the current folder by no absolute path */
+absolute_path(path: text) as text := rooted(path) ?? path
+# a file's folder, "." for a file named without one: "core/stage.wap" is in "core"
+folder_of(file: text) as text := {
+	parts = file.split("/")
+	if #parts == 1 then "." else parts[.. #parts - 1].join("/")
+}
+# the bytes of the file at a path, NULs and all, as write_bytes writes them
+read_bytes(path: text) as list<int> := read(path).bytes
+/* the file at a path moved to another in one step, replacing the file there: a file written whole under a passing
+   name and then renamed is never read half-written */
+rename(from: text, to: text) := {
+	old = in_root(from) ?? raise "rename: cannot find ${from}"
+	new = in_root(to) ?? raise "rename: cannot find the folder of ${to}"
+	old_size = byte_count(old.inside)
+	at = scratch(old_size + byte_count(new.inside))
+	memory_placed(at, old.inside)
+	memory_placed(at + old_size, new.inside)
+	if path_rename(old.folder, at, old_size, new.folder, at + old_size, byte_count(new.inside)) != 0 { raise "rename: cannot move ${from} to ${to}" }
+	# TODO (card void-function-result) the return goes once a function without a written result type gives nothing
+	return
+}
+# a path's folder the host opened and the path inside it: the current folder's for a relative path
+in_root(path: text) as Rooted? := if path.starts_with("/") then root_of(path) else Rooted(CURRENT_FOLDER, path)
+# a text written to the file at a path, made anew or emptied first
+write(path: text, content: text) := {
+	file = opened(path, CREATED_OR_EMPTIED, WRITE_RIGHT, "write: cannot open ")
+	write(content, file, no)
+	fd_close(file)
+	# TODO (card void-function-result) the return goes once a function without a written result type gives nothing
+	return
+}
+# bytes written to the file at a path, made anew or emptied first: what a compiler writes its module with
+write_bytes(path: text, bytes: list<int>) := {
+	write(path, bytes_text(bytes))
+	# TODO (card void-function-result) the return goes once a function without a written result type gives nothing
+	return
+}
+# the next bytes of standard input, up to `count` of them, as a text: "" at the input's end (os's input and stdin)
+standard_input(count: int) as text := {
+	at = scratch(count)
+	memory_text(at, bytes_read(STANDARD_INPUT, at, count))
+}
+# all of standard input as one text, read at the first ask and held for the next
+input_whole() as text := {
+	global input_held
+	if input_held is ø { global input_held = input_rest() }
+	input_held!
+}
+# the rest of standard input as one text
+input_rest() as text := {
+	all = ""
+	chunk = standard_input(INPUT_CHUNK)
+	while chunk != "" {
+		all += chunk
+		chunk = standard_input(INPUT_CHUNK)
+	}
+	all
+}
+# the next line of standard input, without its line end: "" at the input's end
+read_line() as text := {
+	line = ""
+	byte = standard_input(1)
+	while byte != "" and byte != "\n" {
+		line += byte
+		byte = standard_input(1)
+	}
+	line
+}
+# the next line of standard input, a whole number
+read_number() as int := int(read_line())
+# a text written to the standard output without a line end after it: a prompt
+prompted(t: text) := write(t, STANDARD_OUTPUT, no)

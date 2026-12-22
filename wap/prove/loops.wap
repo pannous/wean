@@ -1,0 +1,107 @@
+/* Whether a loop ends (wiki/effect.md "Div"): a whole number its variables compute, the measure, is at least 0 where
+   the loop's condition holds and falls in every round, both proved by the provers; a build, which links none, assumes
+   them where it finds the measure, and wap verify proves them. A loop counting a variable up
+   toward a bound, `while i < b { … }`, has the measure `b - i`, and `b - i + 1` for `while i <= b`; one counting
+   down, `while k > 0 { … }`, the measure `k - 0`. A round is read as a block is (statements.wap), for the values its
+   names end with: a value the kernel has no term of is a new name of its type (`moved = memory_word(at)` keeps
+   `moved: int`), and the measure falls where the round ends and at each continue; a break or a return ends the loop.
+   Only an assignment changes the measure: it reads values no call changes in place, numbers, truths and texts (a
+   list's count does not count, `xs.add(0)` grows it), and the loop calls no function value and no function setting a
+   variable it captures or a global. A machine word's step is the host's wrapped sum, which the provers cannot show falls:
+   such a loop is Div. */
+
+use core.stage
+use core.bindings
+use core.type_notation
+use types.effects
+use kernel.forms
+use kernel.terms
+use kernel.environment
+use kernel.compute
+use kernel.counting
+use kernel.numbers
+use kernel.recursors
+use kernel.equality
+use kernel.logic
+use core.analyze.types
+use core.analyze.terms
+use core.analyze.effects
+use prove.bodies
+use prove.statements
+use prove.matches
+
+# A counting loop compares its variable with a bound that is not above or not below it.
+COUNTED_BY := [BELOW, NOT_ABOVE]
+# This binder names a fact known during a round.
+ROUND_FACT := "·round"
+# A loop's variables may have these bindings.
+LOOP_VARIABLES := [DefinitionKind.Local, DefinitionKind.Parameter, Capture]
+# Typing keeps Γ at every while it reads; a while without one was never typed.
+LOOP_UNREAD := "typing kept no Γ for the while at"
+
+loop_ends(loop: Node, joining: Joining, key: text) as bool := match loop {
+	While(condition, body) => {
+		if sets_from_outside(loop, joining) { return no }
+		x = loop_reading(loop, key, joining.by_key, joining.s)
+		held = term_of(condition, x) ?? return no
+		measure = counted_measure(x.c, held) ?? return no
+		values = values_named(loop, x)
+		if free_variables(measure).any(id => not values.any(value => variable_id(value) == id)) { return no }
+		e = TYPES.environment
+		round = x.under([entered(x.c, ROUND_FACT, truth_stated(e, held))], [ROUND_FACT])
+		proved = (goal: Term, at: Entering) => if TYPES.prove == ø or measure_proved(truth_stated(e, at.lets_unfolded(goal)), premises_unfolded(at)) != ø then named_constant(TRUE_INTRO) else ø
+		# the measure with each name at its value where the round ends, below the measure at its start
+		falls: (Entering) -> Term? = (at: Entering) => proved(apply_all(named_constant(BELOW), [x.binders.fold(measure, (t, key) => replaced_by(t, variable_id(x.variables#binder_place(x, key)), at.variables#binder_place(at, key))), measure]), at)
+		ends: (Entering) -> Term? = (at: Entering) => named_constant(TRUE_INTRO)
+		proved(apply_all(named_constant(NOT_ABOVE), [int_numeral(e, 0), measure]), round) != ø and block_term([body], round, Flow(named_constant(TRUE), no, ends, falls, [], yes), falls) != ø
+	}
+	_ => no
+}
+/* the reading with each premise stated again with its lets unfolded, as the goal is: a guard on a name given a call's
+   value (`if moved <= 0 { … }`) then speaks of the call the measure reads; only the provers' yes is kept, never the proof */
+premises_unfolded(at: Entering) as Entering := {
+	unfolded = at.variables.filter(variable => variable_id(variable) != 0).map(variable => hypothesis_of(at.c, variable_id(variable)).type).filter(type => at.lets_unfolded(type) != type)
+	at.under(unfolded.map(type => entered(at.c, NO_BINDER, at.lets_unfolded(type))), unfolded.map(type => NO_BINDER))
+}
+/* Read the loop of the function of this instance key, or of the top level, under Γ where typing read it, so the terms
+   typing wrote are read as they are, as the provers read, so a comparison unfolds to the kernel's. Keep subtypes so the
+   provers can read the condition. */
+loop_reading(loop: Node, key: text, by_key: map<text, TypedFunction>, s: TypingState) as Entering := proving_reading(s.gamma_at.get(loop_place(key, loop)) ?? raise "${LOOP_UNREAD} ${loop_place(key, loop)}", by_key)
+# These are the loop's variables with types that no call changes in place.
+values_named(loop: Node, x: Entering) as list<Term> := nodes_in(loop).filter(n => unwrapped(n) is Symbol and unchanged_in_place(value_type(n))).map(n => binder_term(n, x)).filter(value => value != ø).map(value => value!)
+/* Check whether the loop calls a function value, a function that sets a captured variable or a global (State), or a
+   function that calls one. Such a call may change a variable or what a call reads without an assignment in the loop. */
+sets_from_outside(loop: Node, x: Joining) as bool := anywhere(loop, n => match unwrapped(n) {
+	Call(called, arguments) => LOOP_VARIABLES.any(kind => is_bound(called, kind)) or fact_of(called, DEFINED_AT) != ø and instances_named(place_key(fact_of(called, DEFINED_AT)!), x).any(key => sets_captured(key, x))
+	_ => no
+})
+# Check once per function whether it or a function it calls sets a captured variable or a global.
+sets_captured(key: text, x: Joining) as bool := reaches(key, x, x.sets, each => sets_itself(each, x))
+# Check whether the function's own body has the effect State or assigns a captured variable.
+sets_itself(key: text, x: Joining) as bool := x.by_key.has(key) and (own_of(key, x).effects.contains(Effect.State) or anywhere(body_of(x.by_key[key]), n => set_place(n) != ø and is_bound(place_root(set_place(n)!), Capture)))
+/* The measure of a comparison is the greater side less the smaller, plus one if they may be equal, whichever side
+   moves: `b - i` for `i < b` counting up, `k - 0` for `k > 0` counting down; of `a and b`, which holds only where
+   both do, a's, else b's; ø for any other condition. */
+counted_measure(c: Checker, held: Term) as Term? := {
+	compared = meaning(c, held, COUNTED_BY) ?? return joined_measure(c, joined_choice(c, held) ?? return ø)
+	sides = arguments(compared)
+	left = apply_all(named_constant(SUBTRACTED), [sides#2, sides#1])
+	if constant_name(head(compared)) == BELOW then left else apply_all(named_constant(SUM), [left, int_numeral(TYPES.environment, 1)])
+}
+# `a and b` counts as a does, else as b
+joined_measure(c: Checker, both: TruthChoice) as Term? := counted_measure(c, both.decided) ?? counted_measure(c, both.at_yes)
+/* Read a term through its head's definitions until its head is one of these constants: `i < b` is the kernel's
+   `·below(i, b)`. Return ø if it never is. */
+meaning(c: Checker, t: Term, names: list<text>) as Term? := {
+	at = computed_folded(c, t)
+	while not names.contains(constant_name(head(at))) { at = computed_folded(c, unfolded(c, at) ?? return ø) }
+	at
+}
+set_place(n: Node) as Node? := match unwrapped(n) {
+	Set(place, value) => place
+	_ => ø
+}
+place_root(place: Node) as Node := match unwrapped(place) {
+	Get(subject, key) => place_root(subject)
+	_ => place
+}

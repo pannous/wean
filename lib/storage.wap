@@ -1,0 +1,157 @@
+# The standard module storage: `use storage`, values kept under names. `storage["score"] = 42` keeps a value in the
+# program's database, <program>.database.sqlite beside the program (the run option program), else in memory, and
+# `storage["score"]` reads it back in a later run; `database` and `local` are other names of storage. `session["k"]`
+# keeps a value while the run lasts. `keys(store)` lists the names, `delete(store, name)` forgets one,
+# `stored_value(name, default)` gives the kept value or keeps the default the first time, and `transaction { … }` lands
+# every database write of its block or, when the block fails, none.
+use os
+use sqlite3
+
+PROGRAM_SUFFIX := ".wap"
+DATABASE_SUFFIX := ".database.sqlite"
+IN_MEMORY := ":memory:"
+# the table of the values kept under names
+VALUES_TABLE := "stored_values"
+
+# values kept under names: in the program's database (kept), or in the run's memory
+class Store { kept: bool, values: map<text, any> }
+storage := Store(yes, {})
+database := storage
+local := storage
+session = Store(no, {})
+
+# the program's database with its table of values, opened at its first use
+opened: int = 0
+values_database(): int := {
+	global opened
+	if opened == 0 {
+		program = run_option("program")
+		opened = sqlite3_open(if program == ø then IN_MEMORY else program!.replace(PROGRAM_SUFFIX, "") + DATABASE_SUFFIX)
+		run(opened, "create table if not exists ${VALUES_TABLE} (name TEXT PRIMARY KEY, value)")
+	}
+	opened
+}
+
+# the value kept under the name, ø for none
+#(store: Store, name: text): any? := {
+	if not store.kept { return store.values.get(name) }
+	found = rows(values_database(), "select value from ${VALUES_TABLE} where name = ?", [name])
+	if found is empty then ø else found[0][0]
+}
+# the value kept under the name
+set(to: any, of: Store, name: text) := {
+	if of.kept { run(values_database(), "insert or replace into ${VALUES_TABLE} (name, value) values (?, ?)", [name, to]) }
+	else { of.values[name] = to }
+}
+# the values kept, as a map's text: `{a: 2}`
+text(store: Store): text := "{" + keys(store).map(name => "${name}: ${store[name]}").join(", ") + "}"
+keys(store: Store): list<text> := if store.kept then rows(values_database(), "select name from ${VALUES_TABLE}").map(row => text(row[0])) else keys(store.values)
+# the value under the name forgotten
+delete(store: Store, name: text) := {
+	if store.kept { run(values_database(), "delete from ${VALUES_TABLE} where name = ?", [name]) }
+	else { store.values.remove(name) }
+}
+# the value kept under the name, the default the first time, which is kept then
+stored_value(name: text, default: any): any := {
+	found = storage[name]
+	if found != ø { return found! }
+	storage[name] = default
+	default
+}
+
+# every database write of the block lands, or, when it fails, none: its failure is raised again
+transaction(body: block) := {
+	run(values_database(), "begin")
+	try { body() } catch failure {
+		run(values_database(), "rollback")
+		raise failure.message
+	}
+	run(values_database(), "commit")
+}
+
+# a variable whose every write is kept, `stored visits default 0` (wiki/keyword.md): it reads as its value, and a
+# value written to it goes to its set, which keeps it under the variable's name
+class Kept<T> { name: text, value: T }
+get(of: Kept<T>): T := of.value
+text(of: Kept<T>): text := text(of.value)
+set(to: T, of: Kept<T>) := { of.value = to; storage[of.name] = to }
+rule stored $name default $value => $name = Kept("$name", $value); $name.value = stored_value("$name", $value)
+
+# a database table of a class's instances, `stored people: [Person]` (wiki/keyword.md), made where it is new: it reads as
+# the list of its rows, each a value of the class, `count(people)`, and an instance added is kept as a row
+class Table<T> { name: text, class_name: text, columns: list<text>, made: ((text) -> any) -> T, cells: (T) -> list<any> }
+get(of: Table<T>): list<T> := rows_read(of, "", [])
+# the rows of a table a condition picks, each an instance known as its row
+rows_read(of: Table<T>, condition: text, values: list<any>): list<T> := rows(values_database(), "select rowid, ${of.columns.join(", ")} from ${of.name}${condition}", values).map(row => known(of.made(column => row#(of.columns.index_of(column) + 1)), of.name, row#1 as int))
+opened_table(table: Table<T>, types: map<text, text>): Table<T> := {
+	run(values_database(), "create table if not exists ${table.name} (${table.columns.join(", ")})")
+	stored_classes.add(Stored(table.class_name, table.name, types, id => rows_read(table, " where rowid = ?", [id])#1 as any, (field, id) => rows_read(table, " where ${field} = ?", [id]) as any))
+	table
+}
+add(table: Table<T>, item: T) := {
+	run(values_database(), "insert into ${table.name} values (${table.columns.map(column => "?").join(", ")})", table.cells(item))
+	known(item, table.name, int(sqlite3_last_insert_rowid(values_database())))
+}
+rule stored $table: [$class: class] => $table = opened_table(table_of "$table" $class, field_types $class); row_fields $class
+rule table_of $name Record($class, [$fields...], $cases) => Table($name, "$class", [(column_named $fields)...], (cell: (text) -> any) => $class{(column_read $fields)...}, (item: $class) => [(column_value $fields)...])
+rule field_types Record($class, [$fields...], $cases) => {(field_type $fields)...}
+rule field_type ($field: $type) => "$field": "$type"
+# a field listing a stored class is no column: it reads the rows pointing back
+rule column_named ($field: [$type]) => ()
+rule column_named ($field: $type) => "$field"
+rule column_read ($field: [$type]) => $field: ([] as list<$type>)
+rule column_read ($field: $type) => $field: (cell_read(cell("$field"), "$type") as $type)
+rule column_value ($field: [$type]) => ()
+rule column_value ($field: $type) => cell_of(item.$field)
+
+/* a stored class: its table, its fields' types as written, its row with an id and the list of its rows whose field holds
+   an id; a field typed with a stored class holds the id of that row, a field listing one gives the rows whose cell holds
+   this row's id */
+class Stored { class_name: text, table: text, types: map<text, text>, found: (any) -> any, pointing: (text, any) -> any }
+stored_classes: list<Stored> = []
+stored_named(class_name: text): Stored? := stored_classes.find(stored => stored.class_name == class_name)
+OPTIONAL_MARK := "?"
+LIST_OPEN := "["
+LIST_CLOSE := "]"
+# a row in a cell is its id
+cell_of(value: any): any := (row_of(value) ?? return value).id
+# a cell of a field of this type: the row with its id where the type is a stored class's, else the cell itself
+cell_read(cell: any, type: text): any := {
+	stored = stored_named(type.replace(OPTIONAL_MARK, "")) ?? return cell
+	if cell == ø then ø else stored.found(cell)
+}
+# the rows of a stored class whose one field of this row's class holds this row's id
+pointing_back(row: Row, class_name: text): any := {
+	from = stored_named(class_name) ?? raise "${class_name} is no stored class"
+	target = stored_classes.find(stored => stored.table == row.table)!.class_name
+	fields = from.types.keys.filter(field => from.types[field].replace(OPTIONAL_MARK, "") == target)
+	if #fields != 1 { raise "${class_name} has ${#fields} fields of ${target}: the rows pointing back are not known" }
+	from.pointing(fields#1, row.id)
+}
+# a stored row's field: the rows pointing back where it lists a stored class, else its cell
+row_field(row: Row, field: text): any := {
+	type = stored_classes.find(stored => stored.table == row.table)!.types[field]
+	if type.starts_with(LIST_OPEN) then pointing_back(row, type.replace(LIST_OPEN, "").replace(LIST_CLOSE, "")) else cell_read(row_cell(row, field), type)
+}
+
+# a row of a stored table: an instance read from it or added to it, known by its id there; its fields are its table's
+# cells, so a field written is written to the table and a transaction undone undoes it (wiki/property.md)
+class Row { item: any, table: text, id: int }
+known_rows: list<Row> = []
+known(item: T, table: text, id: int): T := {
+	known_rows.add(Row(item, table, id))
+	item
+}
+row_of(item: any): Row? := known_rows.find(row => same_object(row.item, item))
+# the instance's row deleted from its table; an instance of no table stays as it is
+remove(table: Table<T>, item: T) := {
+	row = row_of(item) ?? return
+	run(values_database(), "delete from ${table.name} where rowid = ?", [row.id])
+	known_rows.remove_at(known_rows.index_of(row) - 1)
+}
+row_cell(row: Row, field: text): any := rows(values_database(), "select ${field} from ${row.table} where rowid = ?", [row.id])#1#1
+written(row: Row, field: text, value: any) := run(values_database(), "update ${row.table} set ${field} = ? where rowid = ?", [cell_of(value), row.id])
+rule row_fields Record($class, [$fields...], $cases) => (get(item: $class, field: text): any := { row = row_of(item); if row == ø { return {(field_entry $fields)...}#field }; row_field(row!, field) }); (set(value: any, item: $class, field: text) := { row = row_of(item); if row != ø { written(row!, field, value) } else { (field_put $fields)...; ø } })
+rule field_entry ($field: $type) => "$field": (item.$field as any)
+rule field_put ($field: [$type]) => if field == "$field" { item.$field = value as list<$type> }
+rule field_put ($field: $type) => if field == "$field" { item.$field = value as $type }

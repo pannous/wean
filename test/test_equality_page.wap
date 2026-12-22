@@ -1,0 +1,33 @@
+# the examples of wiki/equality.md: == compares values, === is strict
+use test.check
+
+check("== compares values, not types: 3 == 3.0", 3 == 3.0, yes)
+check("=== is stricter: 3 === 3.0", 3 === 3.0, no)
+class Point { x: int; y: int }
+check("instances are equal field by field", Point(1, 2) == Point(1, 2), yes)
+made(n) := (x => x + n)
+check("functions differ where an argument gives different results", made(1) == made(2), no)
+check("is asks equality too", 3 is 3, yes)
+check("≈ compares numbers within rounding", 0.1 + 0.2 ≈ 0.3, yes)
+held = 3; same = 3
+check("is asks equality of two variables", held is same, yes)
+check("=== converts nothing: 3 === 3.0", 3 === 3.0, no)
+listed = [1]; copied = [1]
+check("=== compares values, never identity", listed === copied, yes)
+check("=== compares field by field", Point(1, 2) === Point(1, 3), no)
+enum Chain { End; Link(rest: Chain) }
+chain(n: int): Chain := if n == 0 then End else Link(chain(n - 1))
+check("values of a recursive enum are equal part by part, however deep", chain(300) == chain(300) and chain(300) != chain(299), yes)
+# same_object asks identity: one value, not an equal copy (wiki/equality.md)
+check("same_object is yes for one list and no for an equal copy", [same_object(listed, listed), same_object(listed, copied)], [yes, no])
+deep = chain(3)
+check("same_object tells one enum value from an equal one", [same_object(deep, deep), same_object(deep, chain(3))], [yes, no])
+check("same_object takes a plain value by its value", [same_object(3, 3), same_object(3, 4)], [yes, no])
+class Table { m: map<text, int> }
+check("a map in an instance is equal key by key", Table({a: 1, b: 2}) == Table({a: 1, b: 2}), yes)
+check("in any order", Table({a: 1, b: 2}) == Table({b: 2, a: 1}), yes)
+check("and differs in a value, a key or its count", [Table({a: 1}) == Table({a: 2}), Table({a: 1}) == Table({b: 1}), Table({a: 1, b: 2}) == Table({a: 1})], [no, no, no])
+check("two empty maps are equal", Table({}) == Table({}), yes)
+check("maps in lists are equal key by key", [{a: 1}, {b: 2}] == [{a: 1}, {b: 2}], yes)
+mapped: any = {a: [1, 2]}; alike: any = {a: [1, 2]}; other: any = {a: [1, 3]}
+check("maps held as any are equal key by key", [mapped == alike, mapped == other], [yes, no])

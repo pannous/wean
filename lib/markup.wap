@@ -1,0 +1,343 @@
+/* The standard module markup (wiki/html.md): a web page built by plain calls. A tag is a function whose block holds
+   what stands in the element, `div { h1 { "Fruit" }; p { "hello" } }`; its attributes are named arguments,
+   `a(href: "/about") { "About" }`, `input(name: "age", type: "number")`. The block is code: a loop or an if in it makes
+   the elements it runs, `ul { for fruit in fruits { li { fruit } } }`, a text or number it ends in is the element's
+   text, and a list it ends in is its content in that order, `p { ["Fresh ", b { "pears" }, " today"] }`.
+   `on click { … }` in an element's block is its handler, the event's data its `it`.
+   `html { … }` is the page; its named arguments are the page's facts, `html(lang: "en", title: "Shop") { … }`.
+   The page is drawn by running its blocks, and drawn anew after each handler, so it shows the program's values as
+   they are then. `state(0)` in a component is a value the component keeps from one drawing to the next, by its place
+   in the page, or by its key under `keyed(item) { … }`. `to_html(page)` is the page's HTML, which a page shown as
+   text is too. `press(page, "+1")`, `fill(page, "name", "Ann")` and `submit(page)` act on the page as a visitor does. */
+use html
+use signals
+use router
+
+# an element: its tag, its attributes, what stands in it (elements and texts, in order) and its handlers
+class Element {
+	tag: text
+	attributes: map<text, any> = {}
+	children: list<any> = []
+	handlers: list<Handler> = []
+	serial: int = 0
+}
+# what an element does when an event reaches it
+class Handler { event: PageEvent, act: (Happening) -> any }
+# what happened: a sent form's named fields, an edited field's value
+class Happening { fields: map<text, any> = {}, value: any = ø }
+# the events of a page's elements; mount as an element enters the page, cleanup as it leaves
+enum PageEvent { click, submit, edit, focus, blur, enter, escape, mount, cleanup }
+# a page: its facts and the block that draws it; root is the page as drawn last
+class Page { facts: map<text, any>, content: () -> any, root: Element }
+
+NOTHING := () => ø
+# the tags that never hold anything, written without an end tag
+VOID_TAGS := ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]
+# the tags whose text is another language, written as it is
+RAW_TAGS := ["style", "script"]
+STYLE := "style"
+# the tags a key in markup names, `h1: "Fruit"` an element, any other key an attribute; a tag that is an attribute's
+# name too, `style: "color: red"`, stays the attribute
+TAGS := ["a", "abbr", "article", "aside", "audio", "b", "blockquote", "body", "br", "button", "canvas", "caption", "code", "dd", "details", "dialog", "div", "dl", "dt", "em", "fieldset", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "i", "iframe", "img", "input", "legend", "li", "link", "main", "mark", "meta", "nav", "ol", "optgroup", "option", "output", "p", "pre", "progress", "q", "s", "script", "section", "select", "small", "source", "strong", "sub", "summary", "sup", "table", "tbody", "td", "textarea", "tfoot", "th", "thead", "time", "tr", "u", "ul", "video"]
+/* the attributes of an element that are no HTML: bind ties a field to a value, key names a list item's place, leave
+   is the animation an item plays before it goes, starting_style the style it enters from */
+OWN_ATTRIBUTES := ["bind", "key", "leave", "starting_style"]
+# the facts of a page that are no meta lines
+LANGUAGE := "lang"
+TITLE := "title"
+DOCTYPE := "<!doctype html>"
+BODY := "body"
+
+# the elements being built, the innermost last
+global open: list<Element> = []
+global made_count = 0
+# where the drawing stands in the page: the keys and places of the open elements
+global place: list<text> = []
+# how many values each place has asked to keep in this drawing, and the kept values by place and number
+global asked: map<text, int> = {}
+global kept: map<text, Signal> = {}
+# the named kept values of this drawing, in page order
+global named: map<text, list<Signal>> = {}
+# what a visitor typed into the fields, by the field's id or name
+global typed: map<text, any> = {}
+global focused = ""
+
+# an element of the tag, with the attributes set and what its block makes
+element(tag: text, set: map<text, any>, content: () -> any) as Element := {
+	# the body written in a page's markup is the page's own
+	if tag == BODY and #open == 1 { held(open.last, content()); return open.last }
+	made_count += 1
+	made = Element(tag, set, [], [], made_count)
+	place.add(if set.has("key") then "key ${set["key"]}" else (if open is empty then "page" else "${#open.last.children}"))
+	open.add(made)
+	said: any = content()
+	open = open.take(#open - 1)
+	place = place.take(#place - 1)
+	held(made, said)
+	if tag == "select" and set.has("bind") { chosen(made, set["bind"]) }
+	if open is not empty { open.last.children.add(made) }
+	made
+}
+/* what an element's block ended in, put into it: a text or number as text, a signal as its value, a list as the
+   element's content in the list's order; an element or nothing adds nothing, the block's elements are in already */
+held(into: Element, said: any) := {
+	if said is list {
+		listed = serials(said)
+		into.children = into.children.filter(child => not (child is Element and listed.contains(child.serial)))
+		for item in said { held_item(into, item) }
+	} else { if not said is Element { held_item(into, said) } }
+}
+held_item(into: Element, item: any) := {
+	if item is Element { into.children.add(item) }
+	else {
+		if item is Signal {
+			into.children.add("${item.value}")
+		} else {
+			if item != ø and not item is bool { into.children.add("${item}") }
+		}
+	}
+}
+/* `name: value` in markup (wap/extensions/markup.wap): in a style a rule, `".card": { padding: 8 }`; below the page's
+   top a tag's name is an element, `h1: "Fruit"`; else the attribute of the element it stands in */
+attribute(name: text, value: any) := {
+	if open.last.tag == STYLE { held_item(open.last, css_part(name, value)) }
+	else if #open > 1 and TAGS.contains(name) { element(name, {}, () => value) }
+	else { open.last.attributes[name] = value }
+}
+# what an item of markup says, put into the element it stands in; an element made in it is there already
+said(value: any) := held(open.last, value)
+# a bound select shows the option of its value as the chosen one
+chosen(choice: Element, bound: Signal) := {
+	for made in elements(choice).filter(made => made.tag == "option" and words(made) == "${bound.value}") {
+		made.attributes["selected"] = yes
+	}
+}
+serials(items: list<any>) as list<int> := items.filter(item => item is Element).map(item => item.serial)
+
+# `on click { … }` in an element's block: the element's handler of the event
+on(event: PageEvent, handler: block) := on(event, (event: Happening) => handler())
+# a handler naming `event` is given what happened: `on submit { guests += [event.fields.name] }`
+on(event: PageEvent, handler: (event: Happening) -> any) := {
+	if open is empty { raise "on ${event}: a page event's handler stands in an element's block" }
+	open.last.handlers.add(Handler(event, handler))
+	ø
+}
+
+# a value a component keeps from one drawing of the page to the next, the start the first time
+state(start: any) as Signal := {
+	at = place.join("/")
+	number = (asked.get(at) ?? 0) + 1
+	asked[at] = number
+	slot = "${at}#${number}"
+	if not kept.has(slot) { kept[slot] = signal(start) }
+	kept[slot]
+}
+# a kept value with a name: states(name) is every one of this drawing, in page order
+state(start: any, name: text) as Signal := {
+	cell = state(start)
+	named[name] = (named.get(name) ?? []) + [cell]
+	cell
+}
+states(name: text) as list<Signal> := named.get(name) ?? []
+# what the block makes keeps its values by the key, not by its place among its neighbours
+keyed(key: any, content: block) as any := {
+	place.add("key ${key}")
+	made: any = content()
+	place = place.take(#place - 1)
+	made
+}
+
+# the page of a block; its facts are the page's language, title and meta lines
+html(facts: map<text, any> = {}, content: block = NOTHING) as Page := drawn(Page(facts, content, Element("body")))
+# the page drawn anew: its block run, the kept values staying
+drawn(page: Page) as Page := {
+	asked = {}
+	named = {}
+	place = []
+	page.root = element("body", {}, () => page.content())
+	for name in keys(page.root.attributes) { page.facts[name] = page.root.attributes[name] }
+	page.root.attributes = {}
+	drawn_last = page
+	page
+}
+
+# the page as drawn last, `document.title`: the page's own
+global drawn_last: Page? = ø
+document() as Page := drawn_last ?? raise "no page is drawn"
+title(page: Page) as text := "${page.facts.get(TITLE) ?? ""}"
+# an element named by its id in the page's code, `who`: the page's element of that id as drawn last; as text its value
+class Named { id: text }
+element(named: Named) as Element := element(document, named.id)
+focus(named: Named) := focus(element(named))
+value(named: Named) as any := value(element(named))
+# an element's value: what a visitor typed into it, else its value, else its text
+value(made: Element) as any := names_of(made).map(name => typed.get(name)).find(given => given != ø) ?? made.attributes.get("value") ?? words(made)
+
+# the page's HTML
+to_html(page: Page) as text := {
+	facts = page.facts
+	language = if facts.has(LANGUAGE) then " lang=\"${html_escape("${facts[LANGUAGE]}")}\"" else ""
+	title = if facts.has(TITLE) then "<title>${html_escape("${facts[TITLE]}")}</title>" else ""
+	metas = keys(facts).filter(name => name != LANGUAGE and name != TITLE).map(name => "<meta name=\"${name}\" content=\"${html_escape("${facts[name]}")}\">").join("")
+	"${DOCTYPE}<html${language}><head>${title}${metas}</head>${to_html(drawn(page).root)}</html>"
+}
+text(page: Page) as text := to_html(page)
+# an element's HTML, its texts made safe
+to_html(made: Element) as text := {
+	shown = keys(made.attributes).filter(name => not OWN_ATTRIBUTES.contains(name)).map(name => attribute_html(name, made.attributes[name])).join("")
+	bound = if made.attributes.has("bind") and made.tag != "select" then bound_html(made.attributes["bind"]) else ""
+	start = "<${made.tag}${shown}${bound}>"
+	if VOID_TAGS.contains(made.tag) { return start }
+	inside = made.children.map(child => if child is Element then to_html(child) else (if RAW_TAGS.contains(made.tag) then "${child}" else html_escape("${child}"))).join("")
+	"${start}${inside}</${made.tag}>"
+}
+text(made: Element) as text := to_html(made)
+/* a bound field as its value's type asks: a whole number a number field of step 1, a float one of any step, a truth
+   value a checkbox, anything else its text */
+bound_html(bound: Signal) as text := {
+	value = bound.value
+	if value is bool { return " type=\"checkbox\"" + attribute_html("checked", value) }
+	if value is int { return " type=\"number\" step=\"1\"" + attribute_html("value", value) }
+	if value is float { return " type=\"number\" step=\"any\"" + attribute_html("value", value) }
+	attribute_html("value", value)
+}
+/* an attribute as HTML writes it: a list as its words, a map as style declarations, yes as the bare name, no and ø
+   not at all; an underscore of the name is HTML's dash, `aria_label: "name"` */
+attribute_html(name: text, value: any) as text := {
+	if value == ø or value == no { return "" }
+	written = name.replace("_", "-")
+	if value == yes { return " ${written}" }
+	" ${written}=\"${html_escape(attribute_text(value))}\""
+}
+attribute_text(value: any) as text := if value is list then value.map(word => "${word}").join(" ") else (if value is map then css(value) else (if value is Signal then "${value.value}" else "${value}"))
+/* CSS from a map: a property with its value is a declaration, `{color: "red", margin: 0}` is "color:red;margin:0;",
+   and a name with a map is a rule of those, `{".card": {padding: "8px"}}` is ".card{padding:8px;}", at any depth, as
+   the steps of "@keyframes pop" are; an underscore of a property is CSS's dash */
+css(rules: map<text, V>) as text := keys(rules).map(name => css_part(name, rules[name])).join("")
+css_part(name: text, value: any) as text := if value is map then "${name}{${css(value)}}" else "${name.replace("_", "-")}:${value};"
+# a style sheet: `style({".card": {padding: "8px"}})`
+style(rules: map<text, any>) as Element := element("style", {}, () => css(rules))
+
+# the element's text, its elements' texts joined
+words(made: Element) as text := made.children.map(child => if child is Element then words(child) else "${child}").join("")
+# every element of the page as drawn last, in page order
+elements(under: Element) as list<Element> := [under] + under.children.filter(child => child is Element).map(child => elements(child)).flatten()
+# the page's element of the id, as drawn last
+element(page: Page, id: text) as Element := {
+	found = elements(page.root).filter(made => made.attributes.has("id") and "${made.attributes["id"]}" == id)
+	if found is empty { raise "no element has the id ${id}" }
+	found[0]
+}
+# what a visitor typed into the field of the id or name; ø when nothing was typed
+value_of(field: text) as any := typed.get(field)
+focus(made: Element) := { focused = "${made.attributes.get("id") ?? ""}" }
+
+# the event reaches the element: its handlers of the event run with the data, then the page is drawn anew
+fire(page: Page, at: Element, event: PageEvent, data: Happening) := {
+	for handler in at.handlers.filter(handler => handler.event == event) { handler.act(data) }
+	drawn(page)
+	ø
+}
+# a visitor clicks the element that shows these words
+press(page: Page, label: text) := {
+	hit = elements(page.root).filter(made => made.handlers.any(handler => handler.event == click) and words(made) == label)
+	if hit is empty { raise "nothing to click shows ${label}" }
+	fire(page, hit[0], click, Happening())
+}
+# a visitor types into the field of that id, name or label; a bound field's value takes it
+fill(page: Page, field: text, value: any) := {
+	typed[field] = value
+	for made in elements(page.root).filter(made => names_of(made).contains(field)) {
+		if made.attributes.has("bind") { set(value, made.attributes["bind"]) }
+		fire(page, made, edit, Happening(value: value))
+	}
+	drawn(page)
+	ø
+}
+names_of(made: Element) as list<text> := ["id", "name", "aria_label"].filter(name => made.attributes.has(name)).map(name => "${made.attributes[name]}")
+# a visitor sends the page's form: its handler gets the named fields with what was typed, else their values, as event.fields
+submit(page: Page) := {
+	for form in elements(page.root).filter(made => made.tag == "form") {
+		fields: map<text, any> = {}
+		for field in elements(form).filter(made => made.attributes.has("name")) {
+			name = "${field.attributes["name"]}"
+			fields[name] = typed.get(name) ?? field.attributes.get("value")
+		}
+		fire(page, form, submit, Happening(fields: fields))
+	}
+}
+
+/* the pages of a site by address: `route "/users/:id" { … it.id … }`; page_at(path) is the page of the first route
+   that fits, its block given the path's parameters */
+class PageRoute { pattern: text, content: (map<text, any>) -> any }
+global page_routes: list<PageRoute> = []
+route(pattern: text, content: block) := { page_routes.add(PageRoute(pattern, content)); ø }
+page_at(path: text) as Page := {
+	fitting = page_routes.filter(candidate => route_matches(candidate.pattern, path))
+	if fitting is empty { raise "no page at ${path}" }
+	given = page_parameters(fitting[0].pattern, path)
+	html({}, () => fitting[0].content(given))
+}
+# each parameter a page's pattern declares, `:id` of "/users/:id", by its name: the path's part it stands for
+page_parameters(pattern: text, path: text) as map<text, any> := {
+	given: map<text, any> = {}
+	for name in route_segments(pattern).map(route_part_name).filter(name => name != "") {
+		given[name] = route_segment(pattern, path, name)
+	}
+	given
+}
+
+# the tags: each a function of its attributes and its block
+a(set: map<text, any> = {}, content: block = NOTHING) as Element := element("a", set, content)
+article(set: map<text, any> = {}, content: block = NOTHING) as Element := element("article", set, content)
+aside(set: map<text, any> = {}, content: block = NOTHING) as Element := element("aside", set, content)
+b(set: map<text, any> = {}, content: block = NOTHING) as Element := element("b", set, content)
+body(set: map<text, any> = {}, content: block = NOTHING) as Element := element("body", set, content)
+br(set: map<text, any> = {}, content: block = NOTHING) as Element := element("br", set, content)
+button(set: map<text, any> = {}, content: block = NOTHING) as Element := element("button", set, content)
+code(set: map<text, any> = {}, content: block = NOTHING) as Element := element("code", set, content)
+div(set: map<text, any> = {}, content: block = NOTHING) as Element := element("div", set, content)
+em(set: map<text, any> = {}, content: block = NOTHING) as Element := element("em", set, content)
+footer(set: map<text, any> = {}, content: block = NOTHING) as Element := element("footer", set, content)
+form(set: map<text, any> = {}, content: block = NOTHING) as Element := element("form", set, content)
+h1(set: map<text, any> = {}, content: block = NOTHING) as Element := element("h1", set, content)
+h2(set: map<text, any> = {}, content: block = NOTHING) as Element := element("h2", set, content)
+h3(set: map<text, any> = {}, content: block = NOTHING) as Element := element("h3", set, content)
+h4(set: map<text, any> = {}, content: block = NOTHING) as Element := element("h4", set, content)
+h5(set: map<text, any> = {}, content: block = NOTHING) as Element := element("h5", set, content)
+h6(set: map<text, any> = {}, content: block = NOTHING) as Element := element("h6", set, content)
+header(set: map<text, any> = {}, content: block = NOTHING) as Element := element("header", set, content)
+hr(set: map<text, any> = {}, content: block = NOTHING) as Element := element("hr", set, content)
+i(set: map<text, any> = {}, content: block = NOTHING) as Element := element("i", set, content)
+img(set: map<text, any> = {}, content: block = NOTHING) as Element := element("img", set, content)
+input(set: map<text, any> = {}, content: block = NOTHING) as Element := element("input", set, content)
+label(set: map<text, any> = {}, content: block = NOTHING) as Element := element("label", set, content)
+li(set: map<text, any> = {}, content: block = NOTHING) as Element := element("li", set, content)
+link(set: map<text, any> = {}, content: block = NOTHING) as Element := element("link", set, content)
+main(set: map<text, any> = {}, content: block = NOTHING) as Element := element("main", set, content)
+nav(set: map<text, any> = {}, content: block = NOTHING) as Element := element("nav", set, content)
+ol(set: map<text, any> = {}, content: block = NOTHING) as Element := element("ol", set, content)
+option(set: map<text, any> = {}, content: block = NOTHING) as Element := element("option", set, content)
+p(set: map<text, any> = {}, content: block = NOTHING) as Element := element("p", set, content)
+pre(set: map<text, any> = {}, content: block = NOTHING) as Element := element("pre", set, content)
+script(set: map<text, any> = {}, content: block = NOTHING) as Element := element("script", set, content)
+section(set: map<text, any> = {}, content: block = NOTHING) as Element := element("section", set, content)
+select(set: map<text, any> = {}, content: block = NOTHING) as Element := element("select", set, content)
+small(set: map<text, any> = {}, content: block = NOTHING) as Element := element("small", set, content)
+span(set: map<text, any> = {}, content: block = NOTHING) as Element := element("span", set, content)
+strong(set: map<text, any> = {}, content: block = NOTHING) as Element := element("strong", set, content)
+table(set: map<text, any> = {}, content: block = NOTHING) as Element := element("table", set, content)
+tbody(set: map<text, any> = {}, content: block = NOTHING) as Element := element("tbody", set, content)
+td(set: map<text, any> = {}, content: block = NOTHING) as Element := element("td", set, content)
+textarea(set: map<text, any> = {}, content: block = NOTHING) as Element := element("textarea", set, content)
+th(set: map<text, any> = {}, content: block = NOTHING) as Element := element("th", set, content)
+thead(set: map<text, any> = {}, content: block = NOTHING) as Element := element("thead", set, content)
+tr(set: map<text, any> = {}, content: block = NOTHING) as Element := element("tr", set, content)
+ul(set: map<text, any> = {}, content: block = NOTHING) as Element := element("ul", set, content)
+# a tag the list above lacks, a custom element or a computed one: `tagged("h" + level) { title }`
+tagged(tag: text, set: map<text, any> = {}, content: block = NOTHING) as Element := element(tag, set, content)
+# a select's options from a map of value and label
+options(choices: map<text, text>) as list<Element> := keys(choices).map(value => option({
+	value: value
+}, () => choices[value]))
+

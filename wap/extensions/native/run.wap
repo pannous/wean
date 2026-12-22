@@ -1,0 +1,420 @@
+/* How the native wap runs wasm modules (driver.wap): by wasmtime's C API, a store with WASI for each program's run,
+   a module's .wasm and C imports linked first; the memory where the driver, compiler loading and console keep words. */
+use foreign
+use extensions.native.c
+use types.host
+use extensions.native.host_words
+use extensions.native.linking
+use extensions.native.compiler
+
+# The run calls the used modules' `finished()` functions at its end, using their context, count and host extern block.
+finishing: int = 0
+finisher_count: int = 0
+FINISHERS := 16
+# The run keeps the program's module in a temporary file until it ends.
+module_file: text = ""
+# the host's records the C API fills, by their sizes in bytes: a byte vector (size, data), an instance, an extern
+VECTOR_BYTES := 16
+INSTANCE_BYTES := 16
+EXTERN_BYTES := 32
+# A func follows the kind in its extern.
+EXTERN_VALUE_OFFSET := 8
+# wasmtime fills a vector of a compiled module's imports or exports: `module_items(module, wasmtime_module_imports)`, its items.
+module_items(module: int, filled_by: (int, int) -> ø) as list<int> := {
+	vector = host_block(VECTOR_BYTES)
+	filled_by(module, vector)
+	((0) .. long_at(vector)).map(i => vector_item(vector, i))
+}
+# the names a module exports
+export_names_of(module: int) as list<text> := module_items(module, wasmtime_module_exports).map(item => vector_text(wasm_exporttype_name(item)))
+/* wasmtime's limits for a run: its GC heap and its wasm stack (core/native/driver.warp's). The heap is one size that
+   never grows: it starts whole in a reservation of that size it may not leave, which wasmtime gives a GC heap from the
+   memory settings when no GC heap setting is made, so a linear memory has the same bound. The copying collector uses
+   half the heap at a time, so a run whose live data outgrows 1 GB traps with GC heap out of memory, after collecting
+   more and more often near it. A compile of wap holds at most 0.63 GB live and touches the whole heap: against 3 GB it
+   retires 25% more instructions in 1.5 GB, 9% more in 2 GB and 5% fewer in 4 GB, the most a 32-bit heap holds, which
+   the heap is; a compile of the theory's verify.wap needs about 2 GB, so a smaller heap leaves typing's growth no
+   room; a small program touches no more of the heap than it uses (a compile of hello: under 32 MB live).
+   `--heap-mb <n>` before the program sizes the heap, `--no-gc` runs it without a collector, so it stops once it has
+   allocated the whole heap (driver.wap) */
+heap_mb: int = 4096
+MB := 1048576
+HEAP_GROWTH_BYTES := 0
+/* the guard after each memory: the whole 32-bit index space beyond wasmtime's own 32 MB guard, so that a reservation
+   under 4 GB still leaves loads and stores unchecked (wasmtime checks each access whose index can pass reservation and
+   guard); it is address space only, and the heap stays its one size */
+MEMORY_GUARD_BYTES := 4096 * MB + 32 * MB
+HEAP_MAY_MOVE := 0
+# the collector, as warp_config_collector_set numbers them: wasmtime's own choice (copying, as warp builds it), or none
+AUTO_COLLECTOR := 0
+NO_COLLECTOR := 3
+collector: int = AUTO_COLLECTOR
+WASM_STACK_BYTES := 251658240
+# The run's clock enables epoch deadlines and the time cap below (a C bool).
+EPOCH_INTERRUPTION := 1
+/* macOS's confstr name of the user's temporary folder, which a run without TMPDIR (as under cron) uses, and the
+   bytes its path may take */
+USER_TEMPORARY_FOLDER := 65537
+PATH_BYTES := 1024
+/* the engine's settings its machine code depends on, which every cache's hash starts from (compiler.wap), so wap builds
+   of other settings keep caches of their own and never refuse each other's */
+engine_settings() as list<int> := [heap_mb * MB, HEAP_GROWTH_BYTES, MEMORY_GUARD_BYTES, HEAP_MAY_MOVE, collector, WASM_STACK_BYTES, EPOCH_INTERRUPTION]
+/* a run's caps, as scripts/guarded.sh's: a store's memory in GB, its seconds; `--memory-gb <n>` and `--seconds <n>`
+   before the program change them (driver.wap). One runaway wap took 90 GB of a 32 GB Mac, 2026-11-22 */
+memory_cap_gb: int = 12
+time_cap_seconds: int = 1800
+# A run under --no-window opens no window or sound device (host_words.wap headless_checked).
+windowless: bool = no
+GB := 1073741824
+NO_CAP := -1
+# wasmtime reports these messages when a store passes its time cap, its GC heap or its memory cap.
+TIME_CAP_PASSED := "wasm trap: interrupt"
+GC_HEAP_PASSED := "GC heap out of memory"
+# Without a collector a full heap traps so, as does one value of 64 MB or more, whose size wasmtime cannot write down.
+ALLOCATION_REFUSED := "allocation size too large"
+MEMORY_CAP_PASSED := "out of memory"
+# The run names its input program or module when it passes a cap (driver.wap).
+run_input: text = ""
+/* a C bool's byte, a path's mode that asks whether it is there, the mode of a file the driver writes (rw-r--r--); C's
+   whence for fseek is WASI's (types/host.wap FROM_START, FROM_END) */
+BOOL_BYTE := 256
+FAILED_STATUS := 1
+EXISTS := 0
+MODULE_SUFFIX := ".wasm"
+WASI_MODULE := "wasi_snapshot_preview1"
+# what a program's run calls, and a used module's: its top level but the value shown (core/emit/emitter.wap)
+MAIN_NAME := "main"
+INIT_NAME := "warp/start"
+# Every module exports its memory, so a module has started if the linker holds its memory.
+MEMORY_NAME := "memory"
+TABLE_NAME := "warp/functions"
+/* what a module exports to be called when the run ends (host.wap's: the queued sound heard out; timers.wap's: the
+   program's timers run) */
+FINISHED_NAME := "finished()"
+
+/* the run ended with this status, its temporary files gone (a path not made yet is an empty one, unlinking nothing),
+   the modules' finished() run only after a run that went well */
+ended(status: int) as never := {
+	global module_file
+	if status == 0 { each_finished() }
+	unlink(module_file)
+	exit(status)
+}
+# Write a text to the file.
+written(file: int, t: text) := c_write(file, host_of(c_text(t)), byte_count(t))
+/* (wasmtime's messages end in a C string's 0, which a reader of the output would take for binary data); a message of
+   a passed cap is followed by the cap, the input and the option that changes it */
+said_vector(vector: int) as bool := {
+	message = c_text_from(long_at(vector + 8))
+	eprint(message)
+	if message.contains(TIME_CAP_PASSED) {
+		eprint("wap: ${run_input} ran past the time cap of ${time_cap_seconds} s (--seconds <n> before the program changes it)")
+	}
+	if collector == NO_COLLECTOR and (message.contains(ALLOCATION_REFUSED) or message.contains(GC_HEAP_PASSED)) {
+		eprint("wap: ${GC_HEAP_PASSED}: ${run_input} allocated all ${heap_mb} MB without a collector, or one value of 64 MB or more (--heap-mb <n> before the program changes the heap)")
+	}
+	else if message.contains(GC_HEAP_PASSED) {
+		eprint("wap: ${run_input}'s live data outgrew half its GC heap of ${heap_mb} MB (--heap-mb <n> before the program changes it)")
+	}
+	else if message.contains(MEMORY_CAP_PASSED) {
+		eprint("wap: ${run_input} passed the memory cap of ${memory_cap_gb} GB (--memory-gb <n> before the program changes it)")
+	}
+	yes
+}
+/* whether a call failed: its error or trap said, the status in its out-cell; an exit() of status 0 is no failure, one
+   of another status a failure the program said itself */
+failed(error: int, trap_at: int) as bool := {
+	status = out_cell(OutCell.Status)
+	set_memory_word(status, FAILED_STATUS)
+	if error != 0 and wasmtime_error_exit_status(error, host_of(c_address(status))) % BOOL_BYTE != 0 {
+		return memory_word(status) != 0
+	}
+	trap = long_at(trap_at)
+	if error == 0 and trap == 0 { return no }
+	message = host_block(VECTOR_BYTES)
+	if error != 0 { wasmtime_error_message(error, message) } else { wasm_trap_message(trap, message) }
+	said_vector(message)
+}
+# the status the run's last call left in its out-cell
+run_status() as int := memory_word(out_cell(OutCell.Status))
+# End the run if a step of wasmtime's setup fails.
+checked(error: int) := if failed(error, host_block(8)) then ended(run_status())
+said_none(message: text) as int := {
+	eprint(message)
+	0
+}
+/* the bytes of the file at the path in a block of the host's memory, its size written at the host's size_at; 0 where
+   there is no file */
+file_read(path: text, size_at: int) as int := {
+	file = fopen(path, "rb")
+	if file == 0 { return 0 }
+	fseek(file, 0, FROM_END)
+	size = ftell(file)
+	fseek(file, 0, FROM_START)
+	block = malloc(size)
+	fread(block, 1, size, file)
+	fclose(file)
+	set_long_at(size_at, size)
+	block
+}
+# Return the text of the file at the path, or "" if there is no file.
+file_text(path: text) as text := {
+	size_at = host_block(8)
+	block = file_read(path, size_at)
+	if block == 0 then "" else c_copied(block, long_at(size_at))
+}
+
+/* --- wasmtime: one engine for the run, a store with WASI for each program's arguments, modules linked by path ---
+   a GC engine with exceptions, at wasmtime's limits for a run, made once the options before the program are read */
+engine: int = 0
+engine_started() := {
+	global engine
+	config = wasm_config_new()
+	wasmtime_config_wasm_gc_set(config, 1)
+	wasmtime_config_wasm_function_references_set(config, 1)
+	wasmtime_config_wasm_exceptions_set(config, 1)
+	warp_config_collector_set(config, collector)
+	heap_bytes = heap_mb * MB
+	warp_config_gc_heap_initial_size_set(config, heap_bytes)
+	wasmtime_config_memory_reservation_set(config, heap_bytes)
+	wasmtime_config_memory_reservation_for_growth_set(config, HEAP_GROWTH_BYTES)
+	wasmtime_config_memory_guard_size_set(config, MEMORY_GUARD_BYTES)
+	wasmtime_config_memory_may_move_set(config, HEAP_MAY_MOVE)
+	warp_config_wasm_stack_set(config, WASM_STACK_BYTES)
+	wasmtime_config_epoch_interruption_set(config, EPOCH_INTERRUPTION)
+	engine = wasm_engine_new_with_config(config)
+	epoch_ticker_started(engine)
+}
+/* a store's context, within the run's caps, whose WASI gives the host argument list, the standard files (standard
+   input the text given, else the command's; standard output the file at `output`, else the command's), the
+   environment, the current folder by its real name (types/host.wap real_path follows links from it) and the root */
+context_made(arguments: list<text>) as int := wasmtime_store_context(store_made(arguments))
+store_made(arguments: list<text>, input: text = "", output: text = "") as int := {
+	global engine
+	store = wasmtime_store_new(engine, 0, 0)
+	wasmtime_store_limiter(store, memory_cap_gb * GB, NO_CAP, NO_CAP, NO_CAP, NO_CAP)
+	context = wasmtime_store_context(store)
+	wasmtime_context_set_epoch_deadline(context, time_cap_seconds)
+	wasi = wasi_config_new()
+	wasi_config_set_argv(wasi, #arguments, arguments)
+	if input is empty { wasi_config_inherit_stdin(wasi) } else { wasi_config_set_stdin_bytes(wasi, byte_vector(input)) }
+	if output is empty { wasi_config_inherit_stdout(wasi) } else { wasi_config_set_stdout_file(wasi, output) }
+	wasi_config_inherit_stderr(wasi)
+	wasi_config_inherit_env(wasi)
+	wasi_config_preopen_dir(wasi, ".", realpath(".", 0), 1)
+	wasi_config_preopen_dir(wasi, "/", "/", 1)
+	checked(wasmtime_context_set_wasi(context, wasi))
+	store
+}
+# Return a text's bytes as a new wasm byte vector owned by the call that receives it.
+byte_vector(t: text) as int := {
+	vector = host_block(VECTOR_BYTES)
+	wasm_byte_vec_new(vector, byte_count(t), t)
+	vector
+}
+linker_made() as int := {
+	global engine
+	linker = wasmtime_linker_new(engine)
+	checked(wasmtime_linker_define_wasi(linker))
+	wasmtime_linker_allow_shadowing(linker, 1)
+	linker
+}
+# Compile the file at the path into a module, or report its absence and return 0.
+module_compiled(path: text) as int := {
+	set_memory_word(out_cell(OutCell.Status), FAILED_STATUS)
+	size_at = host_block(8)
+	bytes = file_read(path, size_at)
+	if bytes == 0 then said_none("wap: no module at ${path}") else module_of(bytes, long_at(size_at))
+}
+# the module of these bytes of the host's memory; 0 where they are none, said
+module_of(bytes: int, size: int) as int := {
+	global engine
+	module_at = host_block(8)
+	if failed(wasmtime_module_new(engine, bytes, size, module_at), host_block(8)) then 0 else long_at(module_at)
+}
+/* the module of the file at the path `importer` instantiated in the context, what it imports by a .wasm name
+   linked first, then its main run when `main` asks (a program's, a console line's), else its warp/start (a module
+   another uses, its top level but the value shown, where it has one): the instance, 0 where a step failed */
+instance_ran(linker: int, context: int, module: int, importer: text, main: bool) as int := {
+	if not imports_linked(linker, context, module, importer) { return 0 }
+	instance = host_block(INSTANCE_BYTES)
+	trap_at = host_block(8)
+	if failed(wasmtime_linker_instantiate(linker, context, module, instance, trap_at), trap_at) { return 0 }
+	finisher_kept(context, instance)
+	item = host_block(EXTERN_BYTES)
+	name = if main then MAIN_NAME else INIT_NAME
+	if wasmtime_instance_export_get(context, instance, name, byte_count(name), item) % BOOL_BYTE == 0 { return instance }
+	if failed(wasmtime_func_call(context, item + EXTERN_VALUE_OFFSET, 0, 0, 0, 0, trap_at), trap_at) then 0 else instance
+}
+/* each module the module imports by a .wasm name (`use "m.wasm"`) the linker holds no instance of yet run and kept in
+   it under its name, whether each was, a module that is not tried once; each C import as that C function
+   (host_words.wap), the WASI calls main.c answers as its */
+imports_linked(linker: int, context: int, module: int, importer: text) as bool := {
+	linked = yes
+	unlinked: list<text> = []
+	for imported in module_items(module, wasmtime_module_imports) {
+		from = wasm_importtype_module(imported)
+		name = wasm_importtype_name(imported)
+		module_name = vector_text(from)
+		held = linker_holds(linker, context, from, name)
+		if module_name.ends_with(MODULE_SUFFIX) and not held and not unlinked.contains(module_name) {
+			started = module_started(linker, context, from) or instance_defined(linker, context, module_name, importer, no)
+			if not started { unlinked += [module_name] }
+			linked = started and (linker_holds(linker, context, from, name) or missing_word_said(name, module_name)) and linked
+		}
+		else if is_c_import(module_name) and not held { c_function_defined(linker, imported, from, name) }
+		else if module_name == WASI_MODULE and wasi_answers().has(vector_text(name)) {
+			import_defined(linker, imported, from, name, wasi_answers()[vector_text(name)], 0)
+		}
+	}
+	linked
+}
+# Return each module imported by a .wasm name (`use "m.wasm"`) once.
+imported_modules(module: int) as list<text> := {
+	module_items(module, wasmtime_module_imports).map(imported => vector_text(wasm_importtype_module(imported))).filter(name => name.ends_with(MODULE_SUFFIX)).unique
+}
+# the instance of a module, the program's or one it uses, its `finished()`, when it exports one, kept for the run's end
+finisher_kept(context: int, instance: int) as int := {
+	global finisher_count
+	item = finishers + EXTERN_BYTES * finisher_count
+	if finisher_count < FINISHERS and wasmtime_instance_export_get(context, instance, FINISHED_NAME, byte_count(FINISHED_NAME), item) % BOOL_BYTE != 0 {
+		global finishing = context
+		global finisher_count = finisher_count + 1
+	}
+	instance
+}
+/* each kept `finished()` called, in the order its module was used; an exit or a failure inside one ends the run with
+   its status */
+each_finished() := {
+	global finisher_count
+	global finishing
+	i = 0
+	while i < finisher_count {
+		trap_at = host_block(8)
+		if failed(wasmtime_func_call(finishing, finishers + EXTERN_BYTES * i + EXTERN_VALUE_OFFSET, 0, 0, 0, 0, trap_at), trap_at) {
+			ended(run_status())
+		}
+		i += 1
+	}
+}
+# Check whether the linker holds the module named by `from`, using its memory.
+module_started(linker: int, context: int, from: int) as bool := linker_holds(linker, context, from, byte_vector(MEMORY_NAME))
+# Check whether the linker holds the word named by `name` from the module named by `from`.
+linker_holds(linker: int, context: int, from: int, name: int) as bool := wasmtime_linker_get(linker, context, from, name, host_block(EXTERN_BYTES)) % BOOL_BYTE != 0
+# Report a word imported by the program that its running module does not export, and return no.
+missing_word_said(word: int, module_name: text) as bool := said_none("wap: no ${vector_text(word)} in ${module_name}") != 0
+# Return the text of a host name vector (size, data).
+vector_text(vector: int) as text := c_copied(long_at(vector + 8), long_at(vector))
+/* the module the importer names instantiated in the context (its main run when `main` asks) and kept in the linker
+   under that name, when it defines something (what another module imports from it; a console line that only did
+   something is run and gone): the words it defines, none where it was not kept. An imported module's machine code is
+   kept beside it, as the tool's is (compiler.wap module_loaded), a console line's not. */
+instance_words(linker: int, context: int, name: text, importer: text, main: bool) as list<text> := {
+	path = module_path(name, importer)
+	module = if path == "" then 0 else if main then module_compiled(path) else module_loaded(path)
+	instance = if module == 0 then 0 else instance_ran(linker, context, module, path, main)
+	words: list<text> = if instance == 0 then [] else own_words(module)
+	if words is empty or failed(wasmtime_linker_define_instance(linker, context, name, byte_count(name), instance), host_block(8)) then [] else words
+}
+instance_defined(linker: int, context: int, name: text, importer: text, main: bool) as bool := instance_words(linker, context, name, importer, main) is not empty
+# A module exports this exception tag when it raises (core/emit/functions.wap RAISED_EXPORT).
+RAISED_NAME := "raised"
+/* the words a module exports beyond what any program may, as a later definition replaces them (replaced_word); not a
+   value of another module it imports and exports again, which stays that module's; a plain module's bare function
+   name, which no header beside it names, is its word */
+own_words(module: int) as list<text> := {
+	imported = imported_values(module)
+	exports = export_names_of(module).filter(name => not is_program_export(name) and not imported.contains(name))
+	words = exports.map(replaced_word).filter(word => word != "")
+	words + exports.filter(name => not exports.any(other => other.starts_with(name + "(")) and replaced_word(name) == "")
+}
+/* a module's word as a later definition replaces it, from its export (core/emit/functions.wap export_names): a
+   function's name and parameter types, `f(int)` of `f(x: int) as int`, so an overload of other types stays; a value's
+   name, `s` of `s: int`; "" for a function's bare name, which its header beside it names too */
+replaced_word(export: text) as text := {
+	named = export.split("(")
+	if #named > 1 { return "${named#1}(${parameter_types(named#2.split(")")#1)})" }
+	valued = export.split(": ")
+	if #valued > 1 then valued#1 else ""
+}
+# Return the types of written parameters, `int, text` of `x: int, y: text = ""`.
+parameter_types(parameters: text) as text := parameters.split(", ").map(written => written.split(": ").last.split(" = ")#1).join(", ")
+/* the names of the values a module imports: another line's value it sets exports again under its own name; a
+   function it imports is never exported again, so a function it defines under an imported one's header is its own */
+imported_values(module: int) as list<text> := {
+	module_items(module, wasmtime_module_imports).filter(imported => wasm_externtype_as_globaltype_const(wasm_importtype_type(imported)) != 0).map(imported => vector_text(wasm_importtype_name(imported)))
+}
+# Check whether the name is a program's main, warp/start, memory, table or exception tag.
+is_program_export(name: text) as bool := name == MAIN_NAME or name == INIT_NAME or name == MEMORY_NAME or name == TABLE_NAME or name == RAISED_NAME
+# Return the item at index i of a host vector of pointers (size, data).
+vector_item(vector: int, i: int) as int := long_at(long_at(vector + 8) + 8 * i)
+/* the path of the name: as it is when it starts at the root, else in the folder of the file at the path (the current
+   folder when the path names none) */
+beside(path: text, name: text) as text := if name.starts_with("/") then name else folder_part(path) + name
+# Return a path's folder and a slash for names beside the file ("./" for a path naming no folder).
+folder_part(path: text) as text := folder_of(path) + "/"
+/* the module of the file at the path `importer` run with these arguments, in a store of its own, freed after the run
+   (a compiler's GC heap gone before its program runs) unless the run's end calls its modules' finished(); its standard
+   input the text given, else the command's; whether it ran */
+module_ran(module: int, arguments: list<text>, importer: text, input: text = "") as bool := {
+	global finishing
+	store = store_made(arguments, input)
+	ran = module != 0 and instance_ran(linker_made(), wasmtime_store_context(store), module, importer, yes) != 0
+	if finishing != wasmtime_store_context(store) { wasmtime_store_delete(store) }
+	ran
+}
+/* the laws of a module wap verify compiled (prove/laws.wap trial_caller) run, its verdicts written to the file at `output`:
+   its top level started, never its main, then each export whose name starts so, in the module's order, each printing
+   its law's verdict, each with its own trap and its own time cap (in one instance, so laws are assumed pure), so a law that raises or never ends is the only
+   one without a verdict. Returns the laws that trapped, each with the count of verdicts written before it. A function is
+   exported by its name and by its signature, a law's `tried_positive()`, which names it once */
+LAW_PREFIX := "tried_"
+LAW_SIGNATURE_END := "()"
+class Trapped { law: text; written: int }
+laws_ran(module: int, path: text, output: text) as list<Trapped> := {
+	names = export_names_of(module).filter(name => name.starts_with(LAW_PREFIX) and name.ends_with(LAW_SIGNATURE_END))
+	# a module of no law is not started: its top level is the program's own run, which only a law needs
+	if names is empty { return [] }
+	context = wasmtime_store_context(store_made([path], output: output))
+	instance = instance_ran(linker_made(), context, module, path, no)
+	if instance == 0 { return [] }
+	item = host_block(EXTERN_BYTES)
+	trap_at = host_block(8)
+	trapped = []
+	written = 0
+	for name in names {
+		if wasmtime_instance_export_get(context, instance, name, byte_count(name), item) % BOOL_BYTE == 0 {
+			raise "law export ${name} is listed by the module but not found in its instance"
+		}
+		if law_trapped(context, item, trap_at) { trapped += [Trapped(law_named(name), written)] } else { written += 1 }
+	}
+	trapped
+}
+# Return the law a `tried_positive()` export names, `positive`.
+law_named(export: text) as text := export.split(LAW_PREFIX).drop(1).join(LAW_PREFIX).split(LAW_SIGNATURE_END)#1
+/* whether the law function at `item` trapped or ran past the time cap, the cap counted from its own start (one tick more,
+   the epoch tick that is running may be nearly over, so the cap is at least its seconds); a call that returns leaves
+   the trap place as it was, so it is cleared of the last law's trap first */
+law_trapped(context: int, item: int, trap_at: int) as bool := {
+	wasmtime_context_set_epoch_deadline(context, time_cap_seconds + 1)
+	set_long_at(trap_at, 0)
+	failed(wasmtime_func_call(context, item + EXTERN_VALUE_OFFSET, 0, 0, 0, 0, trap_at), trap_at)
+}
+# Return a new path in the temporary folder from the template.
+temporary_path(template: text) as text := temporary_folder() + template
+# Return TMPDIR, or the user's temporary folder if TMPDIR is empty.
+temporary_folder() as text := {
+	given = getenv("TMPDIR")
+	if given != "" { return given }
+	folder = host_block(PATH_BYTES)
+	confstr(USER_TEMPORARY_FOLDER, folder, PATH_BYTES)
+	c_text_from(folder)
+}
+/* a program's path as the compiler reads it, its links followed; as written where nothing is there, for the compiler
+   to say so */
+program_path(written: text) as text := {
+	resolved = realpath(written, 0)
+	if resolved == "" then written else resolved
+}
+
+finishers = host_block(FINISHERS * EXTERN_BYTES)

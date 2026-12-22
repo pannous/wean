@@ -1,0 +1,111 @@
+# wap's arithmetic and comparisons (wap/types/prelude.wap; wiki/operator.md): each operator is a types function,
+# overloaded by the types of its operands
+use test.check
+
+check("float arithmetic and comparison", if 1.5 + 1.25 > 2.5 then "more" else "less", "more")
+check("float division", if 7.0 / 2.0 == 3.5 then "half" else "other", "half")
+check("a call picks the overload of its operands' types: if 2 * 3 == 6 then \"int\" else \"other\"", if 2 * 3 == 6 then "int" else "other", "int")
+check("a call picks the overload of its operands' types: if 2.0 * 3.0 != 6.5 then \"float\" else \"other\"", if 2.0 * 3.0 != 6.5 then "float" else "other", "float")
+# parentheses group: the form inside is computed first
+check("a group is computed first", (1 + 2) * 3, 9)
+# x op= v is x = x op v for every infix operator of the table (wiki/operator.md)
+compounded = 2
+compounded += 1
+compounded *= 3
+check("compound assignments", compounded, 9)
+# an int is any whole number up to the largest of 64 bits (wiki/int.md); a larger one is a float
+check("the largest int is an int", "${9223372036854775807} ${9223372036854775807 - 1}", "9223372036854775807 9223372036854775806")
+# a float's text is its shortest digits that read back, as the warp runtime prints a float (core/runtime/floats.warp;
+# wiki/number.md: 0.1 + 0.2 as a float is 0.30000000000000004)
+check("the texts of floats: \"\${0.1} \${1.5} \${1.0e21} \${-0.0} \${1.0 / 3.0} \${0.1 + 0.2} \${2.5e-5} \${0.000001} \${-2.5}\"", "${0.1} ${1.5} ${1.0e21} ${-0.0} ${1.0 / 3.0} ${0.1 + 0.2} ${2.5e-5} ${0.000001} ${-2.5}", "0.1 1.5 1e21 0 0.3333333333333333 0.30000000000000004 0.000025 1e-6 -2.5")
+check("the texts of floats: \"\${1.0 / 0.0} \${-1.0 / 0.0} \${0.0 / 0.0} \${trunc(2.7)} \${floor(-2.5)} \${ceil(2.1)}\"", "${1.0 / 0.0} ${-1.0 / 0.0} ${0.0 / 0.0} ${trunc(2.7)} ${floor(-2.5)} ${ceil(2.1)}", "∞ -∞ NaN 2 -3 3")
+check("the smaller and the larger of two ints: min(3, 2)", min(3, 2), 2)
+check("the smaller and the larger of two ints: max(3, 2)", max(3, 2), 3)
+check("% of ints is Euclidean, the remainder never negative, and ÷ its quotient (wiki/Footguns.md): -7 ÷ 2", -7 ÷ 2, -4)
+check("% of ints is Euclidean, the remainder never negative, and ÷ its quotient (wiki/Footguns.md): -7 % 3", -7 % 3, 2)
+check("% of ints is Euclidean, the remainder never negative, and ÷ its quotient (wiki/Footguns.md): 7 % -3", 7 % -3, 1)
+check("% of ints is Euclidean, the remainder never negative, and ÷ its quotient (wiki/Footguns.md): 7 ÷ -3", 7 ÷ -3, -2)
+check("a power of an int and of a float: text(2 ^ 10)", text(2 ^ 10), "1024")
+check("a power of an int and of a float: text(1.5 ^ 2)", text(1.5 ^ 2), "2.25")
+check("a power of an int and of a float: text(2.0 ^ -1)", text(2.0 ^ -1), "0.5")
+negated = 5
+check("an int's sign turned by a leading -", -negated + 1, -4)
+check("a float read from its text", float("2.5") + float("-0.25") + float("1e3") + float("12"), 1014.25)
+f(x: number) := if x is float then "float" else "int"
+check("a number read from a text beyond an int's range", f(number("99999999999999999999")), "float")
+check("a character made from its code", char(97), 'a')
+check("a character's code, and a float's 64 bits as an int: ord('a')", ord('a'), 97)
+check("a character's code, and a float's 64 bits as an int: float_bits(1.0)", float_bits(1.0), 4607182418800017408)
+check("a value made into its own type is itself", text(int(3)) + " " + text(float(2.5)) + " " + text(bool(no)) + " " + text(4 as int) + " " + text("a b" as text), "3 2.5 no 4 a b")
+check("a value as a bool: no and 0 written as text are no, any other value its truth: bool(\"no\")", bool("no"), no)
+check("a value as a bool: no and 0 written as text are no, any other value its truth: bool(\"0\")", bool("0"), no)
+check("a value as a bool: no and 0 written as text are no, any other value its truth: bool(\"yes\")", bool("yes"), yes)
+check("a value as a bool: no and 0 written as text are no, any other value its truth: bool(\"\")", bool(""), no)
+check("a value as a bool: no and 0 written as text are no, any other value its truth: bool([])", bool([]), no)
+check("a value as a bool: no and 0 written as text are no, any other value its truth: bool(3)", bool(3), yes)
+check("a value as a bool: no and 0 written as text are no, any other value its truth: \"no\" as bool", "no" as bool, no)
+check("a float's whole part, toward zero: int(2.7)", int(2.7), 2)
+check("a float's whole part, toward zero: 2.7 as int", 2.7 as int, 2)
+check("a float's whole part, toward zero: int(-2.7)", int(-2.7), -2)
+check("rem and ⦼ give the truncated remainder, of the dividend's sign (wiki/Footguns.md): -7 rem 3", -7 rem 3, -1)
+check("rem and ⦼ give the truncated remainder, of the dividend's sign (wiki/Footguns.md): -7 ⦼ 3", -7 ⦼ 3, -1)
+check("rem and ⦼ give the truncated remainder, of the dividend's sign (wiki/Footguns.md): 7 rem -3", 7 rem -3, 1)
+# an int widens to a float where one is wanted (wiki/type.md "an int widening to a float is always fine")
+below(v: number) as bool := v < 0
+half(x: float) as float := x / 2.0
+check("an int widens to a float: compared, added, passed, and a number against an int", text(2.5 < 0) + " " + text(2.5 + 1) + " " + text(half(3)) + " " + text(below(-2.5)) + " " + text(below(2)), "no 3.5 1.5 yes no")
+check("chr is another name of char", chr(97), 'a')
+# a chain of comparisons compares neighbours, each middle value computed once (wiki/Footguns.md); a comparison then
+# `==` is the comparison's value compared, no chain
+calls = 0
+counted(n: int) as int := {
+	global calls
+	calls += 1
+	n
+}
+check("comparisons chain: 3 > 2 > 1", 3 > 2 > 1, yes)
+check("comparisons chain: 1 < 3 < 2", 1 < 3 < 2, no)
+chained(a: int, b: int) as int := a * 100 + b
+check("a program's function chained is its own beside a chain of comparisons", [chained(24, 7), 1 < 2 < 3], [2407, yes])
+check("a comparison compared with ==", 3 > 2 == true, yes)
+check("a chain's middle value is computed once: 1 < counted(2) < 3", 1 < counted(2) < 3, yes)
+check("a chain's middle value is computed once: calls == 1", calls == 1, yes)
+check("round gives a float's nearest whole number, a half away from zero: round(2.5)", round(2.5), 3)
+check("round gives a float's nearest whole number, a half away from zero: round(-2.5)", round(-2.5), -3)
+check("round gives a float's nearest whole number, a half away from zero: round(1.4)", round(1.4), 1)
+check("round gives a float's nearest whole number, a half away from zero: (7.6).round", (7.6).round, 8)
+check("a shift left and a shift right that keeps the sign: (1 << 4) - 1", (1 << 4) - 1, 15)
+check("a shift left and a shift right that keeps the sign: -16 >> 2", -16 >> 2, -4)
+check("a shift right that shifts zeros in: -1 >>> 60", -1 >>> 60, 15)
+check("exclusive or, of ints bit by bit and of bools", "${5 xor 3} ${yes xor no} ${yes xor yes}", "6 yes no")
+check("bits_float turns float_bits back: a float's 64 bits and the float of them", bits_float(float_bits(1.5)), 1.5)
+check("abs gives a number's distance from zero", "${abs(-3)} ${abs(4)} ${abs(-2.5)}", "3 4 2.5")
+check("min and max of two floats, as of two ints", "${max(1.5, 2.5)} ${min(1.5, 2.5)} ${max(3, 2)}", "2.5 1.5 3")
+check("a square root: sqrt(16.0)", sqrt(16.0), 4.0)
+check("a square root: sqrt(2.0) * sqrt(2.0) > 1.99", sqrt(2.0) * sqrt(2.0) > 1.99, yes)
+# `√x` (wiki/operator.md): a float's square root, a whole number's whole root
+check("√ of a float", √2.25, 1.5)
+check("√ of a perfect square, before a call", √abs(-16), 4)
+held_number(a: number): number := a
+same_number(a: T, b: T): bool := a == b
+check("a number's int stays an int through arithmetic chosen when the program runs", [held_number(3) + 0 is int, same_number(held_number(3) + 0, 3), held_number(2.5) + 1], [yes, yes, 3.5])
+check("a float to a float power: 2.0 ^ 0.5 is √2", text(round_to(2.0 ^ 0.5, 6)), "1.414214")
+# equality chains like a comparison (wiki/Footguns.md "Chained comparison")
+check("equality chains: 1 + 1 == 2 == 2", 1 + 1 == 2 == 2, yes)
+check("equality chains: 1 + 1 == 2 == 3", 1 + 1 == 2 == 3, no)
+
+check("% of words is Euclidean as of ints (wiki/Footguns.md): -7 % 3 as i64", "${(-7 as i64) % (3 as i64)}", "2")
+check("÷ of words is Euclidean as of ints (wiki/Footguns.md): -7 ÷ 2 as i64", "${(-7 as i64) ÷ (2 as i64)}", "-4")
+check("x is float asks whether a float holds x without loss (wiki/Footguns.md): 3 is, 2^53 + 1 is not", "${3 is float} ${(2 ^ 53 + 1) is float}", "yes no")
+lossless(n: int) := if n is float then n + 0.5 else 0.0
+check("where x is float holds, the branch reads x as a float", lossless(7), 7.5)
+check("an int of a float past 64 bits is that float's exact int: int(2.0^80)", int(2.0^80), 1208925819614629174706176)
+global narrow: float32 = float32(1.5)
+check("a float32 global holds its value", float(narrow), 1.5)
+held_narrow: any = float32(1.5)
+check("a float32 held in an any keeps its value", "${held_narrow}", "1.5")
+# a negative literal is one literal: the smallest int is written as it is
+check("the smallest int is written as one negative literal", -9223372036854775808, -9223372036854775807 - 1)
+# a float's remainder follows the int's, never negative (wiki/Footguns.md "Negative modulo")
+check("a float's remainder is never negative", [7.5 % 2.0, -7.5 % 2.0], [1.5, 0.5])
+check("tau is two pi, euler e", [tau == 2 * π, τ == tau, euler == 2.718281828459045, ℯ == euler], [yes, yes, yes, yes])

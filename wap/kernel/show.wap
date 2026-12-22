@@ -1,0 +1,151 @@
+/* A term is shown in wap notation, as format writes it: `(a: Prop) -> a -> And(a, a)`, `identity[1](bool)`, `Type(u)`;
+   given its environment, a type former applied as a type is written as `list<nat>` (wiki/type.md).
+
+   A binder whose variable the rest does not use is shown without its name (`a -> b`); arrows nest to the right
+   without brackets, and a function type or function standing as a domain or as the function applied is bracketed.
+   A binder with the same name as an enclosing binder gets a number, so each variable names its binder. */
+use folder
+
+# A binder written without a name is shown by this name where its variable is used.
+UNNAMED := "x"
+# The equality of two values of a type, `Equal(T, l, r)`, is shown as `l == r` (kernel/equality.wap).
+EQUAL := "Equal"
+
+# A closed term is shown with the constants declared by the checker's environment.
+shown(t: Term, e: Environment? = ø, free: list<Hypothesis> = []) as text := shown_in(t, Showing([], e, free))
+shown_by(c: Checker, t: Term) as text := shown(t, c.environment, c.hypotheses)
+/* A term is shown inside binders with these names, the innermost last, and with the environment that declares its
+   constants; ø means no environment is known. */
+class Showing { names: list<text>; e: Environment?; free: list<Hypothesis> = [] }
+# This context adds a binder with the given name.
+within(s: Showing, name: text) as Showing := Showing(s.names + [name], s.e, s.free)
+# A binder's name is numbered to avoid names already in use.
+fresh_in(s: Showing, binder: text) as text := fresh(binder, s.names)
+
+shown_in(t: Term, s: Showing) as text := match t.shape {
+	Bound(index) => if index < #s.names then s.names#(#s.names - index) else "#${index}"
+	Free(id) => free_shown(id, s)
+	Sort(level) => sort_shown(level)
+	Constant(name, levels, _) => int_shown(t) ?? if levels is empty then key_word(name) else "${key_word(name)}[${levels.map(level_shown).join(", ")}]"
+	Apply(callee, argument) => int_shown(t) ?? equal_shown(t, s) ?? operator_shown(t, s) ?? if type_former(s.e, t) then "${key_word(constant_name(head(t)))}<${arguments_shown(t, s)}>" else "${operand_shown(head(t), s)}(${arguments_shown(t, s)})"
+	Lambda(binder, domain, body) => {
+		name = fresh_in(s, binder)
+		"(${name}: ${shown_in(domain, s)}) => ${shown_in(body, within(s, name))}"
+	}
+	Pi(binder, domain, body) => if mentions(body, 0) then {
+		name = fresh_in(s, binder)
+		"(${name}: ${shown_in(domain, s)}) -> ${shown_in(body, within(s, name))}"
+	} else "${operand_shown(domain, s)} -> ${shown_in(body, within(s, UNNAMED))}"
+	LetIn(binder, type, value, body) => {
+		name = fresh_in(s, binder)
+		"{ ${name}: ${shown_in(type, s)} = ${shown_in(value, s)}; ${shown_in(body, within(s, name))} }"
+	}
+	Numeral(value) => "${value}"
+	Large(value) => digits(value)
+	Quoted(value) => show(value)
+	Projection(structure, field, of) => "projection(${constant_name(structure)}, ${field}, ${shown_in(of, s)})"
+}
+# An application's arguments are shown as a call's arguments: `a, b`.
+arguments_shown(t: Term, s: Showing) as text := arguments(t).map(argument => shown_in(argument, s)).join(", ")
+# A variable is shown by the name its binder was given, a numbered one where it has none: `_3`.
+free_shown(id: int, s: Showing) as text := {
+	name = if id >= 1 and id <= #s.free then key_word(s.free#id.binder) else ""
+	if name == "" or name.starts_with("_") then "_${id}" else name
+}
+/* A fully applied type former takes only types as parameters and returns a type, not a proposition: `list(nat)`.
+   Without an environment, none is known, so it is shown as a call with its levels in brackets. */
+type_former(e: Environment?, t: Term) as bool := match head(t).shape {
+	Constant(name, levels, id) => e != ø and former_arity((declared_at(e!, id) ?? return no).type) == #arguments(t)
+	_ => no
+}
+# A type former takes this many types; ø means the type is not a type former.
+former_arity(type: Term) as int? := match type.shape {
+	Pi(binder, domain, body) => match domain.shape { Sort(level) => (former_arity(body) ?? return ø) + 1; _ => ø }
+	Sort(level) => if never_zero(level) then 0 else ø
+	_ => ø
+}
+# `Equal(T, l, r)` is written as `l == r`; another term gives ø.
+equal_shown(t: Term, s: Showing) as text? := {
+	sides = arguments(t)
+	if #sides != 3 or not (match head(t).shape { Constant(name, levels, _) => name == EQUAL; _ => no }) { return ø }
+	# a truth stated, `holds == yes`, is the truth as written: `holds` (equality.wap truth_stated)
+	literals = if s.e == ø then ø else (s.e!).literals
+	if literals != ø and same(sides#3, (literals!).yes_case) { return shown_in(sides#2, s) }
+	"${equal_side(sides#2, s)} == ${equal_side(sides#3, s)}"
+}
+# A call of an operator, a word of no letters or digits, stands between its two sides as wap writes it: `1 + 1`.
+operator_shown(t: Term, s: Showing) as text? := {
+	word = match head(t).shape { Constant(name, levels, _) => key_word(name); _ => return ø }
+	if #arguments(t) != 2 or word == "" or trimmed_where(word, is_no_word_byte) != "" { return ø }
+	"${side_shown(arguments(t)#1, s)} ${word} ${side_shown(arguments(t)#2, s)}"
+}
+# An equality binds loosest: only a side that is itself an equality is bracketed, `(a == b) == c`.
+equal_side(t: Term, s: Showing) as text := if equal_shown(t, s) != ø then "(${shown_in(t, s)})" else shown_in(t, s)
+# An operator's side that is itself an operator's call or an equality is bracketed, so `(a + b) * c` reads back as written.
+side_shown(t: Term, s: Showing) as text := if equal_shown(t, s) != ø or operator_shown(t, s) != ø then "(${shown_in(t, s)})" else shown_in(t, s)
+/* An int's case over a count literal, a Numeral or a Large, is shown as the whole number it represents (counting.wap):
+   `int.natural(1)` is 1, `int.negative(1)` is -2 */
+int_shown(t: Term) as text? := match t.shape {
+	Apply(function, argument) => {
+		count = match argument.shape { Numeral(value) => magnitude(value); Large(value) => value; _ => return ø }
+		case = match function.shape { Constant(name, levels, _) => name; _ => return ø }
+		if case == int_case(1) then digits(count) else if case == int_case(2) then "-" + digits(sum(count, ONE)) else ø
+	}
+	_ => ø
+}
+# A function type or function is bracketed where an arrow would take it apart.
+operand_shown(t: Term, s: Showing) as text := match t.shape {
+	Pi(binder, domain, body) => "(${shown_in(t, s)})"
+	Lambda(binder, domain, body) => "(${shown_in(t, s)})"
+	_ => shown_in(t, s)
+}
+# A binder's name is numbered when an enclosing binder already has that name.
+fresh(binder: text, names: list<text>) as text := {
+	base = if binder == "" then UNNAMED else binder
+	name = base
+	count = 1
+	while names.contains(name) {
+		count += 1
+		name = "${base}${count}"
+	}
+	name
+}
+# This checks whether t uses the variable bound `index` binders out.
+mentions(t: Term, index: int) as bool := if t.loose <= index then no else match t.shape {
+	Bound(at) => at == index
+	Lambda(binder, domain, body) => mentions(domain, index) or mentions(body, index + 1)
+	Pi(binder, domain, body) => mentions(domain, index) or mentions(body, index + 1)
+	LetIn(binder, type, value, body) => mentions(type, index) or mentions(value, index) or mentions(body, index + 1)
+	_ => parts(t).any(part => mentions(part, index))
+}
+
+# A universe is shown as Prop, Type, Type(u) for the universe above u, or Sort(u) for one that may be Prop.
+sort_shown(level: Level) as text := {
+	number = level_number(level)
+	if number is not ø {
+		if number == 0 { return text(UniverseWord.Propositions) }
+		if number == 1 { return text(Types) }
+		return "${UniverseWord.Types}(${number! - 1})"
+	}
+	match level {
+		Successor(of) => "${UniverseWord.Types}(${level_shown(of)})"
+		_ => "${UniverseWord.Sorts}(${level_shown(level)})"
+	}
+}
+# A level is shown as written: 2, u, u + 1, max(u, v), imax(u, v).
+level_shown(level: Level) as text := {
+	number = level_number(level)
+	if number is not ø { return "${number}" }
+	match level {
+		Successor(of) => level_above_shown(of, 1)
+		Max(left, right) => "${UniverseWord.Larger}(${level_shown(left)}, ${level_shown(right)})"
+		Imax(left, right) => "imax(${level_shown(left)}, ${level_shown(right)})"
+		Parameter(name) => name
+		_ => "0"
+	}
+}
+# A level a given number of steps above another is shown as u + 2.
+level_above_shown(level: Level, steps: int) as text := match level {
+	Successor(of) => level_above_shown(of, steps + 1)
+	_ => "${level_shown(level)} + ${steps}"
+}

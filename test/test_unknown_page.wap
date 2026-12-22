@@ -1,0 +1,5 @@
+# the examples of wiki/unknown.md, each as the page writes it
+use test.check
+
+age: int? = unknown
+check("unknown is another word for the missing value", age is ø, yes)

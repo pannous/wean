@@ -1,0 +1,8 @@
+# the forms wiki/reference.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+x = a{
+	b: 2
+	c{ parent=$a }
+}
+check("a node refers back to an enclosing node by name with $", x.c.parent.b, 2)

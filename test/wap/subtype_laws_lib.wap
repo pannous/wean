@@ -1,0 +1,4 @@
+bump(x: int) as int := (x - 3) * (x - 3) + 34
+positive(m: int where it > 0) as int := m
+law square(a: int): 0 <= a * a
+law bump_positive(x: int): bump(x) > 0 := by square

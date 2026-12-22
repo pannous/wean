@@ -1,0 +1,12 @@
+# the forms wiki/optional.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+def half(x: int) as int { if x < 0 { return ø }; x / 2 }
+check("a plain result type that can answer ø is read as optional, with a warning", half(-1) is missing, yes)
+given: text? = ø
+check("or gives the right side when the left is missing", given or "anonymous", "anonymous")
+present: int? = 0
+check("or keeps a value that is there, 0 too", present or 5, 0)
+spaced_word(t: text): text? := if t.contains(" ") then t.split(" ")#1 else ø
+first_word(t: text): text? := { found = spaced_word(t) or return ø; found }
+check("or runs its right side only when the left is missing", first_word("hi there"), "hi")

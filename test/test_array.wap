@@ -1,0 +1,12 @@
+# n * T, the type of lists of exactly n items of T (wiki/array.md)
+use test.check
+
+check("(n * T)() is n defaults of T", [(3 * int)(), (2 * float)()], [[0, 0, 0], [0.0, 0.0]])
+xs: 3 * int = (3 * int)()
+xs#1 = 4
+check("n defaults read and write like any other list", [xs, #xs], [[4, 0, 0], 3])
+check("n * text is n empty texts, n * bool n noes", [(2 * text)(), (2 * bool)()], [["", ""], [no, no]])
+check("n * T is a type, n times a number a number", 2 * 3, 6)
+# a type given as an argument is the instance's own: the same function gives an int, then a float
+zero(kind: Type) as kind := kind()
+check("a function given int, then float, gives an int, then a float", "${type(zero(int))} ${type(zero(float))}", "int float")

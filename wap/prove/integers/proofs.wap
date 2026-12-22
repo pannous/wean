@@ -1,0 +1,72 @@
+/* Each representation's laws include a law applied as an equation, the premises and cases of a proof,
+   and truth's own laws, which form the premises of the other laws. */
+
+use kernel.terms
+use kernel.levels
+use kernel.environment
+use kernel.compute
+use kernel.equal
+use kernel.show
+use kernel.numbers
+use kernel.recursors
+use kernel.equality
+use kernel.logic
+use kernel.counting
+
+# --- equations as values
+
+# a theorem applied to values, as the equation it states of them
+law_applied(e: Environment, name: text, given: list<Term>) as Identity := {
+	law = constant_of(e, name, [])
+	sides = arguments(after_arguments(declaration_of(e, law).type, given))
+	Identity(sides#1, sides#2, sides#3, apply_all(law, given))
+}
+applied(b: Building, name: text, given: list<Term>) as Identity := law_applied(b.e, name, given)
+# a theorem stating the equation proved
+equation_theorem(b: Building, name: text, binders: list<Local>, i: Identity) := theorem(b, name, binders, equated(b.e, TYPE_LEVEL, i.type, i.left, i.right), () => i.proof)
+# An equation represents a proof of `value == yes`.
+yes_known(b: Building, value: Term, proof: Term) as Identity := Identity(truth_of(b), value, (b.e.literals!).yes_case, proof)
+
+# A call to that two-place function gives its two operands; any other term gives ø.
+operands(b: Building, t: Term, function: text) as list<Term>? := if #arguments(t) == 2 and is_constant(head(t), named(b, function)) then arguments(t) else ø
+
+# --- proofs under premises
+
+# A function takes a proof of `premise` and builds its body from the proof.
+assuming(b: Building, premise: Term, body: (Term) -> Term) as Term := function_of(b, "h", premise, body)
+# The body of a proof of `Π premises. body` comes from the premises' proofs.
+assuming_all(b: Building, premises: list<Term>, body: (list<Term>) -> Term) as Term := if premises is empty then body([]) else assuming(b, premises#1, h => assuming_all(b, premises.drop(1), rest => body([h] + rest)))
+# Each premise has a local proof.
+premise_locals(b: Building, premises: list<Term>) as list<Local> := premises.map(premise => entered(b.c, "h", premise))
+# Each successor leaves this step of a motive unchanged: the proof before is the proof after.
+unchanged(j: Term, before: Term) as Term := before
+# A proof of `stated(c)` uses c's two truths; each arm receives a proof of `c == no` or `c == yes`.
+truth_cases(b: Building, c: Term, stated: (Term) -> Term, at_no: (Term) -> Term, at_yes: (Term) -> Term) as Term := {
+	truths = b.e.literals!
+	called(b, BOOL_CASES, [c, function_of(b, "y", truths.truth, stated), assuming(b, truths_equal(b.e, c, truths.no_case), at_no), assuming(b, truths_equal(b.e, c, truths.yes_case), at_yes)])
+}
+
+# --- truth's laws
+
+BOTH_FIRST := "·both_first"
+BOTH_SECOND := "·both_second"
+# `x and y`: no at x's no, y at its yes
+both(b: Building, x: Term, y: Term) as Term := {
+	truths = b.e.literals!
+	truth_split(b.e, TYPE_LEVEL, function_of(b, "t", truths.truth, t => truths.truth), truths.no_case, y, x)
+}
+# `a and b` gives a and b: by a's two cases, `no and b` is never yes.
+truth_laws_declared(b: Building) := {
+	truths = b.e.literals!
+	a = entered(b.c, "a", truths.truth)
+	c = entered(b.c, "b", truths.truth)
+	h = entered(b.c, "h", truth_stated(b.e, both(b, a.variable, c.variable)))
+	part_law = (name: text, gives: (Term) -> Term, at_yes: (Term) -> Term) => {
+		motive = function_of(b, "t", truths.truth, t => pis([entered(b.c, "h", truth_stated(b.e, both(b, t, c.variable)))], truth_stated(b.e, gives(t))))
+		at_no = assuming(b, truth_stated(b.e, both(b, truths.no_case, c.variable)), proof => refuted(b, truth_stated(b.e, gives(truths.no_case)), proof))
+		cases = truth_split(b.e, Zero, motive, at_no, assuming(b, truth_stated(b.e, both(b, truths.yes_case, c.variable)), at_yes), a.variable)
+		theorem(b, name, [a, c, h], truth_stated(b.e, gives(a.variable)), () => apply(cases, h.variable))
+	}
+	part_law(BOTH_FIRST, t => t, proof => yes_holds(b))
+	part_law(BOTH_SECOND, t => c.variable, proof => proof)
+}

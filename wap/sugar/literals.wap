@@ -1,0 +1,8 @@
+# Canonical literal words correspond to Node cases (wiki/Footguns.md; the aliases true, false, null … are rows of
+# types/operators.wap): each word stands alone; a phrase it heads follows another rule.
+rule yes => True()
+rule no => False()
+rule ø => Empty()
+
+# Emptiness is tested loosely (warp's notes/first_principles.md): `if no xs` is `if xs is empty`.
+rule no $x => $x is empty

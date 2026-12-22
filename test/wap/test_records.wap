@@ -1,0 +1,21 @@
+# wap's records (wap/kernel/forms.wap Record; wiki/class.md): a class a used module declares, its constructor and fields
+# there for the program (the rest is test/test_records.wap; a second module file needs a script)
+use test.check
+use test.wap.scripted
+
+written("points", "class Point { x: int; y: int }")
+check("a used module's class", ran("module_class", "use \"points.wap\"\np = Point(4, 5)\np.y"), "5")
+# a class is told apart by its tag, its name's, never by its shape alone: two classes of one shape stay two
+check("an any holding a class of another's shape shows its own class", ran("same_shape", "class P { x: int }\nshown(x: any): text := show(x)\nclass Box { n: int }\nprint(shown(Box(3)))"), "Box{n: 3}")
+# a program whose first record holds a list of itself: the record's type and its list are one recursion group
+check("a first record holding a list of itself", ran("first_tree", "class Tree { n: int; kids: list<Tree> }\nt = Tree(1, [Tree(2, [])])\n#t.kids"), "1")
+# a field given only its default has the default's type (wiki/class.md; OK warp-interviewer 2026-11-21 field-default-type)
+check("a field given only its default", ran("field_default", "class Counter { at = 0 }\nc = Counter()\nc.at += 2\nc.at + 1"), "3")
+# fields stand apart by ; or a new line (wiki/class.md): two run together are refused with the separated fields as the fix
+check("fields run together are refused, the fix separating them", ran("fields_together", "class Point { x: int y: int }\nprint(Point(1, 2).x)").contains("x: int; y: int"), yes)
+/* an enum named as one the language has is the program's own (wiki/use.md: the nearest definition): `E.case` names
+   a case of the program's E, never one of the language's E */
+check("a program's enum named as a language one has its own cases", ran("own_enum", "enum Separator { Space, Dash }\nprint(Separator.Dash)"), "Dash")
+check("a case only the language's enum of that name has is refused for the program's own", lines_with(ran("own_enum_case", "enum Bracket { Round, Square }\nprint(Bracket.Curly)"), "own_enum_case.wap line 2"), 1)
+# an any may hold a map: a word after its dot reads two ways, its entry or the word, and is refused naming both (refuse, never guess)
+check("a word after the dot of an any is refused, naming the entry and the word", lines_with(ran("any_word", "use json\nj = parse(\"{\\\"size\\\": 3}\")\nprint j.size"), "the entry j[\"size\"] or the word count(j)"), 1)

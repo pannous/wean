@@ -1,0 +1,24 @@
+# Axioms and definitions for the paper-style √2 irrationality proof (wap/proofs/sqrt2/√2_irrational.wap).
+use logic
+
+infix operator ∣(d: int, n: int): bool := n % d == 0
+axiom coprime(a: int, b: int): Prop
+
+axiom Real: Type
+enum NumberSet { ℕ, ℤ, ℚ, ℝ }
+axiom in(x: Real, set: NumberSet): Prop
+axiom √(n: int): Real
+axiom /(a: int, b: int): Real
+axiom ==(a: Real, b: Real): bool
+axiom ==(a: int, b: Real): bool
+
+axiom reduced_fraction(x: Real, h: x ∈ ℚ): Exists(int, (a: int) => Exists(int, (b: int) => And(Equal(bool, x == a / b, yes), coprime(a, b))))
+axiom squaring(n: int, a: int, b: int, h: √n == a / b): n == a² / b²
+axiom multiplication(c: int, n: int, a: int, h: n == a² / c): a² == n * c
+axiom two_x_is_even(x: int, y: int, h: x == 2 * y): even(x)
+axiom even_square(x: int, h: even(x²)): even(x)
+axiom definition_of_even(n: int, h: even(n)): Exists(int, (k: int) => Equal(bool, n == 2 * k, yes))
+axiom substitution(y: int, k: int, a: int, h: a² == y, hk: a == 2 * k): 4 * k² == y
+axiom cancellation(c: int, x: int, y: int, h: c * c * y == c * x, nonzero: c != 0): x == c * y
+axiom even_divisor(n: int, h: even(n)): 2 ∣ n
+axiom common_factor(a: int, b: int, h: coprime(a, b), ha: 2 ∣ a, hb: 2 ∣ b): False

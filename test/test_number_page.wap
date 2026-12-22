@@ -1,0 +1,53 @@
+# the examples of wiki/number.md, each as the page writes it
+use test.check
+
+check("1/3 + 1/3 == 2/3", 1/3 + 1/3 == 2/3, yes)
+x = 4
+check("a number next to a name multiplies it: 3x", 3x, 12)
+check("2.4.round", 2.4.round, 2)
+check("{\"round\":7}.round", {"round":7}.round, 7)
+check("-2.7 as int", -2.7 as int, -2)
+check("0 - 3", 0 - 3, -3)
+empty_counts: list<int> = []
+check("#xs - 1 is -1 for an empty list", #empty_counts - 1, -1)
+counted(xs: 3⋅int) := #xs
+check("a number times a type is an array of that many items: 3⋅int", counted([1, 2, 3]), 3)
+
+check("a decimal literal is a float", "${0.1 + 0.2}", "0.30000000000000004")
+check("i64 wraps as the machine does", "${(9223372036854775807 as i64) + 1}", "-9223372036854775808")
+small: i32 = 5
+check("a whole numeral is an i32 where one is wanted", int(small) + 1, 6)
+check("a whole numeral compares with an i32 as an i32", small == 5, yes)
+
+# `nat` is `int where it >= 0`, a numeral a nat where a nat is wanted, and a nat an int (wiki/number.md)
+count: nat = 3
+check("a nat holds a numeral and is an int", [count, count + 1], [3, 4])
+check("a nat is made by its name, as any type is (wiki/conversion.md)", nat(5), 5)
+made_nat(k: int): text := try { nat(k); "made" } catch e { "refused" }
+check("a nat made of a negative number is refused (wiki/conversion.md Making)", made_nat(-1), "refused")
+largest_plus_one(n: i64) := n + 1
+check("a numeral beside an i64 is that word's, so the sum wraps", "${largest_plus_one(9223372036854775807)} ${type(largest_plus_one(1))}", "-9223372036854775808 i64")
+# a numeral is read at the type its place wants (wiki/number.md "Whole numbers, rounding and division")
+half_of(x: float): float := x / 2
+check("a numeral where every definition wants a float is a float", half_of(3), 1.5)
+check("a numeral beside a float is added as a float", 1.5 + 2, 3.5)
+# fast and double name the float (wiki/Footguns.md "Fast and lawful floats")
+fast quick = 1.5
+double twice_quick = quick * 2
+check("fast x = 1.5, double y = …", twice_quick, 3.0)
+# a word wanted works the whole sum in words; the same sum on its own is the exact int (wiki/number.md)
+quarter_a: int = 2^62
+quarter_b: int = 2^62
+word_sum_wanted: i64 = quarter_a + quarter_b
+check("where a word is wanted the whole sum is worked out in words", "${word_sum_wanted} ${quarter_a + quarter_b}", "-9223372036854775808 9223372036854775808")
+# a word wanted reaches every operand: the inner product wraps as a word too (wiki/number.md)
+high_word: int = 4294967295
+word_sum_nested: i64 = 1 + high_word * 4294967296
+check("where a word is wanted every operation inside is worked out in words", "${word_sum_nested}", "-4294967295")
+check("English number words are numbers: one plus two", one plus two, 3)
+check("times is * between two values: two plus three times four", two plus three times four, 14)
+turns = 0
+two times { turns += 1 }
+check("before a block it repeats the block", turns, 2)
+seven = "mine"
+check("a number word the program defines is the program's", seven, "mine")

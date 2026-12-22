@@ -1,0 +1,15 @@
+# the examples of wiki/quotient.md that wap builds, each as the page writes it
+use test.check
+
+class fraction {top: int; bottom: int}
+same_value(a: fraction, b: fraction) := a.top * b.bottom == b.top * a.bottom
+check("a relation joins two fractions of one value", same_value(fraction(1, 2), fraction(2, 4)), yes)
+
+type rational = quotient(fraction, same_value)
+check("a program declares its own type rational beside the library's", same_value(fraction(1, 2), fraction(1, 3)), no)
+
+half: rational = fraction(1, 2)
+check("values the program's own relation joins are equal", [half == fraction(2, 4), half == fraction(1, 3)], [yes, no])
+same_items_a: set(int) = quotient.of([1, 2, 2])
+same_items_b: set(int) = quotient.of([2, 1])
+check("sets of the same items are equal", same_items_a == same_items_b, yes)

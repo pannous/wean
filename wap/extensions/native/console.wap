@@ -1,0 +1,63 @@
+/* The console of the native wap, `wap` alone (driver.wap), gives each line of code to the compiler on its standard
+   input with a use of the earlier lines' modules, <session>/1.wasm to <n-1>.wasm, except those whose words a later
+   line defines again (a dropped line takes all its words with it). It compiles the line to <session>/<n>.wasm and runs
+   it once in the session's store, linked to kept instances: definitions stay, effects happen once, values are shown.
+   A line that fails or defines nothing leaves nothing; the next line is <n> again. */
+use foreign
+use extensions.native.c
+use types.host
+use extensions.native.run
+use extensions.native.compiler
+use extensions.native.editing
+
+PROMPT := "› "
+
+console(compiler: int, command: text) := {
+	global module_file
+	# Use the real path: WASI follows no link out of the root, and the temporary folder is often a link.
+	session = realpath(mkdtemp(temporary_path("/wap-console-XXXXXX")), 0)
+	linker = linker_made()
+	context = context_made([command])
+	lines = 0
+	# The next line uses the modules of the kept lines; each line defines the words recorded for it.
+	kept: list<int> = []
+	words_of: list<list<text>> = []
+	history: list<text> = if on_terminal() then history_read() else []
+	line = line_read(history)
+	while line != "" {
+		global module_file = line_path(session, lines + 1, MODULE_SUFFIX)
+		defined: list<text> = if compiled(compiler, STANDARD_INPUT_PATH, module_file, line_code(line, session, kept)) then instance_words(linker, context, module_file, module_file, yes) else []
+		if defined is not empty {
+			lines += 1
+			kept = still_kept(kept, words_of, defined) + [lines]
+			words_of += [defined]
+		}
+		line = line_read(history)
+	}
+	for n in (1) .. lines + 2 { unlink(line_path(session, n, MODULE_SUFFIX)) }
+	rmdir(session)
+}
+# Keep the lines that define no word defined again by the new line.
+still_kept(kept: list<int>, words_of: list<list<text>>, defined: list<text>) as list<int> := kept.filter(n => not words_of#n.any(word => defined.contains(word)))
+# Read a newline-ended input line, edited after the prompt on a terminal (editing.wap); "" at the input's end.
+line_read(history: list<text>) as text := {
+	if on_terminal() { return edited_line(PROMPT, history) }
+	line = ""
+	c = byte()
+	while c >= 0 and c != NEWLINE {
+		line += byte_text(c)
+		c = byte()
+	}
+	if c >= 0 or line != "" then line + "\n" else ""
+}
+# The console edits its lines and keeps them in the history when it reads a terminal.
+on_terminal() as bool := isatty(STANDARD_INPUT) % BOOL_BYTE != 0
+# <session>/<n><suffix>
+line_path(session: text, n: int, suffix: text) as text := "${session}/${n}${suffix}"
+/* The code contains the line, then a use of each kept earlier line's module (after it, so the compiler reports the
+   line as line 1). */
+line_code(line: text, session: text, kept: list<int>) as text := {
+	code = line
+	for n in kept { code += "use \"${line_path(session, n, MODULE_SUFFIX)}\"\n" }
+	code
+}

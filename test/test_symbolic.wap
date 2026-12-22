@@ -1,0 +1,26 @@
+/* The shell's symbolic mode (lib/symbolic.wap; wiki/shell.md "Symbolic mode"): an assignment stays its expression until
+   its value is asked for, which shows the evaluation step by step. */
+use symbolic
+use test.check
+
+# the evaluator of sums and products of two whole numbers, as the shell's own evaluates a group
+calculated(code: text) as int := {
+	body = code.remove_prefix("(").remove_suffix(")")
+	if body.contains("*") { return int(body.split("*")[0]) * int(body.split("*")[1]) }
+	int(body.split("+")[0]) + int(body.split("+")[1])
+}
+
+table = { z: "y*y", y: "x+x", x: "3" }
+shown = symbolic_steps("z", table, calculated)
+check("a value asked for shows each step", shown.steps, ["y*y", "(x+x)*(x+x)", "(3+3)*(3+3)", "6*6", "36"])
+check("a value shown to its end failed nowhere", shown.failure, "")
+check("the names of an expression, each once", symbolic_names("a*b + a(c)"), ["a", "b", "c"])
+check("a quoted text holds no names", symbolic_names("\"a b\" + c"), ["c"])
+check("an expression without a name is its own value", symbolic_steps("2*3", {}, calculated).steps, ["6"])
+failing = symbolic_steps("x+y", { x: "1", y: "z" }, calculated)
+check("steps up to a failing one are kept", failing.steps, ["1+z"])
+check("and the failure is told", failing.failure != "", yes)
+check("an assignment naming itself takes the old expression in", symbolic_assigned({ x: "3" }, "x", "x+1")["x"], "3+1")
+refused = try { symbolic_assigned({ b: "a" }, "a", "b"); "kept" } catch failure { failure.message }
+check("an assignment that would stand for itself is refused", refused, "symbolic: a = b defines a by itself")
+

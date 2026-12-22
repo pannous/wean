@@ -1,0 +1,6 @@
+# the wap forms wiki/crystal.md names: an if after a statement
+use test.check
+
+kept = 1
+kept = 2 if yes
+check("an if after a statement runs it when the condition holds", kept, 2)

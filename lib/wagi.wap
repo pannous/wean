@@ -1,0 +1,28 @@
+# The standard module wagi (wiki/standard-library.md wagi): a program's routes (lib/router) answering one request the
+# WAGI way (Spin's wagi executor, Akamai Functions): the request comes in the environment (REQUEST_METHOD, PATH_INFO,
+# QUERY_STRING), the answer goes CGI-style to the standard output: its status and headers, a blank line, the body.
+# A text answers as text, anything else as JSON, as `wap serve` answers. A route's `status 418` and `header "name"
+# "value"` are wagi_header calls: the answer carries them. `wap build` of a WAGI program (detected, no option word)
+# makes its routes answer this way.
+# wagi_header(name, value). wagi_variable(name). wagi_query(query). wagi_request(). wagi_json_text(t).
+# wagi_holds_pairs(value): a map (`{n: 1, k: 2}` in a route) is a list of pairs; ["a", "b"] holds none.
+# wagi_json_fields(value). wagi_json(value). wagi_reply(status, content_type, body).
+# wagi_answer(value): the route's value with the status and headers it set.
+# wagi_failed(message): page·submitted throws "no route answers ..." for a request no route takes.
+use router
+use url
+
+# the CONTENT_LENGTH of a request without a body
+NO_BODY := ["", "0"]
+
+# the request the environment holds, its body on standard input where CONTENT_LENGTH gives one
+wagi_request(): Request := {
+	length = started_env("CONTENT_LENGTH") ?? ""
+	body = if length in NO_BODY then "" else input_rest()
+	headers = {"content-type": started_env("CONTENT_TYPE") ?? ""}
+	request_made(started_env("REQUEST_METHOD") ?? "GET", started_env("PATH_INFO") ?? "/", started_env("QUERY_STRING") ?? "", headers, body)
+}
+# the answer of the program's routes to the environment's request, printed as CGI writes it
+routes_wagi() := print(cgi_text(answer_of(wagi_request())))
+cgi_text(answer: Answer): text :=
+	(["Status: ${answer.status}", "Content-Type: ${answer.content_type}"] + answer.header_lines).join("\n") + "\n\n" + answer.body

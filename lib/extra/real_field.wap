@@ -1,0 +1,721 @@
+# The field of exact reals lib/reals.wap and lib/exact_reals.wap both include, each adding its
+# own powers of any real and functions of the circle (Lean twin: Hyper/RealClosure.lean; why == is right:
+# notes/exact-reals-proof.md). A Real is a fraction of two sums of terms c·√r·π^a·ℯ^x·α^k…: c a rational of
+# lib/exact.wap, r a whole radicand without square factors, a a rational power of π, x any Real, and α a root: a real
+# root of a polynomial over the reals made before it, the one its polynomial has between two rational bounds, or a
+# function value of a real x, which lib/reals.wap makes. + - * / whole and rational powers, roots, exp, ==, <, text,
+# float and digits are those of lib/reals.wap's header.
+use exact
+use math
+use polynomials
+
+# a sum of more unlike terms than this, or a radicand past this, is refused: a loop adding roots would grow its sum a
+# term a step, each step slower
+LARGEST_EXACT_TERMS := 32
+LARGEST_EXACT_RADICAND := 1000000000000
+# the decimal digits rational bounds start with, doubled until they tell a sign
+FIRST_DIGITS := 16
+# the working digits beyond those a result needs
+GUARD_DIGITS := 10
+# function values that agree to this many digits count as equal: whether they are is not decided in general
+MOST_DIGITS := 64
+SUPERSCRIPT_DIGITS := "⁰¹²³⁴⁵⁶⁷⁸⁹"
+# the signs of the 2nd, 3rd and 4th root, and a higher root's degree as a superscript before √
+ROOT_SIGNS := ["√", "∛", "∜"]
+EULER_FLOAT := 2.718281828459045
+# the float nearest π: under reals π itself is exact_pi
+PI_FLOAT := 2 * HALF_PI
+
+# α, the one root of its polynomial between low and high: the polynomial's coefficients from the constant up are sums
+# over the roots of lower depth, the last 1; it is negative at low and positive at high when rising, else the other way
+# round; low == high once α is known to be that rational. Bisection narrows low and high in place.
+# A function value, sin(x), cos(x) or log(x) of its argument, has no polynomial: its bounds come from its argument's.
+# An opaque root is a function value or one over a function value: sums holding one are compared by their bounds.
+enum Function { algebraic, sine, cosine, logarithm }
+class Root { depth: int, polynomial: list<list<Term>>, low: Exact, high: Exact, rising: bool, written: text, function: Function, argument: Real, opaque: bool }
+class Power { root: Root, exponent: int }
+# coefficient · √radicand · π^pi_power · ℯ^e_power · each root to its power, below its polynomial's degree
+class Term { coefficient: Exact, pi_power: Exact, e_power: Real, radicand: int, powers: list<Power> }
+# the sum of its terms over the sum below them, none below for a whole sum: in each no two alike, none zero, the
+# rational one first; zero has no terms
+class Real { terms: list<Term>, below: list<Term> }
+type real = Real
+
+ZERO := Real([], [])
+ONE_TERM := Term(exact(1), exact(0), ZERO, 1, [])
+
+# --- sums of terms
+
+same_powers(a: list<Power>, b: list<Power>): bool := #a == #b and a.filter(p => b.index_where(q => same_object(p.root, q.root) and p.exponent == q.exponent) == 0) is empty
+# whether two terms differ only in their coefficient
+alike(a: Term, b: Term): bool := a.radicand == b.radicand and a.pi_power == b.pi_power and same_powers(a.powers, b.powers) and a.e_power == b.e_power
+is_rational(t: Term): bool := t.radicand == 1 and t.pi_power == 0 and t.powers is empty and t.e_power.terms is empty
+with_coefficient(t: Term, c: Exact): Term := Term(c, t.pi_power, t.e_power, t.radicand, t.powers)
+scaled(t: Term, by: Exact): Term := with_coefficient(t, t.coefficient * by)
+# the terms added up: each root's powers brought below its degree, alike ones merged, zeros dropped, the rational one
+# first, the others in their order
+summed(terms: list<Term>): list<Term> := {
+	kept: list<Term> = []
+	for term in reduced(terms) {
+		at = kept.index_where(other => alike(other, term))
+		if at == 0 { kept.add(term) } else { kept[at - 1] = with_coefficient(kept#at, kept#at.coefficient + term.coefficient) }
+	}
+	nonzero = kept.filter(term => not (term.coefficient == 0))
+	ordered = nonzero.filter(is_rational) + nonzero.filter(term => not is_rational(term))
+	if #ordered > LARGEST_EXACT_TERMS { raise "reals: a sum of ${#ordered} unlike terms is past ${LARGEST_EXACT_TERMS}: take float(x)" }
+	ordered
+}
+negated(terms: list<Term>): list<Term> := terms.map(term => scaled(term, exact(-1)))
+degree(root: Root): int := #root.polynomial - 1
+is_algebraic(root: Root): bool := root.function == Function.algebraic
+# the terms with each root's power below its degree: αᵈ is -Σ pⱼ·αʲ for α's polynomial Σ pⱼ·yʲ + yᵈ
+reduced(terms: list<Term>): list<Term> := {
+	done: list<Term> = []
+	waiting = terms
+	while not (waiting is empty) {
+		term = waiting[0]
+		waiting = waiting.drop(1)
+		at = term.powers.index_where(p => is_algebraic(p.root) and p.exponent >= degree(p.root))
+		if at == 0 { done.add(term) } else { waiting = waiting + lowered(term, term.powers#at) }
+	}
+	done
+}
+# a term whose power of α reaches α's degree d, as the sum it is: αᵈ replaced by -Σ pⱼ·αʲ
+lowered(term: Term, high: Power): list<Term> := {
+	root = high.root
+	rest = with_power(term, root, high.exponent - degree(root))
+	(0 upto degree(root)).flat_map(j => root.polynomial[j].map(c => times(times(rest, power_term(root, j)), scaled(c, exact(-1)))))
+}
+power_term(root: Root, k: int): Term := Term(exact(1), exact(0), ZERO, 1, if k == 0 then [] else [Power(root, k)])
+# the term with α's power set to k
+with_power(term: Term, root: Root, k: int): Term := {
+	others = term.powers.filter(p => not same_object(p.root, root))
+	Term(term.coefficient, term.pi_power, term.e_power, term.radicand, if k == 0 then others else others + [Power(root, k)])
+}
+# each root's powers in a and b added
+powers_merged(a: list<Power>, b: list<Power>): list<Power> := {
+	merged = a
+	for p in b {
+		at = merged.index_where(q => same_object(q.root, p.root))
+		if at == 0 { merged = merged + [p] } else { merged = merged.filter(q => not same_object(q.root, p.root)) + [Power(p.root, merged#at.exponent + p.exponent)] }
+	}
+	merged
+}
+# c·√r·π^a·ℯ^x·… with the square factors of r taken out: those up to ∛r by trial, the rest a square or square free
+term_of(coefficient: Exact, pi_power: Exact, e_power: Real, radicand: int, powers: list<Power>): Term := {
+	if radicand > LARGEST_EXACT_RADICAND { raise "reals: √${radicand} is past ${LARGEST_EXACT_RADICAND}: take float(x)" }
+	outside = 1
+	single = 1
+	rest = radicand
+	factor = 2
+	while factor * factor * factor <= radicand {
+		while rest % factor == 0 {
+			rest = rest ÷ factor
+			if single % factor == 0 { single = single ÷ factor; outside *= factor } else { single *= factor }
+		}
+		factor += 1
+	}
+	whole = round(√float(rest))
+	if whole * whole == rest { outside *= whole; rest = 1 }
+	Term(coefficient * outside, pi_power, e_power, single * rest, powers)
+}
+# two roots without square factors share their common factor g: √(g·a)·√(g·b) is g·√(a·b)
+times(a: Term, b: Term): Term := {
+	common = gcd(a.radicand, b.radicand)
+	term_of(a.coefficient * b.coefficient * common, a.pi_power + b.pi_power, a.e_power + b.e_power, (a.radicand ÷ common) * (b.radicand ÷ common), powers_merged(a.powers, b.powers))
+}
+# 1 / (c·√r·π^a·ℯ^x) is √r / (c·r) · π^-a · ℯ^-x: the root rises above the fraction line; a term with roots has none
+inverse(t: Term): Term := Term(exact(1) / (t.coefficient * t.radicand), exact(0) - t.pi_power, -t.e_power, t.radicand, [])
+invertible(t: Term): bool := t.powers is empty
+multiplied(a: list<Term>, b: list<Term>): list<Term> := summed(a.flat_map(left => b.map(right => times(left, right))))
+# a sum's terms each times one term
+each_times(terms: list<Term>, by: Term): list<Term> := summed(terms.map(term => times(term, by)))
+# the sum below the line, 1 for a whole sum
+lines(x: Real): list<Term> := if x.below is empty then [ONE_TERM] else x.below
+below_product(a: Real, b: Real): list<Term> := if a.below is empty then b.below else if b.below is empty then a.below else multiplied(a.below, b.below)
+
+# --- zero: a sum without roots is zero only when it has no terms; one with roots when its deepest root α is a root of
+# the greatest common divisor of α's polynomial and the sum read as a polynomial in α
+
+vanishes(terms: list<Term>): bool := {
+	formal = formally_vanishes(terms)
+	if formal or not is_opaque(terms) then formal else not separated(Real(terms, []))
+}
+formally_vanishes(terms: list<Term>): bool := {
+	if terms is empty { return yes }
+	roots = terms.flat_map(t => t.powers.map(p => p.root)).filter(is_algebraic)
+	if roots is empty { return no }
+	top = roots.fold(roots[0], (deepest, root) => if root.depth > deepest.depth then root else deepest)
+	in_top = (0 upto degree(top)).map(j => Real(summed(terms.filter(t => power_of(t, top) == j).map(t => with_power(t, top, 0))), []))
+	common = gcd(top.polynomial.map(c => Real(c, [])), in_top)
+	#common > 1 and has_root(common, top)
+}
+# whether a sum holds a function value, whose relations (sin² + cos² = 1, ℯ^log(2) = 2) its terms do not show
+is_opaque(terms: list<Term>): bool := not terms.filter(t => not t.powers.filter(p => p.root.opaque) is empty or is_opaque(t.e_power.terms + t.e_power.below)) is empty
+# whether a real's bounds exclude 0 by MOST_DIGITS
+separated(x: Real): bool := {
+	digits = FIRST_DIGITS
+	while digits <= MOST_DIGITS {
+		found = bounds(x, digits)
+		if found != ø and not contains_zero(found!) { return yes }
+		digits *= 2
+	}
+	no
+}
+power_of(t: Term, root: Root): int := {
+	at = t.powers.index_where(p => same_object(p.root, root))
+	if at == 0 then 0 else t.powers#at.exponent
+}
+# whether the root is one of the polynomial's, a divisor of its own: the divisor changes sign between its bounds
+has_root(divisor: list<Real>, root: Root): bool := {
+	if root.low == root.high { return evaluate(divisor, real(root.low)) == ZERO }
+	sign(evaluate(divisor, real(root.low))) != sign(evaluate(divisor, real(root.high)))
+}
+
+# --- making reals
+
+/* the fraction of two sums, as plain as it goes: a single term below divides each term above; a sum above that is a
+   term times the sum below is that term; else the sum below starts with coefficient 1 */
+fraction(above: list<Term>, below: list<Term>): Real := {
+	if below is empty { return Real(above, []) }
+	if vanishes(below) { raise "division by zero" }
+	if above is empty { return ZERO }
+	if not invertible(below[0]) { return Real(above, below) }
+	if #below == 1 { return Real(each_times(above, inverse(below[0])), []) }
+	ratio = times(above[0], inverse(below[0]))
+	if summed(above + negated(each_times(below, ratio))) is empty { return Real([ratio], []) }
+	lead = Term(exact(1) / below[0].coefficient, exact(0), ZERO, 1, [])
+	Real(each_times(above, lead), each_times(below, lead))
+}
+real(x: Exact): Real := Real(summed([Term(x, exact(0), ZERO, 1, [])]), [])
+real(n: int): Real := real(exact(n))
+exact_pi := Real([Term(exact(1), exact(1), ZERO, 1, [])], [])
+exact_tau := 2 * exact_pi
+# ℯ^x, for every real x: ℯ^(q·log(b)) of a rational q is b^q
+exp(x: Real): Real := {
+	if not (x.below is empty) { return Real([Term(exact(1), exact(0), x, 1, [])], []) }
+	logs = x.terms.filter(is_rational_log)
+	rest = x.terms.filter(t => not is_rational_log(t))
+	logs.fold(Real([Term(exact(1), exact(0), Real(rest, []), 1, [])], []), (product, t) => product * rational_power(t.powers[0].root.argument, real(t.coefficient))!)
+}
+# q·log(b) for a rational q
+is_rational_log(t: Term): bool := #t.powers == 1 and t.powers[0].exponent == 1 and t.powers[0].root.function == Function.logarithm and t.radicand == 1 and t.pi_power == 0 and t.e_power.terms is empty
+exact_e := exp(real(1))
+has_roots(x: Real): bool := not ((x.terms + x.below).filter(t => not (t.powers is empty)) is empty)
+# the rational a real is, ø for any other; refused for a real with roots, where that is not decided yet
+rational(x: Real): Exact? := {
+	if has_roots(x) { raise "reals: whether ${text(x)} is rational is not decided: it holds a root of a sum" }
+	if not (x.below is empty) or #x.terms > 1 { return ø }
+	if x.terms is empty then exact(0) else if is_rational(x.terms[0]) then x.terms[0].coefficient else ø
+}
+
+# --- arithmetic
+
+-(x: Real): Real := Real(negated(x.terms), x.below)
++(a: Real, b: Real): Real := {
+	if a.terms is empty { return b }
+	if b.terms is empty { return a }
+	fraction(summed(multiplied(a.terms, lines(b)) + multiplied(b.terms, lines(a))), below_product(a, b))
+}
+-(a: Real, b: Real): Real := a + -b
+*(a: Real, b: Real): Real := fraction(multiplied(a.terms, b.terms), below_product(a, b))
+/(a: Real, b: Real): Real := fraction(multiplied(a.terms, lines(b)), multiplied(lines(a), b.terms))
+# a whole power by squaring: √3² is 3, π² is π², (√2 + √3)² is 5 + 2√6; a negative one the reciprocal's
+^(x: Real, k: int): Real := if k < 0 then real(1) / x ^ (0 - k) else if k == 0 then real(1) else power(x, k)
+# ℯ^x ^ y is ℯ^(x·y) for every real y; any real to a rational power p/k is root(x, k) ^ p; ø for any other power
+rational_power(x: Real, y: Real): Real? := {
+	if is_exponential(x) { return exp(x.terms[0].e_power * y) }
+	power = if has_roots(y) then ø else rational(y)
+	if power == ø then ø else root(x, int(denominator(power!))) ^ int(numerator(power!))
+}
+# whether x is ℯ^something alone
+is_exponential(x: Real): bool := x.below is empty and #x.terms == 1 and x.terms[0].coefficient == 1 and x.terms[0].pi_power == 0 and x.terms[0].radicand == 1 and x.terms[0].powers is empty
+
+# √(n/d · π^a · ℯ^x) is √(n·d)/d · π^(a/2) · ℯ^(x/2): a perfect square's root whole, any other kept as √(n·d); of any
+# other real a new root
+√(x: Real): Real := root(x, 2)
+# a whole number's root: √16 is 4, √8 is 2√2, √2 stays √2, so √2 * √2 is 2
+√(n: int): Real := √real(n)
+# the real k-th root: of a negative number only for an odd k, -root(-x, k)
+root(x: Real, k: int): Real := {
+	if k < 1 { raise "reals: no ${k}th root" }
+	if k == 1 or x.terms is empty { return x }
+	if sign(x) < 0 {
+		if k % 2 == 0 { raise "reals: ${text(x)} is negative and has no real ${root_sign(k)}" }
+		return -root(-x, k)
+	}
+	if x.below is empty and #x.terms == 1 { return monomial_root(x.terms[0], k) }
+	# (a/b)^(1/k) is (a·b^(k-1))^(1/k) / b
+	inside = multiplied(x.terms, (Real(lines(x), []) ^ (k - 1)).terms)
+	fraction(new_root(inside, k).terms, x.below)
+}
+root(n: int, k: int): Real := root(real(n), k)
+# the k-th root of a positive term: π's and ℯ's powers divided by k; a square root of a rational a radicand, a perfect
+# power's root rational, any other a new root of the rest
+monomial_root(t: Term, k: int): Real := {
+	outside = Real([Term(exact(1), t.pi_power / k, t.e_power / real(k), 1, [])], [])
+	n = numerator(t.coefficient)
+	d = denominator(t.coefficient)
+	algebraic = t.radicand == 1 and t.powers is empty
+	if algebraic and whole_root(n * d ^ (k - 1), k) ^ k == n * d ^ (k - 1) { return outside * real(whole_root(n * d ^ (k - 1), k) / d) }
+	if algebraic and k == 2 and n * d <= exact(LARGEST_EXACT_RADICAND) { return Real([term_of(exact(1) / d, t.pi_power / 2, t.e_power / real(2), int(n * d), [])], []) }
+	outside * new_root([Term(t.coefficient, exact(0), ZERO, t.radicand, t.powers)], k)
+}
+# α with αᵏ the positive sum s, between the k-th roots of s's rational bounds
+new_root(s: list<Term>, k: int): Real := {
+	digits = FIRST_DIGITS
+	inner = bounds(Real(s, []), digits)
+	while inner == ø or not (exact(0) < inner!.low) {
+		digits *= 2
+		inner = bounds(Real(s, []), digits)
+	}
+	scale = exact(10) ^ digits
+	low = whole_root(floor(inner!.low * scale ^ k), k) / scale
+	high = (whole_root(ceil(inner!.high * scale ^ k), k) + 1) / scale
+	no_terms: list<Term> = []
+	polynomial = [negated(s)] + (1 upto k).map(i => no_terms) + [[ONE_TERM]]
+	root = Root(depth_over(s), polynomial, low, high, yes, root_sign(k) + operand_text(sum_text(s)), Function.algebraic, ZERO, is_opaque(s))
+	Real([power_term(root, 1)], [])
+}
+root_sign(k: int): text := if k <= #ROOT_SIGNS + 1 then ROOT_SIGNS#(k - 1) else superscript(k) + "√"
+# one more than the deepest root a sum holds
+depth_over(terms: list<Term>): int := 1 + terms.flat_map(t => t.powers.map(p => p.root.depth)).fold(0, (deepest, d) => max(deepest, d))
+
+# sin(n·π/2): 0, 1, 0, -1 around the circle
+half_turn_sine(n: int): int := [0, 1, 0, -1][((n % 4) + 4) % 4]
+
+# --- the number sets: `√2 ∈ ℚ` is no, `3 ∈ ℕ` yes
+
+enum NumberSet { ℕ, ℤ, ℚ, ℝ }
+in(x: Real, set: NumberSet): bool := {
+	if set == ℝ { return yes }
+	value = rational(x)
+	whole = value != ø and is_whole(value!)
+	if set == ℚ then value != ø else if set == ℤ then whole else whole and not (value! < exact(0))
+}
+in(x: Exact, set: NumberSet): bool := real(x) in set
+in(n: int, set: NumberSet): bool := real(n) in set
+
+# TODO (card library-widening) one widening instead of these pairs
+# an int on either side is the real it is
++(a: Real, b: int): Real := a + real(b)
++(a: int, b: Real): Real := real(a) + b
+-(a: Real, b: int): Real := a - real(b)
+-(a: int, b: Real): Real := real(a) - b
+*(a: Real, b: int): Real := a * real(b)
+*(a: int, b: Real): Real := real(a) * b
+/(a: Real, b: int): Real := a / real(b)
+/(a: int, b: Real): Real := real(a) / b
+
+# --- comparing
+
+# equal where the sums cross-multiplied are zero: by Schanuel's theorem no other terms cancel
+==(a: Real, b: Real): bool := vanishes(summed(multiplied(a.terms, lines(b)) + negated(multiplied(b.terms, lines(a)))))
+!=(a: Real, b: Real): bool := not (a == b)
+==(a: Real, b: int): bool := a == real(b)
+==(a: Real, b: Exact): bool := a == real(b)
+# -1, 0 or 1: equal reals are equal, others by their difference's bounds, refined until they tell
+order(a: Real, b: Real): int := sign(a - b)
+<(a: Real, b: Real): bool := order(a, b) < 0
+# -1, 0 or 1: a nonzero real's bounds exclude 0 once they are narrow enough
+sign(x: Real): int := {
+	if vanishes(x.terms) { return 0 }
+	digits = FIRST_DIGITS
+	while yes {
+		found = bounds(x, digits)
+		if found != ø and exact(0) < found!.low { return 1 }
+		if found != ø and found!.high < exact(0) { return -1 }
+		digits *= 2
+	}
+	0
+}
+
+# --- rational bounds: a real lies between low and high, both rational; digits decides how close they come
+
+class Bounds { low: Exact, high: Exact }
+# π and ℯ between rational bounds, and the scale the bounds are rounded out to
+class Constants { pi: Bounds, e: Bounds, log2: Bounds, scale: Exact }
+
+point(x: Exact): Bounds := Bounds(x, x)
++(a: Bounds, b: Bounds): Bounds := Bounds(a.low + b.low, a.high + b.high)
+*(a: Bounds, b: Bounds): Bounds := {
+	corners = [a.low * b.low, a.low * b.high, a.high * b.low, a.high * b.high]
+	Bounds(corners.fold(corners[0], (least, c) => if c < least then c else least), corners.fold(corners[0], (most, c) => if most < c then c else most))
+}
+# 1 / b for bounds without 0
+reciprocal(b: Bounds): Bounds := Bounds(exact(1) / b.high, exact(1) / b.low)
+contains_zero(b: Bounds): bool := not (exact(0) < b.low or b.high < exact(0))
+# b to a whole power by squaring, each product rounded outward to the scale
+raised(b: Bounds, k: int, c: Constants): Bounds := {
+	if k < 0 { return outward(reciprocal(raised(b, 0 - k, c)), c) }
+	result = point(exact(1))
+	square = b
+	rest = k
+	while rest > 0 {
+		if rest % 2 == 1 { result = outward(result * square, c) }
+		rest = rest ÷ 2
+		if rest > 0 { square = outward(square * square, c) }
+	}
+	result
+}
+# rounded outward to the scale, so the ends keep few digits
+outward(b: Bounds, c: Constants): Bounds := Bounds(floor(b.low * c.scale) / c.scale, ceil(b.high * c.scale) / c.scale)
+
+# x between rational bounds, ø while a sum below the line still has 0 in its bounds
+bounds(x: Real, digits: int): Bounds? := bounds(x, constants(digits + GUARD_DIGITS))
+bounds(x: Real, c: Constants): Bounds? := {
+	above = sum_bounds(x.terms, c)
+	if above == ø or x.below is empty { return above }
+	below = sum_bounds(x.below, c)
+	if below == ø or contains_zero(below!) { return ø }
+	outward(above! * reciprocal(below!), c)
+}
+sum_bounds(terms: list<Term>, c: Constants): Bounds? := {
+	total = point(exact(0))
+	for term in terms {
+		found = term_bounds(term, c)
+		if found == ø { return ø }
+		total = total + found!
+	}
+	total
+}
+term_bounds(t: Term, c: Constants): Bounds? := {
+	result = point(t.coefficient)
+	if t.radicand != 1 { result = outward(result * root_bounds(point(exact(t.radicand)), 2, c), c) }
+	if not (t.pi_power == 0) { result = outward(result * root_bounds(raised(c.pi, int(numerator(t.pi_power)), c), int(denominator(t.pi_power)), c), c) }
+	if not (t.e_power.terms is empty) {
+		exponent = bounds(t.e_power, c)
+		if exponent == ø { return ø }
+		result = outward(result * Bounds(exp_bounds(exponent!.low, c).low, exp_bounds(exponent!.high, c).high), c)
+	}
+	for p in t.powers {
+		value = root_value_bounds(p.root, c)
+		if value == ø { return ø }
+		result = outward(result * raised(value!, p.exponent, c), c)
+	}
+	result
+}
+# a root's bounds: an algebraic one narrowed, a function value's from its argument's
+root_value_bounds(root: Root, c: Constants): Bounds? := {
+	if is_algebraic(root) { return narrowed(root, c) }
+	argument = bounds(root.argument, c)
+	if argument == ø { return ø }
+	if root.function == Function.sine { return sine_bounds(argument!, c) }
+	if root.function == Function.cosine { return sine_bounds(argument! + Bounds(c.pi.low / 2, c.pi.high / 2), c) }
+	if not (exact(0) < argument!.low) { return ø }
+	Bounds(log_bounds(argument!.low, c).low, log_bounds(argument!.high, c).high)
+}
+# sin of every number in b: sin at the middle, moved by whole turns near 0, give or take half b's width and the turns'
+# error, as sin changes no faster than its argument
+sine_bounds(b: Bounds, c: Constants): Bounds := {
+	middle = (b.low + b.high) / 2
+	pi = (c.pi.low + c.pi.high) / 2
+	turns = round(middle / (2 * pi))
+	near = round((middle - 2 * turns * pi) * c.scale) / c.scale
+	slack = (b.high - b.low) / 2 + abs(2 * turns) * (c.pi.high - c.pi.low) + exact(1) / c.scale
+	at = sine_series(near, c)
+	low = at.low - slack
+	high = at.high + slack
+	Bounds(if low < exact(-1) then exact(-1) else low, if exact(1) < high then exact(1) else high)
+}
+# sin(x) for |x| up to about π by its series x - x³/3! + x⁵/5! - …, in whole numbers at the scale: each term floored
+# for the low end and ceiled for the high one, the rest of the alternating series below the last term left out
+sine_series(x: Exact, c: Constants): Bounds := {
+	if x < exact(0) {
+		mirrored = sine_series(exact(0) - x, c)
+		return Bounds(exact(0) - mirrored.high, exact(0) - mirrored.low)
+	}
+	square = x * x
+	low_step = floor(x * c.scale)
+	high_step = ceil(x * c.scale)
+	low = low_step
+	high = high_step
+	k = 1
+	while exact(2) <= high_step {
+		divisor = denominator(square) * exact((2 * k) * (2 * k + 1))
+		low_step = low_step * numerator(square) ÷ divisor
+		high_step = ceil(high_step * numerator(square) / divisor)
+		if k % 2 == 1 { low = low - high_step; high = high - low_step } else { low = low + low_step; high = high + high_step }
+		k += 1
+	}
+	Bounds((low - exact(2)) / c.scale, (high + exact(2)) / c.scale)
+}
+magnitude(b: Bounds): Exact := if abs(b.low) < abs(b.high) then abs(b.high) else abs(b.low)
+# log(r) for a positive rational r: r halved or doubled into [1, 2) k times, k·log(2) + 2·atanh((r - 1)/(r + 1))
+log_bounds(r: Exact, c: Constants): Bounds := {
+	k = 0
+	rest = r
+	while not (rest < exact(2)) { rest = rest / 2; k += 1 }
+	while rest < exact(1) { rest = rest * 2; k -= 1 }
+	half_log = atanh_bounds((rest - 1) / (rest + 1), c)
+	outward(point(exact(k)) * c.log2 + point(exact(2)) * half_log, c)
+}
+# atanh(z) for 0 <= z <= 1/3 by its series z + z³/3 + z⁵/5 + …, in whole numbers at the scale, the rest below twice
+# the last power left out
+atanh_bounds(z: Exact, c: Constants): Bounds := {
+	square = z * z
+	low_power = floor(z * c.scale)
+	high_power = ceil(z * c.scale)
+	low = exact(0)
+	high = exact(0)
+	k = 0
+	while exact(2) <= high_power {
+		low = low + low_power ÷ exact(2 * k + 1)
+		high = high + ceil(high_power / exact(2 * k + 1))
+		low_power = low_power * numerator(square) ÷ denominator(square)
+		high_power = ceil(high_power * numerator(square) / denominator(square))
+		k += 1
+	}
+	Bounds(low / c.scale, (high + exact(4)) / c.scale)
+}
+# the k-th root of positive bounds, rounded outward to the scale
+root_bounds(b: Bounds, k: int, c: Constants): Bounds := {
+	if k == 1 { return b }
+	Bounds(whole_root(floor(b.low * c.scale ^ k), k) / c.scale, (whole_root(ceil(b.high * c.scale ^ k), k) + 1) / c.scale)
+}
+# ⌊ᵏ√n⌋ of a whole number, by Newton's steps from above
+whole_root(n: Exact, k: int): Exact := {
+	if n < exact(2) { return n }
+	guess = exact(10) ^ ((#text(n) + k - 1) ÷ k)
+	next = ((k - 1) * guess + n ÷ guess ^ (k - 1)) ÷ exact(k)
+	while next < guess {
+		guess = next
+		next = ((k - 1) * guess + n ÷ guess ^ (k - 1)) ÷ exact(k)
+	}
+	guess
+}
+# the root's bounds, narrowed in place until they are as narrow as the scale: a Newton step from the middle, kept
+# when the polynomial changes sign around it, else a halving
+narrowed(root: Root, c: Constants): Bounds := {
+	polynomial = root.polynomial.map(s => Real(s, []))
+	while exact(1) < (root.high - root.low) * c.scale {
+		if not newton_narrowed(root, polynomial, c) { halved(root, polynomial) }
+	}
+	Bounds(root.low, root.high)
+}
+# -1, 0 or 1 where the root lies from x: 0 at it, -1 below it
+side(root: Root, polynomial: list<Real>, x: Exact): int := {
+	value = sign(evaluate(polynomial, real(x)))
+	if root.rising then value else 0 - value
+}
+halved(root: Root, polynomial: list<Real>) := {
+	middle = (root.low + root.high) / exact(2)
+	at = side(root, polynomial, middle)
+	if at == 0 { root.low = middle; root.high = middle } else if at > 0 { root.high = middle } else { root.low = middle }
+}
+# x - p(x)/p'(x) from the middle, its error about the square of the bounds' width: the bounds that close around it
+# kept, if the polynomial's sign says the root is inside
+newton_narrowed(root: Root, polynomial: list<Real>, c: Constants): bool := {
+	middle = (root.low + root.high) / exact(2)
+	value = bounds(evaluate(polynomial, real(middle)), c)
+	slope = bounds(evaluate(derivative(polynomial), real(middle)), c)
+	if value == ø or slope == ø or contains_zero(slope!) { return no }
+	width = root.high - root.low
+	reach = width * width + exact(1) / c.scale
+	guess = middle - (value!.low + value!.high) / (slope!.low + slope!.high)
+	low = floor((guess - reach) * c.scale) / c.scale
+	high = ceil((guess + reach) * c.scale) / c.scale
+	if not (root.low < low and high < root.high) or (high - low) * exact(2) > width { return no }
+	if side(root, polynomial, low) >= 0 or side(root, polynomial, high) <= 0 { return no }
+	root.low = low
+	root.high = high
+	yes
+}
+
+# π by Machin's formula, π = 16·atan(1/5) - 4·atan(1/239), and ℯ by its series, at the scale 10^digits
+# the constants made so far, by their digits: each made once
+class Made { digits: list<int>, constants: list<Constants> }
+MADE := Made([], [])
+constants(digits: int): Constants := {
+	at = MADE.digits.index_where(d => d == digits)
+	if at > 0 { return MADE.constants#at }
+	made = constants_made(digits)
+	MADE.digits = MADE.digits + [digits]
+	MADE.constants = MADE.constants + [made]
+	made
+}
+constants_made(digits: int): Constants := {
+	scale = exact(10) ^ digits
+	fifth = atan_scaled(5, scale)
+	far = atan_scaled(239, scale)
+	pi = Bounds((exact(16) * fifth.low - exact(4) * far.high) / scale, (exact(16) * fifth.high - exact(4) * far.low) / scale)
+	unmade = Constants(pi, series_bounds(scale, scale), point(exact(0)), scale)
+	Constants(pi, unmade.e, point(exact(2)) * atanh_bounds(exact(1, 3), unmade), scale)
+}
+# atan(1/inverse) times the scale between whole bounds: the series 1/x - 1/(3x³) + 1/(5x⁵) - …, each term floored
+# (off by under 2) and the rest of an alternating series below its first term left out
+atan_scaled(inverse: int, scale: Exact): Bounds := {
+	power = scale ÷ exact(inverse)
+	total = power
+	n = 1
+	while not (power == 0) {
+		power = power ÷ exact(inverse * inverse)
+		step = power ÷ exact(2 * n + 1)
+		total = if n % 2 == 1 then total - step else total + step
+		n += 1
+	}
+	Bounds(total - exact(2 * n + 1), total + exact(2 * n + 1))
+}
+# ℯ^(m / scale) for 0 <= m <= scale, between rational bounds: the series Σ gᵏ/k! at the scale, each term floored for
+# the low bound and ceiled for the high one, whose left out rest is below twice the last term
+series_bounds(m: Exact, scale: Exact): Bounds := {
+	low_step = scale
+	high_step = scale
+	low = scale
+	high = scale
+	k = 1
+	while not (high_step == 0) {
+		low_step = low_step * m ÷ (scale * exact(k))
+		high_step = ceil(high_step * m / (scale * exact(k)))
+		low = low + low_step
+		high = high + high_step
+		if high_step < exact(2) { high = high + exact(2); high_step = exact(0) }
+		k += 1
+	}
+	Bounds(low / scale, high / scale)
+}
+# ℯ^r for a rational r: ℯ to the whole part times the series of the rest
+exp_bounds(r: Exact, c: Constants): Bounds := {
+	whole = floor(r)
+	rest = r - whole
+	m_low = floor(rest * c.scale)
+	part = Bounds(series_bounds(m_low, c.scale).low, series_bounds(m_low + 1, c.scale).high)
+	outward(part * raised(c.e, int(whole), c), c)
+}
+
+# --- floats and digits
+
+float(t: Term): float := float(t.coefficient) * sqrt(float(t.radicand)) * float_power(PI_FLOAT, t.pi_power) * float_power(EULER_FLOAT, t.e_power) * t.powers.map(p => float(p.root) ^ p.exponent).fold(1.0, (product, f) => product * f)
+# a float to a real power: its whole part by multiplying, as exact as floats go, the rest by ^
+float_power(base: float, power: Exact): float := base ^ int(floor(power)) * (if is_whole(power) then 1.0 else base ^ float(power - floor(power)))
+float_power(base: float, power: Real): float := if has_roots(power) or rational(power) == ø then base ^ float(power) else float_power(base, rational(power)!)
+float(terms: list<Term>): float := terms.map(term => float(term)).sum
+float(x: Real): float := if x.below is empty then float(x.terms) else float(x.terms) / float(x.below)
+# the middle of the root's bounds, narrowed to a float's precision; a function value's the function's of its argument
+float(root: Root): float := {
+	if root.function == Function.sine { return sin(float(root.argument)) }
+	if root.function == Function.cosine { return cos(float(root.argument)) }
+	if root.function == Function.logarithm { return log(float(root.argument)) }
+	found = narrowed(root, constants(FIRST_DIGITS + GUARD_DIGITS))
+	float((found.low + found.high) / exact(2))
+}
+
+# the first count significant digits, rounded: from bounds narrow enough that both round alike. digits(exact_pi, 30)
+# is 3.14159265358979323846264338328
+digits(x: Real, count: int): text := {
+	if vanishes(x.terms) { return "0" }
+	precision = count + GUARD_DIGITS
+	while yes {
+		found = bounds(x, precision)
+		if found != ø and not contains_zero(found!) {
+			low = digits(found!.low, count)
+			if low == digits(found!.high, count) { return low }
+		}
+		precision *= 2
+	}
+	""
+}
+# a nonzero rational's first count significant digits, rounded half up
+digits(q: Exact, count: int): text := {
+	size = abs(q)
+	leading = decimal_magnitude(size)
+	decimals = count - 1 - leading
+	shown = floor(size * exact(10) ^ decimals + exact(1, 2))
+	(if q < exact(0) then "-" else "") + (if decimals > 0 then point_placed(shown, decimals) else text(shown * exact(10) ^ (0 - decimals)))
+}
+# the power of ten of a positive rational's leading digit: 8.28 is 0, 0.05 is -2, 314.1 is 2
+decimal_magnitude(q: Exact): int := {
+	power = 0
+	rest = q
+	while not (rest < exact(10)) { rest = rest / exact(10); power += 1 }
+	while rest < exact(1) { rest = rest * exact(10); power -= 1 }
+	power
+}
+# the digits of n with a decimal point before its last `decimals`: 828318 with 5 is 8.28318
+point_placed(n: Exact, decimals: int): text := {
+	written = text(n)
+	while #written <= decimals { written = "0" + written }
+	written[0:#written - decimals] + "." + written[#written - decimals:]
+}
+
+# --- text
+
+# 2 + 2π, √2 - π/2: a negative term after the first written with a minus; a sum below the line in parentheses,
+# 1/(1 + π)
+text(x: Real): text := {
+	above = sum_text(x.terms)
+	if x.below is empty { return above }
+	(if #x.terms > 1 then "(" + above + ")" else above) + "/" + (if #x.below > 1 then "(" + sum_text(x.below) + ")" else sum_text(x.below))
+}
+sum_text(terms: list<Term>): text := {
+	if terms is empty { return "0" }
+	shown = term_text(terms[0])
+	for t in terms.drop(1) {
+		shown += if t.coefficient < exact(0) then " - " + term_text(scaled(t, exact(-1))) else " + " + term_text(t)
+	}
+	shown
+}
+# a root's operand as written after its sign: √2, √(1 + √2)
+operand_text(written: text): text := if written.contains(" ") or written.contains("/") or written.contains("^") then "(" + written + ")" else written
+# π², ℯ: the positive whole powers of π and ℯ as written, or with `downward` the negative ones
+powers_text(t: Term, downward: bool): text := {
+	sign = if downward then -1 else 1
+	pi = if is_whole(t.pi_power * 2) then sign * int(floor(t.pi_power)) else 0
+	e = if e_halves(t) != ø then sign * int(floor(e_halves(t)!)) else 0
+	(if pi > 0 then power_text("π", pi) else "") + (if e > 0 then power_text("ℯ", e) else "")
+}
+# ℯ's power when it is a whole number of halves, as π's always is in the text
+e_halves(t: Term): Exact? := {
+	if has_roots(t.e_power) { return ø }
+	q = rational(t.e_power)
+	if q != ø and is_whole(q! * 2) then q else ø
+}
+# ℯ^x as written, b^y where x is y·log(b): ℯ^√2, 2^√2, π^ℯ
+exponential_text(x: Real): text := {
+	if not (x.below is empty and #x.terms == 1) { return "ℯ^" + operand_text(text(x)) }
+	logs = x.terms[0].powers.filter(p => p.root.function == Function.logarithm and p.exponent == 1)
+	if logs is empty { return "ℯ^" + operand_text(text(x)) }
+	base = logs[0].root
+	operand_text(text(base.argument)) + "^" + operand_text(text(Real([with_power(x.terms[0], base, 0)], [])))
+}
+# whether a rational is a whole number and a half
+is_half(q: Exact): bool := is_whole(q * 2) and not is_whole(q)
+# 2π, 3√2, √π, √(2π), 3/π, √2/π, 3π/4, ℯ²/π, √ℯ, ℯ^√2, √(1 + √2): negative powers of π and ℯ below the fraction line
+term_text(t: Term): text := {
+	halves = is_whole(t.pi_power * 2)
+	half_pi = is_half(t.pi_power)
+	half_e = e_halves(t) != ø and is_half(e_halves(t)!)
+	inside = (if t.radicand == 1 then "" else "${t.radicand}") + (if half_pi then "π" else "") + (if half_e then "ℯ" else "")
+	radical = if inside == "" then "" else if #inside > 1 and not (inside == "π" or inside == "ℯ") then "√(" + inside + ")" else "√" + inside
+	odd_powers = (if halves then "" else "π^(" + text(t.pi_power) + ")") + (if e_halves(t) != ø then "" else exponential_text(t.e_power))
+	roots = t.powers.map(p => if p.exponent == 1 then p.root.written else (if is_algebraic(p.root) then "(" + p.root.written + ")" else p.root.written) + superscript(p.exponent)).join("·")
+	n = numerator(t.coefficient)
+	d = denominator(t.coefficient)
+	power = powers_text(t, no) + radical + odd_powers + roots
+	below = powers_text(t, yes)
+	if below != "" {
+		above = if power == "" then text(n) else if n == 1 then power else if n == -1 then "-" + power else text(n) + power
+		return above + "/" + (if d == 1 then below else "(" + text(d) + below + ")")
+	}
+	over = if d == 1 then "" else "/" + text(d)
+	if power == "" then text(t.coefficient)
+	else if n == 1 then power + over
+	else if n == -1 then "-" + power + over
+	else text(n) + power + over
+}
+# a base raised to a power in superscript digits: π, π², π⁻¹
+power_text(base: text, power: int): text := if power == 1 then base else base + superscript(power)
+superscript(n: int): text := if n < 0 then "⁻" + superscript(0 - n) else if n < 10 then SUPERSCRIPT_DIGITS#(n + 1) else superscript(n ÷ 10) + superscript(n % 10)
+
+# --- Lean: a Real as the source of its twin in ~/dev/script/lean4/hyper Hyper/PiERadicalField.lean, a RadicalFraction,
+# so Lean can check a result wap computed: `example : <lean(x)> = sqrt 2 * pi := by native_decide`; refused for a real
+# with roots or a power of ℯ that is not rational, which have no Lean twin there
+
+lean(x: Real): text := "(" + lean(x.terms) + ") / (" + lean(lines(x)) + ")"
+lean(terms: list<Term>): text := if terms is empty then "0" else terms.map(term => lean(term)).join(" + ")
+lean(t: Term): text := {
+	if not (t.powers is empty) or has_roots(t.e_power) or rational(t.e_power) == ø { raise "reals: ${term_text(t)} has no Lean twin in RadicalFraction" }
+	"ofPoly (RadicalPoly.single (⟨${t.radicand}, by native_decide⟩, (${text(t.pi_power)} : ℚ), (${text(rational(t.e_power)!)} : ℚ)) (${text(t.coefficient)} : ℚ))"
+}
+
+

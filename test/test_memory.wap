@@ -1,0 +1,6 @@
+# lib/memory.wap: bytes copied into the program's memory and read back
+use memory
+use test.check
+
+check("copy writes bytes and counts them", memory.copy([7, 8, 9], 60000), 3)
+check("slice reads the bytes back", memory.slice(60000, 60003), [7, 8, 9])

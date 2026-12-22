@@ -1,0 +1,19 @@
+# the examples of wiki/data.md: groupings denote the same list
+use test.check
+
+check("braces, brackets and round brackets of spaced values denote the same list", {1 2 3} == [1 2 3] and [1 2 3] == (1 2 3), yes)
+pet = cat{x: 1, "t"}
+check("a tag no class names is data: its entries read by key", pet.x, 1)
+check("a tag shows as written", "${pet}", "cat{x: 1, \"t\"}")
+check("a tag written inside a tag is read by its name", a{ b: 2, c{ d: 3 } }.c.d, 3)
+check("a map inside a map is read by its keys", {b: 2, c: {d: 3}}.c.d, 3)
+check("data names its own node sideways", r{ left{ v: 1 }, right{ peer: left } }.right.peer.v, 1)
+linked = a{ b: 2, c{ parent: a } }
+check("data naming a node it stands in holds a cycle", linked.c.parent.b, 2)
+check("data holding a cycle shows its back reference by name", "${linked}", "a{b: 2, c{parent: a}}")
+twins = a{ q{ n: 1 }, c{ q{ n: 2 } }, d{ second: q#2, picked: (q where it.n == 1)#1 } }
+check("a name of several nodes of the data is the list of them", [twins.d.second.n, twins.d.picked.n], [2, 1])
+check("that list holds the very nodes", twins.d.second == twins.c.q, yes)
+spaced = a{ q{ n: 1 } c{ q{ n: 2 } } d{ here: q#1, there: q#2 } }
+check("nodes separated by spaces name each other as nodes with commas do", [spaced.d.here.n, spaced.d.there.n], [1, 2])
+check("nodes separated by spaces are the list of them", "${{ peter{age: 1} karl{age: 2} }}", "[peter{age: 1}, karl{age: 2}]")

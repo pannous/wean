@@ -1,0 +1,226 @@
+# Types declared other ways, as Record (wap/kernel/forms.wap Record; wiki/class.md): the spellings wap's own source
+# uses.
+
+# a class, its fields typed names, a field's default after `=` (wiki/class.md), then its methods; the rule writes its
+# constructor, a field with a default left out of a call taking it, the instance as data, and each method as a function
+# whose first parameter, self, is the instance, so `p.size()` calls size(p) and `p.size` too; and text, the instance in
+# its constructor form, `P{x: 3}`, each field shown by its own type's show, which a class's own text replaces, its
+# show the text, so a list of instances shows each by the class's text, the shown fields a list<text> even where there are
+# none; and fields, the field names in order
+# (wiki/reflection.md)
+# DEBT: the class rule's helper words (`member_as "field"`, `member_of`, `member_named`, `shown_case`) are ordinary words,
+#   so a program writing them is rewritten too. Fix: words only rule files may write get a private word in the reader.
+# A required word (wiki/trait.md) is a member without a body; its result is any if it declares none.
+rule class $name { $before... ($word($parameters...)) $after... } => class $name { $before... ($word($parameters...): any) $after... }
+rule class $name { $members... } => instances $name [$members...]
+# a trait (wiki/trait.md) is a protocol whatever its members: its words, their default bodies and its fields
+rule trait $name { $before... ($word($parameters...)) $after... } => trait $name { $before... ($word($parameters...): any) $after... }
+rule trait $name { $members... } => trait_held $name Symbol("words_$name") Symbol("held_$name") [$members...]
+# a class extending another, `class B extends A {…}`, `class B < A {…}` or `class B: A {…}` (wiki/class.md,
+# wiki/trait.md): A's fields, then its own
+# `square: shape {…}` reads as a key whose value is the phrase of the base and the members.
+pattern Claim = $base { $members... }
+rule class $name: Claim($base, $members...) => class $name extends $base { $members... }
+rule class $name < $base { $members... } => class $name extends $base { $members... }
+rule class $name extends $base: class { $members... } => inherited $name $base [$members...]
+# a class of fields below a type of no class, a type with arguments, `class Range < list<int>`, keeps its own struct
+# and is seen as its base through the word it declares @read (wiki/conversion.md "a range is a list of its numbers")
+rule class $name extends $base: Key { $members... } => class @extends($base) $name { $members... }
+# the class's name says what it extends, `@extends(A)`, so its values are values of A (wiki/class.md)
+rule inherited $name Record($base, [$fields...], []) [$members...] => class @extends($base) $name { $fields... $members... }
+# a protocol base, its record annotated so: the class claims it, the protocol's function of it, `shape(s)`, which the
+# typing refuses where the class lacks a word of the protocol, boxing the class as any other value of it is boxed
+rule inherited $name @protocol Record($base, $fields, []) [$members...] => class $name { $members... }; Symbol("$base")(self: $name): Symbol("held_$base") := Symbol("held_$base")(self)
+rule inherited $name Record($base, $fields, $cases) [$members...] => refuse "a class extends a class, never an enum: an enum's cases are its values"
+# a class with a required word is a protocol (wiki/trait.md), its record annotated so: it has no instances of its own,
+# so no constructor, text or show, only words, some with a default body, and fields a class doing it has; any other
+# class has its fields and all three
+rule instances $name [$before..., ($word($parameters...): $type), $after...] => trait_held $name Symbol("words_$name") Symbol("held_$name") [$before...] ($word($parameters...): $type) [$after...]
+rule instances $name [$members...] => Record($name, [(member_as "field" $members)...], []); constructed $name [$members...]; text(self: $name): text := "$name{" + join([(member_as "shown" $members)...] as list<text>, ", ") + "}"; show(self: $name): text := text(self); fields(self: $name): list<text> := [(member_as "named" $members)...]; methods(self: $name): list<text> := [(member_as "method_named" $members)...]; dir(self: $name): list<text> := fields(self) + methods(self); copy(self: $name, shallow: bool = no): $name := $name{(member_as "copied" $members)...}; (member_as "method" $name $members)...
+# a class with an init is made by it (wiki/class.md "init is the constructor"): its fields' defaults, then init run on
+# them with the call's arguments, `P(3)` of `init(v: int) := { x = v * 2 }`; any other class by its fields
+rule constructed $name [$before..., (init(($parameter: $type)...) := $body), $after...] => ($name(($parameter: $type)...): $name := { made = $name{(member_as "default" $before)..., (member_as "default" $after)...}; init(made, ($parameter)...); made })
+rule constructed $name [$members...] => ($name((member_as "parameter" $members)...) := $name{(member_as "given" $members)...})
+# What a class's member writes in each part of the class rule: a method its function, a field with a default its
+# parameter as written, any other field what member_of writes for that part; a member a part does not take writes
+# nothing
+rule member_as "method" $name ($method($parameters...) as $type := $body) => member_as "method" $name ($method($parameters...): $type := $body)
+rule member_as "method" $name ($method($parameters...): $type := $body) => ($method(self: $name, $parameters...): $type := $body)
+rule member_as "method" $name ($method($parameters...) := $body) => ($method(self: $name, $parameters...) := $body)
+rule member_as "method" $name $member => ()
+# GUESS (notes/theory.md "Values whose type is open at the call"): a trait and its value held with its words. The protocol's record is a field per
+# required word, a function type taking the protocol first, the conforming value's own; it names its held class,
+# `@held(held_shape)`, which a trait in a value's place is (`list<shape>`, core/type_notation.wap). The words class
+# has a field per word, the trait's place made any; the held class a value and its words, naming the trait it holds,
+# `@holds(shape)`; its one-value maker `held_shape(x: T)` boxes any value (typed anew for each T, so each lambda
+# reaches T's own word or the trait's default), and a value of a type doing the trait is boxed by it where the held
+# class is wanted (core/analyze/fits.wap); a forwarder per word reads the field, so a word called on a held value
+# picks it as the most specific. A typed default body is a word of the held value too, so a type's own word replaces
+# it there as it does where the type is known; an untyped one reaches a held value through the forwarders
+# the trait's members before its first required word, that word and the rest, as one list
+rule trait_held $name $words $held [$before...] $required [$after...] => trait_held $name $words $held [$before..., $required, $after...]
+rule trait_held $name $words $held [$members...] => @protocol Record(@held($held) $name, [(required_field $name $members)...], []); (abstract $members)...; Record($words, [(trait_word "words" $name $held $members)...], []); class @holds($name) $held { value: any; table: $words }; $held(value: T): $held := $held(value, $words{(trait_word "boxed" $name $held $members)...}); (trait_word "forwarded" $name $held $members)...; (default_word $name $members)...
+# a required word is the protocol's field of the function type taking the protocol first, the conforming value's own
+rule required_field $name ($word($parameters...): $type) => $word: (($name, $parameters...) -> $type)
+rule required_field $name ($field: $type) => $field: (($name) -> $type)
+rule required_field $name $member => ()
+# what a trait's word, required or with a default body, writes in each part: the words class's field, a function type
+# taking any and the parameters' types; the boxing's, its field of the words made as data, a lambda
+# over any and the word's parameters, each by its own name (a bare one an any), giving the word of the value as T; the
+# forwarder, calling the field as a value, so the call is the field's and no forwarder's
+# GUESS (unbuilt): the parameters' names and types read in one sequence, `((named_part $parameters): (typed_or_any $parameters))...`
+rule trait_word "words" $name $held ($word($parameters...): $type) => $word: ((any, (place_part "type" $name $parameters)...) -> $type)
+rule trait_word "boxed" $name $held ($word($parameters...): $type) => $word: ((v: any, ((named_part $parameters): (place_part "type" $name $parameters))...) => $word(value, (place_part "read" $name $parameters)...))
+rule trait_word "forwarded" $name $held ($word($parameters...): $type) => ($word(h: $held, (place_part "taken" $name $held $parameters)...): $type := { word = h.table.$word; word(h.value, (place_part "passed" $name $parameters)...) })
+# a default's receiver, its first parameter written bare (`describe(s) := area(s) * 2`, wiki/trait.md) or as the trait,
+# is the held value, so its held word takes the parameters after it; a default without a written result gives an any
+rule trait_word $part $name $held ($word($receiver: Symbol, $parameters...): $type := $body) => trait_word $part $name $held ($word($parameters...): $type)
+rule trait_word $part $name $held ($word(($receiver: $name), $parameters...): $type := $body) => trait_word $part $name $held ($word($parameters...): $type)
+rule trait_word $part $name $held ($word($parameters...): $type := $body) => trait_word $part $name $held ($word($parameters...): $type)
+rule trait_word $part $name $held ($word($parameters...) := $body) => trait_word $part $name $held ($word($parameters...): any := $body)
+# a field, read from the value as a word without parameters: `h.terms` of a held value calls its forwarder
+rule trait_word "words" $name $held ($field: $type) => $field: ((any) -> $type)
+rule trait_word "boxed" $name $held ($field: $type) => $field: ((v: any) => value.$field)
+rule trait_word "forwarded" $name $held ($field: $type) => ($field(h: $held): $type := { read = h.table.$field; read(h.value) })
+rule trait_word $part $name $held $member => ()
+# a default word, a function of the protocol that a type without its own word takes: its receiver, written bare as its
+# first parameter or typed as the protocol there, or else added as `self`
+rule default_word $name ($head := $body) => ((receiving $name $head) := $body)
+rule default_word $name $member => ()
+rule receiving $name ($word($receiver: Symbol, $parameters...): $type) => ($word($receiver: $name, $parameters...): $type)
+rule receiving $name ($word($receiver: Symbol, $parameters...)) => ($word($receiver: $name, $parameters...))
+rule receiving $name ($word(($receiver: $name), $parameters...): $type) => ($word($receiver: $name, $parameters...): $type)
+rule receiving $name ($word(($receiver: $name), $parameters...)) => ($word($receiver: $name, $parameters...))
+rule receiving $name ($word($parameters...): $type) => ($word(self: $name, $parameters...): $type)
+rule receiving $name ($word($parameters...)) => ($word(self: $name, $parameters...))
+# a parameter in the trait's place, written by the trait's name, `compare(other: Comparable)`: the words class takes it
+# as any, the boxing's lambda reads it as T, checked when the program runs (never `as`, which makes a T of another
+# value, a held crate a box), the forwarder takes it held and passes its value; any other as written
+rule place_part "type" $name ($n: $name) => any
+rule place_part "type" $name $parameter => (typed_or_any $parameter)
+rule place_part "read" $name ($n: $name) => alike(value, $n)
+rule place_part "read" $name $parameter => (named_part $parameter)
+rule place_part "taken" $name $held ($n: $name) => ($n: $held)
+rule place_part "taken" $name $held $parameter => $parameter
+rule place_part "passed" $name ($n: $name) => $n.value
+rule place_part "passed" $name $parameter => (named_part $parameter)
+# A parameter has a name and a type; an unwritten type is any.
+rule named_part ($n: $t) => $n
+rule named_part $n => $n
+rule typed_or_any ($n: $t) => $t
+rule typed_or_any $n => any
+# A protocol member is a required word, a word's default body or a field a class doing it has.
+rule abstract ($word($parameters...): $type) => ()
+rule abstract ($head := $body) => ()
+rule abstract ($field: $type) => ()
+rule abstract $member => refuse "a protocol holds words, `area()`, their default bodies and fields, `terms: list<int>`, never a value: a class doing it gives the values"
+rule member_as "parameter" ($field: $type = $default) => $field: $type = $default
+rule member_as "default" ($field: $type = $default) => $field: $default
+rule member_as "default" ($field: Symbol = $default) => $field: $default
+# A typed field keeps its default in the record, so a class extending it inherits the default (wiki/class.md).
+rule member_as "field" ($field: $type = $default) => $field: $type = $default
+rule member_as $part ($field: $type = $default) => member_of $part ($field: $type)
+rule member_as $part ($field: $type) => member_of $part ($field: $type)
+# a field given only its default, `at = 0`, has the default's type (wiki/class.md): declared and taken as written
+rule member_as "field" ($field: Symbol = $default) => $field = $default
+rule member_as "parameter" ($field: Symbol = $default) => $field = $default
+rule member_as $part ($field: Symbol = $default) => member_named $part $field
+# a method's name, for `p.methods` (wiki/reflection.md)
+rule member_as "method_named" ($method($parameters...) as $type := $body) => "$method"
+rule member_as "method_named" ($method($parameters...): $type := $body) => "$method"
+rule member_as "method_named" ($method($parameters...) := $body) => "$method"
+# A method is not a field; the rule refuses anything else rather than dropping it.
+rule member_as $part ($head := $body) => ()
+rule member_as $part $member => refuse "a class member is a field, `name: type` (`addresses: list<text>`) or `name = default`, or a method `name(…) := …`"
+# a field, its default left out, as its declaration and its constructor parameter; the other parts need its name only
+rule member_of "field" ($field: $type) => $field: $type
+rule member_of "parameter" ($field: $type) => $field: $type
+rule member_of $part ($field: $type) => member_named $part $field
+# a field's value given to the instance, and its show
+rule member_named "given" $field => $field: $field
+rule member_named "shown" $field => "$field: " + show(self.$field)
+rule member_named "named" $field => "$field"
+# a field of a copy: the field's own copy, or the field itself when the copy is shallow (wiki/reference.md)
+rule member_named "copied" $field => $field: copy(self.$field, shallow)
+rule member_named $part $field => ()
+
+# a generic enum or class, `enum list<T> {…}`, `class Pair<A, B> {…}` (wiki/enum.md "Arguments and result types"): its
+# letters go on its name, the same in every value, and each use names them or a value finds them
+# TODO (card rule-word-set) one rule `where $word in [enum, class]`
+rule enum $name<$letters...> { $cases... } => enum @parameters($letters...) $name { $cases... }
+rule class $name<$letters...> { $members... } => class @parameters($letters...) $name { $members... }
+# an enum whose header names the sort of its values, `enum False: Prop {}` (wiki/proposition.md): the sort goes on its
+# name, the way a class says what it extends; its parameters, `enum And(a: Prop, b: Prop): Prop`, too,
+# the same in all its values
+rule enum ($name($parameters...): Claim($sort, $cases...)) => sorted_enum $sort @inductive($sort) @parameters($parameters...) $name { $cases... }
+# an indexed header, `enum Even: nat -> Prop {…}`: the block binds tighter than the arrow, so the arrow is hoisted over it
+rule enum $name: ($index -> Claim($sort, $cases...)) => enum $name: Claim(($index -> $sort), $cases...)
+rule enum $name: Claim($sort, $cases...) => sorted_enum $sort @inductive($sort) $name { $cases... }
+# an enum of propositions, `enum And(a: Prop, b: Prop): Prop {…}`: its values are proofs, so it has no text, no
+# spelling and no equality, only its cases; an enum of any other sort is data
+# an indexed family, `enum Even: nat -> Prop` (wiki/proposition.md): its values are of the sort past its indices
+rule sorted_enum ($index -> $sort) $name { $cases... } => sorted_enum $sort $name { $cases... }
+rule sorted_enum Prop $name { $cases... } => Record($name, [], [(case_named $cases)...])
+rule sorted_enum $sort $name { $cases... } => enum $name { $cases... }
+# an enum, its cases a bare name, `Dime`, a name with fields, `Circle(r: float)`, or a name with its spelling,
+# `Error = "error"` (wiki/enum.md "Cases with spellings"); each case a value of the enum's type; its show by match over
+# the cases; its text, a case's spelling or else its name, and the case a text spells, `"error" as Level`
+rule enum $name { $cases... } => enum_of $name [$cases...]
+# a case's field written by its name alone, `Circle(r)` (wiki/pattern-matching.md), holds a value of any type
+rule enum_of $name [$before..., $case(($typed: $type)..., $field: Symbol, $rest...), $after...] => enum_of $name [$before..., $case(($typed: $type)..., $field: any, $rest...), $after...]
+rule enum_of $name [$cases...] => Record($name, [], [(case_named $cases)...]); @read text(self: $name): text := Case(self, (spelled_case $name $cases)...); Symbol("$name")(spelling: text): $name := { Case(spelling, (case_spelled $name $cases)...); raise("no case of $name is spelled " + spelling) }; ==(a: $name, b: text): bool := text(a) == b; indexed $name [$cases...]; recursor_of $name [$cases...]
+# a case as the record declares it, a spelling kept beside its name: `Colon = ":"` is `Colon: ":"`
+rule case_named ($case = $number: Number) => $case
+rule case_named ($case = $spelling) => ($case: $spelling)
+rule case_named $case => $case
+# the arm of an enum's text for one case, and of the case for a text: a case with a spelling has that spelling, a
+# case with fields its show, any other its name
+rule spelled_case $name ($case = $number: Number) => Arm($name.$case, "$case")
+rule spelled_case $name ($case = $spelling) => Arm($name.$case, $spelling)
+rule spelled_case $name $case: Symbol => Arm($name.$case, "$case")
+rule spelled_case $name $case($fields...) => shown_case $name $case($fields...)
+rule case_spelled $name ($case = $number: Number) => Arm("$case", Return($name.$case))
+rule case_spelled $name ($case = $spelling) => Arm($spelling, Return($name.$case))
+rule case_spelled $name $case: Symbol => Arm("$case", Return($name.$case))
+rule case_spelled $name $case($fields...) => Arm("$case", ø)
+# an enum of plain cases counts them from 0 (wiki/enum.md "Cases and numbers"): `Coin.Dime as int` 2 and `2 as Coin`
+# Dime, and shows a case by its name (prelude.wap show); a tagged union, a case with fields among them (wiki/variant.md),
+# has no count, so `3 as Node` stays an atom, and shows a case with its fields
+rule indexed $name [$before..., $case($fields...), $after...] => (show(self: $name): text := Case(self, (shown_case $name $before)..., shown_case $name $case($fields...), (shown_case $name $after)...))
+# an enum whose cases carry numbers, `Penny = 1`, gives a case's number as its int, a case without one counting on from
+# the case before it, and takes a number back (wiki/enum.md "Cases with spellings")
+rule indexed $name [$before..., ($case = $number: Number), $after...] => numbered $name [$before..., ($case = $number), $after...] [(case_number $before)..., $number, (case_number $after)...]
+rule numbered $name [$cases...] $numbers => (int(self: $name): int := case_value($numbers, prim case_number(self))); (Symbol("$name")(number: int): $name := valued_case([(case_valued $name $cases)...], $numbers, number, "$name")); spelled_first $name
+rule case_number ($case = $number: Number) => $number
+rule case_number $case => ø
+rule indexed $name [$cases...] => (int(self: $name): int := prim case_number(self)); (Symbol("$name")(index: int): $name := case_of([(case_valued $name $cases)...], index, "$name")); spelled_first $name
+# a text equals the case it spells with the text first, `"Dime" == coin`: an enum of plain cases alone, so a value a
+# tagged union takes in, `3` as a Node, never makes `text == 3` an equality
+rule spelled_first $name => (==(a: text, b: $name): bool := text(b) == a)
+rule case_valued $name ($case = $spelling) => $name.$case
+rule case_valued $name $case: Symbol => $name.$case
+# An enum's show arm for a bare case shows its name; a case with fields shows its name and their values.
+rule shown_case $name ($case = $spelling) => Arm($name.$case, "$case")
+rule shown_case $name $case: Symbol => Arm($name.$case, "$case")
+rule shown_case $name $case(($field: $type)...) => Arm($case((fresh_field $field)...), "$case(" + join([(show((fresh_field $field)))...], ", ") + ")")
+# an enum's recursor (wiki/enum.md "The recursor"): what to give for each case, a case with fields a function of them and
+# then of the result for each field that is a value of the enum itself, and the value; each result the recursor on that
+# field, so a structural recursion the kernel reads as the enum's course
+rule recursor_of $name [$cases...] => recursor_over $name [$cases...] [$cases...]
+rule recursor_over $name [$all...] [$cases...] => (recursor((minor_of $name $cases)..., self: $name): T := Case(self, (recursed_case $name [$all...] $cases)...))
+rule minor_of $name ($case = $spelling) => Symbol("on_$case"): T
+rule minor_of $name $case: Symbol => Symbol("on_$case"): T
+rule minor_of $name $case(($field: $type)...) => Symbol("on_$case"): (($type)..., (hypothesis_type $name ($field: $type))...) -> T
+rule recursed_case $name [$all...] ($case = $spelling) => Arm($name.$case, Symbol("on_$case"))
+rule recursed_case $name [$all...] $case: Symbol => Arm($name.$case, Symbol("on_$case"))
+rule recursed_case $name [$all...] $case(($field: $type)...) => Arm($case((fresh_field $field)...), Symbol("on_$case")((fresh_field $field)..., (hypothesis_call $name [$all...] ($field: $type))...))
+# the fields whose type is the enum's name, the one place the recursor tells them
+rule hypothesis_type $name ($field: $name) => T
+rule hypothesis_type $name ($field: $type) => ()
+# An enum's generated arms bind a case's field under a name no program spells, so they capture no variable of that name.
+rule fresh_field $field => Symbol("$field·")
+rule hypothesis_call $name [$all...] ($field: $name) => recursor((minor_name $all)..., (fresh_field $field))
+rule hypothesis_call $name [$all...] ($field: $type) => ()
+rule minor_name ($case = $spelling) => Symbol("on_$case")
+rule minor_name $case: Symbol => Symbol("on_$case")
+rule minor_name $case(($field: $type)...) => Symbol("on_$case")

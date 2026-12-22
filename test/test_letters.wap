@@ -1,0 +1,48 @@
+# a generic letter is found at each use (wiki/universe.md "One definition at every level"): two calls of one generic
+# each find their own T, and so does a call of a generic inside its own definition
+use test.check
+
+pair(a: T, b: T) as list<T> := [a, b]
+check("two calls of one generic each find their T", "${pair(1, 2)#2 + 1} ${pair("a", "b")#2 + "c"}", "3 bc")
+last_of(xs: list<T>) as T := if #xs == 1 then xs#1 else last_of(xs.drop(1))
+check("a generic calling itself finds its T at each use", "${last_of([1, 2, 3]) + 1} ${last_of(["x", "y"]) + "z"}", "4 yz")
+# a letter is the type it is bound to, made from a value as any type is (wiki/conversion.md "Making: `T(x)`"), inside
+# a function value too, and a letter only the result writes is the type of the place wanting the value
+made_like(x: T, y: U): U := U(x)
+check("a letter called makes the type it is bound to: U(x) at U = text", made_like(2, "a"), "2")
+listed_like(xs: list<T>, y: U): list<U> := xs.map(x => x as U)
+check("a letter inside a function value is its function's, each call its own", "${listed_like([1, 2], "a")} ${listed_like([3], 1.5)}", "[\"1\", \"2\"] [3]")
+items_as(xs: list<T>): list<U> := xs.map(x => x as U)
+texts: list<text> = items_as([1, 2])
+check("a letter only the result writes is the wanted type's", texts, ["1", "2"])
+# a letter bound to a type no function makes, a union, takes the value as `as` gives it (wiki/conversion.md "Making")
+held_as(x: T, y: U): U := U(x)
+held: text or int = "a"
+check("a letter called makes the type it is bound to where no function makes it: U(x) at U = text or int", text(held_as(2, held)), "2")
+items_made(xs: list<T>): list<U> := xs.map(x => U(x))
+mixed: list<text or int> = items_made([1, 2])
+check("a letter only the result writes, a union, takes each item as `as` gives it", text(mixed), "[1, 2]")
+ints = [1, 2]
+boxed_ints: list<text or int> = ints
+check("a list given as a list of a union, each item boxed by list's maker", text(boxed_ints), "[1, 2]")
+# a letter of a function's parameters is its function's inside a loop of its body too
+converted_twice(x: T) as T := {
+	result = x
+	for round in 1 to 2 { result = T(x) }
+	result
+}
+check("a letter called inside a loop of its function converts", converted_twice(4), 4)
+# a call's letters bound to the caller's types, which hold letters of the same names crossed: each letter becomes its
+# bound type once, all at once
+crossed_last(a: T, b: U): U := b
+crossed(x: U, y: T): T := crossed_last([x], y)
+check("a call's letters bound to the caller's letters of the same names, crossed, are each the caller's", crossed(1, "a"), "a")
+# a letter bound to what a function giving nothing gives, handed on through two more functions of their own letter
+# of the same name: the overload of any letter takes it
+handed_answer(result: int): int := result
+handed_answer(result: bool): int := if result then 1 else 0
+handed_answer(result: T): int := 0
+handed_on(f: (int) -> T): int := handed_answer(f(1))
+handed_twice(f: (int) -> T): int := handed_on(f)
+handed_nothing(x: int) := print "handed ${x}"
+check("a letter bound to what a function giving nothing gives, handed on through letters of the same name", handed_twice(handed_nothing), 0)

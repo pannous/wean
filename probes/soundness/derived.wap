@@ -1,0 +1,9 @@
+theorem checked_meaning(accepted: Prop, checked: Prop, meaningful: Prop, check: accepted -> checked, interpret: checked -> meaningful, evidence: accepted): meaningful := interpret(check(evidence))
+
+theorem soundness_excludes_false(accepts: Prop -> Prop, sound: (p: Prop) -> accepts(p) -> p): accepts(False) -> False := sound(False)
+
+theorem soundness_restricted(accepts: Prop -> Prop, admitted: Prop -> Prop, included: (p: Prop) -> admitted(p) -> accepts(p), sound: (p: Prop) -> accepts(p) -> p, p: Prop, evidence: admitted(p)): p := sound(p, included(p, evidence))
+
+axioms of checked_meaning
+axioms of soundness_excludes_false
+axioms of soundness_restricted

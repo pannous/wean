@@ -1,0 +1,4 @@
+# The proofs of the logic's laws (logic.laws.wap).
+use "logic.laws.wap"
+
+proof and_swap: And.intro(h.right, h.left)

@@ -1,0 +1,13 @@
+# the examples of wiki/laws.md: implication, the word laws state their premises with
+use test.check
+
+check("a implies b is no only when a holds and b does not", [yes implies no, no implies no, yes implies yes], [no, yes, yes])
+check("⇒ is implies", (yes ⇒ no), no)
+check("implies binds looser than or", (no or yes implies no), no)
+# a law is a hint a build runs none of: a law with written binders (wiki/proposition.md) leaves the program's value alone
+law doubled(n: int): n + n == 2 * n
+check("a law with written binders leaves the program's value alone", 2 + 2, 4)
+# a law in its short form leaves the program's value alone (wiki/law.md)
+square(x) := x * x
+law square(-x) == square(x)
+check("a law in its short form leaves the program's value alone", square(3), 9)

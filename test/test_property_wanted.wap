@@ -1,0 +1,6 @@
+# the forms wiki/property.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+person = {name: "Joe"}
+name of person = "Bo"
+check("name of person = … is person.name = …", person.name, "Bo")

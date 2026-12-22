@@ -1,0 +1,26 @@
+# the refusals wiki/subtype.md and wiki/type.md "Proved or checked" show that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use test.wap.scripted
+
+check("a value that does not meet the condition is refused", refused_by(ran("not_char", "d: char = \"ab\"")), "refused by condition")
+check("a literal argument that breaks a parameter's condition is refused", refused_by(ran("empty_initial", "initial(name: text where #it > 0): char := name#1\ninitial(\"\")")), "refused by condition")
+check("a failed run-time check names the condition", lines_with(ran("as_char", "line = \"ab\"\nf = line as char\nprint f"), "#\"ab\" == 1"), 1)
+
+# a refusal of the whole program: the run before it never happens, so the print before the call stays unsaid
+refused_run = ran("refused_before_print", "f(x: int where it > 0): int := x\nprint \"a\"\nprint f(0 - 2)")
+check("a call whose computed argument breaks the condition is refused", refused_by(refused_run), "refused by condition")
+check("a refused program prints nothing before the refusal", #refused_run.split("\n").filter(line => line == "a"), 0)
+check("a sized list of the wrong length in a case is refused", refused_by(ran("short_node", "enum Tree2 { leaf, node(children: vector(Tree2, 2)) }\nnode([leaf])")), "refused by condition")
+check("a type holds a sized list of itself", ran("sized_tree", "enum Tree2 { leaf, node(children: vector(Tree2, 2)) }\nprint \"\${node([leaf, leaf]) is Tree2}\""), "true")
+check("a parameter's type reads an earlier parameter: an index of the list given", ran("position_met", "first(xs: list, i: position(xs)) := xs#i\nprint first([5, 6, 7], 2)"), "6")
+
+check("a literal that does not fit its declared word is refused while compiling (wiki/number.md)", refused_by(ran("word_too_big", "x: i64 = 2^70")), "refused by condition")
+
+check("a value a subtype's name refuses is refused naming the condition", lines_with(ran("made_refused", "k = 0 - 1\nprint nat(k)"), "refused by condition"), 1)
+# wiki/subtype.md "Lists of a subtype": `ps as list<int>` copies, `ys as list<positive>` checks every item and copies
+check("a list of a subtype copied as a list of its type may change", ran("subtype_list_copied", "type positive = int where it > 0\nps: list<positive> = [1, 2]\nqs = ps as list<int>\nqs.add(-1)\nprint(qs)\nprint(ps)"), "[1, 2, -1]\n[1, 2]")
+check("a list copied as a list of a subtype checks every item", lines_with(ran("subtype_list_checked", "type positive = int where it > 0\nys: list<int> = [1, -2]\nprint(ys as list<positive>)"), "refused by condition"), 1)
+# wiki/subtype.md "a list of a subtype": a list<int> where a list<nat> is wanted is refused, and the
+# fix-it names the copy that checks every item; a single int still narrows by a check
+check("a list<int> given where a list<nat> is wanted is refused, naming as list<nat>", ran("int_list_as_nat", "total(xs: list<nat>): nat := xs.sum\nys: list<int> = [1, 2]\nprint total(ys)").contains("as list<nat>"), yes)
+check("a list<int> given where a list of a subtype is wanted, with no as, is refused with a fix-it naming as", lines_with(ran("list_without_as", "type positive = int where it > 0\ncount(ys: list<positive>) := #ys\nxs: list<int> = [1, 2]\nprint count(xs)"), "xs as list<positive>"), 1)

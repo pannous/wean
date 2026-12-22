@@ -1,0 +1,15 @@
+# the prelude's checked types through `wap verify`: rationals, i64,
+# sets and maps as subsets and quotients of plain carriers, two values the quotient joins equal in a law. Source:
+# notes/coc-plan.md 3.6 and "L, the prelude in the theory" (L5), wiki/laws.md, wiki/char.md (a char)
+use test.check
+use test.wap.scripted
+use test.wap.quotients_made
+
+# a fraction written out: fraction_written(1, 2) is "fraction.over(1, 2 with its proof)"
+fraction_written(top: int, bottom: int): text := "fraction.over(int.of_nat(${top}), Subset.intro[1](int, nonzero, int.of_nat(${bottom}), Equal.refl[1](bool, bool.no)))"
+
+check("a rational, a set and a map are data", said_of("types", "type of rational\ntype of set[1](nat)\ntype of map[1, 1](bool, nat)"), "Type\nType\nType")
+check("half is not two thirds: refused", refused_by(one_made("half_thirds", "1", "fraction", "same_value", fraction_written(1, 2), fraction_written(2, 3), "Equal.refl[1](int, int.of_nat(4))")), "refused by argument type")
+check("a bottom of zero is refused", refused_by(said_of("zero_bottom", "nothing: fraction := ${fraction_written(1, 0)}")), "refused by argument type")
+check("a text of one code point is a char", said_of("one_char", "letter: char := Subset.intro[1](text, one_point, \"é\", Equal.refl[1](nat, 1))"), "")
+check("a text of two code points is no char: refused", refused_by(said_of("two_chars", "letters: char := Subset.intro[1](text, one_point, \"ab\", Equal.refl[1](nat, 1))")), "refused by argument type")

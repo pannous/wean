@@ -1,0 +1,9 @@
+# lib/fast_math.wap: sin, cos, exp, pow and atan2 are machine_math's fast approximations
+use fast_math
+use test.check
+
+check("fast sin", round(sin(1.5707963) * 1000), 1000)
+check("fast cos", round(cos(0.0) * 1000), 1000)
+check("fast exp", round(exp(1.0) * 1000), 2718)
+check("fast pow", round(pow(2.0, 10.0)), 1024)
+check("fast atan2", round(atan2(1.0, 1.0) * 1000), 785)

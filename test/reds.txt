@@ -1,0 +1,1057 @@
+[Darwin] test_agnostic_wanted.wap: an indented block after a colon is the braced one
+[Darwin] test_agnostic_wanted.wap: example:
+[Darwin] test_ampersand_wanted.wap: &f passes a function
+[Darwin] test_ampersand_wanted.wap: & between two functions composes them in reading order
+test_app_wanted.wap: a check line's steps are done and the page's text compared
+test_app_wanted.wap: a page is read in the web view
+[Darwin] test_argument_wanted.wap: after to, a preposition in the head labels an argument
+[Darwin] test_argument_wanted.wap: as labels an argument
+[Darwin] test_argument_wanted.wap: extra arguments gather into a last list parameter
+[Darwin] test_argument_wanted.wap: extra texts gather into a last list of texts
+[Darwin] test_argument_wanted.wap: for labels an argument
+[Darwin] test_argument_wanted.wap: labelled arguments come in any order
+[Darwin] test_argument_wanted.wap: play(tone, for duration) := tone * duration
+[Darwin] test_argument_wanted.wap: saved(made, as file) := made + file
+[Darwin] test_argument_wanted.wap: say(level: text, parts: texts) := level + ": " + parts.join(" ")
+[Darwin] test_argument_wanted.wap: shifted(x, from a, to b) := x + a - b
+[Darwin] test_argument_wanted.wap: to move piece from a to b := piece + a - b
+[Darwin] test_argument_wanted.wap: total(xs: numbers) := sum(xs)
+[Darwin] test_assignment_wanted.wap: := with a pipe of functions binds their composition
+[Darwin] test_assignment_wanted.wap: R's <- assigns
+[Darwin] test_assignment_wanted.wap: arrowed <- 3
+[Darwin] test_assignment_wanted.wap: doubled_plus_one := doubled | plus_one
+test_async_wanted.wap: a shared array is reached by every task, adding atomically
+test_async_wanted.wap: a task put into a place typed as a value is awaited
+test_async_wanted.wap: await first
+test_async_wanted.wap: await second
+test_async_wanted.wap: awaited: int = go { tripled(3) }
+test_async_wanted.wap: first = go { count_up(hits) }
+test_async_wanted.wap: go for runs each iteration as a task and ends when all did
+test_async_wanted.wap: go for x in [1, 2, 3, 4, 5] { total += x }
+test_async_wanted.wap: once a task finishes its handler runs
+test_async_wanted.wap: once finishing finishes: handled = 7
+test_async_wanted.wap: second = go { count_up(hits) }
+test_async_wanted.wap: shared hits: 1 * int
+test_async_wanted.wap: shared total = 0
+[Darwin] test_broadcasting_wanted.wap: a function of one number broadcasts over a list
+[Darwin] test_broadcasting_wanted.wap: a function of one number broadcasts over a map's values
+[Darwin] test_broadcasting_wanted.wap: abs broadcasts over a list
+[Darwin] test_broadcasting_wanted.wap: cos broadcasts over a list
+[Darwin] test_broadcasting_wanted.wap: round broadcasts over a list
+[Darwin] test_call_wanted.wap: a minus before a call negates it
+[Darwin] test_char_wanted.wap: # sets a character safely
+[Darwin] test_char_wanted.wap: count graphemes of a text counts the characters a reader sees
+[Darwin] test_char_wanted.wap: replaced#2 = 'β'
+[Darwin] test_charged_wanted.wap: a block parameter takes its argument unevaluated
+[Darwin] test_charged_wanted.wap: a function made in a loop keeps that iteration's value
+[Darwin] test_charged_wanted.wap: data keeps a call as a list
+[Darwin] test_charged_wanted.wap: def fib(n): if n < 2 then n else fib(n-1) + fib(n-2)
+[Darwin] test_charged_wanted.wap: def with a colon defines
+[Darwin] test_charged_wanted.wap: global reads the variable as it is when called
+[Darwin] test_charged_wanted.wap: in braces : gives data and := a getter
+[Darwin] test_charged_wanted.wap: interpret runs a block fully
+[Darwin] test_charged_wanted.wap: o = {s1: a+b, s2 := a+b}
+[Darwin] test_charged_wanted.wap: unless(no, {set_by_block = 5})
+[Darwin] test_class_wanted.wap: a body definition without parentheses is a getter
+[Darwin] test_class_wanted.wap: a class name of several words is one name
+[Darwin] test_class_wanted.wap: a class name of several words prints with a hyphen
+[Darwin] test_class_wanted.wap: a conversion to the class fits a place typed by it
+[Darwin] test_class_wanted.wap: a field given a value declares its default
+[Darwin] test_class_wanted.wap: a map with all the fields fits a class extending none
+[Darwin] test_class_wanted.wap: an instance built by position reads by position
+[Darwin] test_class_wanted.wap: ann = full name{given:"Ann", family:"Lee"}
+[Darwin] test_class_wanted.wap: class Animal { name: "?" }
+[Darwin] test_class_wanted.wap: class full name { given:text; family:text }
+[Darwin] test_class_wanted.wap: measured(d: Length) := d
+[Darwin] test_constant_wanted.wap: a var name may change inside
+[Darwin] test_constant_wanted.wap: changing#1 = 3
+[Darwin] test_constant_wanted.wap: var changing = [1 2]
+[Darwin] test_constructor_wanted.wap: JavaScript's constructor names the init
+[Darwin] test_constructor_wanted.wap: Python's __init__ names the init
+[Darwin] test_constructor_wanted.wap: an optional field may be left out
+[Darwin] test_constructor_wanted.wap: class Tagged { name: text; id: int = 0; init() := { id = 7 } }
+[Darwin] test_constructor_wanted.wap: init runs for an instance written in braces
+[Darwin] test_constructor_wanted.wap: new before a class call builds what the call builds
+[Darwin] test_crystal_wanted.wap: a map with number keys needs no commas
+[Darwin] test_crystal_wanted.wap: numbered = {1:2 3:4}
+[Darwin] test_data_wanted.wap: a text that does not parse is an error try catches
+[Darwin] test_data_wanted.wap: ended = data {
+[Darwin] test_data_wanted.wap: parse gives the node data gives
+[Darwin] test_data_wanted.wap: quoted = data (n * 1)
+[Darwin] test_data_wanted.wap: quoted code remembers its column
+[Darwin] test_data_wanted.wap: quoted code remembers its line
+[Darwin] test_data_wanted.wap: quoted data keeps the comment above an entry
+[Darwin] test_data_wanted.wap: quoted data keeps the comment ending an entry's line
+[Darwin] test_data_wanted.wap: settings = data {
+[Darwin] test_data_wanted.wap: the node words read parsed data
+[Darwin] test_declaration_wanted.wap: do runs a block as a call does
+test_dev_wanted.wap: and the version is served
+test_dev_wanted.wap: the page is answered with the dev script
+test_dev_wanted.wap: the program is built into a version
+test_dev_wanted.wap: the state says the version
+[Darwin] test_dsl_wanted.wap: a data parameter keeps bare words as symbols
+[Darwin] test_dsl_wanted.wap: a data parameter keeps the structure
+[Darwin] test_dsl_wanted.wap: a raw block keeps its foreign text verbatim
+[Darwin] test_dsl_wanted.wap: asked = query {select: [name age], from: people}
+[Darwin] test_dsl_wanted.wap: glow = shader {
+[Darwin] test_dsl_wanted.wap: query(q: data) := q
+[Darwin] test_each_wanted.wap: each used as a value maps
+[Darwin] test_effects_wanted.wap: an emit gets the value of the program's handler, however deep the call
+[Darwin] test_effects_wanted.wap: on tax_rate { 0.2 }
+[Darwin] test_elvis_wanted.wap: ?. reads the property of a value that is there
+[Darwin] test_elvis_wanted.wap: ?: keeps a value that is there
+[Darwin] test_elvis_wanted.wap: ?: takes the default to the right of an absent value
+[Darwin] test_elvis_wanted.wap: present: int? = 3
+[Darwin] test_equality_wanted.wap: === leaves the class's own == out
+[Darwin] test_equality_wanted.wap: an int is of a type it can become
+[Darwin] test_equality_wanted.wap: functions are equal when they give equal results for every argument
+[Darwin] test_equality_wanted.wap: is between types is the subtype test
+[Darwin] test_equality_wanted.wap: ~ asks the class's similar
+[Darwin] test_errors_wanted.wap: a bare try keeps the raised Error as its value, failed tests it
+[Darwin] test_errors_wanted.wap: an integer divided by zero raises, as any error
+[Darwin] test_errors_wanted.wap: assert … else raises the text after else
+[Darwin] test_errors_wanted.wap: default gives a fallback for a missing key
+[Darwin] test_errors_wanted.wap: default keeps a falsy value
+[Darwin] test_errors_wanted.wap: effects of a function that can fail name Fail, try removes it
+[Darwin] test_errors_wanted.wap: finally runs whatever happens, the try's value stays the result
+[Darwin] test_errors_wanted.wap: finally runs when the try raises, the Error its value
+[Darwin] test_errors_wanted.wap: otherwise, failing, except and rescue are default
+[Darwin] test_errors_wanted.wap: quotient = try 10 ÷ 0
+[Darwin] test_errors_wanted.wap: tripped = try 1 ÷ 0 finally m = 7
+[Darwin] test_errors_wanted.wap: try X except Y is the same fallback
+[Darwin] test_evaluation_wanted.wap: eval runs its text as a separate program, values given explicitly
+[Darwin] test_examples_wanted.wap: a tree of maps reads a path of keys
+[Darwin] test_examples_wanted.wap: fold + makes a sum
+[Darwin] test_examples_wanted.wap: total := fold +
+[Darwin] test_fast_ints_wanted.wap: a law over i64 is violated where the square wraps: square_word(3037000500)
+[Darwin] test_fields_wanted.wap: a field named like a type is of that type
+[Darwin] test_fields_wanted.wap: an optional field may be left out
+[Darwin] test_fields_wanted.wap: class Card { id: int, email optional }
+[Darwin] test_fields_wanted.wap: class Order { id: int, email }
+[Darwin] test_fields_wanted.wap: class aged { age as int }
+[Darwin] test_fields_wanted.wap: optional marks a field as ? does: it may be left out
+[Darwin] test_final_wanted.wap: a final name reads its value, as a const one does
+[Darwin] test_final_wanted.wap: final kept = 3
+test_interpret_wanted.wap: interpret runs a block fully
+test_interpret_wanted.wap: interpret runs a text as code
+test_interpret_wanted.wap: with: names the values the code sees
+test_interpret_wanted.wap: test_interpret_wanted.wap compiled and ran
+[Darwin] test_it_wanted.wap: $0 and $1 are a block's positional parameters
+[Darwin] test_it_wanted.wap: it belongs to the innermost block
+[Darwin] test_it_wanted.wap: it is the last result at the top level
+[Darwin] test_it_wanted.wap: it is the last statement's value
+[Darwin] test_it_wanted.wap: last_doubled = it * 2
+[Darwin] test_it_wanted.wap: positional = { $0 + $1 }
+[Darwin] test_iteration_wanted.wap: a function of a number given a map maps its values
+[Darwin] test_iteration_wanted.wap: all [1,2,3]: walked.add(it)
+[Darwin] test_iteration_wanted.wap: all numbers > 2: above.add(it)
+[Darwin] test_iteration_wanted.wap: all walks the items a comparison keeps
+[Darwin] test_iteration_wanted.wap: each [1,2,3]: walked.add(it)
+[Darwin] test_iteration_wanted.wap: each and all walk a list as for does
+[Darwin] test_julia_wanted.wap: each applies a function to every item
+[Darwin] test_kotlin_wanted.wap: ⋁ and ∧ are or and and, ∧ binding tighter
+[Darwin] test_lambda_wanted.wap: sort by a block of it orders by its value
+[Darwin] test_laws_wanted.wap: a law of a recursive function leaves the program's value alone
+[Darwin] test_laws_wanted.wap: fact(n) := if n <= 0 then 1 else n * fact(n - 1)
+[Darwin] test_like_wanted.wap: a type declared like another stands for it
+[Darwin] test_like_wanted.wap: image like photo
+[Darwin] test_like_wanted.wap: like changes no value: a thumb kept as a photo is read by its uses
+[Darwin] test_like_wanted.wap: thumb like photo
+[Darwin] test_list_join_wanted.wap: a written list of a function joins a list of functions
+[Darwin] test_list_join_wanted.wap: joined = steps + [square]
+test_lsp_wanted.wap: a file that does not compile has a diagnostic
+test_lsp_wanted.wap: found = to_json(answer(at_call))
+test_lsp_wanted.wap: go to definition finds where a name is defined
+test_lsp_wanted.wap: hover shows the definition's line
+[Darwin] test_maps_wanted.wap: a single entry in braces is a pair
+[Darwin] test_maps_wanted.wap: set "a" of: held to: 1
+[Darwin] test_maps_wanted.wap: set … of: … to: writes an entry
+test_markup_wanted.wap: a handler writes a signal and the page shows it
+test_markup_wanted.wap: a list a block ends in is its content in order
+test_markup_wanted.wap: a loop in a block makes an element each round
+test_markup_wanted.wap: a tag's block is its content
+test_markup_wanted.wap: a text is escaped
+test_markup_wanted.wap: attributes are named arguments
+test_markup_wanted.wap: page = html(title: "Counter") {
+test_markup_wanted.wap: press(page, "+1")
+test_markup_wanted.wap: tags nest by their blocks
+[Darwin] test_node_wanted.wap: a built list equals the written one: bracketed
+[Darwin] test_node_wanted.wap: a built list equals the written one: separated
+[Darwin] test_node_wanted.wap: a quoted call keeps its bracket
+[Darwin] test_node_wanted.wap: a quoted list keeps its separator
+[Darwin] test_node_wanted.wap: a quoted pair's parts: key, value, operator and name
+[Darwin] test_node_wanted.wap: call = data f(1, 2)
+[Darwin] test_node_wanted.wap: commas = data [a, b]
+[Darwin] test_node_wanted.wap: pair = data (x: 3)
+[Darwin] test_null_wanted.wap: an optional field left out is missing
+[Darwin] test_null_wanted.wap: ann = contact("Ann")
+[Darwin] test_pair_wanted.wap: a group of pairs in round brackets is a named tuple
+[Darwin] test_pair_wanted.wap: named = (a:1 b:2 c:3)
+[Darwin] test_pipe_wanted.wap: (f|g)(x) is g(f(x))
+[Darwin] test_pipe_wanted.wap: piping into the library words: 2|square|root is root(square(2))
+[Darwin] test_pipe_wanted.wap: plus_one(x) := x + 1
+[Darwin] test_primitive_wanted.wap: @primitive sq(x: i32) as i32 := x * x
+[Darwin] test_primitive_wanted.wap: a function marked @primitive is called like any other
+[Darwin] test_proof_wanted.wap: a by in a let proves the statement its name is declared
+[Darwin] test_proof_wanted.wap: a by names a law the program does not define
+[Darwin] test_proof_wanted.wap: a call's proof may name a letter its arguments' types give
+[Darwin] test_proof_wanted.wap: a chain of steps proves its statement, each step by its own law
+[Darwin] test_proof_wanted.wap: a law's proof is a function giving a proof for each value
+[Darwin] test_proof_wanted.wap: a proved law is used by calling it
+[Darwin] test_proof_wanted.wap: a recursor called through its type is that type's, with another enum's in scope
+[Darwin] test_proof_wanted.wap: an i64 law proved through i64_add_wraps without a `by`
+[Darwin] test_proof_wanted.wap: at_index(xs: vector(int, n), i: int, inside: i < n = by auto): int := xs#i
+[Darwin] test_proof_wanted.wap: axioms of a law proved without any
+[Darwin] test_proof_wanted.wap: law double_even(n: nat): Even(double(n)) :=
+[Darwin] test_proof_wanted.wap: law swap(a: int, b: int): a + b + 0 == b + a := by add_zero, add_commutes
+[Darwin] test_proof_wanted.wap: law swap_held(a: int, b: int): a + b + 0 == b + a := {
+[Darwin] test_proof_wanted.wap: law swap_steps(a: int, b: int): a + b + 0 == b + a := chain
+[Darwin] test_proof_wanted.wap: law swapped(a: Prop, b: Prop, h: And(a, b)): And(b, a) := by and_swap
+[Darwin] test_proof_wanted.wap: second_of_three(): int := at_index([5, 6, 7], 2)
+test_proposition_page.wap: a implies b between propositions is proved by a function from a's proofs to b's
+[Darwin] test_proposition_wanted.wap: True has its proof
+[Darwin] test_proposition_wanted.wap: a statement over every n is a proposition
+[Darwin] test_random_wanted.wap: random bool is a bool
+[Darwin] test_random_wanted.wap: random of a list picks an item
+[Darwin] test_range_wanted.wap: a range shows as written
+[Darwin] test_reference_wanted.wap: a node refers back to an enclosing node by name with $
+[Darwin] test_reference_wanted.wap: x = a{
+test_repl_wanted.wap: test_repl_wanted.wap compiled and ran
+[Darwin] test_return_wanted.wap: -> keeps working for the result type
+[Darwin] test_return_wanted.wap: a phrase head names its result type after as
+[Darwin] test_return_wanted.wap: a union result type with or, in a := definition
+[Darwin] test_return_wanted.wap: a union result type with or, in a def
+[Darwin] test_return_wanted.wap: def arrowed(a: int, b: float) -> float { return a + b * 2.0 }
+[Darwin] test_return_wanted.wap: def either(x) as int or text { if x > 0 { return x }; "neg" }
+[Darwin] test_return_wanted.wap: either_short(x) as int or text := if x > 0 then x else "neg"
+[Darwin] test_return_wanted.wap: to calculate number a, number b as real:
+[Darwin] test_signature_wanted.wap: a phrase head with types and a result type
+[Darwin] test_signature_wanted.wap: to join number a to number b as number: a+b
+[Darwin] test_string_wanted.wap: 3 times a text repeats it
+[Darwin] test_string_wanted.wap: for each byte in "你好" { bytes_seen += 1 }
+[Darwin] test_string_wanted.wap: for each byte walks the UTF-8 bytes
+[Darwin] test_string_wanted.wap: letters of a text are its Unicode letters
+[Darwin] test_string_wanted.wap: names.upper is upper names
+[Darwin] test_string_wanted.wap: upper knows all of Unicode
+[Darwin] test_subtype_lists_wanted.wap: a filtered list of a subtype is a list of ints where one is wanted
+[Darwin] test_subtype_lists_wanted.wap: a filtered list of a subtype written as a list of ints is a copy
+[Darwin] test_subtype_lists_wanted.wap: a list of a subclass is shared where a list of its parent is only read
+[Darwin] test_subtype_lists_wanted.wap: an any's value as an optional subtype is the value
+[Darwin] test_subtype_lists_wanted.wap: an int added to a list of a subtype is checked and added
+[Darwin] test_subtype_lists_wanted.wap: positives.add(k)
+[Darwin] test_subtype_lists_wanted.wap: rename_all(cats as list<Animal>)
+[Darwin] test_syntax_wanted.wap: a class's optional fields may be left out
+[Darwin] test_thread_wanted.wap: after waits on a shared value, await gives its value
+[Darwin] test_thread_wanted.wap: await of a cancelled task gives the fallback
+[Darwin] test_thread_wanted.wap: cancel waiting
+[Darwin] test_thread_wanted.wap: go { sleep 1s; done = true }
+[Darwin] test_thread_wanted.wap: last = after done return "third"
+[Darwin] test_thread_wanted.wap: shared done = false
+[Darwin] test_thread_wanted.wap: shared never = false
+[Darwin] test_thread_wanted.wap: waiting = after never return "third"
+[Darwin] test_time_wanted.wap: 15:00 is a local time
+[Darwin] test_time_wanted.wap: a date literal is a date
+[Darwin] test_time_wanted.wap: a date literal plus a day
+[Darwin] test_time_wanted.wap: a date's field
+[Darwin] test_time_wanted.wap: a duration in another unit
+[Darwin] test_time_wanted.wap: as converts a duration too
+[Darwin] test_time_wanted.wap: d = date 2024-01-31
+[Darwin] test_time_wanted.wap: durations compare when the answer holds on every date: a month and days
+[Darwin] test_time_wanted.wap: in places an instant in a zone
+[Darwin] test_time_wanted.wap: now is an instant
+[Darwin] test_time_wanted.wap: t = date 2024-06-01T12:00Z
+[Darwin] test_time_wanted.wap: two dates subtract to their days apart
+[Darwin] test_truthiness_wanted.wap: absent: int? = ø
+[Darwin] test_truthiness_wanted.wap: and gives its first operand when it is falsy
+test_truthiness_wanted.wap: or gives a default for a missing value
+[Darwin] test_unicode_wanted.wap: a backslash name enters its symbol
+[Darwin] test_unicode_wanted.wap: the norm bars ‖x‖ give an absolute value
+test_universe_wanted.wap: the type of a proposition is Prop
+[Darwin] test_unsigned_wanted.wap: long long is C's int64
+[Darwin] test_unsigned_wanted.wap: unsigned int is C's uint32
+[Darwin] test_unsigned_wanted.wap: x: unsigned int = 3
+[Darwin] test_unsigned_wanted.wap: y: long long = 3
+[Darwin] test_use_wanted.wap: a missing part of a version is 0
+[Darwin] test_use_wanted.wap: versions compare part by part
+[Darwin] test_variable_wanted.wap: a method's ! changes the receiver in place
+[Darwin] test_variable_wanted.wap: def f(n, i=2) = n + i
+[Darwin] test_variable_wanted.wap: def takes a default parameter
+[Darwin] test_variable_wanted.wap: y:2
+[Darwin] test_variable_wanted.wap: y:2 at main level binds y
+test_wasm_wanted.wap: a path stands for its module
+test_wasm_wanted.wap: an exported function is called
+test_wasm_wanted.wap: m = load(path)
+test_wasm_wanted.wap: the exports are listed with their types
+[Darwin] test_world_wanted.wap: an edit is a map with a title
+[Darwin] wap/test_check_wanted.wap: wap check app.wap out.wasm writes the program without the checks the provers proved
+wap/test_cli_wanted.wap: an error in the debug build mode names its file and line
+[Darwin] wap/test_do_wanted.wap: a block named with a colon is called by do
+[Darwin] wap/test_do_wanted.wap: do runs a block, as test() does
+[Darwin] wap/test_effects.wap: a function whose effects are asked early is still computed by a law
+[Darwin] wap/test_kernel_pitfalls_wanted.wap: a host operation does not unfold in a proof
+[Darwin] wap/test_kernel_pitfalls_wanted.wap: a proof is not taken out of an any
+[Darwin] wap/test_kernel_pitfalls_wanted.wap: a two-case type in any sort gives no data
+[Darwin] wap/test_kernel_pitfalls_wanted.wap: a type depends on no reading of the world
+[Darwin] wap/test_kernel_pitfalls_wanted.wap: the witness of an exists is not projected
+[Darwin] wap/test_modules_wanted.wap: a pattern's rest part is matched by a list pattern
+[Darwin] wap/test_proof_refusals_wanted.wap: a theorem proved by a chain of steps is Proved
+[Darwin] wap/test_proof_refusals_wanted.wap: wap verify: a by in a recursive proof's arm is answered
+[Darwin] wap/test_quotient_refusals_wanted.wap: wap verify: a word's sum is the exact sum up to multiples of 2^64
+[Darwin] wap/test_samples.sh: every headless sample compiles
+[Darwin] wap/test_theory.wap: a definition's levels are found where it is used
+[Darwin] wap/test_theory.wap: a proof is never taken apart into data
+[Darwin] wap/test_theory.wap: an enum's case is declared under its type's name
+[Darwin] wap/test_theory.wap: enums that name each other are one block
+[Darwin] wap/test_theory.wap: one definition at two levels: a type
+[Darwin] wap/test_theory.wap: one definition at two levels: a value
+[Darwin] wap/test_theory.wap: the axioms a law rests on
+[Darwin] wap/test_theory.wap: two proofs of one proposition are equal
+[Darwin] wap/test_theory.wap: yes is not no
+[Darwin] wap/test_theory_arithmetic.wap: a bound no hypothesis gives is not Proved
+[Darwin] wap/test_theory_arithmetic.wap: a list whose type says it holds an item has a position in range
+[Darwin] wap/test_theory_arithmetic.wap: an index in its range keeps its predecessor in range, Proved
+[Darwin] wap/test_theory_connectives.wap: a choice by a comparison is a choice of data
+[Darwin] wap/test_theory_connectives.wap: a goal stated with not is proved by a law concluding False
+[Darwin] wap/test_theory_connectives.wap: an overload taking the value's own type wins over one reached through a conversion
+[Darwin] wap/test_theory_connectives.wap: and joins two propositions nothing decides
+[Darwin] wap/test_theory_connectives.wap: both of two propositions hold, a proof of each
+[Darwin] wap/test_theory_connectives.wap: not of a bool is a bool
+[Darwin] wap/test_theory_connectives.wap: not of a proposition is a proposition
+[Darwin] wap/test_theory_connectives.wap: one of two propositions holds, a proof of it
+[Darwin] wap/test_theory_connectives.wap: or joins two propositions nothing decides
+[Darwin] wap/test_theory_connectives.wap: the page's square law, its x a whole number, is Proved
+[Darwin] wap/test_theory_connectives_wanted.wap: fact(n) > 0 is Proved with its helper law first, both Proved
+[Darwin] wap/test_theory_effects.wap: a computation reading a let's name runs inside the let
+[Darwin] wap/test_theory_effects.wap: a law of a computation is never proved
+[Darwin] wap/test_theory_effects.wap: a law of a definition that gives nothing is never proved
+[Darwin] wap/test_theory_effects.wap: a law of a function into a computation type named by a definition is never proved
+[Darwin] wap/test_theory_effects.wap: a loop's round runs the computation in it
+[Darwin] wap/test_theory_effects.wap: a type with effects is a type
+[Darwin] wap/test_theory_effects.wap: a word that is no effect is refused
+[Darwin] wap/test_theory_effects.wap: an effect bound on a value that is no function is misplaced
+[Darwin] wap/test_theory_effects.wap: an effect's word in any case is that effect, with a note
+[Darwin] wap/test_theory_effects.wap: several effects are written with commas
+[Darwin] wap/test_theory_induction.wap: a law over a number is proved by induction, its step by an earlier law and the hypothesis
+[Darwin] wap/test_theory_induction.wap: fact(n) > 0 alone stays Tested
+[Darwin] wap/test_theory_induction.wap: fact(n) > 0 is proved along fact's own recursion with its helper law, left unproven here
+[Darwin] wap/test_theory_logic.wap: And.intro takes both proofs
+[Darwin] wap/test_theory_logic.wap: an exists is proved by its witness and a proof for it
+[Darwin] wap/test_theory_logic.wap: Equal at a level
+[Darwin] wap/test_theory_logic.wap: Exists.intro is another name of Exists.witness
+[Darwin] wap/test_theory_logic.wap: not is a function to a proposition
+[Darwin] wap/test_theory_logic.wap: Not is a function to False
+[Darwin] wap/test_theory_logic.wap: a law's statement is its type
+[Darwin] wap/test_theory_logic.wap: a recursor's computing is refl's to prove: a wrong value is refused
+[Darwin] wap/test_theory_logic.wap: the axiom is the only door to an unproved statement
+[Darwin] wap/test_theory_measures.wap: a recursion choosing by an operator's comparison toward its bound computes
+[Darwin] wap/test_theory_measures.wap: a recursion moving a number down by one toward its guarded bound computes
+[Darwin] wap/test_theory_measures.wap: a recursion moving a number down by two toward its guarded bound computes
+[Darwin] wap/test_theory_measures.wap: an arm of a recursion's match reads the parameter as the value it took apart
+[Darwin] wap/test_theory_nested.wap: a block nested under a container whose index lies in the block is refused
+[Darwin] wap/test_theory_nested.wap: a nested type takes its parameters first
+[Darwin] wap/test_theory_nested.wap: a tree holding a list of trees has a recursor with a motive for the list
+[Darwin] wap/test_theory_nested.wap: the recursor computes through the children: a node with one leaf counts two
+[Darwin] wap/test_theory_overloads.wap: a call giving every binder, the found ones too, leaves a function result alone
+[Darwin] wap/test_theory_overloads.wap: a chain of twelve overloaded operators is read as the one type they keep
+[Darwin] wap/test_theory_overloads.wap: a conversion's second declaration is chosen by the type wanted
+[Darwin] wap/test_theory_overloads.wap: a prelude function finds the type of the list it is given
+[Darwin] wap/test_theory_overloads.wap: a prelude function given every binder finds none
+[Darwin] wap/test_theory_overloads.wap: an operator declared for two types is chosen by the values given: a list
+[Darwin] wap/test_theory_overloads.wap: an operator declared for two types is chosen by the values given: nat
+[Darwin] wap/test_theory_overloads.wap: an operator's second declaration is chosen by the values given: int
+[Darwin] wap/test_theory_prelude_checked.wap: a bottom of zero is refused
+[Darwin] wap/test_theory_prelude_checked.wap: a rational, a set and a map are data
+[Darwin] wap/test_theory_prelude_checked.wap: a text of one code point is a char
+[Darwin] wap/test_theory_prelude_checked.wap: a text of two code points is no char: refused
+[Darwin] wap/test_theory_prelude_checked.wap: half is not two thirds: refused
+[Darwin] wap/test_theory_prelude_checked_wanted.wap: a set equal to itself in another order
+[Darwin] wap/test_theory_prelude_checked_wanted.wap: half is two quarters: 1/2 == 2/4
+[Darwin] wap/test_theory_quotients_wanted.wap: induct proves a property of every value from the made ones
+[Darwin] wap/test_theory_quotients_wanted.wap: lift on a made value computes: refl proves it
+[Darwin] wap/test_theory_recursors_wanted.wap: Even and Odd name each other: one block, each recursor taking both motives
+[Darwin] wap/test_theory_recursors_wanted.wap: False, And, Or and Exists are accepted with their recursors
+[Darwin] wap/test_theory_recursors_wanted.wap: a proof of Equal computes by K
+[Darwin] wap/test_theory_recursors_wanted.wap: a recursor on a case computes: two and two make four by refl
+[Darwin] wap/test_theory_recursors_wanted.wap: list's recursor takes the parameter first
+[Darwin] wap/test_theory_recursors_wanted.wap: nat is accepted with its recursor
+[Darwin] wap/test_theory_recursors_wanted.wap: vector is accepted: its recursor takes the index before the value
+[Darwin] wap/test_theory_statements.wap: a block's names are lets
+[Darwin] wap/test_theory_statements.wap: a break outside a loop leaves nothing
+[Darwin] wap/test_theory_statements.wap: a name both parts give is seen after the choice
+[Darwin] wap/test_theory_statements.wap: a name written with its type holds a value of it
+[Darwin] wap/test_theory_statements.wap: a part of a value is never given a value as if it were a name
+[Darwin] wap/test_theory_statements.wap: a range walk is a function of its bound
+[Darwin] wap/test_theory_untyped.wap: a whole number is an integer where one is wanted
+[Darwin] wap/test_theory_untyped.wap: an untyped function called with two kinds is one version per kind
+[Darwin] wap/test_theory_untyped.wap: an untyped function's type is found from its call
+[Darwin] wap/test_theory_verify_wanted.wap: a parameter of a family over a computed index reads its index with the program's functions
+[Darwin] wap/test_theory_verify_wanted.wap: an implication in unicode proves a bound widened by one, as the named hypothesis does
+[Darwin] wap/test_theory_verify_wanted.wap: by runs the laws it names as steps, one after the other
+[Darwin] wap/test_usage.sh: apply of style.wap flattens a one-statement if block, the comment kept
+wap/test_warning_wanted.wap: --no-hints shows warnings from weak up
+wap/test_warning_wanted.wap: warn prints a warning and the program runs on
+[Darwin] wap/test_words_wanted.wap: test_words_wanted.wap compiled and ran
+[Linux] test_agnostic_wanted.wap: test_agnostic_wanted.wap compiled and ran
+[Linux] test_ampersand_wanted.wap: test_ampersand_wanted.wap compiled and ran
+[Linux] test_argument_wanted.wap: test_argument_wanted.wap compiled and ran
+[Linux] test_as_wanted.wap: test_as_wanted.wap compiled and ran
+[Linux] test_assignment_wanted.wap: test_assignment_wanted.wap compiled and ran
+[Linux] test_broadcasting_wanted.wap: test_broadcasting_wanted.wap compiled and ran
+[Linux] test_call_wanted.wap: test_call_wanted.wap compiled and ran
+[Linux] test_char_wanted.wap: test_char_wanted.wap compiled and ran
+[Linux] test_charged_wanted.wap: test_charged_wanted.wap compiled and ran
+[Linux] test_constant_wanted.wap: test_constant_wanted.wap compiled and ran
+[Linux] test_constructor_wanted.wap: test_constructor_wanted.wap compiled and ran
+[Linux] test_crystal_wanted.wap: test_crystal_wanted.wap compiled and ran
+[Linux] test_data_wanted.wap: test_data_wanted.wap compiled and ran
+test_data_wanted.wap: a word in data is a symbol: data [red green blue]
+test_data_wanted.wap: colors = data [red green blue]
+[Linux] test_declaration_wanted.wap: test_declaration_wanted.wap compiled and ran
+[Linux] test_dsl_wanted.wap: test_dsl_wanted.wap compiled and ran
+[Linux] test_effects_wanted.wap: test_effects_wanted.wap compiled and ran
+[Linux] test_elvis_wanted.wap: test_elvis_wanted.wap compiled and ran
+[Linux] test_enum_wanted.wap: test_enum_wanted.wap compiled and ran
+[Linux] test_equality_wanted.wap: test_equality_wanted.wap compiled and ran
+[Linux] test_errors_wanted.wap: test_errors_wanted.wap compiled and ran
+[Linux] test_evaluation_wanted.wap: test_evaluation_wanted.wap compiled and ran
+[Linux] test_examples_wanted.wap: test_examples_wanted.wap compiled and ran
+[Linux] test_fields_wanted.wap: test_fields_wanted.wap compiled and ran
+[Linux] test_final_wanted.wap: test_final_wanted.wap compiled and ran
+[Linux] test_function_pointer_wanted.wap: test_function_pointer_wanted.wap compiled and ran
+[Linux] test_it_wanted.wap: test_it_wanted.wap compiled and ran
+[Linux] test_iteration_wanted.wap: test_iteration_wanted.wap compiled and ran
+[Linux] test_julia_wanted.wap: test_julia_wanted.wap compiled and ran
+[Linux] test_kotlin_wanted.wap: test_kotlin_wanted.wap compiled and ran
+[Linux] test_lambda_wanted.wap: test_lambda_wanted.wap compiled and ran
+[Linux] test_laws_wanted.wap: test_laws_wanted.wap compiled and ran
+[Linux] test_like_wanted.wap: test_like_wanted.wap compiled and ran
+[Linux] test_list_join_wanted.wap: test_list_join_wanted.wap compiled and ran
+[Linux] test_maps_wanted.wap: test_maps_wanted.wap compiled and ran
+[Linux] test_multi_value_wanted.wap: test_multi_value_wanted.wap compiled and ran
+[Linux] test_node_wanted.wap: test_node_wanted.wap compiled and ran
+[Linux] test_null_wanted.wap: test_null_wanted.wap compiled and ran
+[Linux] test_pair_wanted.wap: test_pair_wanted.wap compiled and ran
+[Linux] test_pipe_wanted.wap: test_pipe_wanted.wap compiled and ran
+[Linux] test_primitive_wanted.wap: test_primitive_wanted.wap compiled and ran
+[Linux] test_proof_wanted.wap: test_proof_wanted.wap compiled and ran
+[Linux] test_property_wanted.wap: test_property_wanted.wap compiled and ran
+[Linux] test_reference_wanted.wap: test_reference_wanted.wap compiled and ran
+[Linux] test_return_wanted.wap: test_return_wanted.wap compiled and ran
+[Linux] test_signature_wanted.wap: test_signature_wanted.wap compiled and ran
+[Linux] test_significant_whitespace_wanted.wap: test_significant_whitespace_wanted.wap compiled and ran
+[Linux] test_sound_wanted.wap: test_sound_wanted.wap compiled and ran
+[Linux] test_string_wanted.wap: test_string_wanted.wap compiled and ran
+[Linux] test_syntax_wanted.wap: test_syntax_wanted.wap compiled and ran
+[Linux] test_thread_wanted.wap: test_thread_wanted.wap compiled and ran
+[Linux] test_time_wanted.wap: test_time_wanted.wap compiled and ran
+[Linux] test_type_inference_wanted.wap: test_type_inference_wanted.wap compiled and ran
+[Linux] test_unicode_wanted.wap: test_unicode_wanted.wap compiled and ran
+[Linux] test_unsigned_wanted.wap: test_unsigned_wanted.wap compiled and ran
+[Linux] test_use_wanted.wap: test_use_wanted.wap compiled and ran
+[Linux] test_variable_wanted.wap: test_variable_wanted.wap compiled and ran
+[Linux] test_variants_wanted.wap: test_variants_wanted.wap compiled and ran
+[Linux] test_world_wanted.wap: test_world_wanted.wap compiled and ran
+[Linux] wap/test_c.wap: a C struct given by value
+[Linux] wap/test_native.sh: a standalone wap runs a program and verifies a file with no seed folder beside it
+[Linux] wap/test_native.sh: wap verify gives each axiom and law its verdict, from any folder
+[Linux] wap/test_native.sh: wap check and wap trust are wap verify, with a note
+[Linux] wap/test_proof_refusals_wanted.wap: wap verify: a law with its proof is Proved
+[Linux] wap/test_proof_refusals_wanted.wap: wap verify: an unproven law shows as Unproven
+[Linux] test_class_wanted.wap: test_class_wanted.wap compiled and ran
+test_collections.wap: a counter counts each value
+test_graphs.wap: A* with a heuristic finds the same path
+test_graphs.wap: breadth first
+test_graphs.wap: depth first
+test_graphs.wap: the cheapest path
+test_graphs.wap: the minimum spanning tree
+test_mutability_wanted.wap: a call ending in ! changes its value in place: x.upper! is x = x.upper()
+test_runtime_wanted.wap: a whole number past 64 bits stays exact
+test_template.wap: test_template.wap compiled and ran
+test_version.wap: test_version.wap compiled and ran
+test_world.wap: test_world.wap compiled and ran
+wap/test_cli_wanted.wap: a run whose value is a class holding a function ends well
+wap/test_cli_wanted.wap: a whole-number result is the exit status
+wap/test_cli_wanted.wap: exec runs a command and gives what it printed
+wap/test_cli_wanted.wap: wap --sandbox refuses a process
+wap/test_cli_wanted.wap: wap format writes a file's canonical layout in place
+wap/test_format_wanted.wap: wap format keeps a rule's pattern starting with ø
+wap/test_format_wanted.wap: wap format keeps the parentheses of a count used as a position
+wap/test_guardrails.wap: copied-growth
+wap/test_guardrails.wap: in-tree
+wap/test_guardrails.wap: long-file
+wap/test_guardrails.wap: one-fit
+wap/test_guardrails.wap: one-owner
+wap/test_guardrails.wap: repeated-code
+wap/test_guardrails.wap: same-shape
+wap/test_modules.wap: a compiled module and the program using it share the values of a file both use
+wap/test_optimize_wanted.wap: optimize says each use nothing reaches
+wap/test_optimize_wanted.wap: optimize writes the program without it
+wap/test_overloading_wanted.wap: a call two functions fit equally is refused as ambiguous, naming both
+wap/test_overloading_wanted.wap: a program's own case none, a word for ø, is refused, naming none
+wap/test_overloading_wanted.wap: a program's own True := 0 replacing the language's word is refused, naming True
+wap/test_overloading_wanted.wap: a program's own refl() replacing the language's word is refused, naming refl
+wap/test_proof_refusals_wanted.wap: a match that misses a case proves nothing
+wap/test_proof_refusals_wanted.wap: a tested law proves nothing
+wap/test_proof_refusals_wanted.wap: an axiom is reported
+wap/test_proposition_refusals_wanted.wap: False has no proof
+wap/test_proposition_refusals_wanted.wap: a proof decides no data
+wap/test_proposition_refusals_wanted.wap: a while on a proposition nobody can decide is refused too
+wap/test_proposition_refusals_wanted.wap: an if on a proposition nobody can decide is refused
+wap/test_proposition_refusals_wanted.wap: excluded middle needs no use
+wap/test_proposition_refusals_wanted.wap: use constructive refuses a proof resting on excluded middle
+wap/test_quotient_refusals_wanted.wap: a function that tells joined values apart is refused
+wap/test_quotient_refusals_wanted.wap: lift of a made value is the function applied
+wap/test_quotient_refusals_wanted.wap: values the relation joins give equal quotient values, resting on quotient_sound
+wap/test_tasks.wap: a task runs while the program goes on, finishing before it ends
+wap/test_theory_connectives.wap: the page's square law, its x a whole number, is Proved
+wap/test_theory_connectives_wanted.wap: a proposition a function gives is read as its call inside a type
+wap/test_theory_effects_wanted.wap: the other branch runs no computation: it is the computation of its value alone
+wap/test_theory_prelude_checked_wanted.wap: the largest i64 plus one is the smallest
+wap/test_theory_statements_wanted.wap: a part of a value written with a type is never given a value as if it were a name
+wap/test_universe_refusals_wanted.wap: a universe never holds itself
+wap/test_universe_refusals_wanted.wap: levels do not include each other
+wap/test_warning_wanted.wap: --warnings=severe shows only severe warnings
+[Darwin] wap/test_proof_refusals_wanted.wap: a proof apart from its law proves it
+[Darwin] wap/test_proof_refusals_wanted.wap: a proof in a module the program uses proves its law
+[Darwin] wap/test_proof_refusals_wanted.wap: a law whose proof module is left out is Tested
+[Darwin] wap/test_proof_refusals_wanted.wap: wap verify: a law over nat is proved by induction
+[Darwin] wap/test_proof_refusals_wanted.wap: wap verify: a law with its proof is Proved
+[Darwin] wap/test_proof_refusals_wanted.wap: wap verify: a broken law shows its counterexample
+[Darwin] wap/test_proof_refusals_wanted.wap: wap verify: a law nobody proved is Tested
+[Darwin] wap/test_proof_refusals_wanted.wap: wap verify: an unproven law shows as Unproven
+[Darwin] wap/test_theory_verify_wanted.wap: a case's field may name the fields before it
+[Darwin] wap/test_traits.wap: a type a generic word's trial cannot type does not do the trait, and the trial leaves no hint
+test_errors.wap: a text's place past its end raises, and try catches it
+wap/test_effects.wap: a function changing a list it made itself stays pure
+[Darwin] test_effects_wanted.wap: ! Pure stands in the signature after the result type
+[Darwin] test_effects_wanted.wap: doubled_purely(x): int ! Pure := x * 2
+[Darwin] test_equality_wanted.wap: a number never equals the text spelling it
+[Darwin] wap/test_raise.wap: a raise names its line and column
+[Darwin] wap/test_records.wap: fields run together are refused, the fix separating them
+[Darwin] test_for_wanted.wap: Ruby's for … end works too
+[Darwin] test_for_wanted.wap: a loop variable named like a type takes every item
+[Darwin] test_for_wanted.wap: for friend in [foe("Ann"), friend("Bob")]: everyone += 1
+[Darwin] test_for_wanted.wap: for x in 0..3; rubyish += x; end
+[Darwin] test_for_wanted.wap: for x in [1, 2] { named += it }
+[Darwin] test_for_wanted.wap: for x in [foe("Ann"), friend("Bob"), foe("Cy"), friend("Di")] where it is friend: filtered += x.name
+[Darwin] test_for_wanted.wap: for x in xs where it is friend takes only the friends
+[Darwin] test_for_wanted.wap: in for x in xs the variable is also it
+[Darwin] test_graphics_wanted.wap: cpu { … } keeps a map exact
+[Darwin] test_graphics_wanted.wap: gpu { … } runs a map on the graphics card
+[Darwin] test_draw_wanted.wap: writing canvas.width and canvas.height makes a canvas of that many pixels
+[Darwin] test_router_wanted.wap: a route's :n:int parameter is an int
+[Darwin] test_router_wanted.wap: a route's parameter is a name in its block
+[Darwin] test_router_wanted.wap: a route's parameter is its block's it.name
+[Darwin] test_router_wanted.wap: get "/greet/:who" { "hi ${who}" }
+[Darwin] test_router_wanted.wap: get "/hello/:who" { "hello ${it.who}" }
+[Darwin] test_router_wanted.wap: get "/square/:n:int" { n * n }
+[Darwin] test_signal_wanted.wap: a := value is a derived signal its listeners watch
+[Darwin] test_signal_wanted.wap: a signal's type is its name, unquoted
+[Darwin] test_signal_wanted.wap: it is the new value in a change listener
+[Darwin] test_signal_wanted.wap: on change also_watched { also_heard = value }
+[Darwin] test_signal_wanted.wap: on change changed { if changed > 5 { changes += 1 } }
+[Darwin] test_signal_wanted.wap: on change runs at every change
+[Darwin] test_signal_wanted.wap: on change total { seen = value }
+[Darwin] test_signal_wanted.wap: on change watched { heard = it }
+[Darwin] test_signal_wanted.wap: on every day at 9:00 { morning = 2 }
+[Darwin] test_signal_wanted.wap: on set runs at every write
+[Darwin] test_signal_wanted.wap: on set written { if written > 5 { writes += 1 } }
+[Darwin] test_signal_wanted.wap: on stop the machine { stops += 1 }
+[Darwin] test_signal_wanted.wap: once runs the first time the condition holds
+[Darwin] test_signal_wanted.wap: value is it in a change listener
+[Darwin] test_signal_wanted.wap: whenever runs each time the condition becomes true
+[Linux] test_for_wanted.wap: test_for_wanted.wap compiled and ran
+[Linux] test_signal_wanted.wap: test_signal_wanted.wap compiled and ran
+[Darwin] test_indexing_wanted.wap: a declared index holds the value counted its way
+[Darwin] test_indexing_wanted.wap: a negative index counts from the end
+[Darwin] test_indexing_wanted.wap: a negative position counts from the end
+[Darwin] test_indexing_wanted.wap: a position meeting brackets is converted to an index
+[Darwin] test_indexing_wanted.wap: a range of positions takes a slice
+[Darwin] test_indexing_wanted.wap: a wanted index makes find count from 0
+[Darwin] test_indexing_wanted.wap: a wanted position makes find count from 1
+[Darwin] test_indexing_wanted.wap: arithmetic keeps a position a position
+[Darwin] test_indexing_wanted.wap: index i = find "b" in: "abc"
+[Darwin] test_indexing_wanted.wap: position p = find "b" in: "abc"
+[Darwin] test_indexing_wanted.wap: … is a range too
+[Darwin] wap/test_indexing_wanted.wap: an untyped find is an ambiguity error naming both readings
+[Linux] test_indexing_wanted.wap: test_indexing_wanted.wap compiled and ran
+test_errors_wanted.wap: an Error held in a failable variable is tested by failed
+test_errors_wanted.wap: an Error held in an optional variable is tested by failed
+test_errors_wanted.wap: held_negative: int? = negative_refused(0 - 1)
+[Linux] test_possessive_wanted.wap: test_possessive_wanted.wap compiled and ran
+wap/test_operators_wanted.wap: format brackets the reading taken inside a call's brackets once
+test_broadcasting_wanted.wap: an operator with no meaning of its own for lists broadcasts
+[Darwin] test_R_wanted.wap: c gathers its arguments into a list
+[Darwin] test_earthquakes_wanted.wap: a day's quakes are listed with their place
+[Darwin] test_earthquakes_wanted.wap: the first quake of the feed has a magnitude
+[Darwin] test_python_wanted.wap: a Python expression's value
+[Darwin] test_python_wanted.wap: names python_exec defines python_eval sees
+[Darwin] test_python_wanted.wap: a module's object shown as Python shows it
+[Darwin] test_python_wanted.wap: a Python list comes back as a list
+[Linux] test_earthquakes_wanted.wap: a day's quakes are listed with their place
+[Linux] test_earthquakes_wanted.wap: the first quake of the feed has a magnitude
+[Linux] test_python_wanted.wap: a Python expression's value
+[Linux] test_python_wanted.wap: names python_exec defines python_eval sees
+[Linux] test_python_wanted.wap: a module's object shown as Python shows it
+[Linux] test_python_wanted.wap: a Python list comes back as a list
+[Linux] test_polymarket.wap: test_polymarket.wap compiled and ran
+[Linux] test_wikipedia.wap: test_wikipedia.wap compiled and ran
+wap/test_usage.sh: apply of a typed rule replaces the whole site the compiler read it from, a site of another type kept
+[Linux] wap/test_c.wap: test_c.wap ran to its end
+test_proposition_page.wap: test_proposition_page.wap compiled and ran
+[Linux] wap/test_subtype_laws.sh: test_subtype_laws.sh exited 1
+test_proof_wanted.wap: a for over a type without a name binds it
+test_proof_wanted.wap: a law calling a function of a case's shape with a value of that case is proved by refl
+test_proof_wanted.wap: a law over a class of finite fields is proved without a written proof
+test_proof_wanted.wap: a law over a finite type whose proof is refl is proved by running it
+test_proof_wanted.wap: a statement over a finite type runs
+test_proof_wanted.wap: class Pair5 { a: Z5; b: Z5 }
+test_proof_wanted.wap: law circle_area: area(Circle(2)) == 4 := refl
+test_proof_wanted.wap: law one_neutral: ∀ Z5: it * 1 == it := refl
+test_proof_wanted.wap: law swapped_sum: ∀ Pair5: it.a + it.b == it.b + it.a
+test_proof_wanted.wap: law zero_added: ∀ nat: it + 0 == it
+test_equality_wanted.wap: is a asks the type only
+test_equality_wanted.wap: is puts its left value before an operator
+test_iteration_wanted.wap: all are puts the item left of an operator
+wap/test_operators_wanted.wap: a parameter of kind type takes a type, as one of Type does
+wap/test_operators_wanted.wap: a type named after a universe is that universe
+wap/test_theory_logic.wap: Exists eliminates into Prop only: its witness stays inside proofs
+wap/test_warning_wanted.wap: a getter whose body has effects gets a got-it warning at its definition (wiki/charged.md)
+wap/test_theory_excluded_middle_wanted.wap: a law resting on excluded middle is Proved
+wap/test_theory_excluded_middle_wanted.wap: excluded middle written a or not a is an axiom
+[Linux] wap/test_playground.sh: the page loads
+wap/test_theory_effects_wanted.wap: a loop that returns early computes without acting, so a law reads its function's value
+[Darwin] wap/test_effects.wap: ! Pure on an untyped function nothing calls is checked at each type its body takes
+[Darwin] wap/test_theory_verify.wap: a broken law shows its counterexample
+[Darwin] wap/test_theory_verify.wap: a dividend is its Euclidean quotient times the divisor plus its remainder
+[Darwin] wap/test_theory_verify.wap: a dividend is its truncated quotient times the divisor plus its remainder
+[Darwin] wap/test_theory_verify.wap: a law is proved by rewriting both sides with earlier laws that shrink them
+[Darwin] wap/test_theory_verify.wap: a law nobody proved, every tried value holding it, is Tested
+[Darwin] wap/test_theory_verify.wap: a law rebuilding a class that extends a number is not proved
+[Darwin] wap/test_theory_verify.wap: a law the provers proved proves the laws after it
+[Darwin] wap/test_theory_verify.wap: a law whose two sides compute to the same is Proved without a proof
+[Darwin] wap/test_theory_verify.wap: a law with its proof is Proved
+[Darwin] wap/test_theory_verify.wap: a proof that uses an axiom is Proved and names what it rests on
+[Darwin] wap/test_theory_verify.wap: a proposition implies itself by the function giving its proof
+[Darwin] wap/test_theory_verify.wap: a refused function is said once a run
+[Darwin] wap/test_theory_verify.wap: a theorem is proved by the law its `by` names
+[Darwin] wap/test_theory_verify.wap: a theorem is proved by the laws `by` names in parentheses
+[Darwin] wap/test_theory_verify.wap: a theorem is proved by the laws its `by` names, one after the other
+[Darwin] wap/test_theory_verify.wap: an alias of unproven leaves a proof open: Unproven
+[Darwin] wap/test_theory_verify.wap: assume a: p, then assume the opposite, proves p implies not not p
+[Darwin] wap/test_theory_verify.wap: axioms of lists the unproven law a law rests on
+[Darwin] wap/test_theory_verify.wap: each law resting on a refused function names it
+[Darwin] wap/test_theory_verify.wap: laws `by` names that rewrite without end are refused
+[Darwin] wap/test_theory_verify.wap: the Euclidean remainder is below the divisor's distance from zero
+[Darwin] wap/test_theory_verify.wap: the Euclidean remainder is never negative
+[Linux] wap/test_theory_verify.wap: a law computes a generic function called at an optional type
+[Linux] wap/test_theory_verify.wap: a law over a function matching a nat by zero and successor is proved at each arm
+[Linux] wap/test_theory_verify.wap: a law proved after an axiom over a type parameter
+[Linux] wap/test_theory_verify.wap: a law proved after an axiom with a level parameter
+[Linux] wap/test_theory_verify.wap: a match on a nat by zero and successor computes, each arm's result a nat
+[Linux] wap/test_theory_verify.wap: a nat result the provers prove through a let's value computes
+[Linux] wap/test_theory_verify.wap: a program names the library's Equal and Equal.refl
+[Linux] wap/test_theory_verify.wap: a proof of a family at a computed value proves it at the value as written
+[Linux] wap/test_theory_verify.wap: a type whose value calls a types-library function computes
+[Linux] wap/test_theory_verify.wap: an Equal over nat of a call of a function taking a nat is proved by computing
+wap/test_theory_verify.wap: a bool implies itself by the function giving its proof
+wap/test_theory_verify.wap: a law of a function calling a function value it is given is run, never proved from the list as it was given
+wap/test_theory_verify.wap: a law of a function whose callee grows its list is run, never proved from the list as it was given
+wap/test_theory_verify.wap: a proof matches an Equal proof by refl: the equation turned
+wap/test_theory_verify.wap: a proof matches an Equal proof by refl: two equations chained
+[Darwin] wap/test_theory_elaborate.wap: `other` stands for the cases left out
+[Darwin] wap/test_theory_elaborate.wap: a call no declaration fits names why each does not, a refusal inside an argument included
+[Darwin] wap/test_theory_elaborate.wap: a call no declaration of its operator fits is refused
+[Darwin] wap/test_theory_elaborate.wap: a call on a union of a bool takes the bool's declaration
+[Darwin] wap/test_theory_elaborate.wap: a call on a union of a number takes the number's declaration
+[Darwin] wap/test_theory_elaborate.wap: a call on a union of three parts takes nothing's declaration
+[Darwin] wap/test_theory_elaborate.wap: a call on two unions takes the declaration of both values
+[Darwin] wap/test_theory_elaborate.wap: a call that nothing tells the letter of says which
+[Darwin] wap/test_theory_elaborate.wap: a case has one arm
+[Darwin] wap/test_theory_elaborate.wap: a choice by a bool computes
+[Darwin] wap/test_theory_elaborate.wap: a choice by a proposition matches its decision
+[Darwin] wap/test_theory_elaborate.wap: a choice by a proposition nothing decides is refused
+[Darwin] wap/test_theory_elaborate.wap: a class is an enum of one case
+[Darwin] wap/test_theory_elaborate.wap: a count is a number
+[Darwin] wap/test_theory_elaborate.wap: a decision is built from the decisions of its parts
+[Darwin] wap/test_theory_elaborate.wap: a function's binder takes its type from the one wanted
+[Darwin] wap/test_theory_elaborate.wap: a hole nothing answers cannot be found
+[Darwin] wap/test_theory_elaborate.wap: a host's operation giving a type that may be a proposition proves nothing
+[Darwin] wap/test_theory_elaborate.wap: a letter given nothing to find it from cannot be found
+[Darwin] wap/test_theory_elaborate.wap: a list's item at a place nothing proves in range is refused
+[Darwin] wap/test_theory_elaborate.wap: a match has one arm for the cases left out
+[Darwin] wap/test_theory_elaborate.wap: a match takes apart one of two enums that name each other
+[Darwin] wap/test_theory_elaborate.wap: a match's patterns are cases
+[Darwin] wap/test_theory_elaborate.wap: a parameter that stays meets a result that is a function
+[Darwin] wap/test_theory_elaborate.wap: a pattern inside a pattern computes
+[Darwin] wap/test_theory_elaborate.wap: a pattern inside a pattern falls to the next arm
+[Darwin] wap/test_theory_elaborate.wap: a pattern names each field once
+[Darwin] wap/test_theory_elaborate.wap: a proof by cases on its subject
+[Darwin] wap/test_theory_elaborate.wap: a proof by cases two patterns deep
+[Darwin] wap/test_theory_elaborate.wap: a proof by induction
+[Darwin] wap/test_theory_elaborate.wap: a proof by induction with the products bound
+[Darwin] wap/test_theory_elaborate.wap: a proposition two declarations decide is refused naming both
+[Darwin] wap/test_theory_elaborate.wap: a proposition's letter is found
+[Darwin] wap/test_theory_elaborate.wap: a recursor called takes its motive from the type wanted
+[Darwin] wap/test_theory_elaborate.wap: a recursor takes apart its own type
+[Darwin] wap/test_theory_elaborate.wap: a refusal shows a list type as a program writes it, Stack<nat>
+[Darwin] wap/test_theory_elaborate.wap: a text's letter is read by its place
+[Darwin] wap/test_theory_elaborate.wap: a trait's operation at a letter's type is the definition's to be given
+[Darwin] wap/test_theory_elaborate.wap: a type without the trait's operation is refused naming the trait
+[Darwin] wap/test_theory_elaborate.wap: a type's own definitions are its instance, and sort computes with them
+[Darwin] wap/test_theory_elaborate.wap: a union holds each type once
+[Darwin] wap/test_theory_elaborate.wap: a union of one type is that type
+[Darwin] wap/test_theory_elaborate.wap: a value of no part of an optional is refused
+[Darwin] wap/test_theory_elaborate.wap: an enum's parameter is found from its cases
+[Darwin] wap/test_theory_elaborate.wap: an item of a list is read by its place, the place proved in range from the list's type
+[Darwin] wap/test_theory_elaborate.wap: an operation two traits have is refused naming both
+[Darwin] wap/test_theory_elaborate.wap: an operation two traits have is the declaration of its name that fits
+[Darwin] wap/test_theory_elaborate.wap: an optional type as a call's last argument
+[Darwin] wap/test_theory_elaborate.wap: any holds a list of anys
+[Darwin] wap/test_theory_elaborate.wap: any holds a number
+[Darwin] wap/test_theory_elaborate.wap: any holds a text
+[Darwin] wap/test_theory_elaborate.wap: any holds nothing
+[Darwin] wap/test_theory_elaborate.wap: letters whose types depend on each other are found
+[Darwin] wap/test_theory_elaborate.wap: only the language every program gets names the host's operations: a program's would be believed unproved
+[Darwin] wap/test_theory_elaborate.wap: two modules that each declare the same name are both accepted
+[Darwin] wap/test_theory_elaborate.wap: two types joined by or are their union, one of the two written either way round
+[Darwin] wap/test_theory_elaborate.wap: ø where an optional value is wanted is the value missing
+[Darwin] wap/test_theory_subtypes.wap: a condition written with operators
+[Darwin] wap/test_theory_subtypes.wap: a definition whose condition names it is a type
+[Darwin] wap/test_theory_subtypes.wap: a name a function's body sets is no constant, a set inside a branch too
+[Darwin] wap/test_theory_subtypes.wap: a text of two characters is no char
+[Darwin] wap/test_theory_subtypes.wap: an overload whose condition computes to no does not fit
+[Darwin] wap/test_theory_subtypes_wanted.wap: a function giving different results for different arguments is an injection
+[Darwin] wap/test_theory_subtypes_wanted.wap: a function over a subtype whose condition the kernel only assumes computes
+[Darwin] wap/test_theory_subtypes_wanted.wap: a function reaching every value is a surjection
+[Darwin] wap/test_theory_subtypes_wanted.wap: a function that is not injective is refused, naming injective
+[Darwin] wap/test_theory_subtypes_wanted.wap: a function that undoes itself is a bijection
+[Darwin] wap/test_theory_subtypes_wanted.wap: a recursive function over a subtype computes
+[Darwin] wap/test_theory_subtypes_wanted.wap: an append of two vectors is no vector of another length
+[Darwin] wap/test_theory_subtypes_wanted.wap: an equivalence holds a function and the function back
+[Darwin] wap/test_theory_subtypes_wanted.wap: an overload chosen by a condition computes
+[Linux] wap/test_theory_elaborate.wap: a function a call gives, called, computes
+[Linux] wap/test_theory_elaborate.wap: a law computes through a match taking apart a value of an enum with a parameter
+[Linux] wap/test_theory_elaborate.wap: a match computes
+[Linux] wap/test_theory_elaborate.wap: a match takes apart a value of an enum with a parameter
+[Linux] wap/test_theory_elaborate.wap: recursion on a field computes
+[Linux] wap/test_theory_elaborate.wap: recursion on a field's field computes
+[Linux] wap/test_theory_elaborate.wap: recursion on a field's field with a parameter that changes
+[Linux] wap/test_theory_elaborate.wap: recursion on a list's rest's rest
+[Linux] wap/test_theory_elaborate.wap: recursion with a parameter that changes
+[Linux] wap/test_theory_elaborate.wap: recursion with a parameter that stays
+[Linux] wap/test_theory_subtypes.wap: an arm's computed value is proved from its condition
+[Linux] wap/test_theory_subtypes_wanted.wap: a value narrowed by an if statement computes where a return gives it to the subtype
+wap/test_theory_subtypes.wap: a position from a count taken before the list shrank is still checked when the program runs
+wap/test_theory_subtypes.wap: a position of a list is a number that indexes it
+wap/test_theory_subtypes_wanted.wap: a parameter's condition proves the value made of it
+wap/test_theory_subtypes_wanted.wap: two vectors of one length
+[Darwin] wap/test_effects_refusals_wanted.wap: a block parameter's condition reads the list before it
+[Darwin] wap/test_effects_refusals_wanted.wap: a function names the events it emits
+[Darwin] wap/test_effects_refusals_wanted.wap: a function of a C library brought in with use is FFI
+[Darwin] wap/test_effects_refusals_wanted.wap: a function value it is given is called with effects nothing knows: no Pure is claimed past it
+[Darwin] wap/test_effects_refusals_wanted.wap: a limit that names the event allows its emit
+[Darwin] wap/test_effects_refusals_wanted.wap: a list written in a function is Allocation
+[Darwin] wap/test_effects_refusals_wanted.wap: a recursion on a number divided by 2 under a guard ends
+[Darwin] wap/test_effects_refusals_wanted.wap: a while stepping a machine word may wrap and run on: Div
+[Darwin] wap/test_effects_refusals_wanted.wap: an emit nobody handles does nothing and warns
+[Darwin] wap/test_effects_refusals_wanted.wap: an emit used as a value without a handler is refused
+[Darwin] wap/test_effects_refusals_wanted.wap: exec runs a process: IO
+[Darwin] wap/test_effects_refusals_wanted.wap: gcd falls in the measure @decreasing names, so it ends
+[Darwin] wap/test_effects_refusals_wanted.wap: running code given at run time is Eval
+[Darwin] wap/test_effects_refusals_wanted.wap: starting and awaiting a task is Async
+[Darwin] wap/test_effects_refusals_wanted.wap: the math library is Pure
+[Darwin] wap/test_multi_value_wanted.wap: names taking a call's values apart are as many as it gives, or the build refuses
+[Linux] wap/test_multi_value_wanted.wap: names taking a call's values apart are as many as it gives, or the build refuses
+[Darwin] test_alias_wanted.wap: a type alias of a list type
+[Darwin] test_alias_wanted.wap: f(b: Bytes) := #b
+[Darwin] test_functions_wanted.wap: To square_english a number: return it times it
+[Darwin] test_functions_wanted.wap: a _ leaves an argument open and makes a new function
+[Darwin] test_functions_wanted.wap: a declared scalar parameter broadcasts over a list
+[Darwin] test_functions_wanted.wap: a definition written with = after a head
+[Darwin] test_functions_wanted.wap: a method call needs no parentheses
+[Darwin] test_functions_wanted.wap: a name with several definitions used as a value is its overload set
+[Darwin] test_functions_wanted.wap: after to a definition head needs no parentheses
+[Darwin] test_functions_wanted.wap: an English To definition, as to defines
+[Darwin] test_functions_wanted.wap: grown.add 4
+[Darwin] test_functions_wanted.wap: inc := add_two(1, _)
+[Darwin] test_functions_wanted.wap: square_assigned(n)=n*n
+[Darwin] test_lists_wanted.wap: 10·byte is ten initialized bytes
+[Darwin] test_lists_wanted.wap: Python's fromkeys gives each key one value
+[Darwin] test_lists_wanted.wap: a function of a number given a list maps over it
+[Darwin] test_lists_wanted.wap: a semicolon parts the rows of a matrix
+[Darwin] test_lists_wanted.wap: int list is [int] in English order
+[Darwin] test_lists_wanted.wap: my_data = 10·byte
+[Darwin] test_lists_wanted.wap: square := it*it
+[Darwin] test_lists_wanted.wap: summed(xs: int list) := sum(xs)
+[Darwin] test_lists_wanted.wap: the first item of a split text
+[Darwin] test_meta_wanted.wap: a glued @ reads a meta key
+[Darwin] test_meta_wanted.wap: a meta key is never a field: # does not count it
+[Darwin] test_meta_wanted.wap: a meta key is never a field: == ignores it
+[Darwin] test_meta_wanted.wap: a meta key is written as a field is
+[Darwin] test_meta_wanted.wap: a meta key read by its name
+[Darwin] test_meta_wanted.wap: a meta key written in front of a value
+[Darwin] test_meta_wanted.wap: a meta key written inside the literal
+[Darwin] test_meta_wanted.wap: p = point{x:1 y:2 @source:"gps"}
+[Darwin] test_meta_wanted.wap: p.@source = "manual"
+[Darwin] test_meta_wanted.wap: p.source falls back to the meta key @source
+[Darwin] test_meta_wanted.wap: under use comments a binding carries its comment
+[Darwin] test_meta_wanted.wap: use comments
+[Darwin] test_optional_wanted.wap: a plain result type that can answer ø is read as optional, with a warning
+[Darwin] test_optional_wanted.wap: def half(x: int) as int { if x < 0 { return ø }; x / 2 }
+[Darwin] test_quotient_wanted.wap: a bool relation's quotient is the one its joined proposition makes
+[Darwin] test_quotient_wanted.wap: a lifted function gives one answer for joined values
+[Darwin] test_quotient_wanted.wap: a set is a list up to order and repeats
+[Darwin] test_quotient_wanted.wap: functions equal for every argument are equal
+[Darwin] test_quotient_wanted.wap: half: rational = fraction(1, 2)
+[Darwin] test_quotient_wanted.wap: law joined_values(a: fraction, b: fraction, h: same_value(a, b)): (quotient.of(a) as rational) == quotient.of(b) := quot
+[Darwin] test_quotient_wanted.wap: law lift_of(a: fraction): quotient.of(a).lift(f => sign(f.top * f.bottom)) == sign(a.top * a.bottom) := refl
+[Darwin] test_quotient_wanted.wap: law same: add_one == one_more := function_extensionality(n => add_commutes(n, 1))
+[Darwin] test_quotient_wanted.wap: made_half: rational = quotient.of(fraction(2, 4))
+[Darwin] test_quotient_wanted.wap: made_set: set<int> = quotient.of([2, 1, 2])
+[Darwin] test_quotient_wanted.wap: quotient.of finds each relation from the type wanted
+[Darwin] test_quotient_wanted.wap: quotient.of makes a value of the quotient
+[Darwin] test_quotient_wanted.wap: values the relation joins are equal
+[Darwin] test_strict_wanted.wap: under use strict a warning is an error
+[Darwin] test_strict_wanted.wap: use strict
+[Darwin] test_subtype_wanted.wap: < with a condition makes a new type of the values that meet it
+[Darwin] test_subtype_wanted.wap: the type of i names the argument before it
+[Darwin] test_try_wanted.wap: guarded_sign(n: int): int := {
+[Darwin] test_try_wanted.wap: return inside try and inside catch leaves the function with its value
+[Darwin] test_try_wanted.wap: try … else gives a missing value's fallback to the name
+[Darwin] test_type_wanted.wap: 3 * char is a vector of chars
+[Darwin] test_type_wanted.wap: Kotlin's Int is int
+[Darwin] test_type_wanted.wap: a nested function's value is its own in each instance
+[Darwin] test_type_wanted.wap: a parameter named like a type is of that type
+[Darwin] test_type_wanted.wap: a result type computed from the arguments' types
+[Darwin] test_type_wanted.wap: a type computes: vector(int, 2 + 1) is vector(int, 3)
+[Darwin] test_type_wanted.wap: an instance with call is called like a function
+[Darwin] test_type_wanted.wap: an optional field may be left out
+[Darwin] test_type_wanted.wap: boxed(x) := {
+[Darwin] test_type_wanted.wap: enum Expression { number(n: int), block(body: list<Statement>) }
+[Darwin] test_type_wanted.wap: enum Statement { show(e: Expression), assign(name: text, e: Expression) }
+[Darwin] test_type_wanted.wap: fibonacci number := if number < 2 then number else fibonacci(number - 1) + fibonacci(number - 2)
+[Darwin] test_type_wanted.wap: int[] and [int] spell list of int
+[Darwin] test_type_wanted.wap: spelled: int[] = [1, 2]
+[Darwin] test_type_wanted.wap: to kill a dog { "WUF!" }
+[Darwin] test_type_wanted.wap: to kill a person { "BYE!" }
+[Darwin] test_type_wanted.wap: to … a class dispatches on the class
+[Darwin] test_type_wanted.wap: two enums name each other
+[Darwin] test_type_wanted.wap: type of a value
+[Darwin] test_type_wanted.wap: type reports a list's inferred element type
+[Darwin] test_type_wanted.wap: |> passes a value to a callable instance
+[Darwin] test_unit_wanted.wap: a glued unit wins over a variable
+[Darwin] test_unit_wanted.wap: as converts a temperature
+[Darwin] test_unit_wanted.wap: as picks the unit shown
+[Darwin] test_units_wanted.wap: a quantity's name is its type
+[Darwin] wap/test_subtype_wanted.wap: a list<int> given where a list<nat> is wanted is refused, naming as list<nat>
+[Darwin] wap/test_theory_elaborate_wanted.wap: a case that nothing tells the letter of says which, over the language's nat
+[Darwin] wap/test_theory_elaborate_wanted.wap: a family over a program's function of a nat is read, Even(z(n))
+[Linux] test_alias_wanted.wap: test_alias_wanted.wap compiled and ran
+[Linux] test_functions_wanted.wap: test_functions_wanted.wap compiled and ran
+[Linux] test_lists_wanted.wap: test_lists_wanted.wap compiled and ran
+[Linux] test_meta_wanted.wap: test_meta_wanted.wap compiled and ran
+[Linux] test_optional_wanted.wap: test_optional_wanted.wap compiled and ran
+[Linux] test_quotient_wanted.wap: test_quotient_wanted.wap compiled and ran
+[Linux] test_strict_wanted.wap: test_strict_wanted.wap compiled and ran
+[Linux] test_subtype_wanted.wap: test_subtype_wanted.wap compiled and ran
+[Linux] test_try_wanted.wap: test_try_wanted.wap compiled and ran
+[Linux] test_unit_wanted.wap: test_unit_wanted.wap compiled and ran
+[Linux] test_units_wanted.wap: test_units_wanted.wap compiled and ran
+test_quotient_wanted.wap: type rational = quotient(fraction, same_value)
+test_subtype_wanted.wap: a subtype may give its own text
+wap/test_subtype_wanted.wap: a failed run-time check names the condition
+wap/test_subtype_wanted.wap: a list<int> given where a list of a subtype is wanted, with no as, is refused with a fix-it naming as
+wap/test_subtype_wanted.wap: a literal that does not fit its declared word is refused while compiling (wiki/number.md)
+wap/test_subtype_wanted.wap: a parameter's type reads an earlier parameter: an index of the list given
+wap/test_subtype_wanted.wap: a type holds a sized list of itself
+wap/test_theory_elaborate_wanted.wap: a law computes a comparison of a list's item
+wap/test_theory_elaborate_wanted.wap: a law computes a list's item at a position
+wap/test_type_wanted.wap: a list is no int or text
+wap/test_type_wanted.wap: a loop that gives a name another type: each round reads what the round before gave it
+wap/test_type_wanted.wap: a type with a length in brackets is a vector of it
+wap/test_type_wanted.wap: a unit mismatch is found when compiling
+wap/test_type_wanted.wap: in debug mode wap check lists the obligations left to the run
+wap/test_type_wanted.wap: two vectors of different lengths
+[Darwin] test_block_wanted.wap: code before an expression keeps it as a block
+[Linux] test_block_wanted.wap: test_block_wanted.wap compiled and ran
+[Darwin] test_hex_wanted.wap: a hex value equals its number
+[Linux] test_hex_wanted.wap: test_hex_wanted.wap compiled and ran
+[Darwin] test_trait_wanted.wap: a default whose receiver is written as the trait is held as a bare one is
+[Darwin] test_trait_wanted.wap: a generic call on mixed boxed values picks each type's area
+[Darwin] test_trait_wanted.wap: a held value of a trait in an any is the trait when the program runs
+[Darwin] test_trait_wanted.wap: a held value takes its type's own word, else the trait's default body
+[Darwin] test_trait_wanted.wap: a list of a trait holds values of different classes
+[Darwin] test_trait_wanted.wap: a list of a trait sorts by its words
+[Darwin] test_trait_wanted.wap: each item of a mixed list takes its own type's word
+[Darwin] test_trait_wanted.wap: held: any = mixed#1
+[Darwin] test_trait_wanted.wap: mixed: list<shape> = [square(2), strip(3, 1)]
+[Darwin] test_trait_wanted.wap: perimeter(c:circle) := 6*c.r
+[Darwin] test_trait_wanted.wap: perimeter(s: strip) := 2 * (s.w + s.h)
+[Darwin] test_trait_wanted.wap: ranked: list<Comparable> = [3, 1, 2]
+[Darwin] test_trait_wanted.wap: shapes: list<shape> = [square(2), circle(1)]
+[Darwin] test_trait_wanted.wap: shapes: list<shape> = [square(2), strip(3, 1)]
+[Darwin] wap/test_trait_wanted.wap: a parameter asks for a list of values that conform to a trait
+[Linux] test_trait_wanted.wap: test_trait_wanted.wap compiled and ran
+[Linux] test_script_wanted.wap: as path marks a text as a path
+[Linux] test_script_wanted.wap: kind(p: path) := "path"
+[Linux] test_script_wanted.wap: test_script_wanted.wap compiled and ran
+[Darwin] test_storage_wanted.wap: a stored table gives its rows back as instances
+[Darwin] test_storage_wanted.wap: stored_save("users", [User("Ada", 36), User("Bo", 20)])
+[Linux] test_storage_wanted.wap: test_storage_wanted.wap compiled and ran
+[Darwin] test_dynamic.wap: test_dynamic.wap compiled and ran
+[Darwin] test_number_wanted.wap: 0.1f + 0.2 ≈ 0.30000000000000004
+[Darwin] test_number_wanted.wap: 0.3̅ * 3
+[Darwin] test_number_wanted.wap: 3½
+[Darwin] test_number_wanted.wap: a unary minus binds weaker than ^: -2^2
+[Linux] test_number_wanted.wap: (9223372036854775807 as i64) + 1
+[Linux] test_number_wanted.wap: 2 ↑ 3
+[Linux] test_number_wanted.wap: 8 ↓ 2
+[Linux] test_number_wanted.wap: a shift past 64 bits is exact
+[Linux] test_number_wanted.wap: test_number_wanted.wap compiled and ran
+[Linux] test_number_wanted.wap: test_number_wanted.wap ran to its end
+test_number_wanted.wap: 10%
+test_number_wanted.wap: 3 .* 3
+test_number_wanted.wap: 50 % of 200
+test_number_wanted.wap: a division of two int parameters stays exact: halved(1, 3) + halved(1, 3)
+test_number_wanted.wap: denominator(-1/3)
+test_number_wanted.wap: divisions of integers are exact
+test_number_wanted.wap: i32 wraps as the machine does
+test_number_wanted.wap: numerator(6/8)
+test_number_wanted.wap: text((1/3) as decimal)
+test_number_wanted.wap: text(real_x / 3)
+test_number_wanted.wap: try 1 / 0 else 7
+test_number_wanted.wap: x7
+test_number_wanted.wap: x7 /= 2
+test_number_wanted.wap: ⌈2.2⌉
+test_number_wanted.wap: ⌊2.7⌋
+[Darwin] test_conversion_wanted.wap: a list of ints is repacked as bytes, the same items
+[Darwin] test_conversion_wanted.wap: as! forces a value by the wanted type's lossy rule: an int wraps into a byte
+[Darwin] test_conversion_wanted.wap: as! wraps 2^63 into an i64
+[Darwin] test_conversion_wanted.wap: as! wraps an int into an i32: 2^31
+[Darwin] test_conversion_wanted.wap: as! wraps an int into an i32: 2^40
+[Darwin] test_conversion_wanted.wap: as_bytes: list<byte> = [1, 2, 3]
+[Linux] test_conversion_wanted.wap: test_conversion_wanted.wap compiled and ran
+test_channels_wanted.wap: channel "chat" is the machine-wide channel of that name, listening from its assignment on
+test_channels_wanted.wap: chat = channel "chat"
+test_channels_wanted.wap: chat.send("hi")
+test_channels_wanted.wap: go { send 5 to handed }
+test_channels_wanted.wap: send v to ch is ch.send(v)
+test_keyword_wanted.wap: (V(1) + V(2)).x
+test_keyword_wanted.wap: 3 is an int
+test_keyword_wanted.wap: 5 is at least 5
+test_keyword_wanted.wap: 5 is greater than 3
+test_keyword_wanted.wap: 8 divided by 2
+test_keyword_wanted.wap: Cat('tom').walk()
+test_keyword_wanted.wap: Doubling(3).x
+test_keyword_wanted.wap: Pair(1, 2).b
+test_keyword_wanted.wap: Q.methods
+test_keyword_wanted.wap: Square(3).area()
+test_keyword_wanted.wap: add 3 to xs
+test_keyword_wanted.wap: added(all [1, 2], 10)
+test_keyword_wanted.wap: class Cat with Walker { name: text }
+test_keyword_wanted.wap: class Square implements Shaped { side: int; area() := side * side }
+test_keyword_wanted.wap: count ring.listeners
+test_keyword_wanted.wap: dx
+test_keyword_wanted.wap: empty_map["a"] default 0
+test_keyword_wanted.wap: expect 30 10+20
+test_keyword_wanted.wap: held_code = data 6*7
+test_keyword_wanted.wap: if ex < 3 {'a'} elif ex < 6 {'b'} else {'c'}
+test_keyword_wanted.wap: if neg failed then 1 else 2
+test_keyword_wanted.wap: interpret held_code
+test_keyword_wanted.wap: kept = try 10 /! 0
+test_keyword_wanted.wap: kept failed
+test_keyword_wanted.wap: level
+test_keyword_wanted.wap: match mx { 1: 'one' _: 'many' }
+test_keyword_wanted.wap: mixin Walker{ steps:int=0; walk() := 'walks' }
+test_keyword_wanted.wap: ob
+test_keyword_wanted.wap: ob or= yes
+test_keyword_wanted.wap: on alarm { alarm_level = it.level }
+test_keyword_wanted.wap: on alarm {level=event.level}
+test_keyword_wanted.wap: on alarm {level=it.level}; emit alarm{level:5}; level
+test_keyword_wanted.wap: on ring {1}
+test_keyword_wanted.wap: on ring {2}
+test_keyword_wanted.wap: once_hits
+test_keyword_wanted.wap: quoted = data(n + 1)
+test_keyword_wanted.wap: quoted == data(n + 1)
+test_keyword_wanted.wap: record Pair(a: int, b: int)
+test_keyword_wanted.wap: result
+test_keyword_wanted.wap: sa same as 1
+test_keyword_wanted.wap: switch sx { 1: 'one' 2: 'two' default: 'many' }
+test_keyword_wanted.wap: tried
+test_keyword_wanted.wap: tried = try 1 /! 0 else 0
+test_keyword_wanted.wap: try { 1 /! 0 } catch { 'caught' }
+test_keyword_wanted.wap: var x2 = 1
+test_keyword_wanted.wap: while dx < 2 do dx += 1 end
+test_keyword_wanted.wap: xs
+test_matching_wanted.wap: a name of several words is typed by its last word
+test_matching_wanted.wap: a phrase head of a type name matches an enum's cases
+test_matching_wanted.wap: a phrase head's type words name its parameters: assign a photo to a contact
+test_matching_wanted.wap: an unknown noun after an article is an untyped name
+test_matching_wanted.wap: assign "me.png" to ann
+test_matching_wanted.wap: cents = get value of Dime in cents
+test_matching_wanted.wap: in each part of a head the last word names the parameter, the words before it its type
+test_matching_wanted.wap: to assign a photo to a contact: contact.image = photo
+test_matching_wanted.wap: to call a phone number: number+1
+test_matching_wanted.wap: to get value of coin in cents:
+test_matching_wanted.wap: to measure a parcel: parcel+1
+test_matching_wanted.wap: to plus number a to number b: a+b
+test_operator_wanted.wap: a binder a∈ℕ is a: nat
+test_operator_wanted.wap: a list plus a text shows the list
+test_operator_wanted.wap: length of characters in "hello"
+test_operator_wanted.wap: log([1, 100], 10)
+test_operator_wanted.wap: names of people2
+test_operator_wanted.wap: people.names
+test_operator_wanted.wap: yes & no
+test_operator_wanted.wap: yes ≈ 2
+test_pattern_matching_wanted.wap: "v12" is "v" + n
+test_pattern_matching_wanted.wap: [1, 2] is Pair
+test_pattern_matching_wanted.wap: [[1, 2], [3, [1, 5]]] find [1, x]
+test_pattern_matching_wanted.wap: [[1, 2], [3, [1, 5]]] replace [1, x] with x
+test_pattern_matching_wanted.wap: a declared class matches by its fields
+test_pattern_matching_wanted.wap: area4([3, 4])
+test_pattern_matching_wanted.wap: area4(r: Pair4) := r.a * r.b
+test_pattern_matching_wanted.wap: disc_area(s) := match s { Disc{r} => r * r; _ => 0 }
+test_pattern_matching_wanted.wap: fib(10)
+test_pattern_matching_wanted.wap: fib(n) := fib(n - 1) + fib(n - 2)
+test_pattern_matching_wanted.wap: json('{"port": 8080, "host": "localhost"}') is Config
+test_pattern_matching_wanted.wap: match "/users/7" { "/users/" + id: int => id + 1000; _ => 0 }
+test_pattern_matching_wanted.wap: match "v12" { "v" + n: digits => n; _ => "no" }
+test_pattern_matching_wanted.wap: match ["tag", "red", 1] { Tagged => label; _ => "none" }
+test_pattern_matching_wanted.wap: match [1, [2, [3]]] { [outer, [middle, [inner]]] => outer + middle + inner; _ => 0 }
+test_pattern_matching_wanted.wap: match [4, 5, 6] { [a, ...rest] => value.length }
+test_pattern_matching_wanted.wap: match p { Point{x, ..} => x }
+test_pattern_matching_wanted.wap: page find {type: "image", src}
+test_pattern_matching_wanted.wap: pattern Adult = {age: >= 18}
+test_pattern_matching_wanted.wap: pattern Config = {port: int, host: text, debug?: bool}
+test_pattern_matching_wanted.wap: pattern Config2 = {port: int, host: text, debug?: bool}
+test_pattern_matching_wanted.wap: pattern Tagged = ["tag", $label, ..]
+test_pattern_matching_wanted.wap: simplify(code) := match code { data($a + 0) => a; data($a * 1) => a; _ => code }
+test_pattern_matching_wanted.wap: simplify(data(n * 1))
+test_pattern_matching_wanted.wap: total([1, 2, 3])
+test_pattern_matching_wanted.wap: total(xs) := match xs { [] => 0; [first, ...rest] => first + total(rest) }
+test_pattern_matching_wanted.wap: total5(Point5(2, 5))
+test_pattern_matching_wanted.wap: total5(Point5{x, y}) := x + y
+test_pattern_matching_wanted.wap: {age: 20} is Adult
+test_pattern_matching_wanted.wap: {port: "80", host: "x"} is Config2
+test_reflection_wanted.wap: "area3(width: int, height: int) := width * height"
+test_reflection_wanted.wap: "width * height"
+test_reflection_wanted.wap: dir({a: 1, b: 2})
+test_reflection_wanted.wap: f.name
+test_reflection_wanted.wap: p4.class == Point4
+test_switch_wanted.wap: a class name as key tests the value's class
+test_switch_wanted.wap: a comma lists several keys for one case
+test_switch_wanted.wap: a comparison after a switch compares its value
+test_switch_wanted.wap: a while loop's value is its last body value
+test_switch_wanted.wap: f(n) := match n { 0 => "zero"; n if n < 0 => "negative"; _ => "positive" }
+test_switch_wanted.wap: if after a key adds a condition
+test_switch_wanted.wap: spin(v: Disc or int) := match v { Disc => "disc"; _ => "other" }
+test_switch_wanted.wap: types mix with values in a case
+[Darwin] test_array_wanted.wap: a class with defaults makes n of them
+[Darwin] test_array_wanted.wap: a name declared n * int starts as n zeros
+[Darwin] test_array_wanted.wap: n * a list type is n empty lists, n * n * int a matrix
+[Darwin] test_array_wanted.wap: n * int with n a parameter
+[Darwin] test_array_wanted.wap: ys#1 = 4
+[Darwin] test_array_wanted.wap: ys: 3 * int
+[Darwin] test_array_wanted.wap: zeros(n: nat): n * int := (n * int)()
+[Darwin] wap/test_theory_prelude_numbers.wap: a big quotient and its remainder compute at once

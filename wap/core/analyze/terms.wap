@@ -1,0 +1,1366 @@
+/* Typed functions as kernel declarations (notes/coc-t5.md T5a): a function whose body is a pure expression enters the
+   compile's environment as a definition, its body a term the kernel checks and computes with; any other stays an
+   opaque constant of its signature, an assumption. Pure is here a value a type may read: whole numbers, texts and
+   truths, the parameters and the names around it, a call of a function the kernel took in already, giving each
+   parameter its own type, a host operation on whole numbers (kernel/primitives.wap), a field, a list and an instance.
+   A body of statements, a choice, a match and a function that calls itself are terms where the term maker reads them
+   (types.wap TermMaker, wap/prove); with none loaded such a function stays opaque. */
+
+use folder
+use core.errors
+use core.stage
+use types.questions
+use core.bindings
+use core.type_notation
+use types.effects
+use core.rules.typed
+use core.rules.lowering
+use kernel.terms
+use kernel.environment
+use kernel.typing
+use kernel.equal
+use kernel.compute
+use kernel.forms
+use kernel.primitives
+use kernel.show
+use kernel.counting
+use kernel.numbers
+use kernel.recursors
+use kernel.inductive
+use kernel.equality
+use kernel.logic
+use kernel.levels
+
+# a value a type depends on that acts, so the kernel never reads it
+ACTING_TYPE := "a type may depend only on values the program computes without acting"
+ROW_MARK := "prim"
+# The binder names an arm's premise that the bool is the arm's case in a proof by cases.
+CASE_PREMISE := "·case"
+# the name a top-level value is the kernel's constant by, before its place
+GLOBAL_NAME := "·global "
+# the name of an enum's derived test after its own
+DERIVED_EQUALITY := "·equals"
+/* the host operations a term reads its own way, the others by their rows: a value found of its subtype, an enum's
+   derived test, an optional's test for its none */
+OPERATION_TERMS: map<text, (Node, list<Node>, Entering) -> Term?> := {
+	text(OptionalValue): found_term, text(Cast): found_term, text(Box): boxed_term, text(TagEqual): tag_equal_term, text(Missing): missing_term
+}
+# Typed functions are keyed by their keys; a function value without a Define has no declaration of its own.
+instances_keyed(functions: list<TypedFunction>) as map<text, TypedFunction> := {
+	by_key: map<text, TypedFunction> = {}
+	for typed in functions.filter(typed => typed.define is Define) { by_key[instance_key(typed)] = typed }
+	by_key
+}
+instance_key(typed: TypedFunction) as text := function_key(typed.define)
+# This checker reads the kernel's closed types and terms in the compile's environment without level variables.
+environment_checker() as Checker := checker(TYPES.environment, [])
+/* a typed function's constant, entered the first time: defined where its body is pure and the kernel takes it, else
+   assumed. While it is being entered its name is taken, so a call back to it finds no constant and leaves it opaque */
+instance_entered(typed: TypedFunction, by_key: map<text, TypedFunction>, s: TypingState) as Term? := {
+	# one still being typed, its define not written yet, is no constant yet
+	if not typed.define is Define { return ø }
+	name = instance_key(typed)
+	known = named_id(TYPES.environment, name)
+	if known != ø and promise_of(TYPES.environment, name) == ø { return constant(known!, name, []) }
+	if s.entering.has(name) or (s.holds_only and not typed.done) { return ø }
+	if s.holds_only { s.holds_only = no; entered = instance_entered(typed, by_key, s); s.holds_only = yes; return entered }
+	# one whose body is still being typed has no definition yet, nor has any entry asking for it
+	if not typed.done and not s.typed_all { return waiting(s) }
+	# the effects are joined before the name is taken, so a loop the joining asks reads this function as any other
+	if not joined_whole(s) { effects_joined(s); return instance_entered(typed, by_key, s) }
+	s.entering[name] = yes
+	# one changing a value in place is no constant at all, so a type reading it refuses it as acting; nor is a decision
+	joined = effects_joined(s)
+	if changes_in_place(name, joined) or decides(typed, name, joined) { return ø }
+	/* one a compiled module carries as its kernel accepted it (extensions/wasm/modules.wap), made once its callees are;
+	   one whose callees this compile has not typed is entered as any other, assumed, and the note says so */
+	carried = if TYPES.carried.has(name) then try carried_entered(name, by_key, s) catch (e: text) {
+		hint("${name} is assumed: the definition its module carries is not made, ${e.message}")
+		ø
+	} else ø
+	if carried != ø { return carried }
+	type = kernel_settled(instance_type(typed), s)
+	waited = s.waiting
+	s.waiting = no
+	# one with a loop that may not end (Div) has no definition: the kernel assumes it, its laws refused as acting
+	value = if settled_of(name, joined).effects.contains(Effect.Div) then ø else try definition_of(typed, by_key, s) catch (e: text) { entering_refused(name, e.message) }
+	kind = if value == ø then DeclarationKind.Axiom else Defined(value!)
+	signature = kernel_signature(typed, by_key, s)
+	stated = signature != ø and is_proposition(checker(TYPES.environment, term_levels(signature!)), signature!)
+	/* asked while typing goes on (a proof, `effects of`), a function computing a value whose callees are not all typed
+	   is no term yet, and stays unentered, so its entry once typing is done can be its definition; so is a law whose proof waits */
+	if (value == ø or signature == ø and not stated) and not s.typed_all and s.waiting {
+		s.entering.remove(name)
+		return ø
+	}
+	s.waiting = waited
+	/* where the compile proves (wap verify's laws), a law holds by its proof, else it is refused: only one written an
+	   axiom or unproven is assumed (wiki/proof.md), and one calling itself is the effects' to judge; a plain build proves
+	   nothing and assumes it */
+	if value == ø and stated and not calls_itself(typed) and not is_axiom(typed.define) and not question_word(unwrapped(body_of(typed)), UNPROVEN_WORD) and TYPES.refused != ø and not TYPES.refused!.has(name) {
+		return entering_refused(name, warning_of(written_name(typed.define), "refused by proof: this proof gives the kernel no term to check; a law's proof is refl, its statement computed, by the laws it follows from, or unproven"))
+	}
+	/* a closed signature is checked by the kernel before anything reads it, defined or assumed, its level letters its
+	   level parameters, `u` of `pick(T: Sort(u), x: T): T`; an open one is assumed */
+	if signature != ø {
+		# one the kernel refuses is kept as its verdict where the compile keeps refusals (wap verify's laws)
+		try declared(TYPES.environment, Declaration(name, term_levels(signature!), signature!, kind)) catch (e: text) {
+			return entering_refused(name, if value == ø then e.message else warning_of(written_name(typed.define), "the kernel refuses what typing made of this function: ${e.message}"))
+		}
+		value_type_filled(typed, s, signature)
+	} else { axiom_added(TYPES.environment, name, type) }
+	if value != ø and signature != ø {
+		TYPES.defined += 1
+		holds_filled(name, s)
+	} else {
+		/* an assumed statement, however it was written (`unproven`, `@axiom`, a proof refused), is an axiom what rests on it
+		   names (wiki/proof.md "What a proof rests on"); an assumed function of data computes what is unknown, no statement,
+		   and so does an open signature, one with letters or unknowns, which the kernel never checked */
+		# one whose result is a subtype claims its condition, so a proof of that condition rests on it
+		assumed_type = signature ?? type
+		result_checker = checker(TYPES.environment, term_levels(assumed_type))
+		claims = value == ø and subset_parts(result_of(assumed_type), result_checker) != ø
+		rests_on(TYPES.environment, named_id(TYPES.environment, name)!, [assumed_type], stated or claims)
+		TYPES.assumed += 1
+	}
+	named_constant(name)
+}
+/* a callee, the compile's own typed function or one a compiled module carries; a module built by another tool numbers a
+   library file's definitions its own way, so one of its keys means the function of that file, name and signature */
+callee_entered(key: text, by_key: map<text, TypedFunction>, s: TypingState) as Term? := if by_key.has(key) then instance_entered(by_key[key], by_key, s) else if TYPES.carried.has(key) and not s.entering.has(key) then {
+	s.entering[key] = yes
+	carried_entered(key, by_key, s)
+} else {
+	renumbered = numbered_in(key, by_key.keys)
+	instance_entered(if renumbered != ø then by_key[renumbered!] else unreached_typed(key, s) ?? return ø, by_key, s)
+}
+/* a library definition no call of the program reached, typed once a module's carried definition names it: its key
+   is its place, the key carried that place with its signature */
+unreached_typed(key: text, s: TypingState) as TypedFunction? := {
+	place = s.definitions.find(each => key.starts_with(each.key + " ")) ?? return ø
+	definition = reached(place, s)
+	function_typed(definition, definition.parameters, s, definition.definer)
+}
+carried_entered(key: text, by_key: map<text, TypedFunction>, s: TypingState) as Term? := {
+	declared(TYPES.environment, TYPES.carried[key](callee => callee_entered(callee, by_key, s)))
+	named_constant(key)
+}
+/* a refusal met reading a function's value, a proof's `by` the provers find none for: kept by its key where the compile
+   keeps refusals (wap verify's laws), the function then assumed; else it ends the compile */
+entering_refused(key: text, said: text) as Term? := {
+	kept = TYPES.refused ?? raise said
+	kept[key] = said
+	TYPES.refused = kept
+	ø
+}
+/* a function's type as the kernel reads it, a function of its parameters' types: ø where one is open or it never
+   returns */
+kernel_signature(typed: TypedFunction, by_key: map<text, TypedFunction>, s: TypingState) as Term? := {
+	if typed.jumps { return ø }
+	/* a parameter keeps its subtype, the parent by definition, so a law reads its binders' conditions
+	   (the result names the parameters, so only the whole signature, closed over them, is open or not)
+	   a family written bare, `walked(g: Iterable): list`, is applied to any, as the kernel reads one (any_items) */
+	signature = any_items(pis(parameters_locals(typed, s, by_key), kernel_result(typed, by_key, s) ?? return ø))
+	if has_letters(signature) or signature.holds_free then ø else signature
+}
+/* a function's parameters as Locals, entered once on one checker: every term made of the function names the same Free variables
+   (a hypothesis, a parameter written as a statement, is entered as its truth under the parameters before it, and
+   typed as it, so its name's value proves it) */
+parameters_locals(typed: TypedFunction, s: TypingState, by_key: map<text, TypedFunction> = {}) as list<Local> := {
+	if typed.checker == ø {
+		if typed.entering_locals {
+			refused(typed.define, "a hypothesis reads its own law's parameters: a statement in a parameter's place reads only the parameters before it")
+		}
+		typed.entering_locals = yes
+		c = enclosing_checker(typed, s) ?? holes_after(s)
+		# GUESS: raise takes a text, so the error is raised again by its message
+		locals = try parameters_entered(typed, c, s, by_key) catch (e: text) { typed.entering_locals = no; raise e.message }
+		typed.entering_locals = no
+		typed.arguments = (1 to #typed.arguments).list().map(at => if typed_held(parameters_of(typed), at) then locals#at.domain else typed.arguments#at)
+		typed.locals = locals
+		typed.checker = c
+	}
+	typed.locals
+}
+/* a function value's function is entered on the checker of the function it is written in, after the binders where it
+   is written, so a term typing wrote in either reads in both */
+enclosing_checker(typed: TypedFunction, s: TypingState) as Checker? := (s.gamma_at.get(typed.function.key) ?? return ø).c
+# a checker whose variables are numbered on typing's own list, after its holes, so a hole never reads as a variable of its number
+holes_after(s: TypingState) as Checker := {
+	c = environment_checker()
+	c.hypotheses = s.el.c.hypotheses
+	c
+}
+parameters_entered(typed: TypedFunction, c: Checker, s: TypingState, by_key: map<text, TypedFunction>) as list<Local> := {
+	locals: list<Local> = []
+	names = parameter_nodes(typed)
+	for at in 1 to #typed.arguments {
+		before = fresh_reading(c, by_key, s).under(locals, names.take(at - 1).map(place_key))
+		type = typed.arguments#at
+		held = held_read(declared_type(parameters_of(typed)#at), parameters_of(typed).take(at - 1), typed, type, reading_frame(typed, s, before), () => before, s)
+		locals += [entered(c, text(names#at), held ?? entered_type(parameters_named(type, locals), kernel_type, c, s))]
+	}
+	locals
+}
+/* a type naming the parameters before it by their variables, `T` of `pick(T: Type, x: T): T`; a parameter named by a
+   type's word, `text` of `f(text: text): text`, leaves the word the type */
+parameters_named(type: Term, locals: list<Local>) as Term := letters_given(type, locals.filter(local => core_place(local.binder) == ø and not TYPES.names.has(local.binder)).map(local => Binding(local.binder, local.variable)))
+# A function's parameters are entered on this checker.
+parameters_checker(typed: TypedFunction, s: TypingState) as Checker := {
+	parameters_locals(typed, s)
+	typed.checker!
+}
+# The definition gives its parameters these names, as written.
+parameter_nodes(typed: TypedFunction) as list := parameters_of(typed).map(declared_name)
+/* GUESS (T6a3's value reader): the result as the kernel reads it: where a family is written applied to values, the head applied to its arguments
+   read as values under the parameters (`Even(double(n))`, each value through term_of and the checker's Locals); any other result as settled */
+kernel_result(typed: TypedFunction, by_key: map<text, TypedFunction>, s: TypingState) as Term? := {
+	if is_held_written(typed.written, parameters_of(typed)) {
+		return held_read(typed.written, parameters_of(typed), typed, typed.result, reading_frame(typed, s), () => parameters_reading(typed, if is_statement_written(typed.written) then by_key else instances_keyed(s.functions), s), s)
+	}
+	kernel_settled(parameters_named(typed.result ?? return ø, parameters_locals(typed, s, by_key)), s, parameters_checker(typed, s))
+}
+/* The telescope's one reading: a type read under the parameters before it as the kernel reads it, each word naming one
+   that parameter: a statement, the truth it holds; a family applied to values, `Even(m)` of `keep(m: nat, e: Even(m))`,
+   each value a term there; a subtype whose condition reads them, `m: int where it < n`, its word applied to them; ø
+   for a type read as written */
+held_read(written: Node?, earlier: list<Node>, typed: TypedFunction, typed_type: Term?, frame: TypeFrame, reading: () -> Entering, s: TypingState) as Term? := {
+	if is_statement_written(written) {
+		entering = reading()
+		return statement_held(written, reading_frame(typed, s, entering), entering, s)
+	}
+	marked = parameters_marked(written ?? return ø, earlier)
+	reads = written_reads(marked)
+	if reads is not empty {
+		# the subtype as typing holds it, its letters this instance's, a named one its definition: `list<int> where #it == #a + #b`
+		values = reads.map(word => value_term(word, frame, reading, s)!)
+		return apply_all(head(typed_type ?? return ø), arguments(reads_left_out(typed_type!, values)).map(each => entered_type(each, as_written, reading().c, s)) + values)
+	}
+	if not reads_values(marked) { return ø }
+	read = family_term(call_written(marked)!, frame, reading, s) ?? return ø
+	entered_type(read, as_written, reading().c, s)
+}
+# whether a type is read under the parameters before it (held_read), so a call reads it at its arguments
+is_held_written(written: Node?, earlier: list<Node>) as bool := is_typed_held(written, earlier) or written_reads(parameters_marked(written ?? return no, earlier)) is not empty
+# whether typing reads it so too: a statement or a family at values, not a subtype reading them, typed as written
+is_typed_held(written: Node?, earlier: list<Node>) as bool := is_statement_written(written) or reads_values(parameters_marked(written ?? return no, earlier))
+/* each value given a family, read as the parameter it fills wants it: a bool function where a proposition-valued one is
+   wanted is the truths it states, `same_value` of `quotient(fraction, same_value)` (notes/OLD/coc-q1.md step 1) */
+relations_stated(family: Term, given: list<Term>, c: Checker) as list<Term> := (1 to #given).list().map(at => match after_arguments(family, given.take(at - 1)).shape {
+	Pi(binder, domain, body) => if #arrow_parts(domain) > 1 and same(arrow_parts(domain).last, PROP) and not arrow_parts(type_of(c, given#at)).last.shape is Sort then truths_of(given#at, domain, c) else given#at
+	_ => given#at
+})
+# a function of a proposition-valued function's binders stating that a bool function's value at them is yes
+truths_of(given: Term, wanted: Term, c: Checker, under: list<Local> = []) as Term := match wanted.shape {
+	# under each binder by a local, as the kernel goes under one, so the statement it reads is closed
+	Pi(binder, domain, body) => { local = entered(c, binder, domain); truths_of(given, instantiated(body, local.variable), c, under + [local]) }
+	_ => lambdas(under, proposition_of(TYPES.environment, apply_all(given, variables(under))))
+}
+/* a family applied to values as the kernel reads it: each value typed in the frame and read as a term
+   (`Even(nat.zero)`), a word as typing holds it, each type as a value's is, as made where the family takes values of it,
+   `Equal(int, 1 + 1, 2)` of `Equal(nat, 1 + 1, 2)` */
+family_term(call: list<Node>, frame: TypeFrame, reading: () -> Entering, s: TypingState) as Term? := lettered_parents(family_read(call, item => word_given(item) ?? value_term(item, frame, reading, s), item => { read_item = if is_family_call(item) then family_term(call_written(item)!, frame, reading, s) ?? type_term(item) else if item is Call and not is_type_written(item) then value_term(item, frame, reading, s) ?? type_term(item) else type_term(item); kernel_type(if own_valued(family_type(call#1)) then parent_type(read_item) else read_item)! }, (item, read) => type_of(reading().c, read)) ?? return ø, reading())
+/* a family's value at a place of its own letter, `a` of `Equal(T, a: T, b: T)`, fitted into the letter's type as made
+   (type_notation.wap as_made), as an argument is fitted into its parameter's: `twice(2)` of `Equal(nat, twice(2), 4)`
+   read out of nat, `3` of `Equal(int?, 3, 3)` its some */
+lettered_parents(family: Term, x: Entering) as Term := {
+	domains = domains_of((declared_at(TYPES.environment, constant_id(head(family))) ?? return family).type)
+	given = arguments(family)
+	apply_all(head(family), (1 to #given).list().map(at => if at <= #domains and binder_index(domains#at) != ø then fitted_to(given#at, parent_type(given#(at - 1 - binder_index(domains#at)!)), x) ?? given#at else given#at))
+}
+/* a value as a term, its unknowns as settled so far, `Stack.empty` a Stack<nat> in `Stack.item(nat.zero, Stack.empty)`;
+   while typing goes on, ø where a function it calls waits to be entered, `map` of the types library, so it is read once
+   typing is done; refused where it acts, unless a reading of it is only tried */
+value_term(item: Node, frame: TypeFrame, reading: () -> Entering, s: TypingState, tried: bool = no) as Term? := {
+	waited = s.waiting
+	s.waiting = no
+	term = term_of(settled_everywhere(typed_form(item, s, frame, ø), s, frame), reading())
+	if term == ø and not tried and (s.typed_all or not s.waiting) { refused(item, ACTING_TYPE) }
+	s.waiting = waited or s.waiting
+	term
+}
+/* a value of a family that is a word while typing, as written (type_notation.wap index_term): a function's name,
+   `same_value` of `quotient(fraction, same_value)`, which the kernel's reading takes as the function (place_function),
+   or a letter, `R` of `quotient(T, R)`; ø for any other value */
+word_given(item: Node) as Term? := if item is symbol and (names_function(item) or is_letter_text(text(item)) and fact_of(item, BINDING) == ø) then index_term(item) else ø
+/* whether a family applied in a type's place reads values under the parameters, `Even(double(n))`: a value at one
+   of its places that is no word while typing (word_given) */
+reads_values(n: Node?) as bool := {
+	call = call_written(n ?? return no) ?? return no
+	is_family_call(n!) and (2 to #call).list().any(at => takes_value(call, at - 1) and word_given(call#at) == ø)
+}
+/* A function named at a family's place, as the kernel reads it: the instance of the function of that name at the
+   parameters the family's place takes after the arguments before it, typed there when nothing calls it, so naming it
+   in a type is a use of it; ø for any other argument */
+place_function(family: Declaration, at: int, before: list<Term>, part: Term, s: TypingState) as Term? := {
+	if not header_takes_value(family.type, at) { return ø }
+	name = function_word_name(part) ?? return ø
+	definition = nearest_function(name, s) ?? return ø
+	place = match after_arguments(family.type, before).shape { Pi(binder, domain, body) => domain; _ => ø }
+	parameters = arrow_parts(place ?? return ø)
+	instance_entered(function_typed(definition, parameters.take(#parameters - 1), s, definition.definer), instances_keyed(s.functions), s)
+}
+# The nearest function of a name is the program's own before the library's (wiki/use.md "which word a name means").
+nearest_function(name: text, s: TypingState) as Signature? := definitions_named(name, s).reverse.find(each => each.kind == DefinitionKind.Function)
+/* a written type as typing holds it: a family applied to values read as the kernel reads it, in typing's names
+   (wiki/proposition.md `Even(2 + 2)` is `Even(4)`); any other type as written */
+type_read(written: Node, frame: TypeFrame, s: TypingState) as Term := if is_family_call(written) then family_term(call_written(written)!, frame, () => frame_reading(frame, s), s) ?? refused(written, ACTING_TYPE) else type_term(written)
+# values read under the parameters of the function the frame types; at the top level under the variables they read
+frame_reading(frame: TypeFrame, s: TypingState, read: list<Node> = []) as Entering := frame.gamma ?? (if frame.typed_function == ø then top_reading(globals_read(read), instances_keyed(s.functions), s) else parameters_reading(frame.typed_function!, instances_keyed(s.functions), s))
+# the top level's frame: its Γ binds each global where it is given, a function's parameters it has none of
+top_frame(s: TypingState) as TypeFrame := {
+	frame = TypeFrame()
+	frame.gamma = fresh_reading(holes_after(s), {}, s)
+	(frame.gamma!).typing = yes
+	(frame.gamma!).whose = () => PROGRAM_KEY
+	frame
+}
+/* the top level's reading of its variables: each a value the code holds for, as a function's parameter is, one for each
+   assignment reaching it and the same wherever it is read, so a decision about it speaks of the value a call is given */
+top_reading(globals: list<Node>, by_key: map<text, TypedFunction>, s: TypingState) as Entering := fresh_reading(holes_after(s), by_key, s).under(globals.map(global => global_local(global, s)), globals.map(global => place_key(definer_of(global)!)))
+global_local(global: Node, s: TypingState) as Local := {
+	key = place_key(definer_of(global)!)
+	if not s.global_values.has(key) {
+		c = holes_after(s)
+		s.global_values[key] = entered(c, text(global), entered_type(value_type(global)!, kernel_type, c, s))
+	}
+	s.global_values[key]
+}
+/* A typing type entered into the kernel, the one way a type becomes the kernel's: settled, read as the place wants it,
+   then headed (kernel_headed). A subtype is the kernel's Subset (kernel_type), a value of it the subset's: fitted_into
+   puts a value into it with the proof its condition holds, and reads one out of it where its parent is wanted;
+   as_written a family's term read */
+entered_type(type: Term, read: (Term?) -> Term?, c: Checker, s: TypingState) as Term := kernel_headed(read(filled(s.el, type))!, c, s)
+as_written(type: Term?) as Term? := type
+/* A type as the kernel reads it, on the checker its terms are read on: every kernel family applied in it, under its
+   binders and in its arguments too, is headed at the levels its arguments give (family_head), a function named at a
+   value place that function (place_function), a bool relation where a proposition is wanted its truths
+   (relations_stated); a term holding no level parameter, typing's bare levels, is as it is */
+kernel_headed(t: Term, c: Checker, s: TypingState) as Term := if not t.holds_parameter and not writes_function(t) then t else match t.shape {
+	Apply(function, argument) => {
+		if same(function, RETURNS_TERM) { return kernel_headed(argument, c, s) }
+		family = declared_at(TYPES.environment, constant_id(head(t)))
+		given: list<Term> = []
+		# each part as typing has settled it so far, `R` of `quotient(T, R)` the relation the type wanted gave
+		for part in arguments(t).map(each => filled(s.el, each)) {
+			given += [(if family == ø then ø else place_function(family!, #given + 1, given, part, s)) ?? kernel_headed(part, c, s)]
+		}
+		if family == ø { return apply_all(kernel_headed(head(t), c, s), given) }
+		/* a value place typing has not settled yet, an unknown (applied to the binders in scope) or a function the
+		   kernel holds no constant of, leaves the type as typing holds it */
+		if given.any(part => function_word_name(part) != ø or is_hole(s.el, head(part))) { return t }
+		stated = relations_stated((family!).type, given, c)
+		if (family!).levels is empty then apply_all(kernel_headed(head(t), c, s), stated) else apply_all(family_head(family!, stated, c), stated)
+	}
+	_ => rebuilt(c, t, part => kernel_headed(part, c, s))
+}
+/* a kernel family with a level hole for each level parameter, its arguments unified with its binders' types in turn,
+   each dependent binder taking the argument before it, so the levels found fill the holes (`Equal(nat, a, b)`: u from
+   nat's Type); an argument of another type, or a level no argument gives, is refused */
+family_head(family: Declaration, arguments: list<Term>, c: Checker) as Term := elaborated_over(c, el => {
+	holes = family.levels.map(name => level_hole(el))
+	type = with_levels(family.type, family.levels, holes)
+	for argument in arguments {
+		type = match type.shape {
+			Pi(binder, domain, body) => if unified(el, domain, type_of(el.c, argument)) then instantiated(body, argument) else refused_type(family.type, "${family.name} takes ${shown_by(el.c, domain)} here, and this is ${shown(type_of(el.c, argument))}")
+			_ => refused_type(family.type, "${family.name} takes fewer arguments than ${#arguments}")
+		}
+	}
+	levels = holes.map(hole => level_filled(el, hole))
+	if not problems_retried(el) or levels.any(level => level_holes_in(level) is not empty) {
+		refused_type(family.type, "the levels of ${family.name} are found from none of its arguments")
+	}
+	constant(named_id(TYPES.environment, family.name)!, family.name, levels)
+})!
+# the frame its parameters are typed in, as a body's is
+reading_frame(typed: TypedFunction, s: TypingState? = ø, reading: Entering? = ø) as TypeFrame := {
+	frame = TypeFrame()
+	for at in 1 to #typed.arguments {
+		frame.variables += [Binding(place_key(parameter_nodes(typed)#at), typed.arguments#at)]
+	}
+	/* with the typing state, typed with the function under its Γ, so each value typed there holds its term, `z(n)` of
+	   `Even(z(n))`; while its locals are being entered, under the reading given */
+	if s != ø { frame.typed_function = typed; frame.gamma = gamma_opened(typed, s!, no) ?? reading }
+	frame
+}
+/* a body read under the function's own parameters
+   (its locals entered first, so the reading is on the checker they were entered with) */
+parameters_reading(typed: TypedFunction, by_key: map<text, TypedFunction>, s: TypingState, around: Entering? = ø) as Entering := {
+	locals = parameters_locals(typed, s, by_key)
+	# a function value's body reads under the Γ of the function around it, its captures binders there
+	enclosing = s.gamma_at.get(typed.function.key)
+	(around ?? (if enclosing == ø then fresh_reading(typed.checker!, by_key, s) else proving_reading(enclosing!, by_key))).under(locals, parameter_nodes(typed).map(place_key))
+}
+# a reading under no binders yet, on this checker
+fresh_reading(c: Checker, by_key: map<text, TypedFunction>, s: TypingState) as Entering := Entering([], [], [], c, by_key, s)
+# a pure function's value, the function of its parameters its body computes; ø for any other
+definition_of(typed: TypedFunction, by_key: map<text, TypedFunction>, s: TypingState) as Term? := match typed.define {
+	Define(name, parameters, body) => {
+		if is_axiom(typed.define) { return ø }
+		inside = parameters_reading(typed, by_key, s)
+		# GUESS: the body's type and the result name the same Free variables, so `Even(n + n)` meets `Even(double(n))` by unfolding double
+		wanted = kernel_result(typed, by_key, s) ?? return ø
+		given = value_headed(body, inside) ?? return ø
+		# a body converted to the result, an int given where an int? is, is no term yet; one into or out of a subtype is
+		if not equal(inside.c, given, wanted) and subset_parts(wanted, inside.c) == ø and subset_parts(given, inside.c) == ø { return ø }
+		# the body as the term maker reads it (TermMaker defines), else the one value it is
+		(TERMS.defines ?? return value_closed(typed, body, given, wanted, inside))(typed, body, given, wanted, inside)
+	}
+	_ => ø
+}
+/* what a body is read in, locally nameless (kernel/terms.wap): the binders around it by their keys, the innermost last,
+   each the free variable of the checker c it was entered with; a term read under them is closed over them with `lambdas`.
+   A value taken for a variable (valued) changes the binders' variables, never the locals they were entered as */
+class Entering {
+	binders: list<text>
+	variables: list<Term>
+	entered: list<Term>
+	c: Checker
+	by_key: map<text, TypedFunction>
+	s: TypingState
+	lets_unfolded: (Term) -> Term = (t: Term) => t
+	# a reading while typing enters and proves nothing: its calls promise their callees (callee_constant)
+	typing: bool = no
+	# the key, as it is when asked (it follows the result its body gives), of the function whose body typing read under it, the program's at the top level; ø for a reading that is not typing's Γ
+	whose: (() -> text)? = ø
+}
+# the same reading under more binders, entered as locals under these keys, each standing for its `standing` local if given
+under(x: Entering, locals: list<Local>, keys: list<text>, standing: list<Term> = []) as Entering := {
+	if #keys != #locals { raise "a reading's binders and their variables go out of step: ${keys.join(", ")} for ${#locals} variables" }
+	entering = variables(locals)
+	reread(x, x.binders + keys, x.variables + entering, x.entered + (if standing is empty then entering else standing))
+}
+/* the same reading with the names of these keys entered again, each as the variable its innermost binder holds: a name
+   given a value anew, or one whose value is changed in place, which a proof reads as a variable of its own (prove/bodies.wap anew) */
+again(x: Entering, keys: list<text>) as Entering := {
+	places = own_names(keys.unique).map(key => binder_place(x, key)).filter(place => place > 0)
+	if places is empty { return x }
+	reread(x, x.binders + places.map(at => x.binders#at), x.variables + places.map(at => x.variables#at), x.entered + places.map(at => x.entered#at))
+}
+# the keys that are names', a premise's apart
+own_names(keys: list<text>) as list<text> := keys.filter(key => key != NO_BINDER)
+# the names a reading entered since the one it grew from, in the order entered
+entered_since(x: Entering, outer: Entering) as list<text> := own_names(x.binders).drop(#own_names(outer.binders))
+# a term with each of these variables read as the one at its place, the innermost first
+renamed(t: Term, from: list<Term>, to: list<Term>) as Term := (1 to #from).list().filter(at => from#at != to#at).reverse.fold(t, (read, at) => replaced_by(read, variable_id(from#at), to#at))
+# the same reading with a free variable taken for a value, in every binder's term
+valued(x: Entering, of: Term, value: Term) as Entering := reread(x, x.binders, x.variables.map(variable => replaced_by(variable, variable_id(of), value)), x.entered)
+# the same reading over other binders, their variables and the ones they were entered as, every other part carried
+reread(x: Entering, binders: list<text>, variables: list<Term>, entered: list<Term>) as Entering := Entering(binders, variables, entered, x.c, x.by_key, x.s, x.lets_unfolded, x.typing, x.whose)
+# the same reading on a checker of its own over the same hypotheses, so what one read computes is not kept on a function's Γ
+checked_apart(x: Entering) as Entering := Entering(x.binders, x.variables, x.entered, holes_after(x.s), x.by_key, x.s, x.lets_unfolded, x.typing, x.whose)
+# Γ where typing read code, read as the provers read: on a checker of its own, each function it calls entered, so a call unfolds
+proving_reading(gamma: Entering, by_key: map<text, TypedFunction>) as Entering := Entering(gamma.binders, gamma.variables, gamma.entered, holes_after(gamma.s), by_key, gamma.s, gamma.lets_unfolded, no, gamma.whose)
+# the local typing made as a binder's name's TERM (with_binder_made), which a fresh local of the reading stands for, else that local
+made_standing(local: Local, made: Node?) as Term := term_written(made ?? return local.variable) ?? local.variable
+# the key of the binding a name holds where it stands: its definer's, an assignment's the name's it binds again
+binding_key(name: Node) as text := place_key(definer_of(name) ?? name)
+# the place of the innermost binder of a key, 0 for none: a name bound again is read as its latest binding
+binder_place(x: Entering, key: text) as int := {
+	from_end = x.binders.reverse.index_of(key)
+	if from_end <= 0 then 0 else #x.binders + 1 - from_end
+}
+/* a closed type written as a value, `Holds` of `same(Holds)`, `int?` of `pick(int?, 3)`: the type it names as the kernel
+   reads it; one holding a value the reading does not bind, `Even(n)` of a law over `n`, is no term here */
+denoted_term(n: Node, x: Entering) as Term? := {
+	type = fact_type(fact_of(n, DENOTES)) ?? return ø
+	read = renamed(kernel_type(type) ?? return ø, x.entered, x.variables)
+	if free_variables(read).all(id => x.variables.any(variable => variable_id(variable) == id)) then entered_type(read, as_written, x.c, x.s) else ø
+}
+/* A typed node's term is ø if the node is not pure. Where the term maker reads (TermMaker reads), it is the one typing
+   wrote; else one typing wrote (with_term_of, with_binder_made) is put into the subtype typing gave it, `2` of a nat,
+   and any other is formed from the node's form and parts */
+term_of(n: Node, x: Entering) as Term? := (TERMS.reads ?? return (if term_fact(n) != ø then held_term(n, x) else try form_term(n, x) catch (e: text) { ø }))(n, x)
+# a node's term as typing reads it from the node's form, counted
+typing_formed(n: Node, x: Entering) as Term? := { stage_costs.formed += 1; form_term(n, x) }
+# a node's term read from its form and parts, as typing writes it (with_closed_term)
+form_term(n: Node, x: Entering) as Term? := match n {
+	Text(value) => denoted_term(n, x) ?? literal_term(n)
+	List(items, Square, separator) => list_term(n, items, x)
+	Symbol(name) => binder_term(n, x) ?? refl_term(n) ?? case_term(n, constructor_called(n), [], x) ?? function_named(n, x) ?? global_constant(n, x)
+	Get(receiver, field) => field_term(receiver, field, x)
+	Key(head, Op.None, List(items, Bracket.Curly, separator)) => instance_term(n, items, x)
+	Call(called, arguments) => body_form(n, x, no) ?? kernel_called(n, called, arguments, x, argument => term_of(argument, x)) ?? binder_called(called, arguments, x, argument => term_of(argument, x)) ?? called_term(n, called, arguments, x, argument => term_of(argument, x)) ?? case_term(n, constructor_called(called), arguments, x)
+	Prim(operation, arguments) => prim_term(n, operation, arguments, x)
+	Fn(parameters, body) => body_form(n, x, no) ?? fn_term(n, x)
+	Case(subject, arms) => choice_term(n, subject, truth_arm(arms, yes), truth_arm(arms, no), x) ?? body_form(n, x, no)
+	_ => body_form(n, x, no) ?? literal_term(n)
+}
+# a body's one value, ø for a body of several statements
+single_value(body: Node) as Node? := match unwrapped(body) { Block(statements) => if #statements == 1 then statements#1 else ø; _ => body }
+# a lambda in a type, `(k: int) => …` of `Exists`, read when no term maker is loaded
+fn_term(n: Node, x: Entering) as Term? := {
+	read = lambda_read(n, x) ?? return ø
+	value = single_value(read.body) ?? return ø
+	lambda_over(read, x, under => term_of(value, under))
+}
+# a function value as typing made it: its typed function, its parameters past the closure's, and its body
+class LambdaRead { typed: TypedFunction; names: list<Node>; body: Node }
+lambda_read(n: Node, x: Entering) as LambdaRead? := {
+	# its own type names it, kept apart where the value converts to a signature
+	own = fact_type(fact_of(n, FUNCTION_VALUE)) ?? value_type(n)
+	typed = one_typed([function_value_key(own) ?? return ø], x) ?? lambda_typed_now(n, own, x.s) ?? return ø
+	match typed.define {
+		Define(name, parameters, body) => LambdaRead(typed, parameter_nodes(typed).drop(1), body)
+		_ => ø
+	}
+}
+# a function value with written parameter types, `(k: int) => …`, typed when a type's term reads it before any call does
+lambda_typed_now(n: Node, own: Term?, s: TypingState) as TypedFunction? := match n {
+	Fn(parameters, body) => {
+		types = items_of(parameters).map(parameter => declared_type(parameter))
+		if types.any(type => type == ø) { return ø }
+		typed = value_function_typed(types.map(type => type_term(type!)), own, s) ?? return ø
+		if typed.define is Define { TYPE_ONLY_LAMBDAS[function_key(typed.define)] = yes }
+		typed
+	}
+	_ => ø
+}
+# a function value's lambda over its parameters at their types, its body read under them, each standing for the local its own function entered it as
+lambda_over(read: LambdaRead, x: Entering, body: (Entering) -> Term?) as Term? := {
+	own = parameters_locals(read.typed, x.s, x.by_key).drop(1)
+	locals = (1 to #read.names).list().map(at => entered(x.c, text(read.names#at), entered_type(read.typed.arguments#(at + 1), kernel_type, x.c, x.s)))
+	lambdas(locals, body(x.under(locals, read.names.map(place_key), standing: variables(own))) ?? return ø)
+}
+# a host operation's term: a value found of its own subtype, or its row's constant applied
+prim_term(n: Node, operation: Node, arguments: list<Node>, x: Entering) as Term? := (OPERATION_TERMS.get(text(operation)) ?? return row_term(n, text(operation), arguments, x))(n, arguments, x)
+/* a value a condition found of its own subtype, `x` read as a nat where `x >= 0` holds: the value put into the subtype
+   with the proof its condition holds there; a cast's, `v` of `full(v)` on a box<nat> held as an any, the value at the
+   type the kernel gives it; ø for a boxed value's read */
+found_term(n: Node, arguments: list<Node>, x: Entering) as Term? := {
+	value = term_of(arguments#1, x) ?? return ø
+	typed_read(value, n, x)
+}
+# a box's, `3` given where an int? is wanted: the value fitted into the boxed type, its some; none into an any, opaque to the kernel
+boxed_term(n: Node, arguments: list<Node>, x: Entering) as Term? := fitted_to(term_of(arguments#1, x) ?? return ø, value_headed(n, x) ?? return ø, x)
+/* a call of a function a binder holds, `f(x)` of `twice(f: (int) -> int, x: int)`, or one an expression gives,
+   `make(1)(2)`: that function's term applied to the arguments */
+binder_called(called: Node, arguments: list, x: Entering, read: (Node) -> Term?) as Term? := terms_read(binder_term(called, x) ?? (if called is Symbol then return ø else term_of(called, x) ?? return ø), arguments, x, read)
+/* a top-level value read in a function, where Γ binds it not: the constant the kernel holds for it, promised at its
+   type once that is settled, opaque; a global some code changes is no constant, its reads give different values */
+global_constant(n: Node, x: Entering) as Term? := {
+	if not is_bound(n, DefinitionKind.Global) or text(n) in x.s.changed_globals or unsettled(n, x.s.el) { return ø }
+	name = GLOBAL_NAME + place_key(definer_of(n) ?? return ø)
+	if named_id(TYPES.environment, name) == ø {
+		type = entered_type(value_type(n) ?? return ø, kernel_type, x.c, x.s)
+		promise(TYPES.environment, Declaration(name, [], type, DeclarationKind.Axiom), called: yes)
+		global_filled(name, x.s)
+	}
+	named_constant(name)
+}
+/* a global's constant defined by its value, once both are known: only a plain value, which no code changes in place
+   (a list, a map or a class instance is changed through calls and field sets no assignment shows), stays opaque else */
+global_filled(name: text, s: TypingState) := {
+	term = s.global_terms.get(name) ?? return
+	if promise_of(TYPES.environment, name) == ø { return }
+	kept_by(name, term)
+}
+# A function named as a value, `inc` of `twice(inc, 0)`, is the function the kernel took in.
+function_named(n: Node, x: Entering) as Term? := {
+	key = place_key(fact_of(n, DEFINED_AT) ?? return ø)
+	# a function not typed yet waits for it; a case, or a name of several instances, is no function value here
+	callee_constant(x.by_key.get(key) ?? one_typed([key], x) ?? return (if is_bound(n, DefinitionKind.Function) and instances_of(key, x.s) is empty then unknown_yet(x) else ø), x)
+}
+/* a function a term names: the one the kernel took in; while typing, which enters nothing, its constant, promised at
+   its signature where the kernel names it not yet; ø for one still being typed or of an open signature
+   One the kernel only assumes is a sound constant too, applied to its arguments though it does not compute: what it
+   may do beyond computing, not ending (Div) or failing (Fail), is deterministic, so equal arguments give equal calls
+   (a partial correctness reading), and a proposition it states is never assumed so; one that acts (IO, State, FFI) is
+   refused where a term enters a type or a law (effects.wap conditions_computing, calls.wap statement_held) */
+callee_constant(typed: TypedFunction, x: Entering) as Term? := {
+	name = instance_key(typed)
+	if not x.typing { return instance_entered(typed, x.by_key, x.s) }
+	if not typed.define is Define { return ø }
+	if named_id(TYPES.environment, name) == ø {
+		signature = kernel_signature(typed, x.by_key, x.s) ?? return ø
+		promise(TYPES.environment, Declaration(name, term_levels(signature), signature, DeclarationKind.Axiom), called: yes)
+	}
+	named_constant(name)
+}
+/* the term typing wrote on a node (termed), where its locals are the ones the reading's innermost binders were
+   entered as, each taken for the binder's value here, and the promises it names are kept; else ø. `resumed` gives the
+   term written its parts that waited (TermMaker reads) */
+held_term(n: Node, x: Entering, resumed: (Term) -> Term = (written: Term) => written) as Term? := {
+	written = resumed(term_written(n) ?? return ø)
+	bound = bound_in(written, x)
+	term = renamed(written, x.entered, x.variables)
+	if bound and (x.typing or callees_kept(term, x)) then headed_read(term, n, x) else ø
+}
+# whether each local a term reads is bound in Γ
+bound_in(term: Term, x: Entering) as bool := free_variables(term).all(id => {
+	# the innermost binder entered as it: a name a loop or a choice binds again stands for the same local
+	from_end = x.entered.reverse.index_where(variable => variable_id(variable) == id)
+	at = #x.entered + 1 - from_end
+	# or an empty list's item type, α1, a hole the checker holds below every binder, read as the same hole there
+	from_end > 0 and binder_place(x, x.binders#at) == at or x.typing and waits_on(id, x.s) or x.s.unknowns.has(id) and id <= #x.c.hypotheses
+})
+/* each function a term names that the kernel holds only as typing's promise, entered, each one even past one that is
+   not, so a body calling itself still computes by the others; no for one not entered yet, the function itself while its own body is read: a definition through its own promise
+   would make a recursion that may not end a value; a function value's type word is no callee, opaque till its function fills it */
+callees_kept(term: Term, x: Entering) as bool := constants_in(term).filter(callee => function_value_key(callee) == ø).map(constant_name).filter(name => not name.starts_with(GLOBAL_NAME) and promise_of(TYPES.environment, name) != ø).map(name => instance_entered(x.by_key.get(name) ?? one_typed([name], x) ?? return no, x.by_key, x.s) != ø).all(kept => kept)
+# whether a term typing wrote in a function's Define, its close's or a part's of its body, names the function itself
+calls_itself(typed: TypedFunction) as bool := nodes_in(typed.define).map(term_written).compact.any(written => names_constant(written, instance_key(typed)))
+# whether a term names the constant of this name
+names_constant(t: Term, name: text) as bool := constants_in(t).any(used => constant_name(used) == name)
+# a literal typed holds its kernel term beside its type, the one term_of reads; one of no term, a float, holds none
+with_term_of(n: Node) as Node := {
+	term = literal_term(n)
+	if term == ø then without_attribute(n, TERM) else with_fact(n, TERM, type_fact(term!))
+}
+/* a typed node of a body holds its term where the term maker writes one as the node is typed (TermMaker writes); one
+   holding its term keeps it */
+termed(n: Node, s: TypingState, f: TypeFrame?) as Node := if f == ø or term_fact(n) != ø then n else (TERMS.writes ?? return n)(n, s, f!)
+# whether a node is this function's body, whose value, a return in it included, is the function's
+is_body(n: Node, typed: TypedFunction?) as bool := n is Block and typed != ø and same_place(n, body_of(typed!))
+# one whose letters, its own or a part's, are not found yet, read once they are
+unsettled(n: Node, el: Elaboration) as bool := nodes_in(n).any(part => has_unknowns(fact_type(fact_of(part, TYPE)), el))
+# each part holds a closed term, one a reading under no binders reads: a term of a local is read where Γ binds it (termed)
+terms_held(parts: list) as bool := parts.all(part => free_variables(term_written(part) ?? return no) is empty)
+/* a let's or loop's name holds its local as its TERM, made once on its function's checker, at its value's type, and
+   bound in Γ to its scope's end; the reading's local stands for it (made_standing). A name given a value of no
+   kernel type is entered again as it is, given anew all the same */
+with_binder_made(place: Node, value: Node, s: TypingState, f: TypeFrame) as Node := {
+	x = f.gamma ?? return place
+	key = binding_key(declared_name(place))
+	local = entered(x.c, text(declared_name(place)), value_headed(value, x) ?? { f.gamma = again(x, [key]); return place })
+	# a global's local is the one every reading of the top level takes for it (global_local)
+	if f.typed_function == ø {
+		s.global_values[key] = local
+		term = term_written(value)
+		if term != ø and free_variables(term!) is empty and type_word(value_type(value) ?? ANY_TERM) in BOXED_WORDS and not text(declared_name(place)) in s.changed_globals {
+			s.global_terms[GLOBAL_NAME + key] = term!
+			global_filled(GLOBAL_NAME + key, s)
+		}
+	}
+	f.gamma = x.under([local], [key])
+	with_name_fact(place, TERM, type_fact(local.variable))
+}
+/* a node whose parts each hold their kernel term holds its own: in a function or at the top level, read under its Γ, a
+   function's parameters its locals bound there (termed), `[n, 1]` in a body of n; elsewhere read where it stands; one with a part of no term is read in its context (term_of) */
+with_closed_term(n: Node, parts: list, s: TypingState, f: TypeFrame? = ø) as Node := {
+	if f != ø and (f!.typed_function != ø or f!.gamma != ø) { return termed(n, s, f) }
+	if terms_held(parts) then with_term(n, typing_formed(n, fresh_reading(environment_checker(), {}, s))) else n
+}
+# a node holding this term, where there is one
+with_term(n: Node, term: Term?) as Node := if term == ø then n else term_decided(n, type_fact(term!))
+/* a node holding what typing decided of its term: the term, Empty where it has none, so no reading walks it again, or
+   the Error a reading of it is refused with */
+term_decided(n: Node, decided: Node) as Node := with_fact(n, TERM, decided)
+# what typing decided of a node's term, ø where nothing yet
+term_fact(n: Node) as Node? := fact_of(n, TERM)
+# the term typing wrote on a node, if it wrote one
+term_written(n: Node) as Term? := fact_type(term_fact(n))
+# a node rebuilt from another holding what typing wrote on that one: its term, or Empty where it found none
+term_kept(rebuilt: Node, original: Node) as Node := with_fact(rebuilt, TERM, fact_of(original, TERM) ?? return rebuilt)
+/* the one rule a term crosses a conversion by: where the kernel finds the type wanted equal to the node's own, the
+   term typing wrote is a term of both and is kept, a family member at equal indices (fits.wap converted) as a value
+   of the same type (repacked's Same); any other retype drops it. A node decided to hold none, Empty, stays decided:
+   what typing does not know yet waits instead (termed) */
+term_dropped(n: Node) as Node := without_attribute(n, TERM)
+term_converted(retyped: Node, original: Node) as Node := if fact_of(original, TERM) == ø then retyped else term_kept(retyped, original)
+/* a node calling a function not typed yet holds a fresh local of its type, which the terms around it read as any
+   local; its function's close reads the node once more under this Γ and the local stands for that term (M6).
+   Under lets inside its function, the local is a function of the variables they bind, applied to them, so a term
+   closing over a let closes over its arguments too; its fill is that function (prove/waits.wap postponed) */
+class Pending { node: Node; local: Local; gamma: Entering; over: list<Term> }
+/* where no term maker defines a function, the one value its body is, closed over its locals, read as it enters: fitted
+   into its result where its callees are entered, and one narrowed into a subtype result read itself, entering the
+   subtype there */
+value_closed(typed: TypedFunction, body: Node, given: Term, wanted: Term, x: Entering) as Term? := {
+	value = single_value(body) ?? return ø
+	narrowed = typed.result != ø and subset_condition(typed.result) != ø
+	fitted = if narrowed then fitted_to(term_of(settled_node(value) ?? value, x) ?? return ø, wanted, x) else fitted_into(term_of(value, x) ?? return ø, given, wanted, x)
+	term = lambdas(typed.locals, fitted ?? return ø)
+	if free_variables(term) is empty and (narrowed or callees_kept(term, x)) then term else ø
+}
+# a local still waiting: at the kernel's entry, or for its function's close or the late unknowns
+waits_on(id: int, s: TypingState) as bool := s.at_entry.has(id) or pending_open(id, s)
+# a term holding a pending local whose function is not closed yet
+waits_open(term: Term?, s: TypingState) as bool := term != ø and free_variables(term!).any(id => pending_open(id, s))
+# a pending local whose function is not closed yet
+pending_open(id: int, s: TypingState) as bool := s.open.has(id)
+# an entry asked for a callee not typed yet, or a proof while typing: ø, and the entries asking wait for it (instance_entered)
+waiting(s: TypingState, proof: bool = no) as Term? := {
+	s.waiting = yes
+	s.waits_for_unknown = s.waits_for_unknown or not proof
+	ø
+}
+/* what is not known yet while typing waits, read once more where it is (postponed); a reading once every function is
+   typed finds none, a function value nothing calls among them */
+unknown_yet(x: Entering) as Term? := if x.typing and not x.s.typed_all then waiting(x.s) else ø
+# These keys name one typed function, or ø if typing made none or several.
+one_typed(keys: list<text>, x: Entering) as TypedFunction? := {
+	typed = keys.flat_map(key => instances_of(key, x.s))
+	if #typed == 1 then typed#1 else ø
+}
+# The type of a list's items is T of list(T).
+item_type(list_type: Term) as Term? := if #arguments(list_type) == 1 then arguments(list_type)#1 else ø
+/* a list literal, its items folded into list's cases as a text's code points are: [1, 2] is item(1, item(2, empty))
+   (type_notation.wap lists_declared); ø where an item has no term or the items' type is not settled, `[]` of a bare list */
+list_term(n: Node, items: list, x: Entering) as Term? := {
+	held = item_type(value_headed(n, x) ?? return ø) ?? return ø
+	if free_variables(held).any(id => x.s.unknowns.has(id)) { return unknown_yet(x) }
+	terms = items.map(item => part_term(item, held, x))
+	if terms.any(term => term == ø) { return ø }
+	case = (at: int) => constant_of(TYPES.environment, case_constructed(LIST_TYPE, LIST_CASES#at), [])
+	terms.reverse.fold(apply(case(1), held), (rest, item) => apply_all(case(2), [held, item!, rest]))
+}
+/* a field read of a class the kernel holds as a one-case block, `p.x` is Get(p, "x"): the projection of the instance,
+   which the kernel computes through field_of (kernel/compute.wap) */
+field_term(receiver: Node, field: Node, x: Entering) as Term? := {
+	type = value_type(receiver) ?? return ø
+	record = record_named(x.s.records, type) ?? return ø
+	if one_case_facts(TYPES.environment, head(type)) == ø { return ø }
+	at = fields_of(record).index_where(each => text(declared_name(each)) == text(field))
+	if at <= 0 then ø else projection(head(type), at, term_of(receiver, x) ?? return ø)
+}
+/* a class block's record literal, `Point{x: 1, y: 2}`, is its constructor applied to the fields in their order, so the
+   constructor function is a definition and field_of computes */
+instance_term(n: Node, items: list, x: Entering) as Term? := {
+	record = record_named(x.s.records, value_type(n)) ?? return ø
+	if not is_structure(record) { return ø }
+	values = fields_of(record).map(field => items.find(item => same_name(item, field)))
+	if values.any(value => value == ø) { return ø }
+	case_term(n, TYPES.constructors.get(place_key(record_declared(record))), values.map(value => match value! {
+		Key(name, op, held) => held
+		_ => value!
+	}), x)
+}
+/* `l == r` of a type whose == the kernel does not compute, `f == g` of functions, states Equal at the sides' type and
+   its level (wiki/quotient.md); ø for another statement or a side that is no term */
+equality_stated(held: Node, x: Entering) as Term? := {
+	sides = equated(held) ?? return ø
+	left = term_of(sides#1, x) ?? return ø
+	type = type_of(x.c, left)
+	equated(TYPES.environment, level_of(x.c, type), type, left, term_of(sides#2, x) ?? return ø)
+}
+# a name a binder around it holds, its free variable, as of the type typing read the name at: its parent's, read out
+binder_term(n: Node, x: Entering) as Term? := headed_read(binder_local(n, x) ?? return ø, n, x)
+# the free variable of the binder around a name, as the binder holds it (typing writes it, held_term reads it)
+binder_local(n: Node, x: Entering) as Term? := {
+	at = binder_place(x, place_key(definer_of(n) ?? return ø))
+	if at > 0 then x.variables#at else ø
+}
+# the rule a name is refused by whose type speaks of a value that is no more
+CHANGED_VALUE_RULE := "changed value"
+/* a name read where its type reads a name Γ entered again since the name's own binder (again), which was given a value
+   anew: what the type says held of the value before, `p: k > 0` after `if c { k = k - 5 }`, so the name is refused */
+current_checked(n: Node, x: Entering) := {
+	variable = binder_local(n, x) ?? return
+	given = free_variables(hypothesis_of(x.c, variable_id(variable)).type).find(id => x.variables.drop(x.variables.index_of(variable)).any(later => variable_id(later) == id)) ?? return
+	rule_refused(n, CHANGED_VALUE_RULE, "${n}'s type reads ${hypothesis_of(x.c, given).binder}, which was given another value since: give ${n} its value again after that")
+}
+# a term as of the type typing read its node at, where that type is a kernel one
+headed_read(term: Term, n: Node, x: Entering) as Term? := {
+	type = value_headed(n, x) ?? return term
+	# a proof is not fitted: the kernel checks it against its statement, refusing one of another, `refl` of sides apart
+	typed_read(term, n, x) ?? (if is_proposition(x.c, type) then term else ø)
+}
+# the rule a call is refused by whose obligation the provers prove none of, lift's respect proof (wiki/quotient.md)
+UNPROVED_CONDITION_RULE := "unproved condition"
+/* A call of a word that is a kernel constant, written `@kernel(quotient.of)` where the word is defined, `quotient.of(a)`
+   and `q.lift(f)`: the constant, each of its binders the call's argument of that name, else a hole the arguments'
+   types and the result answer, and a proposition still open the provers' proof, lift's `respects`, the call refused
+   naming it where they find none (wiki/quotient.md "Functions out of a quotient", notes/OLD/coc-q1.md steps 4 and 5); ø
+   for a call of any other word */
+kernel_called(n: Node, called: Node, arguments: list, x: Entering, read: (Node) -> Term?) as Term? := {
+	function = definition_called(called, x) ?? return ø
+	member = declaration(TYPES.environment, dotted_text(annotated(function.define, Kernel) ?? return ø)) ?? return ø
+	result = value_headed(n, x) ?? return ø
+	given = arguments.map(read)
+	if given.any(term => term == ø) { return ø }
+	names = parameter_names(function)
+	# the member's binders as declared: a computed type may show another term's names
+	binders = binder_names(member.type)
+	elaborated_over(x.c, el => {
+		instance = instance_at(el, member, (place, domain) => {
+			at = names.index_of(binders#place ?? return ø)
+			if at <= 0 { return ø }
+			if unified(el, domain, type_of(el.c, given#at!)) { return given#at! }
+			# a function given where another is wanted answers the unknowns of its result, `U` of `Shape -> U` by `Circle -> int`
+			if domain.shape is Pi and type_of(el.c, given#at!).shape is Pi { under = [entered(el.c, "·argument", taken(domain)).variable]; unified(el, after_arguments(domain, under), after_arguments(type_of(el.c, given#at!), under)) }
+			fitted_to(given#at!, filled(el, domain), x) ?? rule_refused(arguments#at, ARGUMENT_TYPE, "${called} takes ${names#at!} as ${shown(filled(el, domain))} here, and this is ${shown(type_of(el.c, given#at!))}")
+		})
+		if not unified(el, instance.conclusion, result) { return ø }
+		for value in instance.holes.filter(value => unanswered(el, value) != ø and is_proposition(el.c, type_of(el.c, value))) {
+			if not unified(el, value, hole_proved(filled(el, type_of(el.c, value)), n, called, x) ?? return ø) { return ø }
+		}
+		filled(el, instance.proof)
+	})
+}
+/* a proposition a kernel word's call leaves open, lift's `respects`: the term maker's proof (TermMaker proves), the
+   call refused naming it where it finds none; ø where none is loaded, the call then holds no term */
+hole_proved(statement: Term, n: Node, called: Node, x: Entering) as Term? := (TERMS.proves ?? return ø)(statement, x) ?? rule_refused(n, UNPROVED_CONDITION_RULE, "${called} needs a proof that ${shown(statement)}, which the provers find none of: state it as a law before this call, `law ${called}_holds: ${shown(statement)}`")
+/* a typed function of the word a call names, the compile's instance or any of its definition's, which share its
+   parameters and annotations */
+definition_called(called: Node, x: Entering) as TypedFunction? := {
+	definer = fact_of(called, DEFINED_AT) ?? return ø
+	# one still being typed, its define not written yet, defines nothing yet
+	x.by_key.get(place_key(definer)) ?? instances_of(definition_key(definer), x.s).find(typed => typed.define is Define)
+}
+# A name is written with dots, `quotient.of`.
+dotted_text(n: Node) as text := (dotted_words(n) ?? [text(n)]).join(text(Op.Dot))
+/* a call of a typed function the kernel took in, each argument read by `read` of its parameter's own type, giving its
+   own result */
+called_term(n: Node, called: Node, arguments: list, x: Entering, read: (Node) -> Term?) as Term? := {
+	definer = fact_of(called, DEFINED_AT) ?? return ø
+	key = place_key(definer_settled(definer, x.s))
+	# typing has no instances keyed yet: the typed version of its definition the call chose
+	# a call of what typing makes no function of, a case or a binder, waits for none
+	instances = if x.typing then instances_of(definition_key(definer), x.s) else []
+	typed = x.by_key.get(key) ?? instances.find(typed => typed.define is Define and instance_key(typed) == key) ?? return (if instances is empty then ø else unknown_yet(x))
+	if #arguments != #typed.arguments { return ø }
+	function = callee_constant(typed, x) ?? return ø
+	wanted = value_headed(n, x) ?? return ø
+	terms_read(function, arguments, x, read, (applied, type) => fitted_into(applied, type, wanted, x))
+}
+/* an argument's type as the kernel reads it; a function value's the type of the function read, which typing names by
+   its function or by the parameter's type it was typed into, one of no parameters its result's, and a value read out
+   of its subset, which typing names by the subset, its parent's */
+argument_headed(argument: Node, read: Term, x: Entering) as Term? := {
+	own = type_of(x.c, read)
+	if own.shape is Pi or is_function_type(value_type(argument)) or subset_value(read) != ø then own else value_headed(argument, x)
+}
+/* an arm of a match on a bare parameter, directly in the function's result, is expected the result with the parameter
+   taken for the arm's case, one of the parameter's type, applied to its fields (entered on the function's checker);
+   any other arm keeps `expected`, a nat's `zero` beside an enum's case of that name */
+arm_expected(pattern: Node, subject: Node, f: TypeFrame, expected: Term?, s: TypingState) as Term? := {
+	typed = f.typed_function ?? return expected
+	# Only a family result names the parameters; a subtype result keeps its parent.
+	if typed.written == ø or not is_family_call(typed.written!) { return expected }
+	if typed.result == ø or expected != typed.result or not is_variable(subject) { return expected }
+	place = parameter_nodes(typed).map(place_key).index_of(place_key(defined_at(subject)))
+	id = pattern_constructor(pattern) ?? return expected
+	if place <= 0 { return expected }
+	held = parameters_locals(typed, s)#place
+	member = block_member(held.domain) ?? return expected
+	facts = member_facts(member)
+	if not id in facts.cases#type_place(facts, head(member)) { return expected }
+	case = case_of(id, member, facts)
+	value = apply_all(case.value, variables(case.fields.map(field => entered(typed.checker!, NO_BINDER, field))))
+	# no by_key exists while typing: a result it cannot read without one leaves the arm at the unrefined type
+	at_case = replaced_by(kernel_result(typed, {}, s) ?? return expected, variable_id(held.variable), value)
+	# the subject's indices that are names are the case's in its arm: `b` is `a` under refl
+	here = indices_given(type_of(typed.checker!, value), facts)
+	from = indices_given(member, facts)
+	(1 to #from).list().fold(at_case, (type, at) => if variable_id(from#at) == 0 then type else replaced_by(type, variable_id(from#at), here#at))
+}
+# A case's constructor id names this declaration.
+declared_constructor(id: int) as Declaration := declared_at(TYPES.environment, id)!
+# A function type takes this at its next place.
+taken(callee: Term) as Term := match callee.shape { Pi(binder, domain, body) => domain; _ => callee }
+# a host operation on whole numbers, its row's constant of the operands' types
+row_term(n: Node, operation: text, arguments: list, x: Entering) as Term? := {
+	if not INT_MEANINGS.has(operation) and not TEXT_ROWS.has(operation) { return ø }
+	parts = arguments + [n]
+	types = parts.map(part => value_headed(part, x))
+	if types.any(type => type == ø) { return ø }
+	terms_applied(row_constant(operation, types, parts.map(value_type)), arguments, x)
+}
+/* `a == b` of an enum, the test wap derives from its parts (wiki/proposition.md): yes where both are one case whose
+   fields are equal, each field by its own type's equality */
+tag_equal_term(n: Node, arguments: list<Node>, x: Entering) as Term? := {
+	left = term_of(arguments#1, x) ?? return ø
+	equality_at(type_of(x.c, left), left, term_of(arguments#2, x) ?? return ø, x)
+}
+# an optional tested for its none, `missing(x)`: its recursor into bool, yes at none, no at some value
+missing_term(n: Node, arguments: list<Node>, x: Entering) as Term? := {
+	tested = term_of(arguments#1, x) ?? return ø
+	type = type_of(x.c, tested)
+	literals = TYPES.environment.literals ?? return ø
+	recursor_applied(type, lambda("_", type, BOOL_TERM), [literals.yes_case, lambda("value", base_of_optional(type) ?? return ø, literals.no_case), tested], x.c)
+}
+# two values of a type equal by its own test: a primitive's by its row, an enum's by its derived test
+equality_at(type: Term, a: Term, b: Term, x: Entering) as Term? := {
+	compared = [type, type, BOOL_TERM]
+	row = equality_row(type)
+	test = if row != ø then row_constant(row!, compared, compared) else enum_equality(type, x)
+	apply_all(test ?? return ø, [a, b])
+}
+# the row a primitive type's values are tested equal by, ø for every other type
+equality_row(type: Term) as text? := if type == INT_TERM then text(EqualRow.Ints) else if type == TEXT_TERM then text(EqualRow.Texts) else ø
+/* an enum's derived test, a constant declared once with the bridge that reads its yes as Equal at the enum, as int's
+   (kernel/equality.wap); none for a generic enum, whose test differs at each instance, or a type no word names, a
+   function type, whose values only the run tells apart */
+enum_equality(type: Term, x: Entering) as Term? := {
+	e = TYPES.environment
+	if not is_word(head(type)) or arguments(type) is not empty or constant_levels(head(type)) is not empty { return ø }
+	name = word_key(constant_id(head(type))) + DERIVED_EQUALITY
+	if declaration(e, name) == ø {
+		a = entered(x.c, "a", type)
+		b = entered(x.c, "b", type)
+		definition_declared(e, name, [], [a, b], BOOL_TERM, derived_test(type, a.variable, b.variable, x) ?? return ø)
+		e.bridges += [Bridge(type, constant_of(e, name, []))]
+	}
+	constant_of(e, name, [])
+}
+/* the recursor on a, giving for each case the recursor on b: no at the other cases and at the same case its fields
+   compared, a field of the enum by the hypothesis at it */
+derived_test(type: Term, a: Term, b: Term, x: Entering) as Term? := {
+	differ = (TYPES.environment.literals!).no_case
+	compared = taken_apart_into(type, lambda("_", type, pi("_", type, BOOL_TERM)), (id, r) => minor_of(id, ø, r, value => ø, x, (inside, value, fields) => {
+		recursive = (1 to #fields).list().filter(at => place_held(fields#at, r.types, inside) > 0)
+		# a field held in a container the enum nests in has the container as its hypothesis, no test
+		if recursive.any(at => place_held(fields#at, r.types, inside) > 1) { return ø }
+		hypotheses = inside.variables.drop(#inside.variables - #recursive)
+		other = entered(inside.c, "b", type)
+		lambdas([other], taken_apart_into(type, lambda("_", type, BOOL_TERM), (other_id, others) => minor_of(other_id, ø, others, value => ø, inside, (at, theirs, types) => {
+			if other_id != id { return differ }
+			mine = case_fields(value, #fields)
+			given = case_fields(theirs, #types)
+			equal = (1 to #fields).list().map(k => if recursive.contains(k) then apply(hypotheses#(recursive.index_of(k)), given#k) else equality_at(fields#k, mine#k, given#k, at))
+			if equal.any(each => each == ø) then ø else equal.reverse.fold((TYPES.environment.literals!).yes_case, (rest, each) => recursor_applied(BOOL_TERM, lambda("_", BOOL_TERM, BOOL_TERM), [differ, rest, each!], at.c))
+		}), other.variable, inside) ?? return ø)
+	}), a, x) ?? return ø
+	apply(compared, b)
+}
+/* a host operation's constant of the types it takes and gives, declared once for the types its operands are written
+   with: on two ints int's meaning, as every int meaning takes two; on a refinement of int, a machine word, the row
+   itself, whose meaning an axiom beside it states (types/words.wap) */
+row_constant(operation: text, types: list<Term?>, written: list<Term?>) as Term := {
+	type = types.take(#types - 1).reverse.fold(types.last!, (body, parameter) => pi("_", parameter!, body))
+	name = row_name(operation, written)
+	meaning = if #written == 3 and written.take(2).all(part => part == INT_TERM) then int_meaning(TYPES.environment, operation) else ø
+	if named_id(TYPES.environment, name) == ø {
+		declared(TYPES.environment, Declaration(name, [], type, if meaning == ø then Row(operation) else Defined(meaning!)))
+	}
+	named_constant(name)
+}
+# the name a row's constant takes: its operation and the types it takes and gives as written, `prim i64.add i64 -> i64 -> i64`
+row_name(operation: text, written: list<Term?>) as text := "${ROW_MARK} ${operation} ${written.map(part => shown(part!)).join(" -> ")}"
+/* Fail at a type: an opaque row that computes nothing and rests on nothing, so a law computing past it is proved and one
+   whose proof keeps it is not (prove/verify.wap) */
+failed(type: Term, c: Checker) as Term := {
+	if named_id(TYPES.environment, FAIL_WORD) == ø {
+		declared(TYPES.environment, Declaration(FAIL_WORD, [FAIL_LEVEL], pi("A", universe(Parameter(FAIL_LEVEL)), bound(0)), Row(FAIL_WORD)))
+	}
+	apply(constant(named_id(TYPES.environment, FAIL_WORD)!, FAIL_WORD, [level_of(c, type)]), type)
+}
+/* variables in scope, each after the variables its type reads: a premise a match carries reads the bound of the
+   recursion around it, which no binder of the code names */
+scope_closed(c: Checker, variables: list<Term>) as list<Term> := {
+	ordered: list<Term> = []
+	variables.fold(ordered, (kept: list<Term>, variable: Term) => with_needed(c, kept, variable))
+}
+with_needed(c: Checker, kept: list<Term>, variable: Term) as list<Term> := {
+	if kept.contains(variable) { return kept }
+	free_variables(hypothesis_of(c, variable_id(variable)).type).fold(kept, (so_far: list<Term>, id: int) => with_needed(c, so_far, free(id))) + [variable]
+}
+# the function of a name among those typed, as the kernel holds it: entered first where it is not yet
+function_named(name: text, x: Entering) as Term? := instance_entered(x.by_key.values().find(typed => text(defined_name(typed.define)) == name) ?? return ø, x.by_key, x.s)
+/* `refl`: the proof that the wanted equation's left side equals itself, Equal.refl at the equation's type and side, the
+   word alone or the library's case (types/equality.wap) */
+refl_term(n: Node) as Term? := {
+	if not (question_word(n, REFL_WORD) or text(n) == REFL_WORD and constructor_called(n) != ø) { return ø }
+	sides = arguments(kernel_value(n) ?? return ø)
+	if #sides != 3 then ø else reflexive(TYPES.environment, TYPE_LEVEL, sides#1, sides#2)
+}
+# The environment holds this constant by name, at these levels.
+named_constant(name: text, levels: list<Level> = []) as Term := constant(named_id(TYPES.environment, name)!, name, levels)
+/* a type's recursor into a motive, applied to its minor premises and then the major premise
+   (kernel/recursors.wap: its motive level where it may be taken apart into any universe, the level of the universe
+   the motive gives, then the type's own levels; its parameters, then the motives) */
+recursor_applied(type: Term, motive: Term, arguments: list<Term>, c: Checker) as Term := recursor_through(type, block_of(TYPES.environment, head(type), text(Keyword.Match)), motive, arguments, c)
+# (its block's facts read once by the caller)
+recursor_through(type: Term, facts: InductiveFacts, motive: Term, arguments: list<Term>, c: Checker) as Term := {
+	name = recursor_name(word_key(constant_id(head(type))))
+	recursor = named_constant(name, (if facts.any_motive then [level_of(c, beta(motive, arguments.drop(#arguments - #indices_given(type, facts) - 1)))] else []) + constant_levels(head(type)))
+	apply_all(apply(apply_all(recursor, parameters_given(type, facts)), motive), arguments)
+}
+# the arguments a type applies its block's parameters to, its indices left out
+parameters_given(type: Term, facts: InductiveFacts) as list<Term> := arguments(type).take(facts.block.parameters)
+# the indices a member of a family is at, `b` of Equal(T, a, b)
+indices_given(type: Term, facts: InductiveFacts) as list<Term> := arguments(type).drop(facts.block.parameters)
+# a motive at a value of its family: at the value's indices, then the value
+motive_at(motive: Term, value: Term, facts: InductiveFacts, c: Checker) as Term := beta(motive, indices_given(type_of(c, value), facts) + [value])
+/* The types a recursor takes motives for, their blocks' facts and the motives: the type taken apart, then each
+   container it nests in (kernel/nested.wap), list(Node) for Node's list<Node> */
+class Recursed { types: list<Term>; blocks: list<InductiveFacts>; motives: list<Term> }
+/* a type taken apart by its recursor into a result: a minor premise for each of its cases, then for each container it
+   nests in the container's cases, each giving its value again, the motive at a container the container itself; ø
+   where a case gives none, the type is one of several enums that name each other, or it takes parameters its
+   containers are functions of */
+taken_apart_into(domain: Term, motive: Term, minor_for: (int, Recursed) -> Term?, major: Term, x: Entering) as Term? := {
+	member = block_member(domain) ?? return ø
+	facts = member_facts(member)
+	# a type of a generic function's letters is taken apart in each instance, where they are known
+	if has_letters(domain) or has_unknowns(domain, x.s.el) or #facts.block.types != 1 or facts.block.parameters != 0 and facts.nested is not empty {
+		return ø
+	}
+	r = Recursed([member] + facts.nested, [facts] + facts.nested.map(member_facts), [motive] + facts.nested.map(container => lambda("_", container, container)))
+	again = (1 to #facts.nested).list().flat_map(place => r.blocks#(place + 1).cases#1.map(id => minor_of(id, ø, r, value => ø, x, (inside, value, fields) => value, place + 1)))
+	minors = facts.block.types#1.cases.map(case => minor_for(named_id(TYPES.environment, case.name)!, r)) + again
+	if minors.any(minor => minor == ø) then ø else recursor_through(member, facts, r.motives#1, r.motives.drop(1) + minors.map(minor => minor!) + indices_given(member, facts) + [major], x.c)
+}
+# A pattern names this constructor, or is the case it spells, `yes`; ø for a name or `_`; a list pattern the list case it spells, `[]` or `[a, …]`.
+pattern_constructor(pattern: Node) as int? := if list_pattern_items(pattern) != ø then list_case(list_pattern_items(pattern)!) else block_case(TYPES.constructors.get(place_key(fact_of(case_name(pattern), DEFINED_AT) ?? return literal_case(pattern))) ?? return ø)
+literal_case(pattern: Node) as int? := match (literal_term(pattern) ?? return ø).shape { Constant(name, levels, id) => id; _ => ø }
+list_case(items: list) as int? := if items is not empty and rest_named(items#1) != ø then ø else block_of(TYPES.environment, word_term(LIST_TYPE), text(Keyword.Match)).cases#1#(if items is empty then 1 else 2)
+# a case's constructor through the definition naming it: the kernel's refl of a program's enum of equality's shape
+block_case(id: int) as int := match declared_constructor(id).kind { Defined(value) => constant_id(head(value)); _ => id }
+# a type unfolded to a member of its block, the kernel's Equal(int, a, b) of a program's `Equal(int, a, b)`; ø for a type of no block
+block_member(type: Term) as Term? := match (declared_at(TYPES.environment, constant_id(head(type))) ?? return ø).kind {
+	Inductive(facts) => type
+	_ => block_member(unfolded(environment_checker(), type) ?? return ø)
+}
+# a type unfolded to a member of a defined enum's block
+enum_member(type: Term) as Term? := if TYPES.enums.get(constant_id(head(type))) == ENUM_DEFINED then block_member(type) else ø
+member_facts(member: Term) as InductiveFacts := block_of(TYPES.environment, head(member), text(Keyword.Match))
+/* a case's minor premise: the fields (named by the pattern, else unnamed), then a hypothesis for each field of the enum
+   itself, the motive at it, then what riding gives for the case's value (a course's values below); what body reads is
+   the minor's result, given the case's value and its fields' types */
+NO_BINDER := "·unnamed"
+# This binds the values below the case's value, which the match carries.
+BELOW_BINDER := "·below"
+minor_of(id: int, given_names: list<Node>?, r: Recursed, riding: (Term) -> Term?, x: Entering, body: (Entering, Term, list<Term>) -> Term?, of: int = 1) as Term? := {
+	case = case_of(id, r.types#of, r.blocks#of)
+	fields = case.fields
+	names = given_names ?? fields.map(field => symbol(NO_BINDER))
+	if #names != #fields or names.any(name => not name is symbol or pattern_constructor(name) != ø) { return ø }
+	field_locals: list<Local> = []
+	field_types: list<Term> = []
+	for at in 1 to #fields {
+		field_type = field_locals.reverse.fold(fields#at, (acc: Term, earlier: Local) => instantiated(acc, earlier.variable))
+		field_types += [field_type]
+		field_locals += [entered(x.c, text(names#at), field_type)]
+	}
+	# a field of a type of the block, the kernel's sameness deciding, whichever names typing and the kernel give it
+	recursive = (1 to #field_types).list().filter(at => place_held(field_types#at, r.types, x) > 0)
+	value = apply_all(case.value, variables(field_locals))
+	hypothesis_locals = recursive.map(at => entered(x.c, NO_BINDER, motive_at(r.motives#place_held(field_types#at, r.types, x), field_locals#at.variable, r.blocks#place_held(field_types#at, r.types, x), x.c)))
+	below = riding(value)
+	below_locals = if below == ø then [] else [entered(x.c, NO_BINDER, below!)]
+	locals = field_locals + hypothesis_locals + below_locals
+	keys = names.map(name => if text(name) == NO_BINDER then NO_BINDER else binding_key(name)) + recursive.map(at => NO_BINDER) + (if below == ø then [] else [BELOW_BINDER])
+	standing = (1 to #fields).list().map(at => made_standing(field_locals#at, names#at)) + variables(hypothesis_locals + below_locals)
+	result = body(x.under(locals, keys, standing), value, field_types) ?? return ø
+	lambdas(locals, result)
+}
+# The kernel's equality finds a type's place among the block's types, or 0 if there is none.
+place_held(t: Term, types: list<Term>, x: Entering) as int := (1 to #types).list().find(at => equal(x.c, types#at, t)) ?? 0
+# a case of a type: its constant at the type's levels and parameters, and its fields' types there
+class TakenCase { value: Term; fields: list<Term> }
+case_of(id: int, type: Term, facts: InductiveFacts) as TakenCase := {
+	constructor = declared_constructor(id)
+	levels = constant_levels(head(type))
+	given = parameters_given(type, facts)
+	TakenCase(apply_all(constant(id, constructor.name, levels), given), domains_of(after_arguments(with_levels(constructor.type, constructor.levels, levels), given)))
+}
+/* a choice into a type whose arms know which case the condition is: bool's recursor into `(c == b) -> type` at the
+   condition, given that it equals itself; a measured recursion's calls prove their measure falls under the arm's premise */
+premised_choice(type: Term, arms: PremisedArms) as Term := {
+	b = entered(arms.checker, "b", BOOL_TERM)
+	motive = lambdas([b], pis([entered(arms.checker, CASE_PREMISE, truths_equal(TYPES.environment, arms.condition, b.variable))], type))
+	apply(recursor_applied(BOOL_TERM, motive, [arms.at_no, arms.at_yes, arms.condition], arms.checker), reflexive(TYPES.environment, TYPE_LEVEL, BOOL_TERM, arms.condition))
+}
+/* a choice's condition read, and each arm a function of the premise that the condition is its case, on the checker
+   their binders are of */
+class PremisedArms { condition: Term; at_no: Term; at_yes: Term; checker: Checker }
+# a function of the premise that the condition is the case, its body read with the premise among the binders
+premised_read(condition: Term, case: Term, x: Entering, read: (Entering, Term) -> Term?) as Term? := {
+	premise = entered(x.c, CASE_PREMISE, truths_equal(TYPES.environment, condition, case))
+	lambdas([premise], read(x.under([premise], [CASE_PREMISE]), premise.variable) ?? return ø)
+}
+/* a choice on a bool, an `if` or a match of yes and no: a proof by its cases where its type is a proposition, else
+   bool's recursor into the type both arms give, the arm at no before the arm at yes */
+choice_term(n: Node, condition: Node, at_yes: Node?, at_no: Node?, x: Entering) as Term? := {
+	type = bool_choice_type(n, condition) ?? return ø
+	then_part = at_yes ?? return ø
+	else_part = at_no ?? return ø
+	# each arm a function of its premise where it is a proof by cases
+	proved = in_prop(value_type(n))
+	# Each arm is read under its premise, which proves that a value there enters a subtype.
+	arms = premised_arms(condition, then_part, else_part, x, (arm, inside) => part_term(arm, type, inside)) ?? return ø
+	if proved then cases_term(type, arms) else arms_chosen(type, arms)
+}
+/* a choice of arms read under their premises: each given its premise where one reads it, else bool's plain recursor
+   of the arms */
+arms_chosen(type: Term, arms: PremisedArms) as Term := {
+	at_no = unpremised(arms.at_no)
+	at_yes = unpremised(arms.at_yes)
+	if at_no == ø or at_yes == ø then premised_choice(type, arms) else recursor_applied(BOOL_TERM, lambda("_", BOOL_TERM, type), [at_no!, at_yes!, arms.condition], arms.checker)
+}
+# an arm's body where it does not read its premise, ø where it does
+unpremised(arm: Term) as Term? := match arm.shape {
+	Lambda(binder, domain, body) => if body.loose == 0 then body else ø
+	_ => ø
+}
+/* A choice on a bool whose type is a proposition is a proof by the bool's cases:
+   ·bool_cases(c, y => type, (e: c == no) => the no arm, (e: c == yes) => the yes arm) */
+cases_term(type: Term, arms: PremisedArms) as Term := apply_all(named_constant(BOOL_CASES), [arms.condition, lambda("_", BOOL_TERM, type), arms.at_no, arms.at_yes])
+premised_arms(condition: Node, at_yes: Node, at_no: Node, x: Entering, read: (Node, Entering) -> Term?) as PremisedArms? := {
+	c = term_of(condition, x) ?? return ø
+	truths = TYPES.environment.literals!
+	PremisedArms(c, premised_read(c, truths.no_case, x, (inside, holds) => read(at_no, inside)) ?? return ø, premised_read(c, truths.yes_case, x, (inside, holds) => read(at_yes, inside)) ?? return ø, x.c)
+}
+bool_choice_type(n: Node, condition: Node) as Term? := if kernel_value(condition) == BOOL_TERM then kernel_value(n) else ø
+truth_arm(arms: list, held: bool) as Node? := arm_result(arms.find(arm => if held then arm_pattern(arm) is True else arm_pattern(arm) is False) ?? return ø)
+terms_applied(function: Term, arguments: list, x: Entering) as Term? := terms_read(function, arguments, x, argument => term_of(argument, x))
+/* a function applied to arguments, each read by `read` and fitted into the type its place takes after the arguments
+   before it (kernel/recursors.wap with_parameters peels the same way), given on with the type it has there: a fit's
+   proof may read a let's name as its value, which only the whole function's check knows, so the parts are not judged */
+terms_read(function: Term, arguments: list, x: Entering, read: (Node) -> Term?, then: (Term, Term) -> Term? = (applied, type) => applied) as Term? := {
+	type = type_of(x.c, function)
+	given: list<Term> = []
+	for argument in arguments {
+		place = computed(x.c, type)
+		term = read(argument) ?? return ø
+		fit = fitted_into(term, argument_headed(argument, term, x) ?? return ø, taken(place), x) ?? return ø
+		given += [fit]
+		type = instantiated(body_under(place, 1), fit)
+	}
+	then(apply_all(function, given), type)
+}
+/* a term read as typing reads a node: fitted, from the type the kernel gives it, into the type typing gave the node; a
+   value typing holds boxed, as any, `a` of `item(a, rest)` on a Stack<nat>, is as the kernel gives it, which holds no box */
+typed_read(value: Term, n: Node, x: Entering) as Term? := if value_type(n) == ANY_TERM then value else fitted_to(value, value_headed(n, x) ?? return ø, x)
+# a term fitted, from the type the kernel gives it, its head computed (a choice's is its motive applied), into the type wanted
+fitted_to(value: Term, wanted: Term, x: Entering) as Term? := fitted_into(value, computed_folded(x.c, type_of(x.c, value)), wanted, x)
+/* a part's term fitted into the type its whole gives it: a list's item, or an arm's result where its case is known, so an
+   arm entering a subtype is proved under its own case (wiki/subtype.md); one that jumps, `raise "negative"`, is Fail there */
+part_term(result: Node, wanted: Term, x: Entering) as Term? := if jumps(result) then failed(wanted, x.c) else fitted_to(term_of(result, x) ?? return ø, wanted, x)
+/* a term of the type given as the place wanting another type takes it: as it is where the two are one, where a subtype
+   is wanted fitted into its parent and put into the subset with the proof that it meets the condition, a value read out
+   of that subtype given back as it was; a subtype's value where its parent is wanted read out of the subset (wiki/subtype.md);
+   ø where none */
+fitted_into(term: Term, given: Term, wanted: Term, x: Entering) as Term? := {
+	if equal(x.c, given, wanted) { return term }
+	# where an optional is wanted, ø is its none and a value its some (fits.wap Wrapped)
+	inside = base_of_optional(wanted)
+	if inside != ø and base_of(given) == EMPTY_TERM { return optional_case(OPTIONAL_CASES#1, [inside!]) }
+	if inside != ø and base_of_optional(given) == ø { return optional_case(OPTIONAL_CASES#2, [inside!, fitted_into(term, given, inside!, x) ?? return ø]) }
+	# a function where another is wanted: the wanted parameter fitted into its own, as a call fits it, its result under it
+	if given.shape is Pi and wanted.shape is Pi {
+		parameter = entered(x.c, "·argument", taken(wanted))
+		argument = fitted_into(parameter.variable, taken(wanted), taken(given), x) ?? return ø
+		return lambdas([parameter], fitted_into(apply(term, argument), after_arguments(given, [argument]), after_arguments(wanted, [parameter.variable]), x) ?? return ø)
+	}
+	subset = subset_parts(wanted, x.c) ?? return read_out(term, given, wanted, x)
+	if equal(x.c, type_of(x.c, term), wanted) { return term }
+	# a let's name unfolded to its value, as the provers read the condition, so the intro is typed where it stands
+	value = x.lets_unfolded(fitted_into(term, given, subset#1, x) ?? return ø)
+	# a value entering a case's shape meets its pattern test
+	shape_case(wanted, x.s)
+	read = subset_value(value)
+	if read != ø and equal(x.c, type_of(x.c, read!), wanted) { return read! }
+	held = apply(subset#2, value)
+	made = (proof: Term) => apply_all(constant_of(TYPES.environment, case_constructed(SUBSET_WORD, SUBSET_CASE), []), subset + [value, proof])
+	proved = condition_proved(held, x)
+	if proved != ø { return made(proved!) }
+	/* a condition nothing proves while compiling is checked as the program runs: the value enters where it holds, under
+	   the premise that it does, and Fail stands where it does not (wiki/subtype.md) */
+	truths = TYPES.environment.literals!
+	premised_choice(wanted, PremisedArms(held, premised_read(held, truths.no_case, x, (inside, holds) => failed(wanted, inside.c)) ?? return ø, premised_read(held, truths.yes_case, x, (inside, holds) => made(holds)) ?? return ø, x.c))
+}
+# a subtype's value read as its parent's, the first part of the subset it is, fitted on into the type wanted
+read_out(term: Term, given: Term, wanted: Term, x: Entering) as Term? := {
+	# an optional's value, `x!`: its recursor, Fail at none, the value at some
+	held = base_of_optional(given)
+	if held != ø { return fitted_into(recursor_applied(given, lambda("_", given, held!), [failed(held!, x.c), lambda("value", held!, bound(0)), term], x.c), held!, wanted, x) }
+	parent = (subset_parts(given, x.c) ?? return ø)#1
+	fitted_into(projection(subset_structure(), 1, term), parent, wanted, x)
+}
+/* the proof that a condition holds of a value, `P(v) == yes`: refl where it is closed and computes to yes, else the
+   term maker's as an obligation's (TermMaker proves), none while typing; ø where none is found, so the function is
+   assumed */
+condition_proved(held: Term, x: Entering) as Term? := {
+	statement = x.lets_unfolded(held)
+	if free_variables(statement) is not empty {
+		return if x.typing then ø else (TERMS.proves ?? return ø)(truth_stated(TYPES.environment, statement), x)
+	}
+	if closed_answer(statement) == yes then reflexive(TYPES.environment, TYPE_LEVEL, BOOL_TERM, (TYPES.environment.literals!).yes_case) else ø
+}
+/* a type as the kernel reads a value's: every typing type becomes a kernel term here, its families headed at their
+   levels on the checker its terms are of */
+kernel_settled(type: Term, s: TypingState, c: Checker = environment_checker()) as Term := entered_type(type, kernel_type, c, s)
+kernel_value(n: Node) as Term? := kernel_type(value_type(n))
+/* a value's type as the kernel reads it under a reading, as written: its letters are the reading's own; a name whose
+   type reads other values, `m: int where it < n`, has the type its binder was entered with; the body of the function
+   being typed has its result */
+value_headed(n: Node, x: Entering) as Term? := if reads_others(value_type(n)) and binder_local(n, x) != ø then type_of(x.c, binder_local(n, x)!) else (if is_body(n, x.s.within) then kernel_result(x.s.within!, x.by_key, x.s) else ø) ?? kernel_headed(kernel_value(n) ?? return ø, x.c, x.s)
+
+/* Each subtype's condition, a definition of the parent's values named after the subtype, `int where it >= 0 holds`:
+   its function typed with the program's functions, then its body read with `it` its last binder */
+class Condition { type: Term; typed: TypedFunction }
+conditions_typed(s: TypingState) as list<Condition> := TYPES.subtypes.values.map(subtype => condition_typed(subtype, s)).filter(condition => condition != ø).map(condition => condition!)
+# A condition that reads parameters of generic types is typed where it is called, at their types there: ø here.
+condition_typed(subtype: Subtype, s: TypingState) as Condition? := {
+	readings = condition_readings(subtype.condition)
+	if readings.any(has_letters) { return ø }
+	function = condition_function(subtype.word, s)
+	typed = shaped_typed(function, readings + [narrowed_type(subtype.word)!], s, defined_name(define_of(function, s)))
+	s.holds_of[instance_key(typed)] = condition_name(TYPES.environment, subtype.word)!
+	Condition(subtype.word, typed)
+}
+# a condition the kernel cannot hold, one calling what it only assumes, stays assumed: no proof of it is made
+conditions_entered(conditions: list<Condition>, by_key: map<text, TypedFunction>, s: TypingState) := for condition in conditions {
+	instance_entered(condition.typed, by_key, s)
+}
+/* a subtype's condition the kernel only assumes yet, one a function's parameter declares or one the program declares
+   as it is typed, enters as it is asked for, read with the functions typed so far */
+condition_entered(type: Term, s: TypingState, by_key: map<text, TypedFunction>? = ø) as Term? := {
+	if subset_condition(type) == ø or assumed_id(TYPES.environment, condition_name(TYPES.environment, type)!) == ø { return ø }
+	instance_entered((condition_typed(subtype_of(type) ?? return ø, s) ?? return ø).typed, by_key ?? instances_keyed(s.functions), s)
+}
+/* a function's own value type, the word typing promised it (type_notation.wap function_value_type), is its signature:
+   a named function's the one the kernel holds, its hypotheses reading the parameters before them; a λ's past its first
+   parameter, the value itself, over the types of what it captures, that value type's parts */
+value_type_filled(typed: TypedFunction, s: TypingState, signature: Term? = ø) := {
+	word = FUNCTION_VALUE_KEY + typed.function.key
+	if promise_of(TYPES.environment, word) == ø { return }
+	closure = if typed.arguments is empty then ø else typed.arguments#1
+	own = function_value_key(closure) == typed.function.key
+	captures = if own then (type_parts(closure) ?? []).drop(1) else []
+	c = holes_after(s)
+	locals = captures.map(capture => entered(c, "·capture", DATA_TERM))
+	value = if signature != ø and not own then signature! else kernel_headed(parts_as(filled(s.el, function_type_of(typed.arguments.drop(if own then 1 else 0), typed.result ?? return)), part => locals#((1 to #captures).list().find(at => same(captures#at, part)) ?? return ø).variable), c, s)
+	kept_by(word, lambdas(locals, value))
+}
+/* a subtype's condition function, once the kernel defines it, keeps the promise of the holds its subtype was given
+   (core/type_notation.wap subset_assumed): the kernel checks the function at the holds' own type */
+holds_filled(name: text, s: TypingState) := {
+	holds = s.holds_of.get(name) ?? return
+	if promise_of(TYPES.environment, holds) == ø { return }
+	kept_by(holds, named_constant(name))
+}
+# a subtype's condition nothing asked the kernel to judge, or one calling what it only assumes, stays assumed once typing is done
+conditions_assumed() := for word in TYPES.subtypes.values().map(subtype => subtype.word) + TYPES.case_shapes.values() {
+	kept_opaque(condition_name(TYPES.environment, word)!)
+}
+/* the constructor a case's shape names, once the kernel holds its enum, its condition from then on its pattern test:
+   the enum taken apart, yes at the case and no at every other; ø for another type */
+shape_case(word: Term, s: TypingState) as int? := {
+	enum = narrowed_type(word) ?? return ø
+	if not TYPES.case_shapes.has(constant_id(head(word))) or TYPES.enums.get(constant_id(head(enum))) != ENUM_DEFINED { return ø }
+	case = named_id(TYPES.environment, case_constructed(word_key(constant_id(head(enum))), type_text(word))) ?? return ø
+	holds = condition_name(TYPES.environment, word)!
+	if promise_of(TYPES.environment, holds) == ø { return case }
+	parent = kernel_type(enum)!
+	x = fresh_reading(environment_checker(), {}, s)
+	held = entered(x.c, "it", parent)
+	truths = TYPES.environment.literals!
+	test = taken_apart_into(parent, lambda("_", parent, BOOL_TERM), (id, r) => minor_of(id, ø, r, each => ø, x, (inside, taken, types) => if id == case then truths.yes_case else truths.no_case), held.variable, x) ?? return ø
+	kept_by(holds, lambdas([held], test))
+	case
+}
+# The kernel may take this many steps to compute one closed obligation.
+OBLIGATION_BUDGET := 100000
+/* an obligation's statement, a law of its function: its condition (a subtype's, entered above) at the argument's term, read
+   under the function's parameters, `it` replaced by beta; none for a shape's narrowing or an argument of no term, which stay
+   listed for the run (prove/check.wap proves the rest). A statement of no parameters, written at the top
+   level or in a function of none, holds no variable: the kernel computes it, and it is no obligation where it is yes,
+   a refusal naming the argument where it is no */
+obligations_entered(by_key: map<text, TypedFunction>, s: TypingState) := {
+	# each is judged once: one `effects of` entered while typing went on (value given) is not judged again
+	for obligation in obligations.filter(obligation => not obligation.settled and obligation.value == ø and obligation_entered(obligation, by_key, s)) { obligation.settled = yes }
+	# an obligation settled is no check, so the effects joined while it was open are joined again
+	s.joined = ø
+}
+# A closed obligation is settled if the kernel computes it to yes; one open in the parameters where the term maker meets it.
+obligation_entered(obligation: Obligation, by_key: map<text, TypedFunction>, s: TypingState, at: Entering? = ø) as bool := {
+	if subset_condition(obligation.type) == ø { return no }
+	typed = obligation.within
+	/* read where its call is read, else under Γ where it is made, each decision known there its premise, as a proof
+	   reads it where the provers answer; one of another typing is that typing's */
+	gamma = at ?? proving_reading(obligation.gamma ?? return no, by_key)
+	reading = (if at != ø or TERMS.renews == ø then gamma else (TERMS.renews!)(gamma)) ?? return no
+	if not same_object(reading.s, s) { return no }
+	locals = if typed == ø then globals_read([obligation.argument]).map(global => global_local(global, s)) else (typed!).locals
+	argument = term_of(obligation.argument, reading) ?? return no
+	statement = obligation_statement(obligation, reading, argument) ?? return no
+	# past the machine's word the run wraps: the kernel's exact no is said now, `x: i64 = 2^70`; the rest waits for the run
+	if past_word(argument) and (free_variables(statement) is not empty or closed_answer(statement) != no) { return no }
+	# the law listed is over the parameters and whatever else its statement reads, a body's own name; a place's reading holds names of its own
+	if at == ø {
+		over = scope_closed(reading.c, variables(locals) + free_variables(statement).map(free))
+		obligation.function_type = closed_over(reading.c, BOOL_TERM, over, no)
+		obligation.value = closed_over(reading.c, statement, over, yes)
+	}
+	/* a statement reading none of the parameters is closed, `3` as a nat result of any parameters; one reading them is
+	   settled where the provers are loaded and prove it at every value of the parameters, `n * 2` as a nat of a nat n,
+	   or a block's value at each value its paths end with (prove/bodies.wap open_met) */
+	if free_variables(statement) is empty { return closed_obligation_holds(obligation, statement) }
+	# a build computes a closed obligation and proves none (wiki/effect.md): one reading the parameters is wap verify's
+	found = (TERMS.meets ?? return no)(obligation, statement, reading)
+	# proved where it stands, under what its place knows, it is settled: the parameters alone know less
+	if found and at != ø { obligation.settled = yes }
+	found
+}
+# the top level's variables these nodes read, one for each assignment reaching them
+globals_read(read: list<Node>) as list<Node> := {
+	keys: list<text> = []
+	globals: list<Node> = []
+	for n in read.flat_map(nodes_in).filter(n => n is symbol and is_bound(n, DefinitionKind.Global) and definer_of(n) != ø and value_type(n) != ø) {
+		key = place_key(definer_of(n)!)
+		if not keys.contains(key) {
+			keys += [key]
+			globals += [n]
+		}
+	}
+	globals
+}
+# a reading that knows a decision's statement as a premise; a test known, an arm's condition, states that it is the case (yes unless said)
+premised(x: Entering, proof: Node, case: Term? = ø) as Entering := {
+	stated = value_headed(proof, x) ?? return x
+	premise = if stated == BOOL_TERM then truths_equal(TYPES.environment, term_of(proof, x) ?? return x, case ?? (TYPES.environment.literals!).yes_case) else stated
+	x.under([entered(x.c, NO_BINDER, premise)], [NO_BINDER])
+}
+# an obligation's condition (a subtype's, entered above) at an argument's term read here, `it` replaced by beta
+obligation_statement(obligation: Obligation, reading: Entering, argument: Term) as Term? := {
+	# a reading while typing enters nothing: the obligation entered its condition as it was made (dispatch.wap obliged)
+	if not reading.typing { condition_entered(obligation.type, reading.s, reading.by_key) }
+	before: list<Term> = []
+	for each in obligation.before { before += [term_of(each, reading) ?? return ø] }
+	# A condition whose parent is a subtype takes the argument as a value of that subtype.
+	fit = fitted_to(argument, condition_parent(obligation.type, before) ?? return ø, reading) ?? return ø
+	reading.lets_unfolded(condition_at(obligation.type, before + [fit]) ?? return ø)
+}
+/* a term read while typing is under way, naming only functions the kernel holds already: a test read for a subtype's
+   condition enters none of the functions it calls before they are typed whole */
+entered_only(s: TypingState, read: () -> Term?) as Term? := {
+	s.holds_only = yes
+	term = try read() catch (e: text) { s.holds_only = no; raise e.message }
+	s.holds_only = no
+	term
+}
+condition_declared(type: Term) as Declaration? := declared_at(TYPES.environment, named_id(TYPES.environment, condition_name(TYPES.environment, type) ?? return ø) ?? return ø)
+# the type of the value a subtype's condition tests, after the values of the parameters it reads
+condition_parent(type: Term, before: list<Term> = []) as Term? := taken(after_arguments((condition_declared(type) ?? return ø).type, before))
+# a subtype's condition at these values, where the kernel defines it
+condition_at(type: Term, values: list<Term>) as Term? := match (condition_declared(type) ?? return ø).kind { Defined(value) => beta(value, values); _ => ø }
+/* the value a statement says holds a subtype's condition, `line` of `#line == 1` for `text where #it == 1`: the
+   condition at a value of its parent unified with the statement; ø where it says no such thing of one value */
+condition_subject(statement: Term, type: Term, reading: Entering) as Term? := {
+	parent = condition_parent(type) ?? return ø
+	elaborated_over(reading.c, el => {
+		subject = hole(el, IT_WORD, parent)
+		if not unified(el, condition_at(type, [subject]) ?? return ø, statement) or unanswered(el, subject) != ø { return ø }
+		found = filled(el, subject)
+		if equal(el.c, type_of(el.c, found), parent) then found else ø
+	})
+}
+/* a closed obligation computed on a checker of its own with a small budget: yes settles it, no is refused where the
+   argument is written, and a check that gives up (or computes to neither) leaves the condition to the run */
+closed_obligation_holds(obligation: Obligation, statement: Term) as bool := {
+	answer = closed_answer(statement)
+	if answer == no {
+		refused(obligation.argument, "${REFUSED_BY_CONDITION} ${condition_shown(subset_condition(obligation.type)!)}")
+	}
+	answer == yes
+}
+# what a closed bool computes to on a checker of its own with a small budget; ø where it gives up or computes to neither
+closed_answer(statement: Term) as bool? := try decided(TYPES.environment, statement, OBLIGATION_BUDGET) catch (gave_up: text) {
+	ø
+}
+/* whether an argument computes to a whole number the machine's word cannot hold: its run wraps where the kernel's
+   exact sum would not, so the check stays for the run */
+past_word(argument: Term) as bool := {
+	c = checker(TYPES.environment, [])
+	c.budget = OBLIGATION_BUDGET
+	count = try {
+		value = computed(c, argument)
+		given = arguments(value)
+		number_computed(c, TYPES.environment.numbers!, if given is empty then value else given#1)
+	} catch (gave_up: text) { return yes }
+	(count ?? return no).shape is Large
+}

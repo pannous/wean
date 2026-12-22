@@ -1,0 +1,216 @@
+/* Proof by rewriting (wiki/proof.md "Ways to prove"): both sides of an equation rewritten by earlier laws, a part
+   matching a law's left side replaced by its right side, until the two sides meet; a hypothesis that is an equation
+   rewrites too, and a part's definitions unfold until it applies the law's function (`x + y` is `add(x, y)`). Without
+   `by` a law rewrites only where it orients: its left side holds all its parameters and is bigger than its right, or
+   as big with a head defined above the right's, so each step goes down and needs nothing the match does not give. A law `by` names rewrites even where it does not orient, at most
+   once at each place of a side, so `add(a, b) == add(b, a)` turns a sum round once instead of forever. The proof is
+   built from the equality's recursor alone: the left side's steps carried forward from `refl`, then the right side's
+   steps carried back */
+use kernel.terms
+use kernel.inductive
+use kernel.environment
+use kernel.typing
+use kernel.equal
+use kernel.recursors
+use kernel.equality
+use core.analyze.holes
+use core.analyze.unify
+use prove.goals
+
+# Each side may take this many steps before the prover gives up on it.
+REWRITE_LIMIT := 64
+# A carried proof's motive binds variables with these names.
+CARRIED_VALUE := "y"
+# This refusal reports laws named in `by` that rewrite a side without end.
+ENDLESS := "endless rewriting"
+# This mark separates a law's name from the place it rewrote.
+PLACE_MARK := "@"
+# This prefix names a hypothesis among the rewriters.
+GIVEN := "given "
+# A rewritten goal's proof answers the hole with this name.
+REWRITTEN_GOAL := "rewritten"
+
+/* A rewriter holds a law, the head and argument count of its left side, and whether it rewrites only once at a place.
+   A part must apply the head alike before matching; a named law that does not orient rewrites once. The head is a
+   function, or a variable where a hypothesis equates two of them (`h: f == g` rewrites f to g). */
+class Rewriter { name: text; made: () -> LawInstance; head: Term; count: int; once: bool }
+/* A rewrite holds a proof of the part's equation, a way to build the term around the part, and the law
+   and place that it rewrote. */
+class Rewrite { equation: Equation; proof: Term; around: (Term) -> Term; place: text }
+# A rewritten side holds the terms it became, starting with the side, and the steps between them.
+class Rewritten { terms: list<Term>; steps: list<Rewrite> }
+
+/* A truth `(a == b) == yes` of a type with a bridge is rewritten as `Equal(T, a, b)`, its hypotheses alike, and the
+   bridge carries the proof back; a law rewrites as it is stated. */
+by_rewriting(goal: Goal) as Term? := {
+	el = goal.el
+	bridged = bridged_equation(el, goal.statement) ?? return rewritten_proof(goal, goal.statement)
+	truth_proved(bridged, rewritten_proof(goal, equal_stated(el, bridged)) ?? return ø)
+}
+rewritten_proof(goal: Goal, statement: Term) as Term? := {
+	el = goal.el
+	equation = equation_of(el.c, statement) ?? return ø
+	laws = laws_of(goal).map(law => rewriter_of(goal, law.name, () => instance_of(el, law), goal.named.any(named => named.name == law.name)))
+	/* A hypothesis rewrites like a law `by` names, even where it does not orient: a goal concerns what it assumes,
+	   often an equation of two variables, which no order turns down. It rewrites once at each place. */
+	given = goal.parameters.map(parameter => rewriter_of(goal, GIVEN + "${variable_id(parameter)}", () => bridged_instance(el, LawInstance(parameter, [], filled(el, type_of(el.c, parameter)))), yes))
+	rules = (laws + given).compact()
+	if rules is empty { return ø }
+	left = rewritten(goal, rules, equation.left)
+	right = rewritten(goal, rules, equation.right)
+	# Find the first term of the right side that the left side reaches, and the steps each side takes to it.
+	back = right.terms.index_where(t => left.terms.any(u => equal(goal.el.c, u, t)))
+	if back == 0 { return ø }
+	ahead = left.terms.index_where(u => equal(goal.el.c, u, right.terms#back))
+	if ahead + back == 2 { return ø }
+	joined(goal, equation, left.steps.take(ahead - 1), right.steps.take(back - 1))
+}
+# A proof of `left == right` carries `refl` along the left side's steps, then undoes the right side's steps.
+joined(goal: Goal, equation: Equation, left: list<Rewrite>, right: list<Rewrite>) as Term := (left + right.reverse().map(step => reversed(goal, step))).fold(reflexivity(goal.el.c, equation, equation.left), (proof, step) => continued(goal, equation, step, proof))
+/* A law's step (steps.wap): the goal's sides rewritten by the laws it names as far as they go, the goal they meet in
+   left, a hole for its proof the step the sides' steps join at; ø where nothing rewrites */
+rewritten_goal(goal: Goal) as Goal? := {
+	el = goal.el
+	equation = equation_of(el.c, goal.statement) ?? return ø
+	rules = goal.named.map(law => rewriter_of(goal, law.name, () => equal_instance(el, law), yes)).compact()
+	left = rewritten(goal, rules, equation.left)
+	right = rewritten(goal, rules, equation.right)
+	if left.steps is empty and right.steps is empty { return ø }
+	rest = stated(equation, left.terms.last, right.terms.last)
+	met = hole(el, REWRITTEN_GOAL, rest)
+	middle = Rewrite(equation_of(el.c, rest)!, met, t => t, "")
+	if unified(el, goal.proof!, joined(goal, equation, left.steps + [middle], right.steps)) then Goal(el, goal.parameters, rest, goal.named, goal.depth, met) else ø
+}
+# Carry a proof of `left == t` along a rewrite of a part of t.
+continued(goal: Goal, equation: Equation, step: Rewrite, proof: Term) as Term := carried(goal.el.c, step.equation, step.proof, proof, t => stated(equation, equation.left, step.around(t)))
+
+/* a law as a rewriter where it orients or `by` names it, a hypothesis always; ø elsewhere. A law orients where each
+   step goes down: its left side holds all its parameters and is bigger than its right, or as big with a head defined
+   above the right's head and no parameter standing more often on the right */
+rewriter_of(goal: Goal, name: text, made: () -> LawInstance, named: bool) as Rewriter? := {
+	el = goal.el
+	instance = taken_back(el, made)
+	equation = equation_of(el.c, instance.conclusion) ?? return ø
+	held = holes_in(el, equation.left)
+	left_size = term_size(el, equation.left)
+	right_size = term_size(el, equation.right)
+	goes_down = left_size > right_size or left_size == right_size and above(el.c, head(equation.left), head(equation.right)) and held.all(id => occurrences(equation.right, id) <= occurrences(equation.left, id))
+	orients = goes_down and instance.holes.all(found => hole_id(found) in held)
+	if not orients and not named or is_hole_applied(el, equation.left) { return ø }
+	Rewriter(name, made, head(equation.left), #arguments(equation.left), not orients)
+}
+# A function is defined above another if its definition names it or a function defined above it.
+above(c: Checker, function: Term, other: Term) as bool := match function.shape {
+	Constant(name, levels, _) => match other.shape {
+		Constant(other_name, other_levels, _) => defined_above(c, name, other_name)
+		_ => no
+	}
+	_ => no
+}
+defined_above(c: Checker, name: text, other: text) as bool := match (declaration(c.environment, name) ?? return no).kind {
+	Defined(value) => constants_in(value).map(constant_name).any(named => named == other or defined_above(c, named, other))
+	_ => no
+}
+# Count how often a variable occurs in a term.
+occurrences(t: Term, id: int) as int := match t.shape {
+	Free(found) => if found == id then 1 else 0
+	_ => parts(t).fold(0, (count, part) => count + occurrences(part, id))
+}
+# Count the terms that make up a term, counting a hole as one.
+term_size(el: Elaboration, t: Term) as int := if is_hole_applied(el, t) then 1 else parts(t).fold(1, (size, part) => size + term_size(el, part))
+is_hole_applied(el: Elaboration, t: Term) as bool := match head(t).shape {
+	Free(id) => el.holes.has(id)
+	_ => no
+}
+hole_id(found: Term) as int := variable_id(head(found))
+
+/* a side rewritten step by step until no rule matches a part of it. Each step goes down in size, or keeps it and goes
+   down at the head only, so that order alone does not end every rewriting: the limit does. A side still rewriting at
+   the limit is refused, naming the rules: by a law `by` names, for the program to name fewer; else the prover gives
+   up on the goal */
+rewritten(goal: Goal, rules: list<Rewriter>, side: Term) as Rewritten := {
+	done = Rewritten([side], [])
+	while #done.steps < REWRITE_LIMIT {
+		used = done.steps.map(step => step.place)
+		step = step_in(goal, rules, done.terms.last, t => t, "", used) ?? return done
+		done.steps += [step]
+		done.terms += [step.around(step.equation.right)]
+	}
+	rewriting = rules.filter(rule => done.steps.any(step => step.place.starts_with(rule.name + PLACE_MARK))).map(rule => rule.name)
+	named = goal.named.map(law => law.name).filter(name => name in rewriting)
+	if named is not empty {
+		refused(ENDLESS, "the laws `by` names rewrite a side without end: ${named.join(", ")}; name fewer laws in `by`")
+	}
+	refused(GAVE_UP, "rewriting a side took more than ${REWRITE_LIMIT} steps, by ${rewriting.join(", ")}")
+}
+/* Find the first rewrite of a term or one of its parts, starting with the outermost. around builds the whole term,
+   path names the part's place, and used holds the places rewritten so far. */
+step_in(goal: Goal, rules: list<Rewriter>, t: Term, around: (Term) -> Term, path: text, used: list<text>) as Rewrite? := {
+	for rule in rules {
+		place = rule.name + PLACE_MARK + path
+		if not (rule.once and place in used) {
+			step = rewrite_at(goal, rule, t, around, place)
+			if step is not ø { return step }
+		}
+	}
+	match t.shape {
+		Apply(function, argument) => step_in(goal, rules, function, inner => around(apply(inner, argument)), path + "f", used) ?? step_in(goal, rules, argument, inner => around(apply(function, inner)), path + "a", used)
+		_ => ø
+	}
+}
+/* a rule's law matched against a term, the proof that it equals the law's right side there; ø where it does not
+   match or changes nothing, the holes of the try taken back */
+rewrite_at(goal: Goal, rule: Rewriter, t: Term, around: (Term) -> Term, place: text) as Rewrite? := {
+	el = goal.el
+	part = applied_alike(el.c, t, rule) ?? return ø
+	attempt(el, () => {
+		instance = rule.made()
+		if not matched(el, (equation_of(el.c, instance.conclusion)!).left, part) { return ø }
+		proof = filled(el, instance.proof)
+		equation = equation_of(el.c, filled(el, instance.conclusion))!
+		if open(el, proof) or same(equation.left, equation.right) or not carries(el.c, equation, around, t) then ø else Rewrite(equation, proof, around, place)
+	})
+}
+/* whether a proof is carried along a part's equation where the part stands (carried): the term around it has one type
+   at every value of the part's type. A part whose value the types beside it read, a choice's condition where its arms
+   take the proof of their case, is rewritten nowhere */
+carries(c: Checker, equation: Equation, around: (Term) -> Term, part: Term) as bool := try {
+	equal(c, type_of(c, around(hypothesis(c, CARRIED_VALUE, equation.type))), type_of(c, around(part)))
+} catch (e: text) {
+	mismatch(e.message)
+}
+/* Match a law's left side against a part as written: a hole takes the part at its place, a piece without holes
+   computes to the same value, and the rest matches piece by piece. Matching never computes a piece with holes, which
+   would let a law's left side match any term it computes from. */
+matched(el: Elaboration, pattern: Term, t: Term) as bool := {
+	p = filled(el, pattern)
+	if not open(el, p) { return equal(el.c, p, t) }
+	if is_hole_applied(el, p) { return unified(el, p, t) }
+	match p.shape {
+		Apply(function, argument) => match t.shape {
+			Apply(other_function, other_argument) => matched(el, function, other_function) and matched(el, argument, other_argument)
+			_ => no
+		}
+		Constant(name, levels, _) => match t.shape {
+			Constant(other, other_levels, _) => name == other and #levels == #other_levels and paired(levels, other_levels, (a, b) => levels_unified(el, a, b)).all(fits => fits)
+			_ => no
+		}
+		_ => no
+	}
+}
+/* Unfold a part's definitions until it applies the rule's head to as many arguments: `x + y` as
+   `add(x, y)`. Return ø if it never does. */
+applied_alike(c: Checker, t: Term, rule: Rewriter) as Term? := unfolded_until(c, t, part => alike_heads(head(part), rule.head) and #arguments(part) == rule.count)
+# Two heads are alike where they name one function, whatever its levels, or are the same term.
+alike_heads(a: Term, b: Term) as bool := if constant_name(b) != "" then constant_name(a) == constant_name(b) else same(a, b)
+
+# Carry a proof of `motive(a)` along a proof of the equation `a == b` to prove `motive(b)`.
+carried(c: Checker, equation: Equation, proof: Term, start: Term, motive: (Term) -> Term) as Term := {
+	rewritten(c, stated(equation, equation.left, equation.right), proof, start, motive)
+}
+# Reverse a step by carrying `a == a` along its proof of `a == b` to prove `b == a`.
+reversed(goal: Goal, step: Rewrite) as Rewrite := {
+	e = step.equation
+	turned = Equation(e.equality, e.levels, e.type, e.right, e.left)
+	Rewrite(turned, carried(goal.el.c, e, step.proof, reflexivity(goal.el.c, e, e.left), t => stated(e, t, e.left)), step.around, step.place)
+}

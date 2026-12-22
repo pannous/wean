@@ -1,0 +1,165 @@
+#!/usr/bin/env wap
+/* wap, the new compiler: a program's source in, a wasm module out (the files and their owners:
+   notes/agents/wap-owner.md).
+
+     wap wap.wasm hello.wap hello.wasm                compile (wap.wasm: this file compiled, as the seed is)
+     wap hello.wasm                                   run it
+     wap format hello.wap                             print it in canonical wap spelling
+     wap wap.wasm optimize hello.wap                  write it again without the functions nothing calls
+
+   Its stages, each with one job and a declared input and output; a form outside a stage's input is refused, naming it:
+     read      text → notation       core/parse/reader.wap
+     operators notation → operated   core/parse/operators.wap, by the table in types/operators.wap
+     shape     operated → surface    core/rules/stages.wap, the rules of kernel/forms.wap, sugar/ and the program
+     declare   surface → declared    core/analyze/declarations.wap, the names the top level defines, as facts
+     declared rules declared → declared  core/rules/declared.wap, rules whose holes ask the declarations
+     lower     declared → kernel     core/rules/lowering.wap, the forms no rule writes yet
+     bind      kernel → bound        core/analyze/scope.wap, what each name refers to, as facts
+     type      bound → typed         core/analyze/types.wap, each value's type and the function each call means, as facts
+     typed rules typed → typed       core/rules/typed.wap, rules with holes of value types, typed again after each round
+     emit      kernel → module       core/emit/emitter.wap, one case per kernel form
+     encode    module → bytes        core/emit/wasm.wap, the wasm binary format (its codes: kernel/opcodes.wap)
+   Every stage runs through one walker, core/stage.wap: a node a stage builds takes the position of the node it rewrote. */
+use core.pipeline
+use core.parse.cascade
+use core.parse.atoms
+use core.analyze.declarations
+use core.analyze.variables
+use core.analyze.dispatch
+use core.parse.operators
+use core.rules.stages
+use core.format
+use core.emit.wasm
+use core.emit.emitter
+use core.emit.functions
+use core.language
+use extensions.wasm.modules
+use extensions.c.functions
+use extensions.wasm.library
+use core.stage
+use core.analyze.types
+use core.bindings
+use core.paths
+use extensions.warm
+use extensions.certified
+use extensions.wasm.sections
+use extensions.native.memory
+use extensions.options
+use extensions.proof_steps
+use extensions.clauses
+use extensions.reflection
+use core.type_notation
+use core.errors
+
+/* the warm state this compiler was built with (extensions/warm.wap): every file it reads before a program, operated
+   already, so it reads no source; `--sources` reads them instead, as a compiler built without one does (empty) */
+WARM_STATE := embedded("warm.packed")
+# The compiler holds the compiled library (extensions/wasm/library.wap) so its files cannot drift from it.
+LIBRARY := embedded("types.wasm")
+WARM_COMMAND := "warm"
+FORMAT_COMMAND := "format"
+OPTIMIZE_COMMAND := "optimize"
+NATIVE_COMMAND := "native"
+from_sources = #args > 0 and CommandOption.Sources == args#1
+sourced = if from_sources then args[1 ..] else args
+# the switches a compile takes among its words: -g, --stage-costs, --fast
+SWITCHES := [Debug as text, StageCosts as text, Certified as text, Fast as text]
+given = sourced.filter(word => not word in SWITCHES)
+costs_asked = StageCosts as text in sourced
+certificate_asked = Certified as text in sourced
+stage_costs.on = costs_asked
+
+language = base_language()
+# The compiler's extensions bring in compiled modules as code and C functions as lib writes them.
+modules_bringable(language)
+proof_steps_shaped(language)
+clauses_shaped(language)
+functions_reflected(language)
+language.build.debug = Debug as text in sourced
+language.build.fast = Fast as text in sourced
+# a proof speaks of exact ints, which a fast build's wrapping words are not
+if certificate_asked and language.build.fast { raise "${Fast} and ${Certified} together: a fast build's ints wrap at 64 bits, a certificate's are exact; certify without ${Fast}" }
+# A native build reads its own library files (memory.wap files) from the start, including their warm state entries.
+if given#1 == NATIVE_COMMAND {
+	language.build.memory = NATIVE_MEMORY
+	placed_files.update(NATIVE_MEMORY.files)
+}
+if #given < 2 {
+	raise "usage: wap <compiler.wasm> [--sources] [-g] <program> <module.wasm>, format <program>, optimize <program>, warm <state file>, or native <program> <module.wasm>"
+}
+shown_by(language)
+/* the library a compile reads: the module held where the compiler holds one; the warm state, written for the compiler
+   built next, holds the module beside it, the one that compiler holds; from sources, as the compilers bootstrap, and in
+   a native build (whose texts are not the GC ones the module holds) and a fast one (whose ints are machine words, which the
+   module's exact ones are not), the types module's files, operated in the warm state */
+warm = warmed(language, program.folder, if from_sources then "" else WARM_STATE, BUILD_RULES, if given#1 == WARM_COMMAND then read(in_folder(program.folder, LIBRARY_MODULE)) else if from_sources or given#1 == NATIVE_COMMAND or language.build.fast then "" else LIBRARY, given#1)
+types = warm.types
+/* a program's file by its path from the root, so every file its uses reach has one path, the one the types module's uses
+   spell; standard input keeps its name */
+source_file(named: text) as text := {
+	if not named.starts_with("/") { RULE_WORDS.folder = absolute_path("") }
+	if named == STANDARD_INPUT_PATH then named else normalized_path(absolute_path(named))
+}
+# The program in the file becomes a module (extensions/wasm/library.wap module_written).
+compiled(file: text) as list := {
+	modules = declared_modules(language, file)
+	built = module_written(language, program.folder, warm, modules, typed_modules(language, modules, types, file), file)
+	# what the run says of a program with laws wap verify has not certified, the native wap says it (extensions/certified.wap)
+	said = if certificate_asked then uncertified_said(program_operated(language, file), file, program.folder) else ""
+	if said == "" then built else built + custom_section(UNCERTIFIED_SECTION, said.bytes)
+}
+
+/* `format <program>`: the program in canonical warp, each reading typing decided spelled out (core/format.wap); code
+   typing refuses, a fragment or data, as it reads, in its own grammar. Without the definitions of the signatures gone */
+formatted(file: text, gone: list<Signature> = []) as text := {
+	try { typed_modules(language, declared_modules(language, file), types, file) } catch (e: text) { ø }
+	code = read_notation(language, file)
+	read_in(language, file, () => {
+		words_known(language, code)
+		statements_text(language, [groupings_written(language, read_as_typed(without_definitions(operated_program(language, code, aliases_kept: yes), gone)))], Bracket.None)
+	})
+}
+/* the program's own functions nothing calls: typed only once called, as a used module's are, typing leaves them out.
+   A file of definitions only, a library, has no caller to judge by: none of its functions is uncalled */
+uncalled(modules: list<Module>) as list<Signature> := {
+	if not runs_statements(modules.last.code) { return [] }
+	typed = typed_names(modules)
+	modules.last.signatures.filter(signature => signature.kind == DefinitionKind.Function and not typed.contains(signature.name))
+}
+# Typing reaches these functions in a program and the modules it uses.
+typed_names(modules: list<Module>) as list<text> := statements_in(typed_modules(language, modules, types, "")).filter(statement => statement is Define).map(define => text(defined_name(define)))
+/* a program without the statements defining these signatures, each written where its name is; the others stay, those
+   on their lines too */
+without_definitions(program: Node, gone: list<Signature>) as Node := if gone is empty then program else with_facts_of(List(top_level_statements(program).filter(statement => not gone.any(signature => same_place(statement, signature.definer))), Bracket.None, Newline), program)
+# The other wap files in a file's folder call the functions typing reaches in each file that uses it.
+called_beside(file: text) as list<text> := {
+	folder = folder_of(file)
+	users = list_files(folder).filter(name => name.ends_with(SOURCE_ENDING) and name != file_name(file)).map(name => in_folder(folder, name)).filter(user => used_files(read_notation(language, user)).contains(in_folder(folder, file_name(file))))
+	users.flat_map(user => typed_names(declared_modules(language, user)))
+}
+# `optimize <program>` writes the file without functions nothing calls there or beside it, and prints each one.
+optimized(file: text) := {
+	beside = called_beside(file)
+	gone = uncalled(declared_modules(language, file)).filter(signature => not beside.contains(signature.name))
+	write(file, formatted(file, gone))
+	for signature in gone { print "removed: ${signature.name}" }
+}
+# `format --comments <file>` prints the file with each run of two or more comment lines in one block.
+if given#1 == FORMAT_COMMAND {
+	print (if Comments == given#2 then blocked(read(given#3).trim().split("\n")).join("\n") else formatted(source_file(given#2))).trim()
+}
+else if given#1 == OPTIMIZE_COMMAND { optimized(source_file(given#2)) }
+else if given#1 == WARM_COMMAND {
+	# and the types module's files as a native build reads them, which differ where they include one of its own
+	common = language.operated.keys
+	placed_files.update(NATIVE_MEMORY.files)
+	operated_file(language, in_folder(program.folder, TYPES_FILE))
+	for end in NATIVE_MEMORY.files.keys { placed_files.remove(end) }
+	write_bytes(given#2, bytes(warm_state(language, program.folder, types, language.operated.keys.filter(file => not file in common))))
+}
+else if given#1 == NATIVE_COMMAND { write_bytes(given#3, compiled(source_file(given#2))) }
+else {
+	write_bytes(given#2, compiled(source_file(given#1)))
+	held_written()
+}
+if costs_asked { costs_said() }

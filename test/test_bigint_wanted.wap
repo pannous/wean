@@ -1,0 +1,16 @@
+# wiki/number.md and wiki/fast.md: an int is checked for growth only where it might grow, and `wap fast` builds every
+# int as a wrapping word; the exact lines (2^70, 30!, the largest word + 1) are test_number_wanted's
+use test.check
+use os
+
+check("wap fast wraps an int at 64 bits: 2^62 * 4", command("wap fast 'print 2^62 * 4'"), "0")
+check("wap fast wraps the largest word + 1", command("wap fast 'print 9223372036854775807 + 1'"), "-9223372036854775808")
+# a loop counter over a count runs as one machine word, its values those of the fast build
+xs = [3, 1, 4, 1, 5]
+weighted() as int := {
+	total = 0
+	for i in 0 ..< #xs { total += xs[i] * (i + 1) }
+	total
+}
+check("a loop over #xs gives its exact value", weighted(), 46)
+check("wap fast gives the loop over #xs the same value", command("wap fast 'xs = [3, 1, 4, 1, 5]; total = 0; for i in 0 ..< #xs { total += xs[i] * (i + 1) }; print total'"), "46")

@@ -1,0 +1,539 @@
+/* How types meet (core/analyze/types.wap; wiki/conversion.md "Fitting" and "Repacking"): whether a value of one type
+   may stand where another is wanted, two types written alike, and the type that holds the values of two. */
+
+use folder
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.environment
+use kernel.levels
+use kernel.equal
+use kernel.typing
+use kernel.forms
+use kernel.primitives
+use core.errors
+use kernel.terms
+
+/* DONE (1c61026ce9): Get rid of all this REVIEW CLUTTER and ONLY Link to the wiki specification. If absent, bring it to the interviewer!
+   DONE (68479de8ad): what is symbol(NEVER_TYPE) ?? We don't have this ugly thing in Warp. Wap must be a more beautiful compiler
+   DONE (bd6311b8df): link conversion(given, wanted) to explicit function convert(a,b) and cast(a,b)  ≈  a as b := {...}
+   the type that holds both, an unknown in either settled by the other, `if missing(x) then 3 else x!` an int */
+joined_settling(a: Term?, b: Term?, s: TypingState) as Term? := {
+	given = value_bearing(a)
+	wanted = value_bearing(b)
+	if given != ø and wanted != ø { settles(given, wanted, s) }
+	joined_type(settled_optional(a, s), settled_optional(b, s), s)
+}
+# Code of which one part runs, an if's or a match's arms: of the type joining those that finish, jumping when all jump
+joined_of(n: Node, parts: list, s: TypingState, expected: Term? = ø) as Node := if parts.all(jumps) then jumping(n) else with_type_of(n, parts_type(parts, s, expected))
+/* the type joining the parts that finish; none where no value is wanted, a statement's whose value is dropped; a call
+   of the function being typed, its result not known yet, gives it none (calls.wap shaped_typed)
+   of a wanted type that every part gets to as it is, that type: an int's and a float's arm each boxed where a number is */
+parts_type(parts: list, s: TypingState, expected: Term? = ø) as Term? := {
+	ending = parts.filter(part => not jumps(part) and fact_of(part, RESULT_UNKNOWN) == ø)
+	# an empty `[]` or `{}` takes the type the other parts join in (as_wanted)
+	finished = (if ending.all(empty_written) then ending else ending.filter(part => not empty_written(part))).map(value_type)
+	if expected == EMPTY_TERM or wants_value(expected) and finished.all(type => type != ø and (type! == expected! or boxed_fit(type!, expected!, s.reads))) then expected else joined_all(finished, s)
+}
+# A place wants a value when its expected type is neither unknown nor a dropped statement's type.
+wants_value(expected: Term?) as bool := expected != ø and expected != EMPTY_TERM
+# the parts that finish each as their joined type has it: `1` of `if c then 1 else ø` boxed as an int?
+parts_fitted(parts: list, s: TypingState, f: TypeFrame?, expected: Term? = ø) as list := {
+	type = parts_type(parts, s, expected)
+	parts.map(part => as_wanted(part, type, s, f))
+}
+/* the type that holds all of these, ø for none: two at a time, or where two only meet in any or a union, the one of
+   them that holds every other, whatever their order: `"one"`, `2` and a Symbol meet in Node */
+joined_all(types: list, s: TypingState) as Term? := {
+	if types is empty { return ø }
+	folded = types.drop(1).fold(types#1, (a, b) => joined_settling(a, b, s))
+	if folded != ANY_TERM and not is_union(folded) { return folded }
+	types.find(holder => types.all(type => converts_freely(type, holder, s))) ?? folded
+}
+/* the type that holds both: either when they are one, `T?` for a T and ø (or a T?), the type two shapes of it narrow,
+   the wider where one fits the other, else any, the dynamic type: `["a", 1]` is a list<any>; ø when either has none */
+joined_type(a: Term?, b: Term?, s: TypingState) as Term? := {
+	if a == ø or b == ø { return ø }
+	if a == b { return a }
+	if a == EMPTY_TERM { return optional_type(b) }
+	if b == EMPTY_TERM { return optional_type(a) }
+	joined = functions_joined(a, b, s) ?? functions_joined(b, a, s)
+	if joined != ø { return joined }
+	shared = shape_base(a) ?? return wider(a, b, s)
+	if shared != shape_base(b) { return wider(a, b, s) }
+	# Two shapes of one type join as that type, `Define` and `Fn?` as a Node?.
+	if base_of_optional(a) != ø or base_of_optional(b) != ø then optional_type(shared) else shared
+}
+/* whether a list or a map is as it is where one of its word is wanted whose parts its own parts are as they are:
+   `[Call(…)]` where a list<Node> is, `{a: 1, b: "x"}` where a map<text, any> is */
+parts_as_they_are(given: Term, wanted: Term, s: TypingState) as bool := {
+	if not type_word(given) in COLLECTION_WORDS or type_word(given) != type_word(wanted) { return no }
+	own = arguments(given)
+	wanted_parts = arguments(wanted)
+	#own == #wanted_parts and (1 to #own).all(at => held_as_it_is(own#at, wanted_parts#at, s))
+}
+/* whether a list's item is as it is where its wanted part is: the same, or an optional holding the value itself,
+   unboxed, a text in a list<text?> (wiki/subtype.md: text is a subtype of text?), never an int in a list<int?> */
+held_as_it_is(given: Term, wanted: Term, s: TypingState) as bool := match conversion(given, wanted, s) {
+	Conversion.Same => yes
+	Wrapped => not type_text(given) in BOXED_WORDS
+	_ => no
+}
+/* the type of two where one fits the other: the wider, else their union; any while a type is still unknown, and for a
+   universe, which no union holds since levels do not include each other, `[Prop, Type]` a list<any> (wiki/universe.md) */
+wider(a: Term, b: Term, s: TypingState) as Term := if converts_freely(b, a, s) then a else if converts_freely(a, b, s) then b else if [a, b].any(type => has_unknowns(type, s.el) or universe_level(type) != ø) then ANY_TERM else union_type([a, b])
+# the type a shape narrows, `Node` of `Define` or of `Fn?`; ø for any other type
+shape_base(type: Term) as Term? := narrowed_type(base_of_optional(type) ?? type)
+
+/* Whether a typed node's value is of the type a typed rule's hole wants (a stage-3 rule, decision hole-types:
+   `$xs: list<int>`, `$f: (float) -> float`): its TYPE, or a function name's SIGNATURE, written as the hole writes it.
+   A node not typed yet fits nothing, so a typed rule fires only on settled types; a rest hole asks it of each item.
+   A generic's bare name, or its name over letters, takes it with any parts: `$m: map` any map<K, V>, `$x: T?` any
+   optional. */
+fits_type(n: Node, wanted: Term) as bool := held_fits(type_held(n), wanted)
+# The kernel unifies the two, each letter the hole writes answered by any type; a subtype fits where the type it narrows fits: a nat where an int is wanted.
+held_fits(held: Term?, wanted: Term) as bool := held != ø and not (held!).holds_free and (letters_unified(elaboration(TYPES.environment, []), held!, wanted) or held_fits(narrowed_type(held), wanted))
+# asked in the elaboration holding the held type's unknowns, its answers taken back
+letters_unified(el: Elaboration, held: Term, wanted: Term) as bool := {
+	any_type = () => hole(el, type_text(wanted), universe(level_hole(el)))
+	# a bare name takes as many parts as the held type has, each a hole of that part's type: a generic's types, a family's indices
+	part_hole = (part: Term) => hole(el, type_text(wanted), type_of(el.c, part))
+	parts = if arguments(wanted) is empty then arguments(held).map(part_hole) else arguments(wanted).map(part => if is_letter(part) then any_type() else part)
+	taken_back(el, () => unified(el, held, apply_all(head(wanted), parts)))
+}
+type_held(n: Node) as Term? := fact_type(fact_of(n, TYPE)) ?? fact_type(fact_of(fact_of(n, DEFINED_AT) ?? return ø, SIGNATURE))
+# Every field writes its type.
+field_type(field: Node) as Term := written_type(declared_type(field)) ?? refused(field, "a field has a type")
+/* a field's type in a value of its record's type: its constructor's Π applied to the type's parts, `item: T` of a
+   Boxed<int> an int; in a Boxed<any>, which every Boxed fits as it is, `items: list<T>` is the any it is held as */
+field_type_in(field: Node, holder: Term, record: Node) as Term := if is_any_instance(holder) and letter_field(field, record) then ANY_TERM else case_kernel(record, case_holding(record, field), letters_filled(record, holder))#field_place(record, field)
+/* the type a field's value is typed for before its holder is known: its type in its constructor's Π, ø where that
+   names a letter of its record or one its case finds (`item: T`, `e: Even(n)`) or an earlier field */
+field_wanted(field: Node, record: Node) as Term? := {
+	id = field_constructor(record, field)
+	type = arrow_parts(body_under(declared_constructor(id).type, binders_before_fields(record, id)))#field_place(record, field)
+	if type.loose > 0 then ø else type
+}
+# The case a field belongs to, ø for a class's field.
+case_holding(record: Node, field: Node) as Node? := cases_of(record).find(each => case_fields(each).any(other => other === field))
+field_constructor(record: Node, field: Node) as int := constructor_of(record, case_holding(record, field))
+# A field's place among its case's or its class's fields.
+field_place(record: Node, field: Node) as int := {
+	fields = constructor_fields(record, case_holding(record, field))
+	(1 to #fields).find(at => fields#at === field)!
+}
+/* the letters of a record a holder of its type gives: the record's head applied to a hole for each, unified with the
+   holder; a letter it leaves open is not given */
+letters_filled(record: Node, holder: Term) as list<Binding> := {
+	letters = record_letter_types(record)
+	if holder.holds_free and head(holder) == head(record_term(record)) {
+		parts = arguments(holder)
+		return (1 to #letters).filter(at => at <= #parts).map(at => Binding(letters#at.key, parts#at))
+	}
+	el = elaboration(TYPES.environment, [])
+	holes = letters.map(letter => hole(el, letter.key, letter.type))
+	if not unified(el, apply_all(head(record_term(record)), holes), holder) { return [] }
+	(1 to #letters).filter(at => holes_in(el, holes#at) is empty).map(at => Binding(letters#at.key, filled(el, holes#at)))
+}
+# A record's letters, each with the type of what it stands for, `T` a type and `n: int` an int.
+record_letter_types(record: Node) as list<Binding> := record_parameters(record_declared(record)).map(parameter_letter)
+# the type of a record a value of it has: its letters as given, each one not given an unknown its later uses settle
+holder_of(record: Node, given: list<Binding>, s: TypingState) as Term := {
+	letters = record_letter_types(record)
+	if letters is empty then record_term(record) else apply_all(head(record_term(record)), letters.map(letter => type_keyed(letter.key, given) ?? unknown_type(s, domain: letter.type)))
+}
+/* the type of a record its values make, its letters bound by them as a call binds a definition's (letters.wap
+   letters_bound), each made under a key of its own
+   A case of a family gives the member it writes, its found letters bound as the record's are: `Even.step(Even.zero)` the
+   `Even(n)` its case writes with the n its argument's `Even(n)` gives */
+holder_made(record: Node, case: Node?, fields: list<Node>, typed: list<Node>, key: text, called: Node, s: TypingState) as Term := {
+	made = case_made(record, case, fields, key, called, s)
+	holder_bound(record, case, made, case_bound(made, typed, called, s), called, s)
+}
+/* a case as a definition its values' types bind the letters of (record letters and, for a family, found letters)
+   the signature of a case of an enum, as a call of it is typed */
+case_signature(enum: Node, case: Node, called: Node, s: TypingState) as Signature := case_made(enum, case, case_fields(case), "case ${place_key(case_name(case))}", called, s)
+case_made(record: Node, case: Node?, fields: list<Node>, key: text, called: Node, s: TypingState) as Signature := {
+	kernel = case_kernel(record, case)
+	Signature(text(called), key, DefinitionKind.Case, called, kernel.take(#fields), kernel#(#fields + 1), "", record, no, case)
+}
+/* the types a case's or a class's kernel declaration gives for its fields and its result, each letter of its record
+   and each it finds standing for the type given it, else for the word of its name, a field's in the shape it is written */
+case_kernel(record: Node, case: Node?, given: list<Binding> = []) as list<Term> := {
+	id = constructor_of(record, case)
+	written_like(arrow_parts(opened_letters(declared_constructor(id).type, binders_before_fields(record, id), given)), constructor_fields(record, case))
+}
+# a constructor's types, each field's in the shape the field writes it
+written_like(types: list<Term>, fields: list<Node>) as list<Term> := (1 to #types).map(at => if at > #fields then types#at else listed_like(types#at, written_type(declared_type(fields#at))))
+# A case's fields, or a class's.
+constructor_fields(record: Node, case: Node?) as list<Node> := if case == ø then fields_of(record) else case_fields(case!)
+# A constructor's first binders are its record's letters, then the letters its case finds.
+binders_before_fields(record: Node, id: int) as int := #record_letters(record_declared(record)) + #found_names(id)
+/* A case's constructor is found by the case's name, and a class's by its own name: a class is a one-case block
+   (inductives.wap record_cases); the kernel holds one for every record */
+constructor_of(record: Node, case: Node?) as int := {
+	declared = if case == ø then record_declared(record) else case_name(case!)
+	TYPES.constructors.get(place_key(declared)) ?? raise "${declared} has no constructor in the kernel"
+}
+/* a kernel type in the shape a written one has: each function type it writes, `(T) -> T`, where the kernel reads its
+   Πs without the mark of what a call returns, `T -> T`, and one of no parameters, `() -> T`, where the kernel holds its
+   result (type_notation.wap returns_dropped); one holding the mark already stays so */
+listed_like(type: Term, written: Term?) as Term := {
+	function = function_parts(written) ?? return parts_listed(type, written)
+	count = #function.parameters
+	if function_parts(type) != ø or (count > 0 and #arrow_parts(type) <= count) { return parts_listed(type, written) }
+	domains = arrow_parts(type).take(count)
+	function_type_of((1 to count).map(at => listed_like(domains#at, function.parameters#at)), listed_like(body_under(type, count), function.result))
+}
+# an applied kernel type in the shape a written one of as many parts has, part by part
+parts_listed(type: Term, written: Term?) as Term := {
+	ours = spine(type)
+	theirs = spine(written ?? return type)
+	if #ours < 2 or #ours != #theirs then type else type_built(ours#1, (2 to #ours).map(at => listed_like(ours#at, theirs#at)))
+}
+# A type past its first binders has each variable as the type given its binder's name, else as the word of that name.
+opened_letters(type: Term, count: int, given: list<Binding>) as Term := (binders_opened(type, count, (at, binder, domain) => type_keyed(binder, given) ?? word_term(binder))!).type
+# a case's field types and its result in the member its letters are bound to: its constructor's Π applied to them
+case_in(made: Signature, bound: list<Binding>, s: TypingState) as list<Term?> := case_kernel(made.record!, made.member, bound)
+# (a record of no letters whose case writes no result binds none)
+case_bound(made: Signature, typed: list<Node>, called: Node, s: TypingState) as list<Binding> := if record_letters(record_declared(made.record!)) is empty and (made.member == ø or case_result(made.member!) == ø) then [] else taken_back(s.el, () => letters_bound(made, types_binding(made, typed.map(value_type)), s)) ?? refused(called, "${called}'s values give one letter two types")
+# the types a case's values bind its letters by: an any, given to `items: list<T>`, holds a list of any
+types_binding(made: Signature, given: list<Term?>) as list<Term?> := {
+	record = made.record!
+	anys = case_kernel(record, made.member, letters_filled(record, any_instance(head(record_term(record)))))
+	(1 to #given).map(at => if given#at == ANY_TERM then anys#at else given#at)
+}
+/* a letter no value gives is given by the member of the family wanted, which the kernel checks (inductives.wap
+   found_solved): `r: Anywhere(0) := Anywhere.here` */
+holder_bound(record: Node, case: Node?, made: Signature, bound: list<Binding>, called: Node, s: TypingState, expected: Term? = ø) as Term := {
+	if case == ø or case_result(case!) == ø { return holder_of(record, bound, s) }
+	result = (case_in(made, bound, s)#(#made.parameters + 1))!
+	if expected != ø and head(expected!) == head(result) { kept_if(s.el, () => unified(s.el, result, expected!)) }
+	written = constants_in(result)
+	left = bound.filter(each => has_letter_holes(filled(s.el, each.type), s) or written.contains(word_term(each.key))).map(each => each.key)
+	if left {
+		refused(called, "${called} cannot tell which ${left.join(', ')} it means: write the type wanted, or an argument that has it")
+	}
+	filled(s.el, result)
+}
+# A field's type can vary with its record's letters, `item: T`, `items: list<T>`.
+letter_field(field: Node, record: Node) as bool := varies_with(written_type(declared_type(field)), record)
+/* a value given to a field as the field's type has it in its holder, refused when it cannot get there; value is the
+   code that gave it
+   a field varying with a parameter holds any value, `item: T`, its value boxed once it fits its type in the holder */
+field_checked(given: Node, field: Node, holder: Term, record: Node, value: Node, s: TypingState, f: TypeFrame?, wanted: Term? = ø) as Node := {
+	fitting = converted(given, wanted ?? field_type_in(field, holder, record) ?? field_type(field), s, value, FIELD_HOLDS, f)
+	if letter_field(field, record) then converted(fitting, ANY_TERM, s, value, FIELD_HOLDS, f) else fitting
+}
+/* What `x as T` does where nothing is written (wiki/conversion.md "Fitting" and "Repacking"): checked is the cast,
+   every other way repacks; written, `x as T` is the maker T(x) ("Making").
+   How a value of the given type gets where the wanted one is: as it is, of that type, a list where a bare `list` is, a
+   function value where a bare `function` is, an enum where a bare `enum` is, or code that never finishes; boxed, into
+   any or a number; widened, an int where a float is (wiki/type.md); read, a character as its text, where a text or a text? is (wiki/char.md, 'a' == "a"); wrapped, a T
+   or ø where T? is; subtyped, a subtype's base where the subtype is, as it is, an int given a Color's place by `as` or
+   a declared type (wiki/alias.md), never by an overload's choice; narrowed, a value of the type a shape narrows where
+   the shape is (core/analyze/shapes.wap), raising there when it is of another shape; settled, the unknowns of either becoming the other's types, `[]` where a
+   list<int> is; checked, an any's value where another type is, raising there when it holds another; ø when it cannot.
+   The conversions a choice of overloads asks for, the static ones, never check: an any argument, or a Node where a
+   shape is wanted, is chosen for at run time (core/analyze/dispatch.wap). */
+enum Conversion { Same, Boxed, Read, Wrapped, Subtyped, Narrowed, Settled, Checked, Adapted, Held }
+STATIC_CONVERSIONS := [Conversion.Same, Boxed, Conversion.Read, Wrapped]
+# Whether a value of the given type converts to the wanted type without a run step.
+converts_freely(given: Term?, wanted: Term?, s: TypingState) as bool := conversion(given, wanted, s) in STATIC_CONVERSIONS
+/* a bool counted as 1 or 0 where a call's argument is an int, `true + true` 2, never where an int is declared
+   (wiki/Footguns.md "Booleans count as 1/0"), and the primitive that counts it */
+COUNTING := "i64.extend_i32_u"
+counted(given: Term?, wanted: Term?) as bool := given == BOOL_TERM and wanted == INT_TERM
+# whether the kernel holds two types equal by its own rules, eta and proofs alike; one it cannot judge is not
+kernel_equal(a: Term, b: Term) as bool := {
+	# two types of unlike heads, each a word the kernel unfolds no further, are apart without asking it
+	if rigid_head(a) != 0 and rigid_head(b) != 0 and rigid_head(a) != rigid_head(b) { return no }
+	try equal(checker(TYPES.environment, term_levels(a) + term_levels(b)), a, b) catch (e: text) { no }
+}
+# the id of a type's head where it is a word the kernel only assumes or holds as an inductive type; 0 for any other
+rigid_head(type: Term) as int := {
+	id = constant_id(head(type))
+	if id == 0 then 0 else match (declared_at(TYPES.environment, id)!).kind { Axiom => id; Inductive(facts) => id; _ => 0 }
+}
+/* the ways found between two settled types, neither a function value's: a matter of the records and of the reads in
+   view alone, so each is worked out once for them */
+class Ways { records: Records; reads: list<Read>; found: map<int, list<Way>> = {} }
+class Way { given: Term; wanted: Term; way: Conversion? }
+conversion(given: Term?, wanted: Term?, s: TypingState) as Conversion? := {
+	if given == ø or wanted == ø { return ø }
+	if given == wanted { return Conversion.Same }
+	way = if (given!).holds_free or (wanted!).holds_free or function_value_key(given) != ø then way_of(given!, wanted!, s) else way_kept(given!, wanted!, s)
+	if way != ø { return way }
+	/* two settled types the kernel holds equal are one, `P(f)` and `P((x: Prop) => f(x))` (wiki/universe.md); a subtype
+	   is a word of its own there: a list<int> is no list<nat> */
+	if not has_unknowns(given, s.el) and not has_unknowns(wanted, s.el) and kernel_equal(given!, wanted!) { return Conversion.Same }
+	# out of an any, or of a union to a part of it, the way is a check when the program runs
+	if given == ANY_TERM or is_union(given!) and union_parts(given!).any(part => part in passing_types(wanted!, s.reads)) then Conversion.Checked else ø
+}
+way_kept(given: Term, wanted: Term, s: TypingState) as Conversion? := {
+	if s.ways == ø or not same_object((s.ways!).records, s.records) or not same_object((s.ways!).reads, s.reads) { s.ways = Ways(s.records, s.reads) }
+	found = (s.ways!).found
+	key = mixed(given.hash, wanted.hash)
+	among = found.get(key) ?? []
+	kept = among.find(way => way.given == given and way.wanted == wanted)
+	if kept != ø { return (kept!).way }
+	way = way_of(given, wanted, s)
+	found[key] = among + [Way(given, wanted, way)]
+	way
+}
+way_of(given: Term, wanted: Term, s: TypingState) as Conversion? := {
+	if given == wanted or bare_fit(given, wanted, s) or extends_class(given, wanted, s.records) or subtype_base(given, s.records) == wanted {
+		return Conversion.Same
+	}
+	# two universes fit at one level; one whose level holds a parameter or a hole, `Sort(u)`, is left to the kernel's
+	if universe_level(given) != ø and universe_level(wanted) != ø and [given, wanted].any(universe => level_number(universe_level(universe)!) == ø) {
+		return Conversion.Same
+	}
+	/* a function value of its own type where a function type is wanted, or an unknown holding function values; asking
+	   is a trial, so a value typed for a type it does not fit leaves no refusal behind */
+	if function_value_parts(given) != ø and (s.members.has(variable_id(wanted)) or tried(s, () => try { adapted_name(given, base_of_optional(wanted) ?? wanted, s) != ø } catch (e: text) { no })) {
+		return Adapted
+	}
+	# A shape's value has the type it narrows: a Record where a Node is wanted.
+	narrows = narrowed_type(given)
+	if narrows != ø and conversion(narrows, wanted, s) == Conversion.Same { return Conversion.Same }
+	# a list of a shape's values is a list of the type it narrows, its items those values as they are, and so a map's
+	given_item = item_type(given)
+	wanted_item = item_type(wanted)
+	if parts_as_they_are(given, wanted, s) { return Conversion.Same }
+	/* a union's value is held as an any's is, so it is as it is where an any is, a wider union, or where each of its
+	   parts is */
+	if is_union(given) and (wanted == ANY_TERM or is_union(wanted) and boxed_fit(given, wanted, s.reads) or union_parts(given).all(part => conversion(part, wanted, s) == Conversion.Same)) {
+		return Conversion.Same
+	}
+	/* a value of what a narrowing narrows, of what narrows to that, or of what reads as it, is narrowed: an int to an
+	   index through nat, a code point to `char` through text(c: codepoint); converted
+	   brings it to the narrowing's parent first, each narrowing of a chain checked on the way */
+	narrowing = narrowed_type(wanted)
+	/* a read reaches a condition's narrowing, never a shape's: a value read as a shape's parent is of a case known while
+	   compiling, so nothing is left to test, a text read as its Node is a Text and never an Error */
+	if narrowing != ø and conversion(given, narrowing!, s) in (if subset_condition(wanted) == ø then [Conversion.Same, Narrowed] else [Conversion.Same, Narrowed, Conversion.Read, Conversion.Held]) {
+		return Narrowed
+	}
+	if boxed_fit(given, wanted, s.reads) { return Boxed }
+	if subtype_base(wanted, s.records) == given { return Subtyped }
+	if narrowed_part(given, wanted, s) != ø { return Narrowed }
+	optional = base_of_optional(wanted)
+	if reads_as(optional ?? wanted, given, s) { return Conversion.Read }
+	/* a list whose items read as the wanted items, `["x", "n"]` of chars where a list<text> is, by a read that keeps the
+	   value (stage.wap declared_below): a list of ints is no list of floats, it is made one with `as` */
+	if given_item != ø and wanted_item != ø and reads_as(wanted_item!, given_item!, s) and read_keeps(given_item!, wanted_item!, s) {
+		return Conversion.Read
+	}
+	/* an optional where one is wanted whose value is as it is, a list<int>? where a list? is, or narrowed, each of its
+	   tails, an int? where a nat? is */
+	inner = conversion(base_of_optional(given), optional, s)
+	if inner in [Conversion.Same, Narrowed] { return inner }
+	if optional != ø and (given == EMPTY_TERM or conversion(given, optional, s) == Conversion.Same) { return Wrapped }
+	if (has_unknowns(given, s.el) or has_unknowns(wanted, s.el)) and binds(wanted, given, s) { return Settled }
+	/* where a trait's held class is wanted, `@holds(shape)` on its name, a value is boxed by the class's maker, which
+	   refuses a type lacking a word of the trait (wap/sugar/records.wap) */
+	if given != ANY_TERM and held_trait(wanted, s) != ø { return Conversion.Held }
+	/* a list whose items go into an any or come out of one is made by its type's word, each item converted: a
+	   list<number> or a list<text> where a list<any> is (wiki/subtype.md), and a list<any> where a list<number> is,
+	   each item checked, and a list<int> where a list<positive> is, each item narrowed, level by level for lists of lists */
+	if given_item != ø and wanted_item != ø and type_word(given) == type_word(wanted) and conversion(given_item, wanted_item, s) in [Conversion.Same, Boxed, Conversion.Checked, Narrowed, Conversion.Held] {
+		return Conversion.Held
+	}
+	ø
+}
+/* whether a read keeps the value, an atom read as its Node, a char as its text; a declared read that makes a new value,
+   an int's as a float, does not */
+read_keeps(given: Term, wanted: Term, s: TypingState) as bool := (read_found(given, wanted, s.reads) ?? return yes).passes
+# the trait a held class holds, ø for any other type
+held_trait(type: Term, s: TypingState) as Node? := annotated(record_declared(record_named(s.records, type) ?? return ø), HeldTrait)
+/* typed code as the wanted type has its value, its conversion written: an unknown settled, a character read as its
+   text, an any's value checked by `prim cast`, typed the wanted type, at the code's place; refused at `at` when it
+   cannot get there, naming the place that wants it, `the field holds a`
+   a value narrowed, by the narrowing's own call, its parent's narrowing first */
+narrowing_converted(n: Node, given: Term, wanted: Term, s: TypingState, at: Node, place: text, f: TypeFrame?, before: list<Node>) as Node := {
+	part = narrowed_part(given, wanted, s)
+	if part == ø then narrowed_call(converted(n, narrowed_type(wanted)!, s, at, place, f), wanted, at, s, f, before) else converted(narrowed_call(n, part!, at, s, f), wanted, s, at, place, f, before)
+}
+# whether a value of the given type enters the wanted one by a narrowing's call
+narrows(given: Term, wanted: Term, s: TypingState) as bool := narrowed_type(wanted) != ø or narrowed_part(given, wanted, s) != ø
+# whether the provers decide a narrowing into the wanted type, a subtype's condition; a shape's test the call decides
+prover_decides(wanted: Term) as bool := subtype_of(wanted) != ø
+/* a form whose value is a part's, each such part changed by f: a block's last, an if's two parts, a case's arms, a
+   try's body and catch, the value a box holds; ø for any other node */
+at_tails(n: Node, f: (Node) -> Node) as Node? := match n {
+	Prim(name, arguments) => if name == symbol(text(Primitive.Box)) then f(arguments#1) else ø
+	Block(items) => if items is empty then ø else refitted(Block(items.take(#items - 1) + [f(items.last)]), n)
+	If(condition, then_part, else_part) => refitted(If(condition, f(then_part), f(else_part)), n)
+	Case(subject, arms) => refitted(Case(subject, arms.map(arm => match arm {
+		Arm(pattern, result) => refitted(Arm(pattern, f(result)), arm)
+		_ => arm
+	})), n)
+	Try(body, handler) => refitted(Try(f(body), match handler {
+		Fn(parameters, handled) => refitted(Fn(parameters, f(handled)), handler)
+		_ => handler
+	}), n)
+	_ => ø
+}
+converted(n: Node, wanted: Term, s: TypingState, at: Node, place: text, f: TypeFrame?, before: list<Node> = [], said: text? = ø) as Node := {
+	# Code that never finishes gives nothing to convert.
+	if jumps(n) { return n }
+	# where ø is wanted no value is: a value given is dropped, `f(): ø := { x = 2 }`, code giving none is as it is
+	if wanted == EMPTY_TERM { return if valued(value_type(n)) then placed_like(Block([n, Block([])]), n) else n }
+	fitted = part => converted(part, wanted, s, at, place, f, before)
+	# an arm that gives nothing gives ø, the others their values: `if k > 1 then 5 else log(k)` where an any is wanted
+	if value_type(n) == ø and not has_fact(n, RESULT_UNKNOWN) { return with_type_of(at_tails(n, fitted) ?? fitted(empty_given(n)), wanted) }
+	given = value_type(n) ?? refused(at, "this gives no value, ${place} ${type_text(wanted)}")
+	if built_as(n, wanted) { return with_type_of(n, wanted) }
+	/* two members of one family are as they are where the kernel finds their indices equal, `Even(0 + 2 + 2)` and `Even(4)`;
+   a subtype's values meet its condition, which a check tests, `int where it < n` at 3 and at 1 */
+	if same_family_member(given, wanted, s) { return stored_checked(term_converted(with_type_of(shared(n, wanted, s), wanted), n), at, place) }
+	# A function value converts by its function, typed for the wanted function type.
+	way = conversion(given, wanted, s) ?? rule_refused(at, VALUE_TYPE, "this gives ${type_text(given)}, ${place} ${said ?? type_text(wanted)}" + (if counted(given, wanted) then ": a bool counts as 1 or 0 only in a call, write it `as int`" else changed_said(given, wanted, at, s) + unread_said([given, wanted], s)))
+	if way == Settled { settles(given, wanted, s) }
+	# a choice is of a narrowing where each of its arms is: `match n { zero => 1; successor(k) => k }` a nat where 1 and k are
+	if way == Narrowed {
+		tails = at_tails(n, fitted)
+		if tails != ø { return with_type_of(tails!, wanted) }
+		return if narrows(given, wanted, s) then narrowing_converted(n, given, wanted, s, at, place, f, before) else refused(at, "this gives ${type_text(given)}, ${place} ${type_text(wanted)}: write `if x is ø then ø else x as ${type_text(base_of_optional(wanted) ?? wanted)}` to check its value")
+	}
+	if way == Conversion.Checked and error_part(given) != ø and error_part(wanted) == ø {
+		return unfailed_call(n, given, wanted, s)
+	}
+	if way != Conversion.Checked { return stored_checked(repacked(n, way, wanted, s, f), at, place) }
+	/* a value is tested for the types that pass as the wanted one and read so, as a condition's found value is
+	   (types.wap as_found), so a cast after a passing `is` never raises: a path as it is, any other value held first, so
+	   it is computed once */
+	if path_key(n) != ø or readers_of(wanted, s) is empty { return tested_reads(n, wanted, checked_cast(n, wanted), n, s, f) }
+	kept = held_value(n, s)
+	with_type_of(placed_like(Block([kept#1, tested_reads(kept#2, wanted, checked_cast(kept#2, wanted), n, s, f)]), n), wanted)
+}
+/* whether a value is built by the case whose shape is wanted, `Circle(2)` where a Circle is: of that shape as it is
+   built, so nothing tests it when the program runs */
+built_as(n: Node, wanted: Term?) as bool := wanted != ø and TYPES.case_shapes.has(constant_id(head(wanted!))) and value_type(n) == narrowed_type(wanted) and match n {
+	Call(called, given) => is_bound(called, DefinitionKind.Case) and text(called) == type_text(wanted!)
+	_ => no
+}
+# whether two types are members of one family, whatever their indices: a case fits a subject of its family
+one_family(given: Term, wanted: Term, s: TypingState) as bool := family_header(given) != ø and letters_unified(s.el, given, head(wanted))
+# whether a type is a family applied to parts the kernel reads as they are, no letter and no unknown among them
+closed_member(type: Term, s: TypingState) as bool := #arguments(type) > 0 and not has_letters(type) and not has_unknowns(type, s.el) and is_type_former((declared_at(TYPES.environment, constant_id(head(type))) ?? return no).type)
+# whether two types are one family applied to indices the kernel's conversion finds equal
+same_family_member(given: Term, wanted: Term, s: TypingState) as bool := given != wanted and head(given) == head(wanted) and subset_condition(given) == ø and #arguments(given) == #arguments(wanted) and closed_member(given, s) and closed_member(wanted, s) and equal(holes_after(s), kernel_settled(given, s), kernel_settled(wanted, s))
+# said where a type given and the one wanted read alike, each of the value a name held where it was read: the names given another value in between
+changed_said(given: Term, wanted: Term, at: Node, s: TypingState) as text := {
+	changed = free_variables(given).filter(id => not free_variables(wanted).contains(id)).map(id => hypothesis_of(s.el.c, id).binder).unique()
+	if changed is empty or type_text(given) != type_text(wanted) then "" else ": ${changed.join(", ")} changed since ${at} was given its value"
+}
+# the command whose compile loads the term maker, which reads every function's body (wap/prove)
+VERIFY_COMMAND := "wap verify"
+/* said where a build refuses a fit of types naming functions it knows by their types alone, each body more than one
+   value (terms.wap definition_of): with the term maker the kernel reads the bodies and may find the types equal */
+unread_said(types: list<Term>, s: TypingState) as text := {
+	closed = types.filter(type => TERMS.defines == ø and closed_member(type, s))
+	if closed is empty { return "" }
+	by_key = instances_keyed(s.functions)
+	unread = closed.flat_map(type => constants_in(kernel_settled(type, s))).map(constant_name).filter(name => assumed_id(TYPES.environment, name) != ø and by_key.has(name) and not is_axiom(by_key[name].define)).map(key_word).unique()
+	if unread is empty then "" else ": a build reads no body of ${unread.join(", ")}, `${VERIFY_COMMAND}` does"
+}
+checked_cast(n: Node, wanted: Term) as Node := with_type_of(placed_like(Prim(symbol(text(Cast)), [n]), n), wanted)
+/* code giving no value gives ø wherever a value is wanted, `answer(f())` and `y: int? = f()` of an f giving nothing;
+   a call whose result is not known yet waits */
+empty_given(code: Node) as Node := if value_type(code) != ø or jumps(code) or has_fact(code, RESULT_UNKNOWN) then code else with_type_of(placed_like(Block([code, with_type_of(Empty, EMPTY_TERM)]), code), EMPTY_TERM)
+/* a value converted the static way it gets where the wanted type is: read, boxed or wrapped, widened; an ø wrapped
+   into an optional is of the optional, whatever form gives it: `if c then ø else ø` an int? where one is wanted; in
+   a function's body (f) it holds its term as the code it repacks does (terms.wap termed) */
+repacked(n: Node, way: Conversion, wanted: Term, s: TypingState, f: TypeFrame?) as Node := termed(match way {
+	Conversion.Read => as_read(n, base_of(wanted), s, f)
+	Boxed => boxed(boxing_noted(n, wanted, s), wanted)
+	Wrapped => if value_type(n) == EMPTY_TERM then empty_as(n, wanted) else boxed(n, wanted)
+	Adapted => function_converted(n, wanted, s, f)
+	Conversion.Held => settled_for(word_called(n, type_word(wanted), [n], wanted, s, f), wanted, s)
+	# its term kept by the conversion rule (terms.wap term_converted), its type the kernel's equal
+	Conversion.Same => shared(n, wanted, s)
+	Narrowed => if narrows(value_type(n)!, wanted, s) then narrowing_converted(n, value_type(n)!, wanted, s, n, PLACE_HOLDS, f, earlier_read(wanted, f)) else n
+	_ => n
+}, s, f)
+/* a list or a map a name holds, shared where one of wider parts is wanted, a list<positive> where a list<int> is (a
+   value a call just made is held by nothing else, so it is no one's to share): as it is, marked
+   with the type it is read as, for it may only be read there (wiki/subtype.md "Lists of a subtype"); a write into it,
+   by a callee, through a local name (effects.wap) or once stored away (converted), is refused */
+SHARED_AS := "shared_as"
+shared(n: Node, wanted: Term, s: TypingState) as Node := {
+	given = value_type(n) ?? return n
+	if given != wanted and path_key(n) != ø and parts_as_they_are(given, wanted, s) then with_fact(n, SHARED_AS, Text(type_text(wanted))) else n
+}
+# a value as it is where it is stored away, refused when it is a shared list (shared)
+stored_checked(fitted: Node, at: Node, place: text) as Node := {
+	if place in STORING_PLACES and has_fact(fitted, SHARED_AS) { shared_refused(at, fitted) }
+	fitted
+}
+# a shared list written into, with the copy that may change as the fix-it
+shared_refused(at: Node, value: Node) := {
+	name = written_span(value) ?? text(value)
+	read_as = text(fact_of(value, SHARED_AS)!)
+	refused(at, "${name} is shared as a ${read_as}, which may only be read, but it is changed: write `${name} as ${read_as}` for a copy that may change")
+}
+# an ø given as an optional, and each part giving it its ø (at_tails), so each is the optional's own
+empty_as(n: Node, wanted: Term) as Node := with_type_of(at_tails(n, part => empty_part(part, wanted)) ?? n, wanted)
+empty_part(n: Node, wanted: Term) as Node := if value_type(n) == EMPTY_TERM and not jumps(n) then empty_as(n, wanted) else n
+# a list or a map put into an any or a union, its type kept for the dispatches that choose among generic definitions by it
+boxing_noted(n: Node, wanted: Term, s: TypingState) as Node := {
+	given = value_type(n) ?? return n
+	if wanted == ANY_TERM or is_union(wanted) {
+		for part in union_parts(given) {
+			if type_word(part) in COLLECTION_WORDS and not part in s.boxed { s.boxed.add(part) }
+		}
+	}
+	n
+}
+/* a plain value put where a reference is wanted, an any, a number or an optional, in its box: `prim box(3)`; any
+   other value as it is, a reference already */
+boxed(n: Node, wanted: Term) as Node := if is_plain(value_type(n)) then with_type_of(placed_like(Prim(symbol(text(Primitive.Box)), [n]), n), wanted) else n
+# A box gives the value it holds; any other value remains as it is.
+unboxed(n: Node) as Node := match n {
+	Prim(name, arguments) => if name == symbol(text(Primitive.Box)) then arguments#1 else n
+	_ => n
+}
+/* a value as the type wanted has it, where it needs no check: a character where a text is wanted read as its text,
+   `if c then 'a' else ""`, an empty `[]` or `{}` where a settled list or map is wanted that, `m.get(k) ?? {}`, a plain value where a
+   reference is wanted boxed, any other value as it is */
+as_wanted(n: Node, wanted: Term?, s: TypingState, f: TypeFrame?) as Node := {
+	if wanted == ø or jumps(n) { return n }
+	if empty_written(n) and settled_container(wanted, n, s) { return termed(with_type_of(n, wanted), s, f) }
+	repacked(n, conversion(value_type(n), wanted, s) ?? return n, wanted, s, f)
+}
+empty_written(n: Node) as bool := match n { List(items, bracket, separator) => (bracket == Bracket.Square or bracket == Curly) and items is empty; Arm(pattern, result) => empty_written(result); _ => no }
+# a list or map type with its item types known, the type an empty `[]` or `{}` of the same kind can take
+settled_container(wanted: Term, n: Node, s: TypingState) as bool := type_word(wanted) == type_word(value_type(n) ?? return no) and arguments(wanted) is not empty and not has_letters(wanted) and not has_unknowns(wanted, s.el)
+/* a value of a kind where its bare kind's word is wanted: `list`, `function` (a function value or a written function
+   type, `(int) -> int`), `enum` */
+bare_fit(given: Term, wanted: Term, s: TypingState) as bool := {
+	if wanted in [LIST_TERM, MAP_TERM] or is_any_instance(wanted) { return letters_unified(s.el, given, head(wanted)) }
+	if wanted == FUNCTION_TERM { return is_function_type(given) }
+	if wanted != ENUM_TERM { return no }
+	record = record_named(s.records, given) ?? return no
+	not cases_of(record) is empty
+}
+/* whether a value is tested for a type when the program runs: an any or a number boxing it, or a class's value that
+   may be one of its extensions, a place typed by a class holding those too (notes/coc-plan.md "extends") */
+tested_when_run(wanted: Term, given: Term, records: Records) as bool := boxed_fit(wanted, given, records.reads) or extends_class(wanted, given, records)
+/* a class's value where a class it extends is wanted, as it is: its fields begin with those of the class it extends
+   (wap/sugar/records.wap writes `@extends(A)` on its name), and so on up, `class C extends B` where B extends A */
+extends_class(given: Term, wanted: Term, records: Records) as bool := {
+	if not records.extending.contains(word_of(given) ?? return no) { return no }
+	base = record_term(record_named(records, type_term(class_extended(record_named(records, given) ?? return no) ?? return no)) ?? return no)
+	base == wanted or extends_class(base, wanted, records)
+}
+/* the part of a type wanted that a value given narrows to, the value then held as the whole: a Node to the Error of an
+   `int or Error`, an int to the nat of a nat?; ø for none */
+narrowed_part(given: Term, wanted: Term, s: TypingState) as Term? := {
+	parts = if is_union(wanted) then union_parts(wanted) else [base_of_optional(wanted) ?? return ø]
+	parts.find(part => conversion(given, part, s) == Narrowed)
+}
+/* any value where any is wanted, an int or a float where a number is, a part of a union, or a narrower union, where it is:
+   every value passing as the given type passes as the wanted one, a number's where a union holds int and float */
+boxed_fit(given: Term, wanted: Term, declared: list<Read>) as bool := wanted == ANY_TERM or (wanted == NUMBER_TERM or is_union(wanted)) and union_parts(given).flat_map(part => passing_types(part, declared)).all(part => part in passing_types(wanted, declared))
+/* whether a type's values are held as they are, not by reference: put where a reference is wanted, each goes in its box;
+   a subtype by condition as its parent, `positive` as its int */
+is_plain(type: Term?) as bool := is_word(type) and type_text(erased(type!)!) in BOXED_WORDS

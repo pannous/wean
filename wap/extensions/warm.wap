@@ -1,0 +1,168 @@
+/* The compiler's warm state (wap#42, decision wap-packed-library): every file it reads before a program, its rules and
+   its types module, operated once, and the library's modules lowered once, packed (extensions/packed.wap), so a compiled compiler brings them in from its
+   own bytes and reads no source; a source is read only where no warm state was baked. Every path in it, a file's and
+   each place's, is kept inside the wap folder, so a state written in one folder holds in any other. */
+use extensions.packed
+use core.pipeline
+use core.paths
+use core.stage
+use core.errors
+use core.language
+use core.analyze.declarations
+use core.analyze.modules
+use core.bindings
+use core.parse.operator_table
+use core.rules.patterns
+use kernel.forms
+use core.parse.cascade
+use hash
+use core.rules.termination
+
+# This mark stands for the wap folder in a written path.
+WAP_FOLDER_MARK := "<wap>/"
+# This entry holds the standard library's words alongside the file entries.
+STANDARD_ENTRY := "<standard>"
+# This entry holds the library's lowered modules alongside the file entries.
+LOWERED_ENTRY := "<lowered>"
+# This entry holds the files in reading order; their positions number them in their code's ids.
+NUMBERS_ENTRY := "<numbers>"
+# This entry holds the sets of rules found terminating, so no compile checks them again.
+TERMINATING_ENTRY := "<terminating>"
+/* the entry beside the files' that holds those operated with a build's own files in library files' places (core/paths.wap
+   placed_files): their code differs where they include one, so only such a build brings them in */
+PLACED_ENTRY := "<placed>"
+# Only a `use` brings in modules from these library folders, never their words (wiki/use.md "Library folders").
+USED_ONLY := ["extra", "host"]
+# the constant naming the words its module brings in only by its `use`
+USED_ONLY_WORD := "USED_ONLY"
+# the words declaring a type at a module's top, `enum Moment { … }`
+TYPE_DECLARERS := ["class", "enum", "trait"]
+# Every program has the words of these standard modules, named without a hint (wiki/standard-library.md "list"), logic's
+# classical axioms too (wiki/proposition.md "Logic with excluded middle").
+USE_FREE_MODULES := ["list", "text", "map", "classical"]
+
+/* the files the language read so far, packed: [path: [code, [word, …], declared code where it was declared], …], and the standard library's words, each
+   with the modules defining it: <standard>: [word: [path, …], …], and the library's modules lowered: <lowered>: [path:
+   code, …], and the files read in order: <numbers>: [path, …], and the
+   fingerprints of the sets of rules found terminating: <terminating>: [print, …] */
+warm_state(language: Language, wap_folder: text, types: Module, placed: list<text>) as text := {
+	# Lower the library first: lowering declares the modules the types module uses, which their entries then carry.
+	lowered = lowered_entry(language, types)
+	entry = file => file_entry(file, language.operated[file])
+	written = path => marked(wap_folder, path)
+	unplaced = language.operated.keys.filter(file => not file in placed).map(entry)
+	placed_packed = pack(List(placed.map(entry), Square, Comma), written)
+	placed_files = Key(Text(PLACED_ENTRY), Colon, Text(placed_packed))
+	standard = standard_entry(language, wap_folder)
+	files_read = List(sources_read.keys.map(file => Text(file)), Square, Comma)
+	numbers = Key(Text(NUMBERS_ENTRY), Colon, files_read)
+	terminating = Key(Text(TERMINATING_ENTRY), Colon, List(terminating_sets.keys.map(set => Text(set)), Square, Comma))
+	pack(List(unplaced + [placed_files, standard, lowered, numbers, terminating], Square, Comma), written)
+}
+# the names of a folder's source files, in order
+source_names(folder: text) as list<text> := list_files(folder).filter(name => SOURCE_ENDINGS.any(ending => name.ends_with(ending))).sorted()
+/* A file's entry holds its operated code, its words, and its declared code where available (a module's wap section
+   also holds its files this way, extensions/wasm/modules.wap). */
+file_entry(file: text, operated: Operated) as Node := Key(Text(file), Colon, List([operated.code, List(operated.words.map(word => Text(word)), Square, Comma)] + (if operated.declared == ø then [] else [operated.declared!]), Square, Comma))
+# A brought-in file entry holds its operated code and, where available, its declared code.
+file_brought(language: Language, path: text, kept: list<Node>) := {
+	language.operated[path] = Operated(kept#1, items_of(kept#2).map(word => text(word)), ø, if #kept > 2 then kept#3 else ø)
+}
+# This entry holds the types module and the library modules it uses, each lowered as in a compile.
+lowered_entry(language: Language, types: Module) as Node := {
+	uses = used_modules(language, types.code)
+	Key(Text(LOWERED_ENTRY), Colon, List((uses + [types]).map(module => Key(Text(module_key(module.file)), Colon, lowered_module(language, module, uses, types))), Square, Comma))
+}
+standard_entry(language: Language, wap_folder: text) as Node := {
+	standard = standard_words(language, wap_folder)
+	Key(Text(STANDARD_ENTRY), Colon, List(standard.keys.map(word => Key(Text(word), Colon, List(standard[word].map(file => Text(file)), Square, Comma))), Square, Comma))
+}
+/* A compiler without a warm state reads the words defined at the top of each standard library module from the
+   sources, with the modules that define each word, so cold and warm compiles know the same words. A separate language
+   reads them, so files brought in by their uses stay out of the compile and its warm state. */
+standard_words(language: Language, wap_folder: text) as map<text, list<text>> := {
+	standard: map<text, list<text>> = {}
+	reading = base_language()
+	reading.build.bringers = language.build.bringers
+	for file in standard_files(library_of(wap_folder)) {
+		code = read_notation(reading, file)
+		hidden = used_only_words(code)
+		for word in unique(words_named(code) + types_declared(code)).filter(word => not word in hidden) {
+			standard[word] = (if standard.has(word) then standard[word] else []) + [file]
+		}
+	}
+	standard
+}
+/* the words a module brings in only by its `use`, `USED_ONLY := ["parse"]` in json.wap (wiki/use.md): `use json; parse t`
+   and `json.parse t` reach its parse, a bare parse without the use never does */
+used_only_words(code: Node) as list<text> := [USED_ONLY_WORD] + top_level_statements(code).flat_map(statement => match statement {
+	Key(name, op, List(items, bracket, separator)) => if op == Op.Define and text(name) == USED_ONLY_WORD then items.map(item => match item { Text(word) => word; _ => text(item) }) else []
+	_ => []
+})
+# the types a module declares at its top, `Moment` of `enum Moment { frame, exit }`
+types_declared(code: Node) as list<text> := top_level_statements(code).flat_map(statement => match statement {
+	List(items, Bracket.None, Space) => if #items > 2 and TYPE_DECLARERS.contains(text(items#1)) then [text(items#2)] else []
+	_ => []
+})
+# The standard library's modules include those in its folders, except folders brought in only by a `use` and the
+# files stating laws of another module, which only wap verify reads (wiki/law.md)
+standard_files(library: text) as list<text> := {
+	modules = ([library] + listed_in(library).filter(entry => not entry.contains(".") and not entry in USED_ONLY).map(entry => library + "/" + entry)).flat_map(folder => listed_in(folder).filter(name => name.ends_with(SOURCE_ENDING)).map(name => folder + "/" + name))
+	modules.filter(file => not states_laws_using(file, modules))
+}
+
+/* A packed warm state holds each file's operated code and declared code where available, so no compile shapes
+   the library again. The compile trusts these and the lowered modules as built and finds each file by its path in this
+   wap folder. An empty state brings nothing in, so the files are read. */
+warm_brought(language: Language, wap_folder: text, state: text) := {
+	if state == "" { return }
+	restored = path => unmarked(wap_folder, path)
+	entries_brought(language, unpack(state, restored), restored)
+}
+entries_brought(language: Language, entries: Node, restored: (text) -> text) := match entries {
+	List(files, bracket, separator) => for file in files { entry_brought(language, file, restored) }
+	_ => raise "warm state: no list of files"
+}
+entry_brought(language: Language, entry: Node, restored: (text) -> text) := match entry {
+	# The placed files stay packed separately and are unpacked only by a build that brings them in.
+	Key(Text(path), op, Text(placed)) => if placed_files is not empty {
+		entries_brought(language, unpack(placed, restored), restored)
+	}
+	Key(Text(path), op, List(kept, square, comma)) => if path == STANDARD_ENTRY {
+		for word in kept { standard_word_brought(language, word) }
+	} else if path == LOWERED_ENTRY {
+		for module in kept { lowered_brought(language, module) }
+	} else if path == NUMBERS_ENTRY {
+		for numbered in kept { file_number(text(numbered)) }
+	} else if path == TERMINATING_ENTRY {
+		for set in kept { terminating_sets[text(set)] = yes }
+	} else {
+		file_brought(language, path, kept)
+	}
+	_ => raise "warm state: no file entry: ${text(entry)}"
+}
+
+# A standard library word appears in its entry as `primes: ["<wap>/lib/math.wap"]`.
+standard_word_brought(language: Language, entry: Node) := match entry {
+	Key(Text(word), op, files) => (language.build.standard[word] = items_of(files).map(file => held_module(text(file))))
+	_ => raise "warm state: no standard word: ${text(entry)}"
+}
+
+/* The library holds a standard module as its source, or the compiled module if the source is absent (a seed folder
+   holds no source, scripts/refresh-seed.sh). */
+held_module(file: text) as text := (sources_named(file_module_name(file), folder_of(file)) + [file])#1
+# A lowered library module appears in its entry as `"<wap>/types.wasm": code`.
+lowered_brought(language: Language, entry: Node) := match entry {
+	Key(Text(file), op, Block(statements)) => (language.lowered[file] = Block(statements))
+	_ => raise "warm state: no lowered module: ${text(entry)}"
+}
+
+# Paths inside the wap folder use its mark, as in `<wap>/types/rules.wap`; other text stays unchanged.
+marked(wap_folder: text, path: text) as text := {
+	prefix = in_folder(wap_folder, "") + "/"
+	if path.starts_with(prefix) then WAP_FOLDER_MARK + path[#prefix ..] else path
+}
+unmarked(wap_folder: text, path: text) as text := if path.starts_with(WAP_FOLDER_MARK) then in_folder(wap_folder, path[#WAP_FOLDER_MARK ..]) else path
+
+# Rules built from warm files have already been checked, so their termination is not checked again.
+rules_checked(language: Language) := { for stage in RULE_STAGES { rules_of_stage(language, stage).unchecked = [] } }

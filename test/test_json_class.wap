@@ -1,0 +1,6 @@
+# JSON read into a declared class, lib/json.wap (wiki/json.md "Reading JSON into a class")
+use json
+use test.check
+
+class User { id: number; name: text }
+check("JSON read into a class", (parse("{id: 7, name: \"Ada\"}") as User).id, 7)

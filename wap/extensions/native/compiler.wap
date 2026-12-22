@@ -1,0 +1,104 @@
+/* The native wap (driver.wap) finds wap.wasm beside the executable and compiles source to a module (run.wap runs
+   both). Each module's machine code, including the compiler's, stays beside it (<stem>-<hash>.cwasm, by its
+   bytes' hash). Machine code from another wasmtime is refused, reported, and written again. */
+use extensions.native.c
+use foreign
+use types.host
+use extensions.native.run
+use extensions.native.linking
+use extensions.wasm.sections
+use extensions.options
+
+/* The compiler's machine code sits beside it as wap-<hash>.cwasm. A part is written before it takes that name
+   (linking.wap PART_SUFFIX). */
+CACHED_SUFFIX := ".cwasm"
+DIGIT_TABLE := "0123456789abcdef"
+HEXADECIMAL := 16
+# The byte hash is a polynomial over 32-bit words below HASH_RANGE, read one chunk at a time.
+HASH_BASE := 31
+CHUNK_BYTES := 4096
+# the options the run hands on to the program's compile, `--stage-costs` (driver.wap options_taken)
+compile_options: list<text> = []
+/* The compiler's module compiles the program to the module: the named file, or the given code, which the
+   compiler reads on standard input. A refusal is reported, and so is a file with laws wap verify has not certified
+   (extensions/certified.wap). */
+compiled(compiler: int, program: text, module: text, code: text = "") as bool := {
+	done = module_ran(compiler, [compiler_path] + (if code is empty then [(CommandOption.Certified as text)] else []) + [source_named(program, code), module] + compile_options, compiler_path, code)
+	said = if done then uncertified_note(module) else ""
+	if said != "" { eprint(said) }
+	done
+}
+uncertified_note(module: text) as text := section_text(module, UNCERTIFIED_SECTION)
+/* A run names the program, the compiler's and its own, by its file's real path (so program.folder is the source's
+   folder), or by standard input's path for given code, so its folder and named files are the current folder's. */
+source_named(program: text, code: text) as text := if code is empty then program_path(program) else STANDARD_INPUT_PATH
+
+# The hash of wap.wasm names its machine code and every program's machine code.
+compiler_hash() as int := {
+	size_at = host_block(8)
+	bytes = file_read(compiler_path, size_at)
+	if bytes == 0 then 0 else hash_of(engine_settings_hash(), bytes, long_at(size_at))
+}
+/* The module of the .wasm file at `path` keeps its machine code beside it, <stem>-<hash>.cwasm by the hash of its bytes
+   (wap.wasm's: wap-<hash>.cwasm). This wasmtime reads its own machine code there, or compiles and writes it for the
+   next run. A missing module is reported and returns 0. */
+module_loaded(path: text) as int := {
+	size_at = host_block(8)
+	bytes = file_read(path, size_at)
+	if bytes == 0 { return said_none("wap: no module at ${path}") }
+	cache = cache_named(bytes_between(path, 0, byte_count(path) - byte_count(MODULE_SUFFIX)), hash_of(engine_settings_hash(), bytes, long_at(size_at)))
+	cached = deserialized(cache)
+	if cached != 0 { return cached }
+	module = module_of(bytes, long_at(size_at))
+	if module != 0 then cache_written(module, cache) else 0
+	module
+}
+# The machine code path adds -<hash>.cwasm to the stem.
+cache_named(stem: text, hash: int) as text := "${stem}-${digits_of(hash, HEXADECIMAL)}${CACHED_SUFFIX}"
+# The module comes from the path's machine code. Missing code or this wasmtime's reported refusal (another's) returns 0.
+deserialized(path: text) as int := {
+	global engine
+	if access(path, EXISTS) != 0 { return 0 }
+	module_at = host_block(8)
+	if wasmtime_module_deserialize_file(engine, path, module_at) == 0 then long_at(module_at) else said_none("wap: this machine code is not this wasmtime's, so it is compiled again: ${path}")
+}
+# The module's machine code reaches the path through its own part, so a run never reads a partial file.
+cache_written(module: int, path: text) as int := {
+	code = host_block(VECTOR_BYTES)
+	if wasmtime_module_serialize(module, code) != 0 { return 0 }
+	# mkstemps replaces the part's X's in its own bytes.
+	part = path + PART_SUFFIX
+	file = mkstemps(part, 0)
+	c_write(file, long_at(code + 8), long_at(code))
+	close(file)
+	rename(part, path)
+}
+# The hash of the engine's settings (run.wap engine_settings) starts every machine code hash.
+engine_settings_hash() as int := {
+	hash = 0
+	for setting in engine_settings() { hash = hashed_on(hash, setting) }
+	hash
+}
+# The hash continues over one more word with a polynomial step below HASH_RANGE.
+hashed_on(hash: int, word: int) as int := (hash * HASH_BASE + word) % HASH_RANGE
+# The hash continues over these bytes of host memory as a polynomial over 32-bit words below HASH_RANGE.
+hash_of(start: int, bytes: int, size: int) as int := {
+	# A word past the chunk ensures that the last word's bytes past the file are zero.
+	chunk = text_address(text_made(CHUNK_BYTES + 4))
+	hash = start
+	at = 0
+	while at < size {
+		count = if size - at < CHUNK_BYTES then size - at else CHUNK_BYTES
+		memcpy(c_address(chunk), bytes + at, count)
+		set_memory_word(chunk + count, 0)
+		i = 0
+		while i < count {
+			hash = hashed_on(hash, memory_word(chunk + i))
+			i += 4
+		}
+		at += count
+	}
+	hash
+}
+# The digits of a count use the given base (up to 16).
+digits_of(n: int, base: int) as text := (if n < base then "" else digits_of(n ÷ base, base)) + bytes_between(DIGIT_TABLE, n % base, n % base + 1)

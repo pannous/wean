@@ -1,0 +1,41 @@
+# programs with universes through `wap verify`'s door (wap/prove/verify.wap): each declares what it
+# names and writes every argument, and the door says the type each `type of` asks for, or its first refusal.
+# Source: wiki/universe.md
+use test.check
+use test.wap.scripted
+
+identity := "identity(T: Sort(u), a: T): T := a\naxiom num: Type\naxiom three: num\n"
+
+check("Prop is a Type", said_of("prop", "type of Prop"), "Type")
+check("Type is a Type(1)", said_of("type", "type of Type"), "Type(1)")
+check("a statement about all propositions is a proposition", said_of("all_props", "type of ((A: Prop) -> A)"), "Prop")
+check("a function type over every type is a Type(1)", said_of("all_types", "type of ((A: Type) -> A)"), "Type(1)")
+check("a function type between data is a Type", said_of("data_arrow", "type of ((n: int) -> text)"), "Type")
+check("a universe never holds itself", refused_by(said_of("type_in_type", "bad: Type := Type")), "refused by value type")
+check("levels do not include each other", refused_by(said_of("box_int", "box(T: Type(1)): Type(1) := T\naxiom num: Type\ntype of box(num)")), "refused by argument type")
+check("one definition at two levels: a value", said_of("identity_value", identity + "type of identity[1](num, three)"), "num")
+check("one definition at two levels: a type", said_of("identity_type", identity + "type of identity[2](Type, num)"), "Type")
+check("a definition's levels are found where it is used", said_of("identity_bare", identity + "type of identity(num, three)"), "num")
+check("a name is a binder or a declaration", refused_by(said_of("unknown", "type of nowhere")), "refused by unknown name")
+check("an enum's case is declared under its type's name", said_of("enum_case", "enum And(a: Prop, b: Prop): Prop { intro(left: a, right: b): And(a, b) }\ntype of And.intro"), "(a: Prop) -> (b: Prop) -> a -> b -> And(a, b)")
+check("enums that name each other are one block", said_of("mutual", "enum Even: nat -> Prop { zero: Even(0), next(o: Odd(n)): Even(n + 1) }\nenum Odd: nat -> Prop { next(e: Even(n)): Odd(n + 1) }\ntype of Odd.next"), "(n: nat) -> Even(n) -> Odd(n + 1)")
+check("the axioms a law rests on", said_of("axioms", "axiom choice(a: Prop): a\nlaw anything(a: Prop): a := choice(a)\nlaw itself(a: Prop, h: a): a := h\naxioms of anything\naxioms of itself"), "[choice]\n[]\nchoice: Axiom\nanything: Proved, rests on choice\nitself: Proved")
+STRUCTURES := "enum Equal(T: Sort(u), a: T): T -> Prop { refl: Equal(T, a, a) }\naxiom num: Type\nenum Couple(A: Type, B: Type): Type { make(first: A, second: B): Couple(A, B) }\nenum Single: Type { star: Single }\nenum bool: Type { no: bool, yes: bool }\n"
+check("two proofs of one proposition are equal", said_of("proofs", "axiom P: Prop\naxiom h1: P\naxiom h2: P\naxiom Q(x: P): Prop\naxiom q: Q(h1)\nirrelevant: Q(h2) := q"), "")
+check("yes is not no", refused_by(said_of("yes_no", STRUCTURES + "law bad: Equal[1](bool, bool.yes, bool.no) := Equal.refl[1](bool, bool.yes)")), "refused by value type")
+check("two proofs of one proposition are equal under binders too", said_of("proofs_under", "irrelevant(P: Prop, Q: P -> Prop, h1: P, h2: P, q: Q(h1)): Q(h2) := q"), "")
+PAIRED := STRUCTURES + "axiom a: num\naxiom b: num\naxiom p: Couple(num, num)\n"
+check("a proof is never taken apart into data", refused_by(said_of("proof_kept", "use logic\nwhich(p: A or B): bool := match p { left(a) => yes; right(b) => no }")), "refused by value type")
+check("a level found where it is used is one level: Prop and Type are never both Sort(u)", refused_by(said_of("one_level", "same(A: Sort(u), B: Sort(u)): Sort(u) := A\ntype of same(Prop, Type)")), "refused by argument type")
+check("a proof fits a parameter whose type is a function giving its proposition back", ran("same_proposition", "enum Holds: Prop { proof }\nsame(P: Prop): Prop := P\nkept(n: int, h: same(Holds)): int := n\nprint(kept(3, Holds.proof))"), "3")
+check("a proof fits a parameter whose type is a function giving an implication", ran("implication_family", "enum Holds: Prop { proof }\nfollows(a: Prop, b: Prop): Prop := a -> b\nkept(n: int, h: follows(Holds, Holds)): int := n\nprint(kept(3, (x: Holds) => x))"), "3")
+EVEN_OF_TWICE := "enum Even: nat -> Prop { zero: Even(0), step(e: Even(n)): Even(n + 2) }\ntwice(n: int): int := {\n\tm = n + n\n\tm\n}\nfour: Even(twice(2)) := Even.step(Even.step(Even.zero))\n"
+check("a build refusing types over a function whose body it does not read says so and names wap verify", ran("unread_body", EVEN_OF_TWICE).contains("a build reads no body of twice, `wap verify` does"), yes)
+check("the verify door reads that body, so the types meet", said_of("read_body", EVEN_OF_TWICE), "")
+# wiki/type.md: a function may compute a type; a build computes one whose body is one value it reads, else names wap verify
+check("a type a function computes is the type it gives", ran("computed_same", "same(T: Type): Type := T\nkeeps(n: same(int)) as int := n * 2\nthree: int = 3\nprint(keeps(three))"), "6")
+COMPUTED_KIND := "kind(b: bool): Type := if b then int else text\ntakes(n: kind(yes)) as int := n + 1\nnames(t: kind(no)) as text := t + \"!\"\nprint(takes(3))\nprint(names(\"hi\"))\n"
+check("a type a function chooses by a bool is the type chosen", ran("computed_kind", COMPUTED_KIND), "4\nhi!")
+check("a build refusing a type computed by a function whose body it does not read names wap verify", ran("computed_unread", "kind(b: bool): Type := {\n\tchosen = if b then int else text\n\tchosen\n}\ntakes(n: kind(yes)) as int := n + 1\nprint(takes(3))").contains("kind(yes) is a type computed by a function: a build reads no body of kind, `wap verify` does"), yes)
+check("the verify door computes that type", said_of("computed_kind_read", COMPUTED_KIND), "")
+check("a name of a type computed by a function the build does not read is refused, not a crash", ran("computed_global", "kind(b: bool): Type := if b then int else text\nheld: kind(yes) = 3\nprint(held)").contains("a build reads no body of kind"), yes)

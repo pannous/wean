@@ -1,0 +1,304 @@
+# The standard module json_tools (wiki/library-json-tools.md): tools over JSON values, that is ø, bools, numbers,
+# texts, lists and maps with text keys of them. JSON Pointer (RFC 6901): json_pointer_get(doc, "/a/0"), also in its
+# URI fragment form "#/a/0". JSON Patch (RFC 6902): json_patch(doc, ops). JSON Merge Patch (RFC 7396):
+# json_merge_patch(target, patch). A JSON Schema (2020-12) validator: json_validate(doc, schema) is the list of
+# errors, each led by the JSON Pointer of its place, empty for a valid doc. Nothing changes its input: every tool
+# first copies what it is given into fresh maps and lists.
+use map
+use text
+# TODO (card use-root-first) `use regex` once lib/ is searched before lib/crates/
+use lib.regex
+
+# --- values
+
+# a value's kind, spelled as a schema's "type" names it; Integer is a schema's name for a whole Number
+enum JsonKind { Null = "null", Boolean = "boolean", Number = "number", String = "string", Array = "array", Object = "object", Integer = "integer", Foreign = "non-JSON value" }
+json_kind(x: any): JsonKind := {
+	if x == ø then JsonKind.Null
+	else if x is bool then Boolean
+	else if x is int or x is float then JsonKind.Number
+	else if x is text then String
+	else if is_list(x) then Array
+	else if is_map(x) then Object
+	else JsonKind.Foreign
+}
+number_of(x: any): float := if x is int then float(x as int) else x as float
+is_whole(x: any): bool := x is int or (x is float and floor(x as float) == x as float)
+# JSON's equality: numbers by value, objects whatever their keys' order
+json_equal(a: any, b: any): bool := {
+	kind = json_kind(a)
+	kind == json_kind(b) and match kind { Array: arrays_equal(as_data_list(a), as_data_list(b)); Object: objects_equal(as_data_map(a), as_data_map(b)); Number: number_of(a) == number_of(b); other: a == b }
+}
+arrays_equal(a: list<any>, b: list<any>): bool := {
+	if #a != #b { return no }
+	for i in 0 upto #a {
+		if not json_equal(a[i], b[i]) { return no }
+	}
+	yes
+}
+objects_equal(a: map<text, any>, b: map<text, any>): bool := #keys(a) == #keys(b) and keys(a).all(key => b.has(key) and json_equal(a[key], b[key]))
+
+# --- JSON Pointer
+
+# the tokens of a pointer, ~1 read as / and ~0 as ~; "#…" is the URI fragment form, percent-decoded
+pointer_tokens(pointer: text): list<text> := {
+	written = if pointer.starts_with("#") then percent_decoded(pointer[1:]) else pointer
+	if written == "" { return [] }
+	if not written.starts_with("/") { raise "json pointer ${pointer} does not start with /" }
+	written.split("/").drop(1).map(part => part.replace("~1", "/").replace("~0", "~"))
+}
+pointer_of(tokens: list<text>): text := tokens.map(token => "/" + token.replace("~", "~0").replace("/", "~1")).join("")
+# the place a token names in an array of size: digits without a leading zero, below size; with past_end also size,
+# written as a number or as -
+array_index(token: text, size: int, past_end: bool, pointer: text): int := {
+	if token == "-" and past_end { return size }
+	digits = is_digits(token) and not (#token > 1 and token.starts_with("0"))
+	if not digits { raise "json pointer ${pointer}: ${token} is no array index" }
+	n = int(token)
+	if n > size or (n == size and not past_end) { raise "json pointer ${pointer}: index ${token} is past the end of an array of ${size}" }
+	n
+}
+walked(doc: any, tokens: list<text>, pointer: text): any := tokens.fold(doc, (here, token) => stepped_in(here, token, pointer))
+stepped_in(here: any, token: text, pointer: text): any := {
+	if is_map(here) {
+		object = as_data_map(here)
+		if not object.has(token) { raise "json pointer ${pointer}: no member ${token}" }
+		return object[token]
+	}
+	if not is_list(here) { raise "json pointer ${pointer}: ${token} reaches into a ${json_kind(here)}" }
+	array = as_data_list(here)
+	array[array_index(token, #array, no, pointer)]
+}
+json_pointer_get(doc: any, pointer: text): any := walked(plain_data(doc), pointer_tokens(pointer), pointer)
+json_pointer_has(doc: any, pointer: text): bool := try {
+	json_pointer_get(doc, pointer)
+	yes
+} catch e { no }
+
+# --- JSON Patch
+
+# a JSON Patch operation, spelled as its "op" member
+enum PatchOp { Add = "add", Remove = "remove", Replace = "replace", Test = "test", Copy = "copy", Move = "move" }
+# a change at the place the tokens name: Add, Remove or Replace value
+class Change { tokens: list<text>, how: PatchOp, value: any, pointer: text }
+# doc with the change made from the token at depth on, copied along the way only
+changed(doc: any, change: Change, depth: int): any := {
+	if depth == #change.tokens then (if change.how == PatchOp.Remove then ø else change.value)
+	else if is_map(doc) then object_changed(as_data_map(doc), change, depth)
+	else if is_list(doc) then array_changed(as_data_list(doc), change, depth)
+	else raise "json pointer ${change.pointer}: ${change.tokens[depth]} reaches into a ${json_kind(doc)}"
+}
+object_changed(doc: map<text, any>, change: Change, depth: int): map<text, any> := {
+	token = change.tokens[depth]
+	final = depth + 1 == #change.tokens
+	if not doc.has(token) and not (final and change.how == PatchOp.Add) { raise "json pointer ${change.pointer}: no member ${token}" }
+	out = copy(doc)
+	if final and change.how == Remove { out.remove(token) }
+	else if final { out[token] = change.value }
+	else { out[token] = changed(doc[token], change, depth + 1) }
+	out
+}
+array_changed(doc: list<any>, change: Change, depth: int): list<any> := {
+	final = depth + 1 == #change.tokens
+	i = array_index(change.tokens[depth], #doc, final and change.how == PatchOp.Add, change.pointer)
+	added: list<any> = [change.value]
+	if final and change.how == PatchOp.Add { return doc[0:i] + added + doc[i:] }
+	if final and change.how == Remove { return doc[0:i] + doc[i + 1:] }
+	out = doc[0:]
+	out[i] = if final then change.value else changed(doc[i], change, depth + 1)
+	out
+}
+member(op: map<text, any>, name: text): any := {
+	if not op.has(name) { raise "it has no \"${name}\" member" }
+	op[name]
+}
+patch_step(doc: any, step: any): any := {
+	if not is_map(step) { raise "the operation is no JSON object but a JSON ${json_kind(step)}" }
+	op = as_data_map(step)
+	verb = "${member(op, "op")}" as PatchOp
+	target = "${member(op, "path")}"
+	tokens = pointer_tokens(target)
+	placed = (here: any, how: PatchOp, value: any) => changed(here, Change(tokens, how, value, target), 0)
+	# TODO `Add or Replace:` once a case key lists alternatives (test_switch_wanted.wap)
+	match verb {
+		Add: placed(doc, verb, member(op, "value"))
+		Replace: placed(doc, verb, member(op, "value"))
+		Remove: placed(doc, verb, ø)
+		Test: tested(doc, tokens, target, member(op, "value"))
+		Copy: placed(doc, PatchOp.Add, walked(doc, pointer_tokens(from_of(op)), from_of(op)))
+		Move: moved(doc, tokens, target, from_of(op))
+	}
+}
+from_of(op: map<text, any>): text := "${member(op, "from")}"
+tested(doc: any, tokens: list<text>, target: text, wanted: any): any := {
+	found = walked(doc, tokens, target)
+	if not json_equal(found, wanted) { raise "the value at ${target} is ${show(found)}, not ${show(wanted)}" }
+	doc
+}
+moved(doc: any, tokens: list<text>, target: text, source: text): any := {
+	source_tokens = pointer_tokens(source)
+	value = walked(doc, source_tokens, source)
+	if #tokens > #source_tokens and pointer_of(tokens.take(#source_tokens)) == source { raise "it moves ${source} into its own child ${target}" }
+	changed(changed(doc, Change(source_tokens, Remove, ø, source), 0), Change(tokens, PatchOp.Add, value, target), 0)
+}
+# where an operation points, for its error
+target_of(step: any): text := if is_map(step) and as_data_map(step).has("path") then " (${as_data_map(step)["path"]})" else ""
+# the document after every operation in order; a failing one raises naming its index, the input unchanged
+json_patch(doc: any, ops: list<T>): any := {
+	result = plain_data(doc)
+	steps = data_list(ops)
+	for i in 0 upto #steps {
+		step = steps[i]
+		result = try patch_step(result, step) catch e { raise "json_patch: operation ${i}${target_of(step)}: ${e.message}" }
+	}
+	result
+}
+
+# --- JSON Merge Patch
+
+json_merge_patch(target: any, patch: any): any := merge_patched(plain_data(target), plain_data(patch))
+merge_patched(target: any, patch: any): any := {
+	if not is_map(patch) { return patch }
+	changes = as_data_map(patch)
+	out: map<text, any> = {}
+	if is_map(target) { out = merge(out, as_data_map(target)) }
+	for key in keys(changes) {
+		if changes[key] == ø { out.remove(key) }
+		else {
+			before = out.get(key)
+			out[key] = merge_patched(before, changes[key])
+		}
+	}
+	out
+}
+
+# --- JSON Schema: type, enum, const, properties, required, additionalProperties, items, prefixItems, minItems,
+# maxItems, uniqueItems, minLength, maxLength, pattern, minimum, maximum, exclusiveMinimum, exclusiveMaximum,
+# multipleOf, allOf, anyOf, oneOf, not, and $ref to a place in the root schema ("#/$defs/x")
+
+# the schema the $refs point into and the errors found so far
+class Validation { root: any, errors: list<text> }
+json_validate(doc: any, schema: any): list<text> := {
+	root = plain_data(schema)
+	errors_of(plain_data(doc), root, [], root)
+}
+json_valid(doc: any, schema: any): bool := json_validate(doc, schema) is empty
+errors_of(x: any, schema: any, tokens: list<text>, root: any): list<text> := {
+	v = Validation(root, [])
+	check_value(x, schema, tokens, v)
+	v.errors
+}
+found(v: Validation, tokens: list<text>, message: text) := v.errors.add("${place_text(tokens)}: ${message}")
+place_text(tokens: list<text>): text := if tokens is empty then "(root)" else pointer_of(tokens)
+
+check_value(x: any, schema: any, tokens: list<text>, v: Validation) := {
+	if schema is bool {
+		if schema == no { found(v, tokens, "no value is allowed here") }
+	} else if is_map(schema) {
+		check_schema(x, as_data_map(schema), tokens, v)
+	} else {
+		raise "json_validate: a schema is an object or a bool, not a ${json_kind(schema)}"
+	}
+}
+check_schema(x: any, s: map<text, any>, tokens: list<text>, v: Validation) := {
+	if s.has("$ref") {
+		ref = "${s["$ref"]}"
+		if not ref.starts_with("#") { raise "json_validate: only a local $ref (#…) is read, not ${ref}" }
+		check_value(x, walked(v.root, pointer_tokens(ref), ref), tokens, v)
+	}
+	if s.has("type") and not type_holds(x, s["type"]) {
+		found(v, tokens, "expected ${types_text(s["type"])}, got ${json_kind(x)}")
+	} else {
+		check_typed(x, s, tokens, v)
+	}
+}
+type_holds(x: any, kinds: any): bool := if is_list(kinds) then as_data_list(kinds).any(kind => kind_holds(x, "${kind}" as JsonKind)) else kind_holds(x, "${kinds}" as JsonKind)
+kind_holds(x: any, kind: JsonKind): bool := if kind == Integer then is_whole(x) else json_kind(x) == kind
+types_text(kinds: any): text := if is_list(kinds) then as_data_list(kinds).map(kind => "${kind}").join(" or ") else "${kinds}"
+# the checks past the type
+check_typed(x: any, s: map<text, any>, tokens: list<text>, v: Validation) := {
+	if s.has("const") and not json_equal(x, s["const"]) { found(v, tokens, "expected ${show(s["const"])}") }
+	if s.has("enum") and not as_data_list(s["enum"]).any(option => json_equal(x, option)) { found(v, tokens, "${show(x)} is not one of ${show(s["enum"])}") }
+	if x is int or x is float { check_number(x, s, tokens, v) }
+	if x is text { check_text("${x}", s, tokens, v) }
+	if is_list(x) { check_array(as_data_list(x), s, tokens, v) }
+	if is_map(x) { check_object(as_data_map(x), s, tokens, v) }
+	if s.has("allOf") {
+		for part in as_data_list(s["allOf"]) { check_value(x, part, tokens, v) }
+	}
+	if s.has("anyOf") and passing(x, s["anyOf"], tokens, v) == 0 { found(v, tokens, "matches none of anyOf") }
+	if s.has("oneOf") {
+		count = passing(x, s["oneOf"], tokens, v)
+		if count != 1 { found(v, tokens, "matches ${count} of oneOf, not exactly 1") }
+	}
+	if s.has("not") and errors_of(x, s["not"], tokens, v.root) is empty { found(v, tokens, "must not match the not schema") }
+}
+# how many of the schemas x is valid against
+passing(x: any, schemas: any, tokens: list<text>, v: Validation): int := as_data_list(schemas).filter(part => errors_of(x, part, tokens, v.root) is empty).count
+# the limit a schema keyword sets, as a float
+limit(s: map<text, any>, keyword: text): float := number_of(s[keyword])
+# a schema keyword limiting numbers: whether a number breaks its bound, and the error saying so
+class NumberLimit { keyword: text, breaks: (float, float) -> bool, message: text }
+NUMBER_LIMITS := [
+	NumberLimit("minimum", (n, bound) => n < bound, "is less than the minimum"),
+	NumberLimit("maximum", (n, bound) => n > bound, "is more than the maximum"),
+	NumberLimit("exclusiveMinimum", (n, bound) => n <= bound, "is not more than"),
+	NumberLimit("exclusiveMaximum", (n, bound) => n >= bound, "is not less than")
+]
+check_number(x: any, s: map<text, any>, tokens: list<text>, v: Validation) := {
+	n = number_of(x)
+	for rule in NUMBER_LIMITS {
+		if s.has(rule.keyword) and rule.breaks(n, limit(s, rule.keyword)) { found(v, tokens, "${show(x)} ${rule.message} ${show(s[rule.keyword])}") }
+	}
+	if s.has("multipleOf") and not is_multiple(n, limit(s, "multipleOf")) { found(v, tokens, "${show(x)} is not a multiple of ${show(s["multipleOf"])}") }
+}
+# how far a quotient may be off a whole number for a multiple, float steps not being exact
+MULTIPLE_TOLERANCE := 0.000000001
+is_multiple(n: float, step: float): bool := {
+	q = n / step
+	abs(q - floor(q + 0.5)) < MULTIPLE_TOLERANCE
+}
+# whether a count is below the keyword's limit, or above it
+below(size: int, s: map<text, any>, keyword: text): bool := s.has(keyword) and float(size) < limit(s, keyword)
+above(size: int, s: map<text, any>, keyword: text): bool := s.has(keyword) and float(size) > limit(s, keyword)
+check_text(t: text, s: map<text, any>, tokens: list<text>, v: Validation) := {
+	if below(#t.codepoints, s, "minLength") { found(v, tokens, "shorter than ${show(s["minLength"])} characters") }
+	if above(#t.codepoints, s, "maxLength") { found(v, tokens, "longer than ${show(s["maxLength"])} characters") }
+	if s.has("pattern") and first_match(t, "${s["pattern"]}") == ø { found(v, tokens, "does not match the pattern ${s["pattern"]}") }
+}
+check_array(xs: list<any>, s: map<text, any>, tokens: list<text>, v: Validation) := {
+	if below(#xs, s, "minItems") { found(v, tokens, "fewer than ${show(s["minItems"])} items") }
+	if above(#xs, s, "maxItems") { found(v, tokens, "more than ${show(s["maxItems"])} items") }
+	if s.has("uniqueItems") and s["uniqueItems"] == yes {
+		for i in 0 upto #xs {
+			for j in i + 1 upto #xs {
+				if json_equal(xs[i], xs[j]) { found(v, tokens, "items ${i} and ${j} are equal") }
+			}
+		}
+	}
+	prefix: list<any> = []
+	if s.has("prefixItems") { prefix = as_data_list(s["prefixItems"]) }
+	for i in 0 upto #xs {
+		item_tokens = tokens + ["${i}"]
+		if i < #prefix { check_value(xs[i], prefix[i], item_tokens, v) }
+		else if s.has("items") { check_value(xs[i], s["items"], item_tokens, v) }
+	}
+}
+check_object(m: map<text, any>, s: map<text, any>, tokens: list<text>, v: Validation) := {
+	if s.has("required") {
+		for key in as_data_list(s["required"]) {
+			if not m.has("${key}") { found(v, tokens, "missing required property ${key}") }
+		}
+	}
+	properties: map<text, any> = {}
+	if s.has("properties") { properties = as_data_map(s["properties"]) }
+	for key in keys(m) {
+		key_tokens = tokens + [key]
+		if properties.has(key) { check_value(m[key], properties[key], key_tokens, v) }
+		else if s.has("additionalProperties") { check_additional(m[key], s["additionalProperties"], key, key_tokens, v) }
+	}
+}
+check_additional(x: any, extra: any, key: text, tokens: list<text>, v: Validation) := {
+	if extra is bool and extra == no { found(v, tokens, "additional property ${key} is not allowed") }
+	else { check_value(x, extra, tokens, v) }
+}

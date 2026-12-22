@@ -1,0 +1,6 @@
+# the examples of wiki/do.md that run: a charged block fires at every use, `test()` calls it
+use test.check
+use test.wap.scripted
+
+check("a block called with () runs it", ran("do_called", "test := {print \"OK\"}\ntest()"), "OK")
+check("a charged definition fires at every use, no call written", ran("do_charged", "test1 := print \"OK\"\ntest1\ntest1"), "OK\nOK")

@@ -1,0 +1,4 @@
+# the forms wiki/kotlin.md and wiki/operator.md show that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("⋁ and ∧ are or and and, ∧ binding tighter", [1 ⋁ 1 ∧ 0, 1 ⋁ 0 ∧ 1, 1 ⋁ 0 ∧ 0, 0 ⋁ 1 ∧ 0, 0 ⋁ 0 ∧ 1], [1, 1, 1, 0, 0])

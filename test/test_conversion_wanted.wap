@@ -1,0 +1,21 @@
+# the forms wiki/conversion.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+as_bytes: list<byte> = [1, 2, 3]
+check("a list of ints is repacked as bytes, the same items", #as_bytes, 3)
+check("as! forces a value by the wanted type's lossy rule: an int wraps into a byte", 300 as! byte, 44)
+# as! wraps an int into an i32 by its lowest 32 bits, the machine word's lossy rule (wiki/conversion.md)
+check("as! wraps an int into an i32: 2^40", 2 ^ 40 as! i32, 0)
+check("as! wraps an int into an i32: 2^31", 2 ^ 31 as! i32, -2147483648)
+# `x as i32` is its maker i32(x), once i32 is a type the types module declares (wiki/conversion.md)
+kept_word(w: i32): int := w
+check("an int is made an i32 as written", kept_word((1 + 2) as i32), 3)
+check("an int too big for an i32 raises under as, as its maker does", try kept_word(2 ^ 40 as i32) else -1, -1)
+# wrapping is an explicit opt-out, a value too big for the machine word fails catchably under as (wiki/Footguns.md
+# "Integer overflow")
+check("as! wraps 2^63 into an i64", "${(2 ^ 63) as! i64}", "-9223372036854775808")
+check("2^63 as an i64 raises, an error that can be caught", try "${(2 ^ 63) as i64}" else "caught", "caught")
+# an any known to hold a list<text>, as a list of anys: waits for `x as any` to give an any where a list's items are
+# read (today it gives the item's own type, so the copy is a list<text>)
+anything_list: any = ["a"]
+check("an any as a list of anys keeps the checked cast", #(anything_list as list<any>), 1)

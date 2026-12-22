@@ -1,0 +1,40 @@
+/* The machine words (wiki/number.md): i64 is wasm's own 64-bit word, its value kept as the machine's bits, and its
+   sums, differences and products wrap as the host's rows do. An i64 meets an int exactly: read as its int where an int
+   is wanted, an int made an i64 where one is, raising where it lies past the words. Its other operations are int's:
+   `÷` and `%` are Euclidean, and a word beside a plain int gives an exact int. A host row on words means no int
+   function (core/analyze/terms.wap row_constant): an axiom beside each row says what the host does, int's result
+   wrapped to the word's bits, so a law over words proves modulo 2^bits by them */
+
+/* the largest and the smallest whole number a signed word of this many bits holds
+   (exact at every width; at 64 bits a wrapping int's 2 ^ 63 comes back to it by its own wrap) */
+largest(bits: int) as int := 2 ^ (bits - 1) - 1
+smallest(bits: int) as int := -largest(bits) - 1
+
+# the whole numbers a word of these bits holds; a literal outside is refused naming the range
+type word(bits: nat) = int where smallest(bits) <= it and it <= largest(bits)
+/* DONE (card exact-int-run) i64 = word(64) once the types module reads a type that takes a value where it is used
+   its bounds computed once, when the module starts, which a check compares */
+I64_SMALLEST := smallest(64)
+I64_LARGEST := largest(64)
+# a whole number brought into the words of these bits, as the host's wrapping does: equal to it modulo 2^bits
+wrapped(x: int, bits: nat) as int := (x - smallest(bits)) % 2 ^ bits + smallest(bits)
+# TODO (card t8b-words) i32 is word(32) once i32 and int convert by declared functions (i32 keeps its own 32-bit storage)
+
+# an i64 where an int is wanted and an int where an i64 is: the same bits where they are a small int (types/big.wap)
+@read int(n: i64) as int := prim int.of_i64(n)
+@read i64(n: int) as i64 := prim i64.of_int(n)
+# their slow words: a word past the small ints read exactly, an int past them made a word where one holds it
+int_of_word(machine: i64) as int := word_int(prim int.reinterpret_i64(machine))
+word_of_int(x: int) as i64 := if I64_SMALLEST <= x and x <= I64_LARGEST then prim i64.reinterpret_int(int_word(x)) else raise("${x} does not fit an i64, a machine word of 64 bits")
+# a 64-bit machine word's int, its halves joined exactly, and an int's word, its low 64 bits as the machine keeps them
+word_int(machine: int) as int := if small(machine) then machine else word_shifted_right(machine, HALF_BITS) * HALF + word_and(machine, HALF - 1)
+int_word(x: int) as int := if small(x) then x else word_sum(word_shifted(x ÷ HALF % HALF, HALF_BITS), x % HALF)
+HALF_BITS := 32
+HALF := 4294967296
++(a: i64, b: i64) as i64 := prim i64.add(a, b)
+-(a: i64, b: i64) as i64 := prim i64.sub(a, b)
+*(a: i64, b: i64) as i64 := prim i64.mul(a, b)
+# what the host's rows compute: int's sum, difference and product, wrapped to 64 bits
+axiom i64_add_wraps(a: i64, b: i64): a + b == wrapped(int(a) + int(b), 64)
+axiom i64_sub_wraps(a: i64, b: i64): a - b == wrapped(int(a) - int(b), 64)
+axiom i64_mul_wraps(a: i64, b: i64): a * b == wrapped(int(a) * int(b), 64)

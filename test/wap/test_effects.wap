@@ -1,0 +1,116 @@
+# a function's effects (wiki/effect.md): what `effects of f` names, as the page's examples write it, and the claim
+# `! …` after a body, checked, the refusals naming the chain of calls
+use test.check
+use test.wap.scripted
+
+# State-from-global, the page's three examples and its parameter that shadows a global
+check("a function reading a main-level global has the effect State", ran("global_read", "global y = 1\nf() := y * 2\nprint(effects of f)"), "State")
+check("a function naming global y in its body has the effect State", ran("global_named", "y = 3\ndef z(){ global y; y * y }\nprint(effects of z)"), "State")
+check("a function reading a constant free variable is Pure", ran("constant_read", "y = 1\nf() := y * 2\nprint(effects of f)"), "Pure")
+check("a parameter that shadows a global is no State read", ran("global_shadowed", "global y = 1\nf(y: int) := y * 2\nprint(effects of f)"), "Pure")
+# Fail, Div, and the effects of what a function calls
+check("a whole number divided by a parameter may fail, a try removes the Fail", ran("failing", "ratio(a: int, b: int): int := a ÷ b\nsafe(a: int, b: int): int := try a ÷ b else 0\nprint(effects of ratio)\nprint(effects of safe)"), "Fail\nPure")
+check("a while that may run and a mutual recursion may not end: Div", ran("diverging", "spin(n: int): int := { k = n; while k != 0 { k = k - 2 }; k }\nping(n: int): int := pong(n)\npong(n: int): int := ping(n)\nprint(effects of spin)\nprint(effects of ping)"), "Div\nDiv")
+check("a build proves no loop's ending: a counted while is Div there and runs", ran("counted_build", "count_to(n: int): int := { i = 0; while i < n { i += 1 }; i }\nprint(effects of count_to)\nprint(count_to(3))"), "Div\n3")
+check("a while counting a variable up toward a bound it does not change ends, as wap verify finds: no Div", verified("counted_loop", "count_to(n: int): int := { i = 0; while i < n { i += 1 }; i }\neffects of count_to"), "Pure")
+check("a while counting a variable down to a bound ends, as wap verify finds: no Div", verified("countdown_loop", "down(n: int): int := { k = n; while k > 0 { k = k - 1 }; k }\neffects of down"), "Pure")
+check("a while whose variable steps by nothing may run on, as wap verify finds: Div", verified("unstepped_loop", "stay(n: int): int := { i = 0; while i < n { i += 0 }; i }\neffects of stay"), "Div")
+check("printing a text does input and output and ends", ran("printing_ends", "show_t(t: text) := print(t)\nprint(effects of show_t)"), "IO")
+check("a while whose bound a call changes in place may run on: Div", ran("growing_bound", "grow(xs: list<int>): int := { i = 0; while i < #xs { xs.add(0); i += 1 }; i }\nprint(effects of grow)"), "(State Div)")
+check("a while whose bound a call reads from a global another call changes may run on: Div", ran("global_bound", "global top = 3\nlimit(): int := top\nbump() := { top += 1 }\nchase(): int := { i = 0; while i < limit() { bump(); i += 1 }; i }\nprint(effects of chase)"), "(State Div)")
+# a write into what a function is given (wiki/effect.md "State"): its own, and a caller's only where it gives its own
+check("a function that changes a list it is given has the effect State", ran("pushed_list", "pushed(xs: list<int>) := xs.add(1)\nprint(effects of pushed)"), "State")
+check("a function that changes a field of what it is given has the effect State", ran("bumped_field", "class Counter { n: int }\nbumped(c: Counter) := { c.n += 1 }\nprint(effects of bumped)"), "State")
+check("a function giving a list it is given to one that changes it has the effect State", ran("passed_on", "pushed(xs: list<int>) := xs.add(1)\nrelayed(ys: list<int>) := pushed(ys)\nprint(effects of relayed)"), "State")
+check("a function changing a list it made itself stays pure", ran("own_list", "pushed(xs: list<int>) := xs.add(1)\nmade(): int := { ys = [1, 2]; pushed(ys); #ys }\nprint(effects of made)\nprint(made())"), "Allocation\n3")
+check("a function changing a list through a name holding what it is given has the effect State", ran("aliased_list", "aliased(xs: list<int>) := { ys = xs; ys.add(1) }\nprint(effects of aliased)"), "State")
+check("a function giving a global list to one that changes it has the effect State", ran("global_given", "global items = [1]\npushed(xs: list<int>) := xs.add(1)\ngrown() := pushed(items)\nprint(effects of grown)"), "State")
+check("a function changing what a function gave back of what it is given has the effect State", ran("returned_alias", "pushed(xs: list<int>) := xs.add(1)\nsame(xs: list<int>): list<int> := xs\nrelisted(xs: list<int>) := { zs = same(xs); pushed(zs) }\nprint(effects of relisted)"), "State")
+check("a function changing a list held in a list made of what it is given has the effect State", ran("held_alias", "pushed(xs: list<int>) := xs.add(1)\nnested(xs: list<int>) := { ls = [xs]; ls#1.add(1) }\nprint(effects of nested)"), "State")
+check("a function whose lambda changes a list it is given has the effect State", ran("closure_write", "fill(acc: list<int>, xs: list<int>) := xs.each(x => acc.add(x))\nprint(effects of fill)"), "State")
+check("a function changing what it is given through a part of a local it stored it in has the effect State", ran("stored_alias", "class Box { items: list<int> }\nboxed(xs: list<int>) := { b = Box([]); b.items = xs; b.items.add(1) }\nprint(effects of boxed)"), "State")
+check("a function changing a list the program made has the effect State", ran("program_list", "entries = [1]\npushed(xs: list<int>) := xs.add(1)\nlogged() := pushed(entries)\nprint(effects of logged)"), "State")
+check("a function has the effects of the functions it gives as values", lines_with(ran("given", "twice(f: (int) -> int, x: int): int := f(f(x))\nloud(x: int): int := { print(x); x }\ncalls_twice(x: int): int := twice(loud, x)\nprint(effects of calls_twice)"), "IO"), 1)
+check("a function has the effects of the function values written in it", lines_with(ran("written", "shown(xs: list<int>) := xs.map(x => { print(x); x })\nprint(effects of shown)"), "IO"), 1)
+# Limits: a claim checked, a misplaced one refused
+check("! Pure claims a function only computes", ran("pure_claim", "double(x: int) ! Pure := x * 2\nprint(double(3))\nprint(effects of double)"), "6\nPure")
+check("a function past its claim is refused naming the chain", matches_of(ran("past_claim", "log_twice(t: text) ! Pure := { print(t); print(t) }\nlog_twice(\"a\")"), "log_twice is declared ! Pure but has IO via log_twice → print"), ["log_twice is declared ! Pure but has IO via log_twice → print"])
+check("! on a value that is no function is a misplaced effect constraint", matches_of(ran("misplaced_claim", "answer := 42 ! IO\nprint(answer)"), "misplaced effect constraint"), ["misplaced effect constraint"])
+check("a division by a whole number other than 0 written in place cannot fail", ran("literal_divisor", "half(n: int): int := n ÷ 2\nthird(n: int): int := n % 3\nbroken(n: int): int := n ÷ 0\nprint(effects of half)\nprint(effects of third)\nprint(effects of broken)"), "Pure\nPure\nFail")
+check("several effects claimed are written with commas", ran("claim_several", "say(n: int): int ! IO, FFI := { print(n); n }\nsay(2)\nprint(effects of say)"), "2\nIO")
+check("a compiled module's function fails only where its divisor is 0", ran_using("dividing", "half(n: int): int := n ÷ 2\nratio(a: int, b: int): int := a ÷ b", "uses_dividing", "halved(n: int): int := half(n)\nsure(): int := ratio(8, 2)\nzero(): int := ratio(8, 0)\nby(k: int): int := ratio(8, k)\nprint(effects of halved)\nprint(effects of sure)\nprint(effects of zero)\nprint(effects of by)"), "Pure\nPure\nFail\nFail")
+check("a reassigned parameter divides as whatever it holds then", ran("reassigned_divisor", "ratio(a: int, b: int): int := { b = b - 1; a ÷ b }\nsure(): int := ratio(8, 3)\nprint(effects of sure)"), "Fail")
+check("a parameter changed in place divides as whatever it holds then", ran("changed_divisor", "ratio(a: int, b: int): int := { b -= 1; a ÷ b }\nsure(): int := ratio(8, 3)\nprint(effects of sure)"), "Fail")
+check("a function calling a function value it is given is Pure: the caller giving it takes its effects", lines_with(ran("given_value", "apply(g: (int) -> int, x: int): int := g(x)\nloud(x: int): int := { print(x); x }\nprint(apply(loud, 1))\nprint(effects of apply)"), "Pure"), 1)
+check("a function writing a field of what it is given has the effect State", ran("field_write", "class Counter { n: int }\nbump(c: Counter) := { c.n += 1 }\nprint(effects of bump)"), "State")
+check("a whole number divided by -1 written in place may fail, the smallest int's quotient", ran("minus_one_divisor", "flipped(n: int): int := n ÷ -1\nprint(effects of flipped)"), "Fail")
+check("! Pure on a function for every type is checked where it is called", ran("generic_claim", "smaller(a: T, b: T): T ! Pure := if a < b then a else b\nprint(smaller(3, 2))"), "2")
+check("a function adding to the list it is given has the effect State", ran("list_add", "push(xs: list<int>) := xs.add(1)\nprint(effects of push)"), "State")
+check("a function setting an item of the list it is given has the effect State", ran("item_write", "zeroed(xs: list<int>) := { xs#1 = 0 }\nprint(effects of zeroed)"), "State")
+check("a function changing only a list it made itself is Pure", ran("own_list_built", "doubled(xs: list<int>): list<int> := xs.map(x => x * 2)\nbuilt(n: int): list<int> := { out: list<int> = []; out.add(n); out }\nprint(effects of doubled)\nprint(effects of built)"), "Pure\nPure")
+check("a function changing what it is given through a name of its own has the effect State", ran("alias_write", "alias(xs: list<int>) := { ys = xs; ys.add(1) }\nprint(effects of alias)"), "State")
+check("a function giving a function value that writes into its own parameter has the effect State", ran("lambda_write", "class Box { n: int }\napplied(b: Box, f: (Box) -> int): int := f(b)\nbump(b: Box): int := applied(b, x => { x.n += 1; 0 })\nprint(effects of bump)"), "State")
+check("a write into what a list it made holds lands in that value: State", ran("deep_write", "class Box { n: int }\nreached(p: Box) := { ys = [p]; ys#1.n = 1 }\nprint(effects of reached)"), "State")
+check("functions that call each other write what either writes, in either order", ran("round_write", "g(xs: list<int>, k: int) := if k > 0 then h(xs, k - 1) else xs.add(1)\nh(xs: list<int>, k: int) := g(xs, k)\nprint(effects of g)\nprint(effects of h)"), "(State Div)\n(State Div)")
+check("functions that call each other write what either writes, the other first", ran("round_write_other", "h(xs: list<int>, k: int) := g(xs, k)\ng(xs: list<int>, k: int) := if k > 0 then h(xs, k - 1) else xs.add(1)\nprint(effects of h)\nprint(effects of g)"), "(State Div)\n(State Div)")
+check("a function value adding to a list the function giving it made keeps the write inside: Pure", ran("captured_list", "seen_count(xs: list<int>): int := { seen: list<int> = []; xs.map(x => { seen.add(x); x }); #seen }\nprint(effects of seen_count)"), "Pure")
+check("a function giving as a value a function that writes through a call has the effect State", ran("value_writes_through", "class Box { n: int }\nset_box(b: Box): int := { b.n = 1; 0 }\nthrough(b: Box): int := set_box(b)\napplied(b: Box, f: (Box) -> int): int := f(b)\nbump(b: Box): int := applied(b, through)\nprint(effects of bump)"), "State")
+# wiki/effect.md: Fail by raise, a list a function made itself, a recursion whose arguments grow
+check("raise is Fail", ran("raising", "stop(): int := raise \"x\"\nprint(effects of stop)"), "Fail")
+check("changing a list it made itself stays Pure", ran("own_list", "doubled(xs: list<int>) := xs.map(x => x * 2)\nprint(effects of doubled)"), "Pure")
+check("arguments that may grow may not end", ran("growing", "g(a: int, b: int): int := if b < 2 then a else g(b, b * 2)\nprint(effects of g)"), "Div")
+
+check("a function calling a function value it is given is Pure: the caller giving it takes its effects", lines_with(ran("given_value", "apply(g: (int) -> int, x: int): int := g(x)\nloud(x: int): int := { print(x); x }\nprint(apply(loud, 1))\nprint(effects of apply)"), "Pure"), 1)
+check("a compiled module's function fails only where its divisor may be 0 or -1", ran_using("dividing", "half(n: int): int := n ÷ 2\nratio(a: int, b: int): int := a ÷ b", "uses_dividing", "halved(n: int): int := half(n)\nsure(): int := ratio(8, 2)\nby_zero(): int := ratio(8, 0)\nby(k: int): int := ratio(8, k)\nprint(effects of halved)\nprint(effects of sure)\nprint(effects of by_zero)\nprint(effects of by)"), "Pure\nPure\nFail\nFail")
+check("a function changing only a list it made itself is Pure", ran("own_list", "doubled(xs: list<int>): list<int> := xs.map(x => x * 2)\nbuilt(n: int): list<int> := { out: list<int> = []; out.add(n); out }\nprint(effects of doubled)\nprint(effects of built)"), "Pure\nPure")
+# wiki/proof.md "A proof computes and ends": a proof for every type is checked as a pure function too
+check("a proof for every type that may not end is refused naming the chain", matches_of(verified("generic_proof_loop", "loop(): False := loop()\ntheorem oops(T: Sort(u), a: T): False := loop()"), "oops is declared ! Pure but has Div via oops → loop → loop"), ["oops is declared ! Pure but has Div via oops → loop → loop"])
+check("! Pure on an untyped function nothing calls is checked at each type its body takes", ran("untyped_claim", "double(x) ! Pure := x * 2\nprint(effects of double)"), "Pure")
+# a recursion that ends is no Div (wiki/effect.md "Div"): structural, or toward a guarded bound; one that moves away
+# or is mutual is Div, and runs as written
+check("a self-recursion that shrinks toward a guarded base case is Pure", verified("guarded_bound", "fact(n: int): int := if n <= 0 then 1 else n * fact(n - 1)\neffects of fact"), "Pure")
+check("a self-recursion on a field of the case it took apart is Pure", verified("structural_walk", "enum Tree { leaf, node(left: Tree, right: Tree) }\nleaves(t: Tree): int := match t { leaf => 1; node(l, r) => leaves(l) + leaves(r) }\neffects of leaves"), "Pure")
+check("a self-recursion that moves away from its base case is Div and still runs", ran("moving_away", "f(n: int): int := if n == 0 then 1 else f(n + 1)\nprint(effects of f)\nprint(f(0))"), "Div\n1")
+check("a self-recursion shrinking a float toward its base case is Div", ran("float_bound", "f(x: float): float := if x <= 0 then 1.0 else f(x - 1)\nprint(effects of f)"), "Div")
+# a function's effects asked before its callees are typed leave it for the kernel to define once typing is done, so a
+# law computing it still proves
+check("a function whose effects are asked early is still computed by a law", ran("asked_early", "f(n: nat): nat := g(n) + 1\nprint(effects of f)\ng(n: nat): nat := n\nlaw f_two: f(2) == 3 := refl\nprint(f(2))"), "Pure\n3")
+# a write into a value the function made itself, a map or a record of new lists, stays inside it (wiki/effect.md
+# State); a write through a call that gives back what it was given lands in that value
+check("a function filling a map it made itself is no State", lines_with(ran("own_map_built", "squares(n: int): map<int, int> := { m: map<int, int> = {}; for i in 0 upto n { m[i] = i * i }; m }\nprint(effects of squares)"), "State"), 0)
+check("a function filling the lists of a record it made of new lists is Pure", ran("own_record_built", "class Runs { starts: list<int>, ends: list<int> }\nbuilt(n: int): Runs := { r = Runs([], []); r.starts.add(n); r }\nprint(effects of built)"), "Pure")
+check("a function changing what it is given through a call that gives it back has the effect State", ran("call_alias_write", "same(xs: list<int>): list<int> := xs\nthrough(xs: list<int>) := { ys = same(xs); ys.add(1) }\nprint(effects of through)"), "State")
+# wiki/type.md: a type depends only on values computed without acting; a write through an alias or round a call cycle acts
+check("a law over a function changing what it is given through a name of its own is refused", matches_of(ran("alias_law", "grown(xs: list<int>): int := { ys = xs; ys.add(1); #xs }\nlaw g: Equal(int, grown([1]), 2) := Equal.refl(int, 2)"), "a type may depend only on values the program computes without acting"), ["a type may depend only on values the program computes without acting"])
+check("a law over functions that call each other and change what they are given is refused", matches_of(ran("cycle_law", "g(xs: list<int>, k: int): int := if k > 0 then h(xs, k - 1) else { xs.add(1); #xs }\nh(xs: list<int>, k: int): int := g(xs, k)\nlaw c: Equal(int, h([1], 0), 2) := Equal.refl(int, 2)"), "a type may depend only on values the program computes without acting"), ["a type may depend only on values the program computes without acting"])
+# wiki/effect.md, wiki/decidability.md: an axiom has no computation, so what rests on one is Noncomputable; proofs use
+# it, a run, an `if` or a `while` refuses it naming what it rests on, and a function may claim it
+PICK := "axiom pick(n: int): int\nbig(n: int): bool := pick(n) > 2\n"
+check("a function resting on an axiom is Noncomputable", ran("noncomputable_found", PICK + "print(effects of big)"), "Noncomputable")
+check("a run of a Noncomputable function is refused, naming what it rests on", matches_of(ran("noncomputable_run", PICK + "print big(3)"), "resting on big → pick"), ["resting on big → pick"])
+check("an if on a Noncomputable bool is refused, naming what it rests on", matches_of(ran("noncomputable_if", PICK + "if big(3) { print 1 }"), "resting on big → pick"), ["resting on big → pick"])
+check("a while on a Noncomputable bool is refused, naming what it rests on", matches_of(ran("noncomputable_while", PICK + "lower(n: int): int := { k = n; while big(k) { k = k - 1 }; k }\nprint 5"), "resting on big → pick"), ["resting on big → pick"])
+check("a function claiming Pure that rests on an axiom is refused", matches_of(ran("noncomputable_pure", PICK + "same(n: int): bool ! Pure := big(n)\nprint 5"), "has Noncomputable"), ["has Noncomputable"])
+check("a function claiming Noncomputable may choose by a Noncomputable bool", ran("noncomputable_claimed", PICK + "chosen(n: int): int ! Noncomputable := if big(n) { 1 } else { 0 }\nprint 6"), "6")
+check("Classical claims Noncomputable, with a note", ran("noncomputable_classical", PICK + "chosen(n: int): bool ! Classical := big(n)\nprint(effects of chosen)"), "got it: Classical is Noncomputable\nNoncomputable")
+check("a proof speaks of a Noncomputable function", ran("noncomputable_proof", PICK + "law kept(n: int, h: big(n) == yes): big(n) == yes := h\nprint 8"), "8")
+check("a proof resting on an axiom is a proof", ran("noncomputable_axiom_proof", "axiom given(a: Prop): a\nlaw kept(A: Prop): A := given(A)\nprint 9"), "9")
+# `effects of` is answered once every call has settled: a call waiting for its list's item type still counts
+check("effects of a function whose call waits for its types names what the call does", ran("deferred_callee", "g(xs: list<T>): int := 10 ÷ #xs\nf() := g([])\nprint(effects of f)"), "Fail")
+check("a program comparing effects of reads the settled answer", ran("deferred_compared", "g(xs: list<T>): int := 10 ÷ #xs\nf() := g([])\nif (effects of f) == \"Pure\" { print \"pure\" } else { print \"not pure\" }"), "not pure")
+# a function nothing calls whose body admits several types has their effects only per type: the question is refused, naming them
+check("effects of an untyped function nothing calls is refused naming its parameter's types", matches_of(ran("untyped_effects", "doubled(x) := x * 2\nprint(effects of doubled)"), "x may be int"), ["x may be int"])
+# a global is its definer's, whatever it is named: the library's count of a text keeps its cache in a global named counted
+check("a program's global named as a library function's changes no library function's effects, as wap verify finds: a text's count is Pure, char a type", verified("global_named_alike", "global counted = 0\nbump() := { counted += 1 }\nbump()\nsize(t: text) as int := #t\nfirst(t: text) as char := t#1\neffects of size"), "Pure")
+check("a function past its claim by a global's State is refused naming the chain", matches_of(ran("past_claim_global", "global y = 1\nf(): int := y * 2\ng(): int ! Pure := f() + 1\nprint(g())"), "g is declared ! Pure but has State via g → f"), ["g is declared ! Pure but has State via g → f"])
+check("a while counting up to a text's count ends whatever is typed before it, as wap verify finds: no Div", verified("text_counted_loop", "count_up(t: text): int := { i = 0; while i < #t { i += 1 }; i }\neffects of count_up"), "Pure")
+check("a program's function counting into a global only it uses has the effect State", ran("global_counted", "global hits = 0\nbump() := { hits += 1 }\nbump()\nprint(effects of bump)"), "State")
+# wiki/effect.md Div: a call shrinks on an item of a list the given value holds, reached through map
+check("a Tree counted through its children's map ends, as wap verify finds: no Div", verified("tree_count_ends", "enum Tree { leaf, node(children: list<Tree>) }\nnodes(t: Tree): int := match t { leaf => 1; node(children) => 1 + sum(children.map(nodes)) }\neffects of nodes"), "Pure")
+# wiki/effect.md Div: a loop that counts toward a bound ends, also where a second condition may end it sooner
+check("a while counting toward a bound under a second condition ends, whichever part counts, as wap verify finds: no Div", verified("counted_under_condition", "up(n: int, at: int): int := { end = at; while end < n and end != 7 { end += 1 }; end }\nguarded(n: int, at: int, go: bool): int := { end = at; while go and end < n { end += 1 }; end }\neffects of up\neffects of guarded"), "Pure\nPure")
+check("a while under a joined condition computes as it runs, so a law over it is proved by refl", verified("joined_loop_computes", "up(n: int, at: int): int := { end = at; while end < n and end != 7 { end += 1 }; end }\nlaw stops: up(10, 5) == 7 := refl\nlaw runs: up(6, 5) == 6 := refl"), "stops: Proved\nruns: Proved")
+check("reading a text's character may fail and ends, as wap verify finds: no Div", verified("character_read_ends", "first(t: text) as char := t#1\neffects of first"), "Fail")
+# wiki/effect.md "Source query": `effects of f` as a statement beside others; a script's statements are typed once
+check("a function's effects are printed and then shown as the script's last value", ran("effects_printed_then_shown", "twice(n: int): int := n * 2\nprint(effects of twice)\neffects of twice"), "Pure\n\"Pure\"")
+check("a function's effects are asked after a statement reading a top-level variable, as wap verify finds", verified("effects_after_statement", "size = #\"abc\"\nspaces(t: text): int := { n = 0; i = 1; while i <= #t { if t#i == \" \" { n += 1 }; i += 1 }; n }\nprint(spaces(\"a b c\") + size)\neffects of spaces"), "Pure")

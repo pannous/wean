@@ -1,0 +1,14 @@
+/* Proof by a fact (wiki/proof.md "Ways to prove") proves a goal from one of its own hypotheses or what an earlier law
+   concludes, with the law's open premises answered as introduction.wap answers them. */
+use prove.goals
+use prove.introduction
+
+by_fact(goal: Goal) as Term? := {
+	hypothesis = by_hypothesis(goal)
+	if hypothesis is not ø { return hypothesis }
+	for law in laws_of(goal) {
+		proof = applied_law(goal, law, instance => yes, premise => premise_answered(goal, premise))
+		if proof is not ø { return proof }
+	}
+	ø
+}

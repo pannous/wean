@@ -1,0 +1,260 @@
+/* Functions: each function a block defines is placed at the block's start, and its body is emitted at its definition;
+   function values and their captures; calls. */
+
+use folder
+use kernel.opcodes
+use kernel.primitives
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use types.effects
+use core.analyze.effects
+
+# Every module exports these names alongside its functions.
+MAIN_EXPORT := "main"
+RAISED_EXPORT := "raised"
+UNPLACED := "this function was never placed"
+/* the top level but the value shown, which a host runs once for a module a program uses (the name warp's hosts run
+   it by: core/native/driver.warp, web/playground/host.js); main runs it, then shows */
+INIT_EXPORT := "warp/start"
+
+/* A module exports a definition by its id and word, since a dispatching function placed like a definition
+   shares its id, but not its word. */
+export_key(definer: Node) as text := "${definer_id(definer)} ${definer}"
+
+# A parameter of the given type takes the frame's next slot.
+slotted(f: Frame, key: text, type: list<int>, name: text = "") as Placed := {
+	f.slots += [Placed(key, #f.slots, type, [], yes, name)]
+	f.slots.last
+}
+# A function is placed by its signature from the typing stage, so calls can find it before its body is emitted.
+function_placed(form: Define, p: Emission) as Placed := match form {
+	Define(name, parameters, body) => {
+		types = items_of(parameters).map(parameter => parameter_type(parameter, declared_name(name), p))
+		signed = signed_result(declared_name(name), p)
+		function_place = place_key(declared_name(name))
+		if placed_by_key(p.functions, function_place) != ø {
+			refused(name, "the typing stage wrote two definitions of this function for one type")
+		}
+		results = if valued(signed) then [signed] else []
+		placed = filed(p.functions, Placed(function_place, reserved_function(p.m, types, results), signed, types))
+		named_function(p.m, placed.index, header_line(form))
+		word = runtime_word(text(declared_name(name)), items_of(parameters).map(parameter => type_given(parameter)))
+		if word != ø { p.helpers[word!] = placed.index }
+		placed
+	}
+}
+# A function's parameters take the first slots of a new frame, and its body's value is its result.
+function_bodied(form: Define, p: Emission) := match form {
+	Define(name, parameters, body) => {
+		placed = placed_by_key(p.functions, function_key(form)) ?? refused(name, UNPLACED)
+		f = Frame(function: yes)
+		for at in 1 to #placed.parameters {
+			parameter = declared_name(items_of(parameters)#at)
+			slotted(f, place_key(parameter), placed.parameters#at, text(parameter))
+		}
+		f.parameter_count = #f.slots
+		signed = placed.type
+		f.signed = signed
+		loaded = captures_loaded(form, items_of(parameters), p, f)
+		# An axiom has no body or effect; it traps.
+		value = if is_axiom(form) then Code(NEVER, UNREACHABLE) else if computed_once(form, signed) then kept_once(code(body, p, f), signed, p) else code(body, p, f, yes)
+		finished_body = if valued(signed) or value.type == NEVER then value.instructions else dropped(value)
+		bodied(p.m, placed.index, f.slots[f.parameter_count ..].map(slot => slot.type), loaded + finished_body)
+		if p.m.places != ø {
+			named_slots = f.slots.filter(slot => slot.name is not empty)
+			locals = named_slots.map(slot => SourceVariable(slot.name, slot.index, slot.type, slot.index < f.parameter_count))
+			p.m.functions[placed.index - #p.m.imports].variables = locals
+		}
+	}
+}
+/* A constant whose body only computes its value, `SHA256 := sha2_of_32(…)`, is computed at its first read and kept
+   (wiki/charged.md "Needless charging"): no read can tell, its effects being only COMPUTING_EFFECTS' */
+computed_once(form: Define, signed: list<int>) as bool := match form {
+	Define(name, List(items, Bracket.None, separator), body) => valued(signed) and items is empty and only_computes(text_of(fact_of(form, EFFECTS)) ?? return no)
+	_ => no
+}
+only_computes(effects: text) as bool := EFFECT_ORDER.all(effect => effect in COMPUTING_EFFECTS or not effects.contains(text(effect)))
+# the value kept in a global once a flag says it is computed
+kept_once(value: Code, type: list<int>, p: Emission) as Code := {
+	kept = added_global(p.m, type, MUTABLE, default_of(type))
+	computed = added_global(p.m, I32, MUTABLE, i32_const(0))
+	read = instruction(GLOBAL_GET, [kept])
+	Code(type, instruction(GLOBAL_GET, [computed]) + IF + block_type(type) + read + ELSE + value.instructions + instruction(GLOBAL_SET, [kept]) + i32_const(1) + instruction(GLOBAL_SET, [computed]) + read + END)
+}
+# A function kept in place is emitted only where it is taken as a value.
+in_place_function(key: text, p: Emission) as Placed? := {
+	if not p.in_place.has(key) { return ø }
+	definition = p.in_place[key]
+	placed = function_placed(definition, p)
+	function_bodied(definition, p)
+	placed
+}
+# The layout of a function's result as its signature, which the typing stage writes on its name, says: none for ø
+SIGNATURE_LESS := "this function reached the emitter without its signature"
+# A typed function's parameter and result types come from its signature.
+signed_parts(name: Node) as FunctionType := {
+	function_parts(fact_type(fact_of(name, SIGNATURE))) ?? refused(name, SIGNATURE_LESS)
+}
+signed_result(name: Node, p: Emission) as list<int> := result_layout(signed_parts(name).result, p, name)
+/* A value of a type where any holds it: the test whether any holds one, and the code taking it out, cast to the GC
+   type it is held as, a plain value's box opened or its own reference type; at is the code that asks */
+class Held { test: list<int>; taken: list<int> }
+held_in_any(given: Term, at: Node, p: Emission) as Held := {
+	type = erased(given)!
+	word = boxed_word(type)
+	index = if word != ø then box_index(p.m, word!) else if type == FUNCTION_TERM then function_base(p.m) else referenced(layout_of(type, p.m, p.records) ?? []) ?? refused(at, "a value any holds is tested for references and plain values, not this type")
+	opened_box = if word != ø then box_opened(word!, p) else []
+	Held(heap_instruction(REF_TEST, index), heap_instruction(REF_CAST, index) + opened_box)
+}
+# A value held by any is cast to its known type, and a plain value is taken out of its box.
+held_value(type: Term, at: Node, p: Emission) as list<int> := held_in_any(type, at, p).taken
+# A wasm function takes a frame and body, with the body's value as its result; this returns its index.
+function_of(m: WasmModule, parameters: list<list<int>>, body: Code, f: Frame) as int := {
+	results = if valued(body.type) then [body.type] else []
+	added_function(m, parameters, results, f.slots[f.parameter_count ..].map(slot => slot.type), body.instructions)
+}
+
+# A parameter's type comes from the typing stage.
+parameter_type(parameter: Node, function: Node, p: Emission) as list<int> := {
+	known_layout(type_of(declared_name(parameter)), p, function)
+}
+# A call to a function defined by the program or the types module takes arguments of its parameters' types.
+call_code(form: Node, called: Node, arguments: list<Node>, p: Emission, f: Frame, last: bool = no) as Code := {
+	if is_case(called) { return case_value_code(form, called, arguments, p, f) }
+	if (not called is symbol or not names_function(called)) and function_parts(valued_type(called)) != ø {
+		return value_call_code(form, called, arguments, p, f)
+	}
+	kept = kept_prim(called, p)
+	if kept is Prim { return in_place_code(kept, arguments, p, f) }
+	function = called_function(form, called, p)
+	fixed = if names_function(called) then constant_called(p.bodies_of_none.get(defining_key(called)), p) else ø
+	if fixed != ø and (fixed!).type == function.type { return fixed! }
+	if #arguments != #function.parameters {
+		refused(form, "the call gives ${#arguments} arguments, the function takes ${#function.parameters}")
+	}
+	passed = arguments.flat_map(argument => code(argument, p, f).instructions)
+	if last and function.type == f.signed { return Code(NEVER, passed + instruction(RETURN_CALL, [function.index])) }
+	finished(Code(function.type, passed + instruction(CALL, [function.index])))
+}
+/* a call of a function of no parameters whose body is a constant, `LIMIT := 3`, is that constant, a text built once in a
+   global: evaluating a constant again gives the same value (wiki/charged.md), and a text is never changed in place */
+constant_called(body: Node?, p: Emission) as Code? := {
+	given = body ?? return ø
+	constant(given, p.m) ?? constant_global(fixed_text(given, p.m) ?? return ø, p)
+}
+/* A function whose body is only a primitive of its parameters in their order, `byte_at(t, at) := prim array.get_u(t,
+   at)`: a call compiles to its arguments, then the primitive in place, as a
+   built-in's header line keeps its body for an importer (wiki/wasm-representation.md); the function itself is emitted
+   only as a function value. */
+is_in_place(definition: Define) as bool := match definition {
+	Define(name, parameters, body) => match body {
+		Prim(operation, given) => {
+			if not given.all(each => each is symbol) { return no }
+			parameter_words = items_of(parameters).map(parameter => text(declared_name(parameter)))
+			given.map(each => text(each)) == parameter_words
+		}
+		_ => no
+	}
+}
+# the body of a function kept in place, which a call emits as its arguments, then the primitive; ø for any other
+kept_prim(called: Node, p: Emission) as Node? := if names_function(called) and definer_of(called) != ø and p.in_place.has(defining_key(called)) then in_place_body(p.in_place[defining_key(called)]) else ø
+in_place_code(kept: Prim, arguments: list<Node>, p: Emission, f: Frame) as Code := match kept {
+	Prim(operation, given) => primitive_code(kept, operation, arguments, p, f)
+}
+# The primitive takes the type from the function's signature (a generic body's own type is its type variable).
+in_place_body(definition: Define) as Node := match definition { Define(name, parameters, body) => {
+	result = signed_parts(declared_name(name)).result
+	if result == EMPTY_TERM then body else with_fact(body, TYPE, type_fact(result))
+} }
+/* A struct reference passes where a reference to its supertype is taken, a class's instance where a class it
+   extends is taken, and a list<T> where the list base is taken. */
+supertype_passes(given: list<int>, taken: list<int>, m: WasmModule) as bool := {
+	sub = m.supertypes.keys.find(at => given.drop(1) == signed(at)) ?? return no
+	up = [given#1] + signed(m.supertypes[sub])
+	up == taken or supertype_passes(up, taken, m)
+}
+called_function(form: Node, called: Node, p: Emission) as Placed := {
+	if not names_function(called) { refused(form, "the emitter calls functions, not a ${binding_of(called)} yet") }
+	placed_for(p.functions, called) ?? refused(form, UNPLACED)
+}
+/* A module's exports (wiki/wasm-representation.md "Export names"): each function compiled once, by its export key, under its
+   header line written as wap, `add(a: int, b: int = 1) → int`, which tells overloads apart, and under its plain word
+   too where it is the word's one definition in the file or among the exports (a used module's `export`); a dispatcher
+   (core/analyze/dispatch.wap) only under the plain word it dispatches */
+functions_exported(statements: list<Node>, exports: list<text>, p: Emission) := {
+	own = statements.filter(s => is_exported(s, exports) or s is Define and file_of(defined_name(s)) == p.source)
+	# a name is exported once: two instances of one function, `repeats(n: int, block)` given two blocks, share a header
+	named: list<text> = []
+	for definition in statements.filter(s => is_exported(s, exports)) {
+		placed = placed_by_key(p.functions, function_key(definition)) ?? refused(definition, UNPLACED)
+		# The header line comes last; a backtrace shows it as the name.
+		for name in export_names(definition, own) { if not named.contains(name) { exported(p.m, name, FUNCTION_KIND, placed.index); named += [name] } }
+	}
+}
+/* a program without the definitions nothing reaches: from the statements that run, the functions exported and the
+   runtime words the emitter may call, through the definitions each one's code names, so a module holds only what may run */
+reached_only(program: Node, exports: list<text>) as Node := {
+	statements = statements_in(program)
+	defines: map<text, list<Node>> = {}
+	for define in statements.filter(statement => statement is Define) { filed_under(defines, function_key(define), define) }
+	waiting = statements.filter(statement => rooted(statement, exports))
+	reached: map<text, bool> = {}
+	for define in waiting.filter(statement => statement is Define) { reached[function_key(define)] = yes }
+	while waiting is not empty {
+		keys = called_keys(waiting).unique.filter(key => not reached.has(key))
+		for key in keys { reached[key] = yes }
+		waiting = keys.flat_map(key => defines.get(key) ?? [])
+	}
+	refitted(Block(statements.filter(statement => not statement is Define or reached.has(function_key(statement)))), program)
+}
+# whether a statement runs or its definition is a root: exported, or a runtime word; never an axiom or a type-only lambda
+rooted(statement: Node, exports: list<text>) as bool := match statement {
+	Define(name, parameters, body) => not droppable(statement) and (is_exported(statement, exports) or runtime_named(text(declared_name(name))))
+	_ => yes
+}
+is_exported(statement: Node, exports: list<text>) as bool := statement is Define and (exports.contains(export_key(defined_name(statement))) or has_fact(defined_name(statement), EXPORTED_AS))
+# The native console reads these names back apart: extensions/native/run.wap replaced_word.
+export_names(definition: Define, own: list<Node>) as list<text> := {
+	name = plain_word(definition)
+	if has_fact(defined_name(definition), EXPORTED_AS) { return [name] }
+	only_one = #own.filter(other => plain_word(other) == name) == 1
+	alone = only_one and not [MAIN_EXPORT, INIT_EXPORT, MEMORY_EXPORT].contains(name)
+	(if alone then [name] else []) + [header_line(definition)]
+}
+# A definition's plain export word is its name; a dispatcher's is the word it dispatches.
+plain_word(definition: Define) as text := {
+	text(fact_of(defined_name(definition), EXPORTED_AS) ?? defined_name(definition))
+}
+/* Each value is compiled once as the program's own global, under its header line `x: int`; a module using it shares it,
+   and it is exported once however often it is assigned. */
+values_exported(program: Node, exports: list<text>, p: Emission) := {
+	globals: map<text, int> = {}
+	for name in defined_values(program).filter(name => exports.contains(export_key(name))) {
+		globals[value_header(name)] = (placed_for(p.globals, name) ?? refused(name, "this value was never placed")).index
+	}
+	for header in globals.keys { exported(p.m, header, GLOBAL_KIND, globals[header]) }
+}
+/* the names that define the program's globals, wherever their assignment stands (the last statement's in the print
+   of its value) */
+defined_values(n: Node) as list<Node> := match n {
+	Set(place, value) => {
+		name = declared_name(place)
+		# a global holding a proof has no run-time form, as no place holds one (places.wap)
+		global_defined = not is_foreign_value(n) and is_bound(name, Global) and has_fact(name, DEFINER) and not in_prop(valued_type(name))
+		(if global_defined then [name] else []) + defined_values(value)
+	}
+	_ => direct_parts(n).flat_map(defined_values)
+}
+# A value's header line has the form `x: int`.
+value_header(name: Node) as text := "${name}: ${type_text(type_of(name))}"
+# A function instance's header line contains the types from the typing stage.
+header_line(definition: Define) as text := match definition { Define(name, parameters, body) => {
+	result = signed_parts(declared_name(name)).result
+	if is_value_defined(definition) { return "${declared_name(name)}: ${type_text(result)}" }
+	# a result naming the parameters, `holds` of `assert(holds: bool): holds`, as written: its term knows them by variables only
+	if result.holds_free { return "${signature_text(declared_name(name), items_of(parameters), ø, EXPORT_ARROW)} ${EXPORT_ARROW} ${code_written(declared_type(name)!)}" }
+	signature_text(declared_name(name), items_of(parameters), if result == EMPTY_TERM then ø else result, EXPORT_ARROW)
+} }

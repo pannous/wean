@@ -1,0 +1,81 @@
+# the forms wiki/proof.md and wiki/enum.md "The recursor" show that wap does not build yet: each red line is a to-do,
+# fixed by building the form
+use test.check
+
+double(n: nat): nat := match n { zero => 0; successor(k) => double(k) + 2 }
+law double(n) == n + n
+enum Even: nat -> Prop { zero: Even(0), step(e: Even(n)): Even(n + 2) }
+law double_even(n: nat): Even(double(n)) :=
+	match n { zero => Even.zero; successor(k) => Even.step(double_even(k)) }
+check("a law's proof is a function giving a proof for each value", type of double_even(3), Even(6))
+law double_three: double(3) == 6 := refl
+law add_zero(a: int): a + 0 == a
+law add_commutes(a: int, b: int): a + b == b + a
+law swap(a: int, b: int): a + b + 0 == b + a := by add_zero, add_commutes
+law swap_steps(a: int, b: int): a + b + 0 == b + a := chain
+	a + b + 0 ==
+		a + b       by add_zero ==
+		b + a       by add_commutes
+check("a proved law is used by calling it", type of add_commutes(1, 2), (1 + 2 == 2 + 1))
+check("a chain of steps proves its statement, each step by its own law", type of swap_steps(1, 2), (1 + 2 + 0 == 2 + 1))
+law swap_held(a: int, b: int): a + b + 0 == b + a := {
+	turned: a + b + 0 == b + a = by add_zero, add_commutes
+	turned
+}
+check("a by in a let proves the statement its name is declared", type of swap_held(1, 2), (1 + 2 + 0 == 2 + 1))
+# a by names a law of the types module as it names the program's own (types/logic.wap and_swap)
+law swapped(a: Prop, b: Prop, h: And(a, b)): And(b, a) := by and_swap
+check("a by names a law the program does not define", type of swapped, type of and_swap)
+law hard(n: nat): n * n >= n := unproven
+check("axioms of a law proved without any", axioms of double_even, [])
+check("axioms of an unproven law", axioms of hard, [hard])
+check("a recursor computes like the match it makes", nat.recursor(0, (k, double_k) => double_k + 2, 3), 6)
+recursive_double(n: nat): nat := nat.recursor(0, (k, double_k) => double_k + 2, n)
+enum Light { red, green }
+check("a recursor called through its type is that type's, with another enum's in scope", Light.recursor(10, 20, Light.green) + nat.recursor(0, (k, double_k) => double_k + 2, 3), 26)
+check("a function by its recursor", recursive_double(3), 6)
+# a word's wrapping axioms are facts the linear prover uses unnamed (card v2-v3-check-facts; wiki/number.md)
+law added_alike(a: i64, b: i64): a + b == b + a
+check("an i64 law proved through i64_add_wraps without a `by`", axioms of added_alike, [i64_add_wraps])
+
+divided(a: int, b: int, nonzero: b != 0 = by auto): int := a ÷ b
+check("a call leaves a parameter's proof to the provers, at the arguments before it", divided(7, 2), 3)
+seven_halved(): int := divided(7, 2)
+check("a call leaves a parameter's proof to the provers, at the arguments before it", seven_halved(), 3)
+seven_by(b: int): int := divided(7, b)
+check("a call's proof the provers cannot give is checked when the program runs", seven_by(2), 3)
+seven_given(b: int, h: b != 0): int := divided(7, b, h)
+check("a hypothesis is a proof a call of the same statement takes", seven_given(2, by auto), 3)
+first_of(xs: list<T>, nonempty: #xs > 0 = by auto): T := xs#1
+first_three(): int := first_of([3, 4])
+check("a generic function's call leaves its proof to the provers as any call does", first_three(), 3)
+at_index(xs: vector(int, n), i: int, inside: i < n = by auto): int := xs#i
+second_of_three(): int := at_index([5, 6, 7], 2)
+check("a call's proof may name a letter its arguments' types give", second_of_three(), 6)
+# a condition of two comparisons joined by and is computed too (wiki/type.md "Proved or checked", step 4)
+both_divided(a: int, b: int, positive: b > 0 and a > 0 = by auto): int := a ÷ b
+check("a joined condition the run can compute is checked when the program runs", both_divided(8, 2), 4)
+# a class's word, promised while its types are read, is kept by its block: a law over it rests on nothing
+class Spot { x: int; y: int }
+law spot_x: Spot{x: 1, y: 2}.x == 1 := refl
+check("axioms of a law over a class", axioms of spot_x, [])
+law zero_added: ∀ nat: it + 0 == it
+check("a for over a type without a name binds it", axioms of zero_added, [])
+type Z5 = 0 ... 4
+law one_neutral: ∀ Z5: it * 1 == it := refl
+check("a law over a finite type whose proof is refl is proved by running it", axioms of one_neutral, [])
+check("a statement over a finite type runs", ∀ Z5: it * 1 == it, yes)
+class Pair5 { a: Z5; b: Z5 }
+law swapped_sum: ∀ Pair5: it.a + it.b == it.b + it.a
+check("a law over a class of finite fields is proved without a written proof", axioms of swapped_sum, [])
+# a case's shape holds its enum's values of that case, a condition only the run decides and never an axiom: a law over it rests on nothing
+enum Figure { Circle(radius: int), Square(side: int) }
+sides(c: Circle): int := 0
+law round_sides(c: Circle): sides(c) == 0 := refl
+check("axioms of a law over a case's shape", axioms of round_sides, [])
+# a case's shape tests its pattern: a value its case builds enters it by computing, and a field read of it is that case's field
+area(c: Circle) as int := c.radius * c.radius
+law circle_area: area(Circle(2)) == 4 := refl
+check("a law calling a function of a case's shape with a value of that case is proved by refl", axioms of circle_area, [])
+shapeless: Figure = Circle(5)
+check("a value of the enum is tested for the case's shape when the program runs", area(shapeless), 25)

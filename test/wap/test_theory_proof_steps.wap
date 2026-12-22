@@ -1,0 +1,180 @@
+# Paper-style proof steps (wap/extensions/proof_steps.wap): unnamed laws, `assume`, `statement by reason`,
+# `<law> of <arg>`, `∃k:int`, `∃a,b:int ... ∧ ...`, `contradiction of assumption`, `☑`, and the √2 proof.
+use test.check
+use test.wap.scripted
+
+# 1. Unnamed law with statement as label
+check("unnamed law reports its statement text", verified("unnamed_law", "law 2 + 2 == 4 := refl"), "2 + 2 == 4: Proved")
+
+# 2. assume + statement by reason + contradiction of assumption + ☑
+ASSUME_SRC := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+axiom q_absurd(x: int, h: Q(x)): False
+law not(P(1)) :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by q_absurd
+    contradiction of assumption P(1)
+    ☑
+"
+check("assume, statement by reason, contradiction of assumption, and ☑ prove not P(1)", lines_with(verified("assume_contradiction", ASSUME_SRC), "not(P(1)): Proved, rests on "), 1)
+
+# 3. <law> of <arg> supplying a value parameter to a law
+OF_SRC := "use logic
+axiom mul_law(c: int, a: int, b: int, h: a == b): a * c == b * c
+law scaled(a: int, b: int, h: a == b): a * 3 == b * 3 :=
+    a * 3 = b * 3 by mul_law of 3
+"
+check("law of arg supplies the value parameter in a proof step", lines_with(verified("law_of_arg", OF_SRC), "scaled: Proved, rests on mul_law"), 1)
+
+# 4. Single existential ∃k:int unpacked via Exists.witness with dependent field type + by inside arm
+EX1_SRC := "use logic
+axiom two_x_is_even(x: int, y: int, h: x == 2 * y): even(x)
+axiom definition_of_even(n: int, h: even(n)): Exists(int, (k: int) => Equal(bool, n == 2 * k, yes))
+law even_roundtrip(n: int, h: even(n)): even(n) :=
+    ∃k:int n = 2k by definition_of_even
+    even n by two_x_is_even
+"
+check("∃k:int unpacks witness and dependent hypothesis into scope", lines_with(verified("ex_single", EX1_SRC), "even_roundtrip: Proved, rests on "), 1)
+
+# 5. Multi-binder existential with conjunction ∃a,b:int ... ∧ ...
+EX2_SRC := "use logic
+axiom p(a: int, b: int): Prop
+axiom q(a: int, b: int): Prop
+axiom make_pair(): Exists(int, (a: int) => Exists(int, (b: int) => And(p(a, b), q(a, b))))
+axiom use_both(a: int, b: int, hp: p(a, b), hq: q(a, b)): False
+law no_pair: False :=
+    ∃a,b:int p(a, b) ∧ q(a, b) by make_pair
+    false by use_both
+"
+check("∃a,b:int with ∧ unpacks both witnesses and projects conjuncts", lines_with(verified("ex_multi_and", EX2_SRC), "no_pair: Proved, rests on "), 1)
+
+# 6. Full √2 irrationality proof
+SQRT2_SRC := "use logic
+" +
+    "infix operator ∣(d: int, n: int): bool := n % d == 0
+" +
+    "axiom coprime(a: int, b: int): Prop
+" +
+    "axiom Real: Type
+" +
+    "enum NumberSet { ℕ, ℤ, ℚ, ℝ }
+" +
+    "axiom in(x: Real, set: NumberSet): Prop
+" +
+    "axiom √(n: int): Real
+" +
+    "axiom /(a: int, b: int): Real
+" +
+    "axiom ==(a: Real, b: Real): bool
+" +
+    "axiom ==(a: int, b: Real): bool
+" +
+    "axiom reduced_fraction(x: Real, h: x ∈ ℚ): Exists(int, (a: int) => Exists(int, (b: int) => And(Equal(bool, x == a / b, yes), coprime(a, b))))
+" +
+    "axiom squaring(n: int, a: int, b: int, h: √n == a / b): n == a² / b²
+" +
+    "axiom multiplication(c: int, n: int, a: int, h: n == a² / c): a² == n * c
+" +
+    "axiom two_x_is_even(x: int, y: int, h: x == 2 * y): even(x)
+" +
+    "axiom even_square(x: int, h: even(x²)): even(x)
+" +
+    "axiom definition_of_even(n: int, h: even(n)): Exists(int, (k: int) => Equal(bool, n == 2 * k, yes))
+" +
+    "axiom substitution(y: int, k: int, a: int, h: a² == y, hk: a == 2 * k): 4 * k² == y
+" +
+    "axiom cancellation(c: int, x: int, y: int, h: c * c * y == c * x, nonzero: c != 0): x == c * y
+" +
+    "axiom even_divisor(n: int, h: even(n)): 2 ∣ n
+" +
+    "axiom common_factor(a: int, b: int, h: coprime(a, b), ha: 2 ∣ a, hb: 2 ∣ b): False
+" +
+    "law √2 ∉ ℚ :=
+" +
+    "    assume √2 ∈ ℚ
+" +
+    "    ∃a,b:int √2 = a/b ∧ coprime(a, b) by reduced_fraction
+" +
+    "    2 = a²/b² by squaring
+" +
+    "    a² = 2 * b² by multiplication of b²
+" +
+    "    even a² by two_x_is_even
+" +
+    "    even a by even_square
+" +
+    "    ∃k:int a = 2k by definition_of_even
+" +
+    "    4 * k² = 2 * b² by substitution
+" +
+    "    b² = 2 * k² by cancellation of 2
+" +
+    "    even b² by two_x_is_even
+" +
+    "    even b by even_square
+" +
+    "    2 ∣ a by even_divisor
+" +
+    "    2 ∣ b by even_divisor
+" +
+    "    false by common_factor
+" +
+    "    contradiction of assumption √2 ∈ ℚ
+" +
+    "    ☑
+"
+check("full √2 irrationality proof verifies in the kernel", lines_with(verified("sqrt2_full", SQRT2_SRC), "√2 ∉ ℚ: Proved, rests on "), 1)
+
+# 7. Negative refusal tests: bad reason & unproved contradiction are refused
+BAD_REASON := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom unrelated(x: int, h: Q(x)): Q(x)
+law bad(h: P(1)): Q(1) :=
+    Q(1) by unrelated
+"
+check("step with a reason that does not prove the statement is refused", refused_by(verified("bad_step_reason", BAD_REASON)), "refused by proof")
+
+BAD_CONTRADICTION := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+law not(P(1)) :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by p_to_q
+    contradiction of assumption P(1)
+    ☑
+"
+check("contradiction step whose false is not proved is refused", refused_by(verified("bad_contradiction", BAD_CONTRADICTION)), "refused by proof")
+
+# 8. The law's own statement is what the steps must prove: an assume/contradiction body proves only not A
+FALSE_CLAIM := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+axiom q_absurd(x: int, h: Q(x)): False
+law 2 + 2 == 5 :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by q_absurd
+    contradiction of assumption P(1)
+    ☑
+"
+check("a law claiming more than its contradiction proves is not proved", lines_with(verified("false_claim", FALSE_CLAIM), "2 + 2 == 5: Proved"), 0)
+OTHER_ASSUMPTION := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+axiom q_absurd(x: int, h: Q(x)): False
+law not(Q(7)) :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by q_absurd
+    contradiction of assumption Q(7)
+    ☑
+"
+check("a contradiction of another assumption than the one assumed is not proved", lines_with(verified("other_assumption", OTHER_ASSUMPTION), "not(Q(7)): Proved"), 0)

@@ -1,0 +1,14 @@
+# lib/wagi.wap: a program's routes answering one request the WAGI way, written as CGI writes it
+use wagi
+use router
+use test.check
+get "/teapot" {
+	status 418
+	header "X-Wap" "brewed"
+	"short and stout"
+}
+get "/data" { {n: 1} }
+check("an answer is written as CGI writes it: status, headers, a blank line, the body", cgi_text(answer_of(Request("GET", "/teapot"))), "Status: 418\nContent-Type: text/plain; charset=utf-8\nX-Wap: brewed\n\nshort and stout")
+check("a map answers as JSON the CGI way", cgi_text(answer_of(Request("GET", "/data"))), "Status: 200\nContent-Type: application/json\n\n{\"n\":1}")
+check("a path no route takes is written as 404", cgi_text(answer_of(Request("GET", "/nowhere"))).starts_with("Status: 404\n"), yes)
+check("without a request in the environment the request is GET /", [wagi_request().method, wagi_request().path], ["GET", "/"])

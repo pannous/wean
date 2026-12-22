@@ -1,0 +1,116 @@
+/* What a function says of itself (wiki/reflection.md "Functions"): `area.signature`, `area.doc`, `area.body`, `help(area)`
+   are each one constant, written from the definition as the program has it, so nothing of it is kept when the program
+   runs. Typing asks it here where nothing else defines the word (core/analyze/calls.wap reflected). */
+use kernel.forms
+use types.operators
+use core.stage
+use core.bindings
+use core.errors
+use core.language
+use core.parse.lexemes
+use core.parse.cascade
+use core.parse.reader
+use core.pipeline
+use core.type_notation
+use core.analyze.types
+use core.analyze.calls
+
+functions_reflected(language: Language) := { REFLECTION.answer = (definition: Signature, word: text, s: TypingState) => answer(language, definition, word, s) }
+
+answer(language: Language, definition: Signature, word: text, s: TypingState) as Node? := {
+	written = written_definition(language, definition.definer) ?? return ø
+	doc = doc_of(written).split("\n").filter(line => line != "")
+	source = () => Text(written_from(written, written.statement))
+	answers = {
+		name: () => Text(definition.name),
+		params: () => data_list(parameter_texts(definition, s).map(name => Text(name))),
+		signature: () => Text(signature_text(definition, s)),
+		return_type: () => Text(result_text(definition, s)),
+		doc: () => Text(lines_of(doc)),
+		body: () => Text(written_from(written, body_written(written.statement))),
+		definition: source,
+		dump: source,
+		full: () => Text(lines_of(doc.map(line => "${COMMENT_MARK} ${line}") + [text(source())])),
+		help: () => Text(lines_of((if text(source()).starts_with("class ") then class_lines(definition, s) else [definition.name + signature_text(definition, s)]) + doc))
+	}
+	if word == "reflection_words" { return data_list(answers.keys.map(name => Text(name))) }
+	told = answers.get(word) ?? return ø
+	told()
+}
+lines_of(lines: list<text>) as text := lines.join("\n")
+# a class by its constructor: its name, then the words its class rule lists as `fields` and `methods` (sugar/records.wap)
+class_lines(constructor: Signature, s: TypingState) as list<text> := {
+	listed = ["fields", "methods"].map(word => {
+		lister = definitions_named(word, s).find(d => #d.parameters == 1 and type_text(d.parameters#1) == constructor.name)
+		names = if lister == ø then [] else nodes_in(body_written(define_of(lister!, s))).filter(n => n is Text).map(n => text(n))
+		if names is empty then "" else "${word}: ${names.join(" ")}"
+	})
+	["class ${constructor.name}"] + listed.filter(line => line != "")
+}
+/* a definition as its file writes it: the statement whose words hold the definer's place, the file's reader, and where
+   the statement ends in it */
+class SourceCut { statement: Node; file: Reader; end: int }
+written_definition(language: Language, definer: Node) as SourceCut? := {
+	file = file_of(definer) ?? return ø
+	statement = top_level_statements(operated_file(language, file)).find(statement => nodes_in(statement).any(n => same_declaration(definer, n))) ?? return ø
+	source = read(file)
+	r = Reader{ code: source.codepoints, n: #source.codepoints, told: line => language.unparsed.get(file) ?? {}, lines: source.split("\n") }
+	SourceCut(statement, r, statement_end(r, statement))
+}
+/* where a statement ends, the comments after it left out: the reader reads on from its first word to the separator that
+   parts it from the next, past its last word and outside every bracket */
+statement_end(r: Reader, statement: Node) as int := {
+	r.line = places_in(statement).map(at => at.line).min
+	r.line_start = offset_of(r, Position(r.line, 1))
+	r.at = start_of(r, statement)
+	last = places_in(statement).map(at => offset_of(r, at)).max
+	end = r.at
+	while r.at < r.n and r.error == "" {
+		count = #r.tokens
+		read_token(r)
+		if #r.tokens > count {
+			if r.at > last and r.opened is empty and r.tokens.last.kind == LexemeKind.Separator { return end }
+			if slice_of(r, r.at - 1, r.at).trim() != "" { end = r.at }
+		}
+	}
+	end
+}
+places_in(code: Node) as list<Position> := nodes_in(code).map(n => position_of(n)).compact()
+start_of(r: Reader, code: Node) as int := places_in(code).map(at => offset_of(r, at)).min
+offset_of(r: Reader, at: Position) as int := r.lines.take(at.line - 1).map(line => #line + 1).sum() + at.column - 1
+# a part of the definition up to its end, as written
+written_from(written: SourceCut, part: Node) as text := slice_of(written.file, start_of(written.file, part), written.end)
+body_written(statement: Node) as Node := direct_parts(match statement { Key(called, Op.None, parts) => parts; _ => statement }).last
+
+# `(width:int, height:int) -> int`, a parameter or a result whose type nothing says by its name alone
+signature_text(definition: Signature, s: TypingState) as text := {
+	names = parameter_texts(definition, s)
+	parameters = (1 to #names).map(at => if definition.parameters#at == ø then names#at else "${names#at}:${type_text(definition.parameters#at)}")
+	result = result_text(definition, s)
+	"(${parameters.join(", ")})" + (if result == "" then "" else " ${FUNCTION_ARROW} ${result}")
+}
+# the result's type, as written or as the body gives it at the one type its parameters have; "" where neither says it
+result_text(definition: Signature, s: TypingState) as text := {
+	if definition.result != ø { return type_text(definition.result) }
+	types = implied_types(definition, s)
+	result = if #types == 1 then function_typed(definition, types#1, s, definition.definer).result else ø
+	if result == ø then "" else type_text(result)
+}
+
+/* a function's doc: the comment lines right above its name, else the text its body starts with, more code after it; ""
+   for none, as after a blank line, which the reader keeps as an empty comment (core/parse/lexemes.wap) */
+doc_of(written: SourceCut) as text := {
+	above: list<text> = []
+	for line in said_above(written).split("\n") { if line == "" { above = [] } else { above.add(line) } }
+	if above is not empty { return lines_of(above.map(line => line.trim()[#COMMENT_MARK ..].trim())) }
+	match body_written(written.statement) {
+		List(items, Curly, separator) => match items { [Text(said), next, ..] => said; _ => "" }
+		_ => ""
+	}
+}
+# the comments and blank lines above the statement, which its first word carries
+said_above(written: SourceCut) as text := {
+	start = start_of(written.file, written.statement)
+	words = nodes_in(written.statement).filter(n => position_of(n) != ø and offset_of(written.file, position_of(n)!) == start)
+	words.map(n => text_of(fact_of(n, COMMENT))).compact().join("\n")
+}

@@ -1,0 +1,186 @@
+/* `wap verify --lean out.lean
+   program.wap` writes the kernel's accepted declarations in order as Lean source (notes/theory.md "A second opinion").
+   A Lean install checks the source independently of wap's kernel. Each term is fully explicit: every constant has `@`
+   and its levels, every binder has its type, and each bound variable has its depth as its name, `«$3»`. wap's counts,
+   Equal and quotients use Lean's Nat, Eq and Quot, so number literals stay literals. The file omits their declarations,
+   and Lean refuses uses that differ from Lean's shape. The file leaves out declarations that hold a text literal,
+   or use one that does, and names them in a comment at the end. */
+use kernel.terms
+use kernel.environment
+use kernel.magnitude
+use kernel.recursors
+use kernel.counting
+use kernel.equality
+use kernel.quotients
+use kernel.show
+
+# Lean's options allow a type in any universe, as Lean's PUnit is, and disable lints for explicit terms.
+LEAN_HEADER := "set_option autoImplicit false\nset_option bootstrap.inductiveCheckResultingUniverse false\nset_option linter.all false\nnamespace Wap\n"
+LEAN_FOOTER := "end Wap\n"
+# Map wap's names to Lean's own words.
+class Own { wap: text; lean: text }
+LEAN_OWN := [Own(COUNT, "Nat"), Own(COUNT_ZERO, "Nat.zero"), Own(COUNT_SUCCESSOR, "Nat.succ"), Own(recursor_name(COUNT), "Nat.rec"), Own(EQUAL, "Eq"), Own(REFL, "Eq.refl"), Own(recursor_name(EQUAL), "Eq.rec"), Own(QUOTIENT, "Quot"), Own(QUOTIENT_OF, "Quot.mk"), Own(QUOTIENT_LIFT, "Quot.lift"), Own(QUOTIENT_INDUCT, "Quot.ind")]
+lean_own(name: text) as text? := {
+	own = LEAN_OWN.find(own => own.wap == name) ?? return ø
+	own.lean
+}
+# Lean names a type's recursor with this suffix after the type's name.
+LEAN_RECURSOR := ".rec"
+# Each declaration's kind determines the start of its Lean source.
+AXIOM_WORD := "axiom"
+DEFINITION_WORD := "noncomputable def"
+THEOREM_WORD := "theorem"
+OPAQUE_WORD := "noncomputable opaque"
+# These describe why a declaration is left out.
+TEXT_LEFT_OUT := "holds a text literal"
+CASE_NAME_LEFT_OUT := "a case not named under its type"
+
+/* The export holds the environment, the names of declarations left out so far with their reasons, and the types of
+   the block being written, which its cases name without levels. */
+class LeanExport {
+	e: Environment
+	lines: list<text> = []
+	left_out: map<text, text> = {}
+	block_types: list<text> = []
+	visited: map<text, bool> = {}
+}
+
+# Write the declarations an environment accepted as a Lean file.
+lean_written(e: Environment) as text := {
+	x = LeanExport(e)
+	for id in 1 to #e.log { needs_written(e, x, id) }
+	left = x.left_out.keys.map(name => "-- left out: ${name}, ${x.left_out[name]}\n").join("")
+	LEAN_HEADER + x.lines.join("") + LEAN_FOOTER + left
+}
+/* A declaration is written after the ones it names, as Lean reads a file in order: the environment fills an assumed
+   name in its place, so a declaration can stand before what it names. */
+needs_written(e: Environment, x: LeanExport, id: int) := {
+	d = declared_at(e, id) ?? return
+	if x.visited.has(d.name) or lean_own(d.name) != ø { return }
+	x.visited[d.name] = yes
+	for named in named_constants(d) { needs_written(e, x, constant_id(named)) }
+	x.block_types = []
+	written = try declaration_lean(e, x, d) catch (refusal: text) {
+		x.left_out[d.name] = refusal.message
+		return
+	}
+	if written != "" { x.lines += [written] }
+}
+# the constants a declaration's type, value or block cases name
+named_constants(d: Declaration) as list<Term> := constants_in(d.type) + match d.kind {
+	Defined(value) => constants_in(value)
+	Theorem(value) => constants_in(value)
+	Opaque(value) => constants_in(value)
+	Inductive(facts) => facts.block.types.flat_map(type => type.cases.flat_map(case => constants_in(case.type)))
+	_ => []
+}
+
+# Write a declaration as Lean source; its type's block or Lean writes a case, recursor or quotient part.
+declaration_lean(e: Environment, x: LeanExport, d: Declaration) as text := match d.kind {
+	Axiom => "${AXIOM_WORD} ${named(d.name, d.levels)} : ${lean_term(x, d.type, 0)}\n"
+	Defined(value) => valued_lean(x, DEFINITION_WORD, d, value)
+	Theorem(value) => valued_lean(x, THEOREM_WORD, d, value)
+	Opaque(value) => valued_lean(x, OPAQUE_WORD, d, value)
+	Row(operation) => "${AXIOM_WORD} ${named(d.name, d.levels)} : ${lean_term(x, d.type, 0)}\n"
+	Inductive(facts) => if facts.block.types#1.name == d.name then block_lean(x, facts) else ""
+	_ => ""
+}
+valued_lean(x: LeanExport, word: text, d: Declaration, value: Term) as text := "${word} ${named(d.name, d.levels)} : ${lean_term(x, d.type, 0)} :=\n  ${lean_term(x, value, 0)}\n"
+
+/* An inductive block: its types in one `mutual` group, each over the block's parameters, named by depth as every
+   binder is; a structure, one case of fields and no indices, as a `structure`, so a projection reads its fields by place */
+block_lean(x: LeanExport, facts: InductiveFacts) as text := {
+	block = facts.block
+	x.block_types = type_names(block)
+	if facts.structure and binders_counted(block.types#1.cases#1.type) > block.parameters {
+		return structure_lean(x, block)
+	}
+	types = block.types.map(type => type_lean(x, block, type))
+	if #types == 1 then types#1 else "mutual\n${types.join("")}end\n"
+}
+type_lean(x: LeanExport, block: InductiveBlock, type: BlockType) as text := {
+	header = parameters_lean(x, type.type, block.parameters)
+	cases = type.cases.map(case => "  | ${case_word(type.name, case.name)} : ${lean_term(x, body_under(case.type, block.parameters), block.parameters)}\n")
+	"inductive ${named(type.name, block.levels)}${header.binders} : ${lean_term(x, header.rest, block.parameters)} where\n${cases.join("")}"
+}
+structure_lean(x: LeanExport, block: InductiveBlock) as text := {
+	type = block.types#1
+	case = type.cases#1
+	header = parameters_lean(x, type.type, block.parameters)
+	fields = parameters_lean(x, body_under(case.type, block.parameters), binders_counted(case.type) - block.parameters, block.parameters)
+	"structure ${named(type.name, block.levels)}${header.binders} : ${lean_term(x, header.rest, block.parameters)} where\n  ${case_word(type.name, case.name)} ::${fields.binders}\n"
+}
+# Lean places a case's own word, the last part of its name, under its type's name.
+case_word(type: text, case: text) as text := if case.starts_with(type + ".") then quoted_name(case.split(type + ".").drop(1).join(type + ".")) else raise CASE_NAME_LEFT_OUT
+
+# Write a function type's first binders as Lean binders, ` («$0» : nat)`, from a depth, and return the remaining type.
+class Binders { binders: text; rest: Term }
+parameters_lean(x: LeanExport, type: Term, count: int, depth: int = 0) as Binders := {
+	if count == 0 { return Binders("", type) }
+	match type.shape {
+		Pi(binder, domain, body) => {
+			inner = parameters_lean(x, body, count - 1, depth + 1)
+			Binders(" (${bound_name(depth)} : ${lean_term(x, domain, depth)})${inner.binders}", inner.rest)
+		}
+		_ => Binders("", type)
+	}
+}
+
+/* Write a term as Lean source at a depth, its count of surrounding binders: a constant with `@` and levels, and
+   an application as one call of its head. */
+lean_term(x: LeanExport, t: Term, depth: int) as text := match t.shape {
+	Bound(index) => bound_name(depth - 1 - index)
+	Free(id) => raise "a free variable is no part of an accepted statement"
+	Sort(level) => "Sort ${level_lean(level)}"
+	Constant(name, levels, id) => constant_lean(x, (declared_at(x.e, id) ?? raise "names a declaration taken back").name, levels)
+	Apply(function, argument) => "(${applied_lean(x, t, depth).join(" ")})"
+	Lambda(binder, domain, body) => "(fun (${bound_name(depth)} : ${lean_term(x, domain, depth)}) => ${lean_term(x, body, depth + 1)})"
+	Pi(binder, domain, body) => "((${bound_name(depth)} : ${lean_term(x, domain, depth)}) → ${lean_term(x, body, depth + 1)})"
+	LetIn(binder, type, value, body) => "(let ${bound_name(depth)} : ${lean_term(x, type, depth)} := ${lean_term(x, value, depth)}; ${lean_term(x, body, depth + 1)})"
+	Numeral(value) => "(nat_lit ${value})"
+	Large(value) => "(nat_lit ${digits(value)})"
+	Quoted(value) => raise TEXT_LEFT_OUT
+	Projection(structure, field, of) => projection_lean(x, structure, field, lean_term(x, of, depth), depth)
+}
+/* A field of a structure is read by its place; Lean reads by place only a type alone in its block with no field of
+   itself, so a field of any other type of one case is read by a match on that case, its fields named from the depth */
+projection_lean(x: LeanExport, structure: Term, field: int, of: text, depth: int) as text := {
+	if structure_facts(x.e, structure) != ø { return "(${of}).${field}" }
+	facts = one_case_facts(x.e, structure) ?? raise "reads a field of a type of more than one case"
+	parameters = facts.block.parameters
+	case = facts.block.types#type_place(facts, structure).cases#1
+	pattern = (1 to binders_counted(case.type)).map(place => if place <= parameters then "_" else bound_name(depth + place - parameters - 1))
+	"(match ${of} with | @${lean_name(case.name)} ${pattern.join(" ")} => ${bound_name(depth + field - 1)})"
+}
+# Write an application's head and its arguments in order.
+applied_lean(x: LeanExport, t: Term, depth: int) as list<text> := ([head(t)] + arguments(t)).map(part => lean_term(x, part, depth))
+constant_lean(x: LeanExport, name: text, levels: list<Level>) as text := {
+	if x.left_out.has(name) { raise "uses ${name}, which is left out" }
+	written = lean_own(name) ?? (if name.ends_with(RECURSOR) then lean_name(name.split(RECURSOR)#1) + LEAN_RECURSOR else lean_name(name))
+	if levels is empty or x.block_types.contains(name) then "@${written}" else "@${written}.{${levels.map(level_lean).join(", ")}}"
+}
+bound_name(depth: int) as text := "«$${depth}»"
+
+# Write a level as Lean does: a count of successors on a parameter, `(u+2)`, or a number.
+level_lean(level: Level) as text := match level {
+	Zero => "0"
+	Successor(of) => successors_lean(of, 1)
+	Max(left, right) => "(max ${level_lean(left)} ${level_lean(right)})"
+	Imax(left, right) => "(imax ${level_lean(left)} ${level_lean(right)})"
+	Parameter(name) => quoted_name(name)
+}
+successors_lean(level: Level, count: int) as text := match level {
+	Successor(of) => successors_lean(of, count + 1)
+	Zero => "${count}"
+	_ => "(${level_lean(level)}+${count})"
+}
+
+# Write a declared name with its level parameters, `«nat»`, `«identity».{«u»}`.
+named(name: text, levels: list<text>) as text := if levels is empty then lean_name(name) else "${lean_name(name)}.{${levels.map(quoted_name).join(", ")}}"
+/* Write a name for Lean with each part between dots quoted, so any wap word is one part. An operator's name with a dot
+   of its own, `..`, is one part. */
+lean_name(name: text) as text := {
+	parts = name.split(".")
+	if parts.any(part => part == "") then quoted_name(name) else parts.map(quoted_name).join(".")
+}
+quoted_name(part: text) as text := "«${part}»"

@@ -1,0 +1,169 @@
+/* The tokens of a phrase as the operator stage reads them (core/parse/operators.wap): each item with whether it touches
+   its neighbours, a glued run of glyphs joined to the longest spelling the operator table knows (`=` `>` is `=>`), and
+   an operator glued to the brackets after it called like any `f(x)`. */
+use core.parse.operator_table
+use core.parse.atoms
+use core.errors
+use core.stage
+use kernel.forms
+use types.operators
+use core.language
+
+/* A phrase item records whether it touches the items before and after it without a blank between them,
+   and whether it names something where an operator cannot stand (names_marked). */
+class Spaced { item: Node, glued_before: bool, glued_after: bool, named: bool = no }
+
+# A space phrase contributes each item of a glued run as a separate token.
+tokens_of(language: Language, items: list) as list := {
+	tokens = []
+	for item in items {
+		match item {
+			List(run, Bracket.None, Separator.None) => (tokens += glued_tokens(language, run))
+			_ => tokens.add(Spaced(item, no, no))
+		}
+	}
+	tokens
+}
+
+# A glued run joins adjacent glyphs into the longest operator the table knows (`=` `>` is `=>`).
+glued_tokens(language: Language, run: list) as list := {
+	items = signs_split(language, joined_glyphs(language, run))
+	(1 to #items).map(i => Spaced(items#i, i > 1, i < #items))
+}
+
+# A sign glued after an operand is an operator, `x²+1`, `‖-5‖-1`; after an operator it signs its number, `a*-1`.
+signs_split(language: Language, items: list) as list := {
+	split = []
+	for item in items {
+		parts = fact_of(item, SIGNED)
+		if split is not empty and parts != ø and not wants_operand(language, Spaced(split.last, no, no)) {
+			split += items_of(parts!).map(part => placed_like(part, item))
+		} else { split.add(item) }
+	}
+	split
+}
+
+# Each run of glyph symbols joins greedily into the longest known spelling. Superscript digits the table does not spell
+# are a power: `2¹⁰` is 2 ^ 10, `2⁻¹` 2 ^ -1, while `x²` keeps its square (wiki/operator.md).
+SUPERSCRIPTS := chars("⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
+PLAIN_SIGNS := chars("-0123456789")
+# the int superscripts write: "¹⁰" is 10, "⁻¹" -1
+superscript_value(spelled: text) as int := int(spelled.codepoints.map(c => PLAIN_SIGNS#(SUPERSCRIPTS.index_where(sign => sign == text(c)))).join(""))
+joined_glyphs(language: Language, run: list) as list := {
+	joined = []
+	i = 1
+	while i <= #run {
+		length = longest_spelling_at(language, run, i)
+		power = (i to #run).find(k => not SUPERSCRIPTS.contains(declared_word(run#k))) ?? #run + 1
+		if power > i and not known_spelling(language, spelling_of(run, i, power - i)) {
+			joined += [placed_like(symbol("^"), run#i), placed_like(Number(superscript_value(spelling_of(run, i, power - i))), run#i)]
+			length = power - i
+		} else if length == 1 {
+			joined.add(run#i)
+		} else {
+			spelled = symbol(spelling_of(run, i, length))
+			joined.add(placed_like(spelled_as(run#(i + length - 1), spelled), run#i))
+		}
+		i += length
+	}
+	joined
+}
+
+/* Count the symbols from position i that spell the longest operator or alias the table knows; the last may be called
+   (`⊕` `s(a, b)`). Return 1 when no longer spelling matches. */
+longest_spelling_at(language: Language, run: list, i: int) as int := {
+	longest = 1
+	length = 2
+	while i + length - 1 <= #run and run#(i + length - 2) is symbol and declared_word(run#(i + length - 1)) != "" {
+		if known_spelling(language, spelling_of(run, i, length)) { longest = length }
+		length += 1
+	}
+	longest
+}
+
+spelling_of(run: list, i: int, length: int) as text := {
+	spelled = ""
+	for k in i to i + length - 1 { spelled += declared_word(run#k) }
+	spelled
+}
+
+# A joined spelling keeps the call of its last symbol: `⊕` `s(a, b)` is `⊕s(a, b)`.
+spelled_as(last: Node, spelled: Node) as Node := match last {
+	Key(head, Op.None, group) => Key(spelled, Op.None, group)
+	_ => spelled
+}
+
+known_spelling(language: Language, spelled: text) as bool := {
+	if operator_spelled(language, spelled) != ø then yes
+	else aliases_spelled(spelled) is not empty or compound_assignment(language, spelled) != ""
+}
+
+/* A symbol glued to the bracket group after it, with nothing glued before it, is called like any `f(x)`, an operator or
+   a glyph nobody declared alike (wiki/operator.md: a free symbol is a name): `+(a, b)` is the glued head
+   Key(+, None, (a, b)), whatever fixities + has; `a-(b)` stays a subtraction */
+operators_called(language: Language, tokens: list) as list := {
+	called = []
+	i = 1
+	while i <= #tokens {
+		token = tokens#i
+		called_head = i < #tokens and token.item is symbol and token.glued_after and not token.glued_before
+		if called_head and is_bracketed(tokens#(i + 1).item) {
+			called.add(Spaced(Key(token.item, Op.None, tokens#(i + 1).item), no, tokens#(i + 1).glued_after))
+			i += 2
+		} else {
+			called.add(token)
+			i += 1
+		}
+	}
+	called
+}
+
+is_bracketed(n: Node) as bool := match n { List(items, bracket, separator) => bracket != Bracket.None; _ => no }
+
+/* An operator where none can stand is a name, a parameter's or a field's: one ending the phrase (`from != to`), a word
+   glued to what follows it (`to.length`), as a glyph glued so is a prefix, or a word right after an operator that wants
+   an operand (`" and " + to + " b"`), where only a prefix could stand */
+names_marked(language: Language, tokens: list) as list := (1 to #tokens).map(i => {
+	token = tokens#i
+	before = if i > 1 then tokens#(i - 1) else ø
+	if not stands_as_name(language, token, i == #tokens, before) then token
+	else Spaced(token.item, token.glued_before, token.glued_after, yes)
+})
+stands_as_name(language: Language, token: Spaced, last: bool, before: Spaced?) as bool := match token.item {
+	Symbol(spelling) => {
+		if last then yes
+		else if is_glyph(spelling#1) then no
+		else token.glued_after or wants_operand(language, before) and reading_as(language, token.item, Prefix) == ø
+	}
+	_ => no
+}
+# An operator before an operand is infix or prefix, never postfix: `+`, `not`, but `³` stands after its operand.
+wants_operand(language: Language, token: Spaced?) as bool := {
+	if token == ø or reading_as(language, (token!).item, Postfix) != ø then no
+	else reading_as(language, (token!).item, Infix) != ø or reading_as(language, (token!).item, Prefix) != ø
+}
+
+/* A declared opening glyph where an operand starts brackets the tokens up to its closing one, `‖-5‖` is (Call ‖ -5);
+   the place of that closing glyph, nested pairs counted, 0 for no opening glyph */
+closing_at(language: Language, tokens: list, i: int) as int := {
+	opening = declared_word(tokens#i.item)
+	if not language.grammar.circumfix.has(opening) { return 0 }
+	depth = 0
+	for k in i + 1 to #tokens {
+		spelled = declared_word(tokens#k.item)
+		if spelled == language.grammar.circumfix[opening] and depth == 0 { return k }
+		if spelled == language.grammar.circumfix[opening] { depth -= 1 } else if spelled == opening { depth += 1 }
+	}
+	refused(tokens#i.item, "no ${language.grammar.circumfix[opening]} closes this ${opening}")
+}
+
+/* Return the next token if it can start an operand: a word, a literal, a group, or a prefix operator. Return ø if it
+   cannot or if the phrase has ended. */
+operand_after(language: Language, next: Spaced?) as Spaced? := {
+	if next == ø then ø
+	else if (next!).named or reading_as(language, (next!).item, Prefix) != ø then next
+	else if reading_as(language, (next!).item, Infix) != ø then ø
+	else if reading_as(language, (next!).item, Postfix) == ø then next
+	else ø
+}
+

@@ -1,0 +1,225 @@
+/* Signature values in the typing stage (core/analyze/types.wap): `x => x + 1` and a function's name as values. Each
+   has a type of its own, its function's word applied to its capture types (core/type_notation.wap function_value_type), naming the function a call of
+   the value calls, so that call is a direct call, typed for its arguments like any other (core/analyze/calls.wap).
+   A function value's own function, its λ, takes the value as its first parameter, a struct of what it captures. */
+
+use folder
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use core.rules.typed
+use core.rules.stages
+use kernel.terms
+
+# These are the names of a function value's function and its first parameter, the value itself.
+LAMBDA_NAME := "λ"
+CLOSURE_NAME := "closure"
+
+/* A function value, `x => x + 1`: a function of its own, typed when a call of the value reaches it, whose first
+   parameter is the value itself, holding the captures: the variables of the functions around it that it reads. Its
+   type is its own, naming that function and the captures' types here, so a call of the value is a call of it; where
+   it meets other function values it is a value of their signature (functions_joined).
+   DEBT: a function value given where no result is written is refused as unsettled unless a call through it in the same
+     function settles it (`apply(fs[0], 3)` is refused). Captures are copied when made, so a later change is refused.
+     Fix: a deferred call settles unknown function values by typing them for its argument types. */
+function_value_typed(n: Node, parameters: Node, body: Node, s: TypingState, f: TypeFrame) as Node := {
+	lambda = lambda_of(n, parameters, body, s, f)
+	captures = captures_of(n).map(definer => type_keyed(place_key(definer), f.variables + s.globals) ?? refused(definer, "a function value reads this before any value is given to it"))
+	s.captured += captures_of(n).map(place_key)
+	s.found_in[lambda.key] = f.present.filter(known => captures_of(n).any(definer => within(known.key, place_key(definer))))
+	if f.gamma != ø { s.gamma_at[lambda.key] = f.gamma! }
+	with_type_of(n, function_value_type(lambda.key, captures))
+}
+/* A function value has one function for each instance of the function around it, entered under that instance's Γ;
+   its body reads its letters as its own: `x => x as U` has one function where U is a float and another for a text. */
+lambda_of(n: Node, parameters: Node, body: Node, s: TypingState, f: TypeFrame) as Signature := {
+	name = name_for(LAMBDA_NAME, n)
+	# one written outside any function is reused only outside any, one inside only by the same instance, never by one refused (no define)
+	made = lambda_keys(n, s).filter(key => if f.typed_function == ø then not s.around_of.has(key) else s.around_of.has(key) and (s.around_of[key]).define is Define and instance_key(s.around_of[key]) == instance_key(f.typed_function!))
+	if made is not empty { return definition_keyed(made#1, s)! }
+	lambda = lambda_made(if s.lambdas_at.has(place_key(name)) then name_once(LAMBDA_NAME, n, s) else name, n, parameters, body, s)
+	s.lambdas_at[place_key(name)] = lambda_keys(n, s) + [lambda.key]
+	s.letters_in[lambda.key] = f.letters
+	if f.typed_function != ø { s.around_of[lambda.key] = f.typed_function! }
+	lambda
+}
+# A function value has one function key for each instance of the function around it.
+lambda_keys(n: Node, s: TypingState) as list<text> := s.lambdas_at.get(place_key(name_for(LAMBDA_NAME, n))) ?? []
+lambda_made(name: Node, n: Node, parameters: Node, body: Node, s: TypingState) as Signature := {
+	lambda = refitted(Define(name, with_items(parameters, [name_for(CLOSURE_NAME, n)] + items_of(parameters)), body), n)
+	s.lambdas[place_key(name)] = lambda
+	function_added(lambda, s)
+}
+/* The captures a function value's function reads, each [key, type], from its first parameter, the value; none for a
+   function of no function value */
+captured_by(definition: Node, types: list) as list<Binding> := {
+	parts = if types is empty then ø else function_value_parts(types#1)
+	captures = captures_of(definition)
+	if parts == ø or function_value_key(types#1) != function_key(definition) or captures is empty { return [] }
+	(1 to #captures).map(at => Binding(place_key(captures#at), (parts!)#at))
+}
+/* A call of a function value, `f(x)` where f holds `y => y + 1` or a function's name: a call of the value's function,
+   a function value's own one taking the value as its first argument */
+value_call_typed(n: Node, called: Node, arguments: list, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	offered = word_call_offered(n, called, arguments, s, f, expected)
+	if offered != ø { return offered }
+	typed_called = typed_form(called, s, f, ø)
+	type = filled(s.el, value_type(typed_called) ?? refused(called, "this gives no value to call"))
+	if arguments is empty and universe_level(type) != ø { return type_made(n, called, s, f, expected) }
+	if s.members.has(variable_id(type)) { return members_called(n, typed_called, arguments, type, s, f) }
+	through = function_parts(type)
+	if through != ø { return typed_call_through(n, typed_called, arguments, through, s, f) }
+	# A phrase headed by a value that is not a function lists its items: `x -1` is [x, -1].
+	if has_fact(n, Fact.Phrased) and function_value_parts(type) == ø {
+		return typed_form(refitted(List([called] + arguments, Square, Space), n), s, f, expected)
+	}
+	key = function_value_key(type) ?? return called_beyond(n, called, type, arguments, s, f, expected)
+	definition = definition_keyed(key, s) ?? refused(called, "the typing stage found no function of this value")
+	name = defined_name(define_of(definition, s))
+	given = if is_lambda_key(key, s) then [called] + arguments else arguments
+	call_typed(n, with_fact(with_binding(name, DefinitionKind.Function), DEFINED_AT, name), given, s, f, expected)
+}
+/* a call of a word nothing defines on a value, `twice 3` read `3.twice()` (core/analyze/scope.wap field_called): its
+   value and arguments typed once, offered to the typed rules first (`rule twice $x: int => $x + $x`), else the field's */
+word_call_offered(n: Node, called: Node, arguments: list, s: TypingState, f: TypeFrame, expected: Term?) as Node? := match called {
+	Get(subject, key) => if not key is text or typed_already(subject) or not definitions_named(text(key), s) is empty then ø else {
+		held = ([subject] + arguments).map(part => marked_typed(typed_form(part, s, f, ø)))
+		offered = refitted(Call(refitted(symbol(text(key)), called), held), n)
+		fired = kind_rewritten(offered, s, f, expected)
+		if fired != offered then fired else value_call_typed(n, refitted(Get(held#1, key), called), held.drop(1), s, f, expected)
+	}
+	_ => ø
+}
+/* A call of a value of a function type, `helpers#1(x)` of a list<(int) -> int>: a call of whichever function it holds,
+   at run time, each argument of the type's parameter type, giving its result type */
+typed_call_through(n: Node, called: Node, arguments: list, parts: FunctionType, s: TypingState, f: TypeFrame) as Node := {
+	if #arguments != #parts.parameters {
+		refused(n, "${type_text(value_type(called))} takes ${#parts.parameters} arguments")
+	}
+	typed = (1 to #arguments).map(at => {
+		given = typed_form(arguments#at, s, f, parts.parameters#at)
+		converted(given, parts.parameters#at, s, arguments#at, FUNCTION_TAKES, f)
+	})
+	with_type_of(refitted(Call(called, typed), n), parts.result)
+}
+/* the name of the instance a function value of its own type takes for a function type, `inc` where `(int) -> int` is:
+   its function typed for the type's parameters, giving the type's result, a function giving nothing gives ø (`go { hi() }`
+   where a `() -> any` is); ø when it takes or gives others, or its result or the wanted one is not known yet */
+adapted_name(own: Term, wanted: Term, s: TypingState) as Node? := {
+	parts = function_parts(wanted) ?? return ø
+	# The name fixes the type, so a type with open unknowns waits until they settle (member_settled).
+	if has_unknowns(wanted, s.el) { return ø }
+	typed = value_function_typed(parts.parameters, own, s, parts.result) ?? return ø
+	# A function that gives nothing fits a type giving ø, as in `back: () -> ø = () => print("x")`.
+	way = conversion(result_given(typed) ?? return ø, parts.result, s)
+	if not way in STATIC_CONVERSIONS { return ø }
+	adapting = if way == Conversion.Same and typed.arguments[#typed.arguments - #parts.parameters ..] == parts.parameters then typed else shape_taking(typed, parts, s)
+	declared_name(signed_name(adapting, s))
+}
+/* Function values that meet where one type holds them, `[x => x + 1, x => x * 2]` or the arms of an if: their own types
+   held by an unknown until a call through it or a written type settles it to a signature, each value then taking its
+   instance for that signature; two of their own types join as such an unknown, which takes in each further one */
+functions_joined(a: Term, b: Term, s: TypingState) as Term? := {
+	if function_value_parts(b) == ø { return ø }
+	if function_value_parts(a) != ø { return member_added(member_added(unknown_type(s), a, s), b, s) }
+	if s.members.has(variable_id(a)) then member_added(a, b, s) else ø
+}
+member_added(member: Term, own: Term, s: TypingState) as Term := {
+	held = s.members.get(variable_id(member)) ?? []
+	if not held.any(type => type == own) { s.members[variable_id(member)] = held + [own] }
+	member
+}
+/* A function value of its own type where a function type is wanted: of that type, naming the instance it takes for it;
+   where an unknown holding function values is wanted, joined to them and of the unknown till it settles (member_settled) */
+function_converted(n: Node, wanted: Term, s: TypingState, f: TypeFrame?) as Node := {
+	# a function type's optional takes the function value as the function type does, a function value being its own optional (a missing one is null)
+	if base_of_optional(wanted) != ø {
+		return with_type_of(placed_like(Block([function_converted(n, base_of_optional(wanted)!, s, f)]), n), wanted)
+	}
+	# a form's value is its tails', which convert (at_tails): `h(n: int): (int) -> int := { x => x + n }`
+	tails = at_tails(n, part => function_converted(part, wanted, s, ø))
+	if tails != ø { return with_type_of(tails!, filled(s.el, wanted)) }
+	own = value_type(n)!
+	type = filled(s.el, wanted)
+	if s.members.has(variable_id(type)) {
+		return termed(with_fact(with_type_of(n, member_added(type, own, s)), FUNCTION_VALUE, type_fact(own)), s, f)
+	}
+	adapted = adapted_name(own, type, s) ?? refused(n, "a function value of ${type_text(own)} is used as ${type_text(type)}, which it does not take")
+	termed(with_fact(with_fact(with_type_of(n, type), FUNCTION_VALUE, type_fact(own)), ADAPTED, adapted), s, f)
+}
+/* a function value an unknown held, as the unknown settled: of the signature, naming its instance for it; of its own
+   type where the unknown holds any */
+member_settled(n: Node, s: TypingState, f: TypeFrame?) as Node := {
+	own = fact_type(fact_of(n, FUNCTION_VALUE)) ?? return n
+	type = value_type(n) ?? return n
+	if has_fact(n, ADAPTED) { return n }
+	if type == ANY_TERM then with_type_of(n, own) else function_converted(with_type_of(n, own), type, s, f)
+}
+/* A call of a value an unknown holding function values types, `fs[0](3)`: the unknown settled to the signature of the
+   arguments' types and the result the values give for them, then called through it */
+members_called(n: Node, called: Node, arguments: list, member: Term, s: TypingState, f: TypeFrame) as Node := {
+	given = arguments.map(argument => marked_typed(typed_form(argument, s, f, ø)))
+	types = given.map(argument => value_of(argument, "to pass"))
+	results = s.members[variable_id(member)].map(own => (value_function_typed(types, own, s) ?? refused(n, "a function value of ${type_text(own)} takes no (${types_text(types)})")).result)
+	unknown_settled(member, function_type_of(types, joined_all(results, s) ?? refused(n, "this function value's result is not known here: write its result type")), s)
+	typed_call_through(n, called, given, function_parts(filled(s.el, member))!, s, f)
+}
+/* A function taking shapes where one taking their types is wanted, `pair_name(pair: Pair)` where `(Node) -> text` is, or
+   giving a value the type's result holds converted, `x => 1` where `(any) -> any` is: a function the typing stage
+   writes once, taking the function value's closure if it has one and those types, calling it and giving the type's
+   result, so each shape is checked where the value is called, as a direct call checks it
+   DEBT: an overloaded function is not a value, so `parts.map(text)` types only as `parts.map(each => text(each))`;
+     a name with several definitions is refused until a written function type picks one.
+     Fix: the expected `(Node) -> text` picks the overload, and `.map(text)` types again. */
+shape_taking(typed: TypedFunction, parts: FunctionType, s: TypingState) as TypedFunction := {
+	definition = typed.function
+	word = definition.name
+	taken = typed.arguments[.. #typed.arguments - #parts.parameters] + parts.parameters
+	name = name_once("${word}(${types_text(taken, yes)}) ${type_text(parts.result, yes)}", definition.definer, s)
+	taking = made_once(name, taken, [parts.result], reads => named_call(word, [definition], reads, name, s), s)
+	function_typed(taking, taken, s, taking.definer)
+}
+/* a type called with no arguments, `int()`, `T()` of a letter: its word's maker that gives it; a type applied,
+   `(3 * int)()`, is made by make given its arguments (wiki/array.md) */
+type_made(n: Node, called: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	applied = fact_of(called, APPLIED)
+	if applied != ø { return typed_form(named_call(MAKE_WORD, definitions_named(MAKE_WORD, s), (call_written(applied!)!).drop(1), n, s), s, f, expected) }
+	made = filled(s.el, type_keyed(text(called), f.letters) ?? fact_type(fact_of(typed_form(called, s, f, ø), DENOTES)) ?? refused(called, "this type is not known where it is called"))
+	word = word_of(made) ?? refused(called, "${type_text(made)} has no maker")
+	typed_form(named_call(word, definitions_named(word, s).filter(definition => definition.result == made), [], n, s), s, f, expected)
+}
+# a value that is no function leaves its call to the functions of its name further out, said in a note
+called_beyond(n: Node, called: Node, type: Term, arguments: list, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	beyond = fact_of(called, FUNCTIONS_BEYOND) ?? refused(called, "${called}: ${type_text(type)} is no function to call")
+	hint(warning_of(n, "${called} here calls the function: the nearer ${called} is a ${type_text(type)}"))
+	call_typed(n, with_fact(with_binding(placed_like(symbol(text(called)), called), DefinitionKind.Function), CANDIDATES, data_list([beyond])), arguments, s, f, expected)
+}
+/* A function's name as a value, `apply(inc, 2)`: of a type of its own like a function value's, capturing nothing, so a
+   call of the value is a call of that function; a name of several functions is the one the function type expected
+   takes, `g: (int) -> text = quoted` */
+function_named_typed(n: Node, expected: Term?, s: TypingState) as Node := {
+	named = if fact_of(n, CANDIDATES) == ø then n else overload_meant(n, expected, s)
+	with_type_of(named, function_value_type(place_key(defined_at(named)), []))
+}
+# This selects the name's definition that takes the expected function type's parameters and gives its result.
+overload_meant(n: Node, expected: Term?, s: TypingState) as Node := {
+	scopes = scoped_definitions(n, s)
+	parts = function_parts(expected)
+	# the innermost scope's one function of the name is the one meant: a program's `next` beside the types' iterator word
+	chosen = if parts == ø and #scopes#1 == 1 then scopes#1#1 else {
+		taken = parts ?? refused(n, "several functions have this name: write the function type wanted, ${scopes#1.map(each => typed_value_written(each, n)).join(" or ")}")
+		chosen_definition(n, n, scopes, taken.parameters.map(type => with_type_of(placed_like(symbol(PARAMETER_WORD), n), type)), taken.result, s, ø)
+	}
+	with_fact(with_binding(placed_like(symbol(text(n)), n), DefinitionKind.Function), DEFINED_AT, defined_name(define_of(chosen, s)))
+}
+# a function's name given its function's type, `f: (int) -> int = twice`, a fix-it for a name of several functions
+typed_value_written(definition: Signature, name: Node) as text := "`f: ${type_text(function_type_of(definition.parameters.map(type => type ?? ANY_TERM), definition.result ?? ANY_TERM))} = ${name}`"
+/* whether what a call calls is a value, a name holding one or any other code giving one, `make(1)(2)`, rather than a
+   function's name */
+holds_value(called: Node) as bool := not called is symbol or has_fact(called, BINDING) and not names_function(called)
+# This checks whether a value given to a name changes a variable that a function value has captured.
+changes_capture(name: Node, s: TypingState) as bool := {
+	place_key(defined_at(name)) in s.captured and not is_definer(name)
+}

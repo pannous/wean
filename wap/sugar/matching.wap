@@ -1,0 +1,39 @@
+# A guard adds a condition to an arm (wiki/switch.md): `x if x < 0 => "negative"` takes the arm only when the pattern fits
+# and the condition holds, else the arms after it, which see none of its names; a bare name fits every value
+rule arm_tested $held [$before...] $test $result [$after...] => match $held { $before...; _ => if $test then $result else match $held { $after... } }
+rule match $subject... { $before...; $name: Symbol if ($condition => $result); $after... } => { held = $subject...; arm_tested held [$before...] (match held { $name => $condition }) (match held { $name => $result }) [$after...] }
+rule match $subject... { $before...; $pattern if ($condition => $result); $after... } => { held = $subject...; arm_tested held [$before...] (match held { $pattern => $condition; _ => no }) (match held { $pattern => $result }) [$after...] }
+# A map pattern names the fields it needs, `{status: 200, user: {name}}` (wiki/pattern-matching.md "Maps"): `{name}` is
+# `{name: name}`, and each field in turn is a match of what the map holds there. All fields are tried before the names
+# are bound, as a guard is, so the arms after it are written once. A bare name fits every value, so no arm follows it
+rule match $subject... { $before...; ({ $name: Symbol, $rest... } => $result); $after... } => match $subject... { $before...; { $name: $name, $rest... } => $result; $after... }
+rule match $subject... { $before...; ({ ($key: Symbol): $pattern, $rest... } => $result); $after... } => { held = $subject...; arm_tested held [$before...] (map_arm held [($key: $pattern), $rest...] yes [_ => no]) (map_arm held [($key: $pattern), $rest...] $result [_ => raise "the fields fit"]) [$after...] }
+rule field_of $held $key => { whole: any = $held; if whole is map then whole.get($key) else ø }
+rule map_arm $held [] $result [$after...] => $result
+rule map_arm $held [$name: Symbol, $rest...] $result [$after...] => map_arm $held [($name: $name), $rest...] $result [$after...]
+rule map_arm $held [($key: ($name: Symbol)), $rest...] $result [$after...] => { field = field_of $held "$key"; if field == ø then (match $held { $after... }) else match field { $name => map_arm $held [$rest...] $result [$after...] } }
+rule map_arm $held [($key: $pattern), $rest...] $result [$after...] => { field = field_of $held "$key"; if field == ø then (match $held { $after... }) else match field { $pattern => map_arm $held [$rest...] $result [$after...]; _ => match $held { $after... } } }
+# Keys that test a value (wiki/switch.md): alternatives are an arm each, a range takes the ints in it,
+# `>= 18` the values it holds of, `ø` a missing value, and `i: int` names a value of its type
+rule match $subject... { $before...; ($first | $second => $result); $after... } => match $subject... { $before...; $first => $result; $second => $result; $after... }
+rule match $subject... { $before...; ($first or $second => $result); $after... } => match $subject... { $before...; $first => $result; $second => $result; $after... }
+rule match $subject... { $before...; ($low .. $high => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held in ($low .. $high)) $result [$after...] }
+rule match $subject... { $before...; ($low to $high => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held in ($low to $high)) $result [$after...] }
+rule match $subject... { $before...; (< $bound => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held < $bound) $result [$after...] }
+rule match $subject... { $before...; (> $bound => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held > $bound) $result [$after...] }
+rule match $subject... { $before...; (<= $bound => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held <= $bound) $result [$after...] }
+rule match $subject... { $before...; (>= $bound => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held >= $bound) $result [$after...] }
+rule match $subject... { $before...; (ø => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held == ø) $result [$after...] }
+rule match $subject... { $before...; (($name: Symbol): $type => $result); $after... } => { held = $subject...; arm_tested held [$before...] (held is $type) { $name = held as $type; $result } [$after...] }
+# A pattern match becomes Case (wap/kernel/forms.wap; wiki/pattern-matching.md): `match x { 1 => "one"; _ => "other" }`
+rule match $subject... { ($pattern => $result)... } => Case($subject, Arm($pattern, $result)...)
+# Arms written as keys, `match coin { Penny: 1; Dime: 10 }` (wiki/matching.md), become arms like `Penny => 1`.
+rule match $subject... { ($pattern: $result)... } => match $subject { ($pattern => $result)... }
+# A rest written without a name, `[.., last]`, becomes the unnamed rest `..._` (wiki/pattern-matching.md).
+rule [$before..., .., $after...] => [$before..., Symbol("...")(_), $after...]
+# `switch` and Kotlin's `when … { k -> v }` are match (wiki/switch.md); `case` may stand before any key, as in C
+rule switch $subject... $arms: Braces => match $subject... $arms
+rule when $subject... { ($pattern -> $result)... } => match $subject... { ($pattern => $result)... }
+# an arrow takes the one operand before it, so `case 1 => "a"` reads as case (1 => "a"): each such arm is unwrapped
+rule match $subject... { $before...; case $arm; $after... } => match $subject... { $before...; $arm; $after... }
+rule match $subject... { $before...; (case $key): $result; $after... } => match $subject... { $before...; $key: $result; $after... }

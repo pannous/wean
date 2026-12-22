@@ -1,0 +1,37 @@
+# The standard module frames (wiki/graphics.md "Input and frames"): `on frame {…}` runs each frame of the window until
+# it closes, its paintings shown in it, once where none opens (--no-window); `on click {…}` runs as the mouse button goes
+# down; `on exit {…}` runs once the program and its frames are done. The frames start at the run's end (finished), after
+# the program
+use events
+use lib.host.native.window
+use mouse
+
+# while debugging: Escape closes the window of an `on frame` program
+ESCAPE_CLOSES_WINDOW := yes
+ESCAPE_KEY_CODE := 27
+
+enum Moment { frame, click }
+# the moments a program names without its `use`; a program's own name wins over them
+frame := Moment.frame
+click := Moment.click
+on(moment: Moment, body: block) := listen(moment as text, (data: any) => body(), no)
+# `on exit { … }`, named by the function that ends a run
+on(ending: (int) -> any, body: block) := listen(EXIT_EVENT, (data: any) => body(), no)
+
+# the frames after the program, each of the window's while it is open
+listen(RUN_END, ended => frames_run(), no)
+frames_run() := {
+	if not [Moment.frame, Moment.click].any(moment => #listening(moment as text) > 0) { return }
+	window_open_set(yes)
+	presses_before = keys_pressed()
+	button_before = no
+	if not window_open() { emitted(Moment.frame as text, ø) }
+	while window_open() {
+		button = mouse_down()
+		if button and not button_before { emitted(Moment.click as text, ø) }
+		button_before = button
+		emitted(Moment.frame as text, ø)
+		if ESCAPE_CLOSES_WINDOW and keys_pressed() != presses_before and key_code_pressed() == ESCAPE_KEY_CODE { window_open_set(no) }
+		presses_before = keys_pressed()
+	}
+}

@@ -1,0 +1,9 @@
+# what a program keeps of its proofs and type arguments when it runs: a proof and a type nothing reads leave no trace
+# in its value, a type the body reads is a value it prints.
+# Source: wiki/proof.md (a proof computes nothing a program uses), wiki/universe.md (a function for every type)
+use test.check
+use test.wap.scripted
+
+check("a function for every type runs beside a proved law", ran("generic_beside_law", "identity(T: Sort(u), a: T): T := a\nlaw three_same: 3 == 3 := refl\nprint(identity(int, 3))\nprint(identity(text, \"a\"))"), "3\na")
+check("a type the function reads is a value it prints", ran("type_read", "show(T: Sort(u), a: T) := print(\"\${T}: \${a}\")\nshow(int, 3)"), "int: 3")
+check("a type passed on to a function that reads it is that value", ran("type_passed", "show(T: Sort(u), a: T) := print(\"\${T}: \${a}\")\npass(T: Sort(u), a: T) := show(T, a)\npass(text, \"x\")"), "text: x")

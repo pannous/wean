@@ -1,0 +1,12 @@
+# The standard module tests (wiki/keyword.md "test"), its word working without its `use`: `test 1 + 1 == 2` is a soft
+# check, which every run checks, counts and goes on from. Its value is the summary so far, "✓ 2 tests passed" or
+# "1 of 2 failed", so a program that ends in test lines ends with the summary.
+
+global tests_run = 0
+global tests_failed = 0
+
+test(passed: bool) as text := {
+	tests_run += 1
+	if not passed { tests_failed += 1 }
+	if tests_failed == 0 then "✓ ${tests_run} ${if tests_run == 1 then "test" else "tests"} passed" else "${tests_failed} of ${tests_run} failed"
+}

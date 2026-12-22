@@ -1,0 +1,13 @@
+# Slugs and case conversions, lib/slugs.wap (wiki/library-slugs.md): folding to ASCII, URL slugs, the case conversions
+# that keep acronyms whole, word-aware truncation
+use slugs
+use test.check
+
+check("a slug folds, lowers and joins the words by dashes", slug("Crème Brûlée: A Recipe!"), "creme-brulee-a-recipe")
+check("the German folding writes umlauts as two letters", ascii_fold_german("Müller Größe"), "Mueller Groesse")
+check("an acronym stays one word", snake_case("HTTPServer"), "http_server")
+check("digits stay with the letters before them", camel_case("parse_url2_text"), "parseUrl2Text")
+check("truncation cuts at a word and marks the cut", truncate_words("the quick brown fox jumps", 3), "the quick brown…")
+check("kebab case", kebab_case("HTTPServer"), "http-server")
+check("pascal case", pascal_case("parse_url2_text"), "ParseUrl2Text")
+check("constant case", constant_case("parseURL2Text"), "PARSE_URL2_TEXT")

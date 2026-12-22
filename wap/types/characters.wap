@@ -1,0 +1,38 @@
+/* The types module's character words (AGENTS.md "Layers") classify characters and change text case using texts.wap's
+   bytes. */
+
+# Hex digits may contain these letters as well as digits.
+HEX_LETTERS := "abcdefABCDEF"
+# These are the bytes of A, Z, a and z, and the distance from a capital letter's byte to its lower case byte.
+UPPER_A_BYTE := 65
+UPPER_Z_BYTE := 90
+LOWER_A_BYTE := 97
+LOWER_Z_BYTE := 122
+CASE_DISTANCE := 32
+
+# These functions test whether a character is a decimal digit, an ASCII letter, either, or a hex digit.
+is_digit(c: text) as bool := c >= "0" and c <= "9"
+# A text contains decimal digits only, and at least one: `"123".is_digits` is yes, `"".is_digits` no.
+is_digits(t: text) as bool := t != "" and t.bytes.all(is_digit_byte)
+is_alpha(c: text) as bool := c >= "a" and c <= "z" or c >= "A" and c <= "Z"
+is_alphanumeric(c: text) as bool := is_alpha(c) or is_digit(c)
+is_hex_digit(c: text) as bool := is_digit(c) or HEX_LETTERS.contains(c)
+
+/* These functions change the case of ASCII letters in t and keep every other character: `"Hé ABC".lower()` is "hé abc".
+   For example, ascii_upper("straße") is "STRAßE". */
+ascii_lower(t: text) as text := bytes_mapped(t, b => if b >= UPPER_A_BYTE and b <= UPPER_Z_BYTE then b + CASE_DISTANCE else b)
+ascii_upper(t: text) as text := bytes_mapped(t, b => if b >= LOWER_A_BYTE and b <= LOWER_Z_BYTE then b - CASE_DISTANCE else b)
+# The mapping writes each byte of t into a new text, or returns t itself when it keeps every byte.
+bytes_mapped(t: text, mapped: (int) -> int) as text := {
+	first = 0
+	while first < byte_count(t) and mapped(byte_at(t, first)) == byte_at(t, first) { first += 1 }
+	if first == byte_count(t) { return t }
+	result = text_made(byte_count(t))
+	bytes_copied(t, 0, first, result, 0)
+	for at in (first) .. byte_count(t) { set_text_byte(result, at, mapped(byte_at(t, at))) }
+	result
+}
+/* DEBT: lower and upper change ASCII letters only; the full Unicode mapping (wiki/Footguns.md "Case mapping",
+   uniscript) requires on-use linking so only programs calling them link uniscript. */
+lower(t: text) as text := ascii_lower(t)
+upper(t: text) as text := ascii_upper(t)

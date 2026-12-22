@@ -1,0 +1,5 @@
+use "library.wap"
+law borrowed(a: int, b: int): a + b == b + a := by assumed
+law independent(n: int): n == n := by itself
+axioms of borrowed
+axioms of independent

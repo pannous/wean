@@ -1,0 +1,428 @@
+/* Notation → operated: every operator phrase read by the operator table (wap/compiler.wap, the stages;
+   wiki/precedence.md; the table: wap/types/operators.wap).
+
+     a + b * c          → (Call + a (Call * b c))      precedence from the relations between groups
+     x ≤ y              → (Call <= x y)                every alias by its canonical word
+     a -b   a - b  a-b  → [a, (Call - b)]  (Call - a b)  (Call - a b)     the one minus rule, by spacing
+     print 1 + 2        → [print, (Call + 1 2)]        juxtaposition stays a phrase: stage 2 decides it
+     x += 1             → (Call = x (Call + x 1))      a compound assignment of the table, its spelling a fact
+
+   Reads: notation, whose phrases are space lists and glued runs (separator None) with operators as Symbols. Writes:
+   the same notation with each operator application a Call of its canonical spelling. A chain of a group that refuses
+   chaining, or an operator key the table lacks, is refused. */
+
+use folder
+use core.errors
+use core.stage
+use kernel.forms
+use types.operators
+use core.language
+
+# A chain of comparisons uses this word.
+CHAINED := "comparison_chain"
+
+# A colon closes this operator: c ? a : b
+CHOICE := "?"
+# An operator read on one side of its operand writes this word on the other; `2 ..` is (Call .. 2 ø).
+OPEN_SIDE := "ø"
+
+/* the program with its operator phrases read statement by statement, each after the declarations above it and its own
+   joined the grammar (core/parse/operator_table.wap); its alias lines taken out, or kept for format to write back */
+operated_program(language: Language, program: Node, aliases_kept: bool = no) as Node := costed(Stage.Operators, () => match program {
+	List(lines, Bracket.None, Newline) => {
+		statements = (1 to #lines).flat_map(at => statement_operated(language, lines, at, aliases_kept))
+		refitted(List(statements, Bracket.None, Separator.Newline), program)
+	}
+	_ => { declarations_read(language, program); operated(language, program) }
+})
+/* a program's statement read with the operators and aliases declared above it and by itself; an operator it declares
+   that a statement above it already spells is refused there */
+statement_operated(language: Language, lines: list<Node>, at: int, aliases_kept: bool) as list<Node> := {
+	known = #language.grammar.operators
+	declarations_read(language, lines#at)
+	for operator in language.grammar.operators[known ..] { declared_below(lines[.. at - 1], operator.spelling) }
+	alias_line_taken(language, lines#at, aliases_kept).map(taken => operated(language, taken))
+}
+declared_below(above: list<Node>, spelling: text) := {
+	used = above.flat_map(nodes_in).find(part => part == symbol(spelling)) ?? return
+	refused(used, "${spelling} is declared as an operator below: declare it above its first use")
+}
+# Add the operators declared by the code to the grammar, then place them.
+declarations_read(language: Language, code: Node) := {
+	placements = []
+	operators_declared(language, code, placements)
+	for placement in placements { placed(language, placement) }
+	# Only a placement changes the relations between groups; the table's own relations are read with the language.
+	if placements is not empty { related_groups(language) }
+}
+
+# ---- reading a phrase
+
+# Read each operator phrase in the code and place it where it was written (core/stage.wap).
+operated(language: Language, n: Node) as Node := replaced(n, operated_form(language, n))
+operated_form(language: Language, n: Node) as Node := match n {
+	List(items, Bracket.None, Separator.None) => phrase_read(language, glued_tokens(language, items))
+	/* an operator's declaration is no phrase of operators, only its items are read: `suffix operator ³ := …` declares ³,
+	   never applies it */
+	List(items, Bracket.None, Space) => {
+		colon_led = colon_block(language, items, rule_led(language, items))
+		if colon_led != ø then colon_led!
+		else if declaration_words(language, items) is empty then phrase_read(language, tokens_of(language, items))
+		else phrase_list(items.map(item => operated(language, item)))
+	}
+	List(items, bracket, Space) => in_brackets(phrase_read(language, tokens_of(language, items)), bracket)
+	# a row led by a block rule's word, `for key, value in m: print key`, gives its last item the colon block
+	List(items, Bracket.None, Comma) => {
+		before = items[.. #items - 1].map(item => operated(language, item))
+		led = rule_led(language, phrase_items(items#1))
+		last = colon_block(language, phrase_items(items.last), led) ?? operated(language, items.last)
+		definition_row(language, before + [last])
+	}
+	List(items, bracket, separator) => List(items.map(item => operated(language, item)), bracket, separator)
+	Key(left, Colon, right) => colon_read(language, left, right)
+	Key(left, Op.None, right) => Key(operated(language, left), Op.None, operated(language, right))
+	Key(left, op, right) => key_read(language, n, left, op as text, right)
+	Symbol(spelling) => word_read(language, n, spelling)
+	_ => n
+}
+
+/* A row of definitions, `x := 1, 2`, `t := nat ! IO, FFI`, `… := by a, b`: the comma binds tighter than a definition
+   (the group of the assignments), so each definition opens a group, the bare items after it the last part of its value
+   (wiki/multi-value.md): `a = 1, b = 2, 3` is a = 1 and b = (2, 3). A row not led by a definition stays as it is:
+   `x, y = 1, 2` takes values apart, `Error, Warning = "warn", Hint` names cases */
+definition_row(language: Language, items: list<Node>) as Node := {
+	if not defines(language, items#1) { return gathered_row(language, items) ?? comma_row(items) }
+	groups: list<Node> = []
+	for item in items {
+		joins = groups is not empty and not defines(language, item)
+		groups = if joins then groups[.. #groups - 1] + [joined(language, groups.last, item)] else groups + [item]
+	}
+	if #groups == 1 then groups#1 else comma_row(groups)
+}
+/* a row led by an item that ends in a gathering group, `f(x): int ! IO, FFI := x`: the bare items up to the first
+   definition and that definition's left side go into the group, and the definition defines the whole; ø for any other */
+gathered_row(language: Language, items: list<Node>) as Node? := {
+	at = (2 to #items).find(at => defines(language, items#at)) ?? return ø
+	match items#at {
+		Call(called, parts) => {
+			left = gathered_into(language, items#1, items[.. at - 1].drop(1) + [parts#1]) ?? return ø
+			definition = refitted(Call(called, [left, parts#2]), items#at)
+			definition_row(language, [definition] + items.drop(at))
+		}
+		_ => ø
+	}
+}
+defines(language: Language, n: Node) as bool := match n {
+	Call(called, parts) => #parts == 2 and group_of(language, text(called), Infix) == compound_assignment_group
+	_ => no
+}
+# a definition with an item put into the last part of its value, the row there grown by it
+joined(language: Language, definition: Node, item: Node) as Node := match definition {
+	Call(called, parts) => Call(called, [parts#1, last_joined(language, parts#2, item)])
+	_ => definition
+}
+last_joined(language: Language, n: Node, item: Node) as Node := match n {
+	List(items, Bracket.None, Space) => {
+		last = last_joined(language, items.last, item)
+		phrase_list(items[.. #items - 1] + [last])
+	}
+	List(items, Bracket.None, Comma) => comma_row(items + [item])
+	# a group that gathers takes the items after it into its right operand: `! IO, FFI` claims IO and FFI, as `! (IO FFI)` does
+	Call(called, parts) => gathered_into(language, n, [item]) ?? comma_row([n, item])
+	_ => comma_row([n, item])
+}
+# items put into the gathering group a node ends in, `nat ! IO` of `f(x): nat ! IO`; ø where it ends in none
+gathered_into(language: Language, n: Node, items: list<Node>) as Node? := match n {
+	Call(called, parts) => {
+		if #parts != 2 or not gathers(language, text(called)) { return ø }
+		operand: Node = parts#2
+		Call(called, [parts#1, items.fold(operand, gathered)])
+	}
+	Key(left, op, right) => Key(left, op, gathered_into(language, right, items) ?? return ø)
+	_ => ø
+}
+# Check whether a spelling is an infix operator in a group that gathers; a plain word has no infix group.
+gathers(language: Language, spelling: text) as bool := {
+	group = group_of(language, spelling, Infix)
+	group != "" and group_named(language, group).gathers
+}
+gathered(operand: Node, item: Node) as Node := match operand {
+	List(items, Round, Space) => List(items + [item], Round, Space)
+	_ => List([operand, item], Round, Space)
+}
+comma_row(items: list<Node>) as Node := List(items, Bracket.None, Comma)
+
+# Read a word standing alone by its canonical spelling.
+word_read(language: Language, n: Node, spelling: text) as Node := {
+	word = canonical(language, spelling, Anywhere)
+	note_discouraged(n, spelling)
+	if word == spelling { n } else { placed_like(symbol(word), n) }
+}
+
+note_discouraged(written: Node, spelling: text) := {
+	alias = discouraged_alias(spelling)
+	if alias != ø { hint place_of(written) + "write " + alias.canonical + " for " + spelling }
+}
+
+/* A phrase read by precedence (an operator-precedence parse): operands wait on one stack, operators on another; an
+   operator is applied once the one after it binds looser. Between two operands stands juxtaposition, glued or
+   spaced, a group like any other. An operator whose operand cannot follow it is a name: `fold +`, `(+)`. */
+phrase_read(language: Language, written: list) as Node := {
+	called = operators_called(language, written)
+	tokens_read(language, names_marked(language, called))
+}
+tokens_read(language: Language, tokens: list) as Node := {
+	operands = []
+	pending = []
+	expecting_operand = yes
+	i = 1
+	while i <= #tokens {
+		token = tokens#i
+		next = if i < #tokens then tokens#(i + 1) else ø
+		after = if i + 1 < #tokens then tokens#(i + 2) else ø
+		two_worded = if expecting_operand or next == ø then ø else two_words(token, next!)
+		if two_worded != ø { tokens = tokens[.. i - 1] + [two_worded!] + tokens.drop(i + 1); continue }
+		closer = if expecting_operand then closing_at(language, tokens, i) else 0
+		if closer > 0 {
+			enclosed = tokens_read(language, tokens[(i) .. closer - 1])
+			operands.add(placed_like(Call(symbol(spelling_written(token.item)), [enclosed]), token.item))
+			expecting_operand = no
+			i = closer + 1
+		} else if expecting_operand {
+			prefix = if operand_after(language, next) != ø then reading_as(language, token.item, Prefix) else ø
+			if prefix == ø and called_after_infix(language, token, next, after, pending, tokens[.. i - 1]) {
+				last = i + 1
+				takes_block = leads_block(language, spelling_written(token.item))
+				while last < #tokens and (takes_block or not is_block(tokens#(last + 1).item)) { last += 1 }
+				operands.add(tokens_read(language, tokens[(i - 1) .. last]))
+				expecting_operand = no
+				i = last
+			} else if prefix == ø {
+				operands.add(operated(language, token.item))
+				expecting_operand = no
+			} else {
+				note_discouraged(token.item, spelling_written(token.item))
+				pending.add(prefix)
+			}
+			i += 1
+		} else {
+			use = operator_after_operand(language, token, next)
+			if use == ø {
+				juxtaposition = juxtaposition_before(token, operands.last)
+				arrive(language, juxtaposition, operands, pending)
+				pending.add(juxtaposition)
+				expecting_operand = yes
+			} else {
+				note_discouraged(token.item, spelling_written(token.item))
+				arrive(language, use, operands, pending)
+				split_phrase_refused(language, use, tokens[.. i - 1], pending)
+				if use.fixity == Postfix { applied(language, use, operands) } else { pending.add(use); expecting_operand = yes }
+				i += 1
+			}
+		}
+	}
+	while pending is not empty { applied(language, pending.pop(), operands) }
+	operands#1
+}
+
+# two words after an operand that the aliases spell as one operator, `not in` of ∉
+two_words(first: Spaced, second: Spaced) as Spaced? := {
+	spelling = spelling_written(first.item) + " " + spelling_written(second.item)
+	operator = aliased(spelling, Infix)
+	if operator == spelling then ø else Spaced(placed_like(symbol(operator), first.item), first.glued_before, second.glued_after)
+}
+
+/* A word after an infix operator, with more operands after it, takes the rest of the phrase as its own, as at a
+   phrase's start: `1 + count xs` is `1 + (count xs)`, `a ?? raise "none"` is `a ?? (raise "none")`, `a ?? if c {1}
+   else {2}` the whole if. A block stays the statement's (`if a == f x { … }`) unless the word's rules take one. A word
+   continuing a phrase opened before stays an operand (`if c then 0 - step else step`), and so does one an operator
+   follows, as any operand: `2 * no + 1` is `(2 * no) + 1`; a rule's hole is an operand too: `$from .. $end $body`,
+   and a word glued to the operator, the name of an access: `if b then bool.no else bool.yes`, and one before a word
+   whose rules take a block, which starts its own phrase: `[x * y for x in xs]`. */
+called_after_infix(language: Language, token: Spaced, next: Spaced?, after: Spaced?, pending: list<Use>, before: list) as bool := {
+	operand = operand_after(language, next)
+	infix_pending = pending is not empty and pending.last.spelling != "" and pending.last.fixity == Infix
+	glued = token.glued_before or token.glued_after
+	spaced_word = token.item is symbol and not is_hole_word(token.item) and not glued
+	if not infix_pending or not spaced_word or operand == ø then no
+	else if is_block((operand!).item) or leads_block(language, spelling_written((operand!).item)) then no
+	else if operator_after_operand(language, operand!, after) != ø then no
+	else not continues_another(language, spelling_written(token.item), (operand!).item, before)
+}
+/* an operator binding tighter than juxtaposition right after the block that ends a rule's phrase would take the block
+   alone, `match p { A => 1; _ => 2 } + rest`: refused, the whole phrase is bracketed instead, `(match p {…}) + rest` */
+split_phrase_refused(language: Language, use: Use, before: list, pending: list<Use>) := {
+	if use.fixity == Infix and is_block(before.last.item) and pending is not empty and pending.last.spelling == "" {
+		if before.any(token => leads_block(language, spelling_written(token.item))) {
+			refused(use.written, "${use.spelling} takes only the block before it: bracket the whole phrase, (… { … }) ${use.spelling} …")
+		}
+	}
+}
+/* a word after the leading one that continues another word's phrase opened before it, `then` of `if x is list then …`:
+   the leading word is an operand then, not the start of its own phrase; a phrase not opened leaves it leading, so
+   `a ?? return text 0` returns `text 0` though `text` continues the c extension's `c_type text` */
+continues_another(language: Language, leading: text, next: Node, before: list) as bool := {
+	continuing = continuation_item(language, next, before.map(token => token.item))
+	continuing and not continues_after(language, spelling_written(next), leading)
+}
+# A word continues the phrases its leading words open, `then` after `if`.
+continues_after(language: Language, word: text, leading: text) as bool := {
+	language.grammar.phrase_words.inner[word].contains(leading)
+}
+/* a word rules use only inside their phrases, of a phrase opened among these words: one of its phrases' leading words
+   stands among them; elsewhere the word is the program's own, a variable `out` beside a rule `c_kept out $parameter` */
+continuation_item(language: Language, item: Node, words: list) as bool := {
+	if not (item is symbol and continuation_word(language, spelling_written(item))) then no
+	else words.any(word => word is symbol and continues_after(language, spelling_written(item), spelling_written(word)))
+}
+# a word rules use only inside their phrases, which continues the code before it: `else`
+continuation_word(language: Language, word: text) as bool := {
+	phrase_words = language.grammar.phrase_words
+	phrase_words.inner.has(word) and not phrase_words.leading.has(word)
+}
+
+/* after an operand, the token as an infix or postfix operator, by the minus rule: spaced
+   on both sides or on neither it is infix; attached only to what follows it is prefix, so juxtaposition comes first
+   (ø here), and so is one glued to brackets, a call of it like any `f(x)` (`⊕(a, b)`); attached only to what
+   precedes it is postfix where it has a postfix, else infix; so is one glued between an operand and a prefix
+   operator, `xs!#1`. Infix and prefix need an operand after them. */
+operator_after_operand(language: Language, token: Spaced, next: Spaced?) as Use? := {
+	operand = operand_after(language, next)
+	infix = if operand != ø and not names_before(language, token, next!) then reading_as(language, token.item, Infix) else ø
+	postfix = reading_as(language, token.item, Postfix)
+	prefix_glued = token.glued_after and not token.glued_before and operand != ø
+	if prefix_glued and (reading_as(language, token.item, Prefix) != ø or is_bracketed((operand!).item)) { return ø }
+	postfix_glued = token.glued_before and postfix != ø
+	if postfix_glued and (not token.glued_after or next != ø and reading_as(language, (next!).item, Prefix) != ø) {
+		return postfix
+	}
+	if infix != ø { return infix }
+	postfix
+}
+
+# a word before an operator spaced on both sides is a name, `if by > 0`: a prefix is written glued to its operand
+names_before(language: Language, token: Spaced, next: Spaced) as bool := not (is_operator(token.item) or next.named or next.glued_before or next.glued_after) and reading_as(language, next.item, Infix) != ø
+
+# a space list read as a phrase, its brackets kept: `[a -1]` stays two items, `(a + b)` holds one
+in_brackets(read: Node, bracket: Bracket) as Node := {
+	if bracket == Bracket.None { return read }
+	match read {
+		List(items, Bracket.None, Space) => refitted(List(items, bracket, Space), read)
+		_ => List([read], bracket, Separator.None)
+	}
+}
+
+# the juxtaposition before a token, glued when nothing separates them: `3ms` and `2b²` multiply, `5 m` is a list.
+# a glued number takes the power group, which groups from the right: under a superscript, so `2x²` and `2x^2` are
+# 2 * x², over division, so `1/2x` is 1 / (2 * x), and `2^2x` is 2 ^ (2 * x)
+juxtaposition_before(token: Spaced, left: Node) as Use := {
+	group = if not token.glued_before then juxtaposition_group else if left is number then "power" else glue_group
+	Use("", Infix, group, token.item)
+}
+
+is_block(n: Node) as bool := match n { List(items, Curly, separator) => yes; _ => no }
+spelling_written(item: Node) as text := match item { Symbol(name) => name; _ => "" }
+# Return the words of a phrase, or the single word of a single piece of code.
+phrase_items(n: Node) as list := match n { List(items, Bracket.None, Space) => items; _ => [n] }
+rule_word(language: Language, n: Node) as bool := {
+	phrase_words = language.grammar.phrase_words
+	n is symbol and (phrase_words.leading.has(spelling_written(n)) or phrase_words.inner.has(spelling_written(n)))
+}
+
+/* Before an incoming operator waits, every pending one that binds tighter is applied. Two of one group apply by its
+   grouping; a chain of a group that refuses chaining is refused, and of two groups with no relation the later binds
+   first, typing choosing between the readings. */
+arrive(language: Language, incoming: Use, operands: list<Node>, pending: list<Use>) := {
+	/* an arrow's parameters are the one operand before it, `print k => k + n` is print(k => k + n); a rule's pattern, its
+	   word or a hole before the arrow, is the whole phrase: `rule for $k, $v in $m $body: Braces => …` */
+	parameters_only = incoming.group == parameters_group and not operands.any(operand => anywhere(operand, part => is_hole_word(part) or Keyword.Rule == spelling_written(part)))
+	while pending is not empty and not (parameters_only and pending.last.group == juxtaposition_group) and applies_first(language, pending.last, incoming) {
+		applied(language, pending.pop(), operands)
+	}
+}
+
+applies_first(language: Language, waiting: Use, incoming: Use) as bool := {
+	if waiting.fixity == Prefix and incoming.fixity == Prefix { return no }
+	if waiting.group == incoming.group {
+		if waiting.fixity == Prefix { return yes }
+		grouping = group_named(language, waiting.group).grouping
+		if grouping == Refused {
+			refused(incoming.written, "chained " + shown_pair(waiting, incoming) + " read two ways: add brackets")
+		}
+		return grouping in [Grouping.Left, Chained]
+	}
+	if binds_tighter(language, waiting.group, incoming.group) { return yes }
+	/* a braceless call takes the operator after it into its last argument, and an operator in no order with another
+	   leaves it inside: each remembers it, as typing tries the other reading too */
+	if waiting.group == juxtaposition_group or not binds_tighter(language, incoming.group, waiting.group) {
+		waiting.mixed = incoming.spelling
+	}
+	no
+}
+
+shown(use: Use) as text := if use.spelling == "" then "juxtaposition" else use.spelling
+shown_pair(first: Use, second: Use) as text := shown(first) + " and " + shown(second)
+
+/* A spelling read both before and after one operand, `.. 3` and `2 ..`, tells the two by its position only: the absent
+   side is written ø, (Call .. ø 3) and (Call .. 2 ø); one reading alone, `-x`, `x!`, keeps its one operand */
+one_sided(language: Language, use: Use, operand: Node) as list := {
+	if not two_sided(language, use.spelling) { return [operand] }
+	if use.fixity == Prefix then [symbol(OPEN_SIDE), operand] else [operand, symbol(OPEN_SIDE)]
+}
+two_sided(language: Language, spelling: text) as bool := {
+	group_of(language, spelling, Prefix) != "" and group_of(language, spelling, Postfix) != ""
+}
+
+# the operator applied to its operands on the stack: a Call of its canonical spelling, or a phrase for juxtaposition
+applied(language: Language, use: Use, operands: list<Node>) := {
+	right = operands.pop()
+	left = if use.fixity == Infix then operands.pop() else right
+	built = if use.fixity != Infix then placed_like(Call(symbol(use.spelling), one_sided(language, use, right)), use.written) else if use.spelling == "" then juxtaposed(left, right, separator_of(use)) else placed_like(chained_call(language, use, left, right) ?? infix_call(language, use.spelling, left, right), use.written)
+	operands.add(if use.mixed == "" or rule_word(language, phrase_items(built)#1) then built else with_fact(with_fact(built, if use.spelling == "" and not braceless(language, right) then CALL_EXTENT else IN_NO_ORDER, symbol(use.mixed)), READINGS_WRITTEN, built))
+}
+/* a braceless call's argument that ends in another braceless call, `square 3 + square 3`, reads two ways as operators
+   in no order do (wiki/Footguns.md "Braceless argument extent") */
+braceless(language: Language, n: Node) as bool := match n {
+	Call(called, operands) => operands is not empty and match operands.last {
+		List(items, Bracket.None, Space) => items is not empty and not rule_word(language, items#1)
+		_ => no
+	}
+	_ => no
+}
+/* a comparison after a comparison, `a < b < c`, is one chain, comparison_chain(a, <, b, <, c), the middle value computed
+   once (sugar/conditions.wap); a bracketed comparison, `(a < b) < c`, stays one value */
+chained_call(language: Language, use: Use, left: Node, right: Node) as Node? := {
+	if group_named(language, use.group).grouping != Chained { return ø }
+	match left {
+		Call(called, arguments) => {
+			chains = #arguments == 2 and group_of(language, text(called), Infix) == use.group
+			if chains then chain_called([arguments#1, called, arguments#2, symbol(use.spelling), right]) else ø
+		}
+		_ => ø
+	}
+}
+# the call of a comparison chain of these links, comparison_chain(a, <, b, <, c)
+chain_called(links: list<Node>) as Node := Key(symbol(CHAINED), Op.None, List(links, Round, Comma))
+
+separator_of(use: Use) as Separator := if use.group == juxtaposition_group then Space else Separator.None
+
+/* a phrase grows by one operand: juxtaposition reads `a b c` as one phrase, not nested pairs
+   the items a word and what follows it make: a space before an empty `()` changes nothing, `f ()` is the call `f()`
+   (wiki/significant-whitespace.md) */
+juxtaposed(left: Node, right: Node, separator: Separator) as Node := match left {
+	List(items, Bracket.None, joined) => {
+		if joined == separator then List(items[.. #items - 1] + followed(items.last, right), Bracket.None, separator)
+		else List([left, right], Bracket.None, separator)
+	}
+	_ => { parts = followed(left, right); if #parts == 1 then parts#1 else List(parts, Bracket.None, separator) }
+}
+followed(word: Node, right: Node) as list<Node> := {
+	if right is Empty and word is symbol then [Key(word, Op.None, right)] else [word, right]
+}
+
+# Round brackets around one item group the item itself.
+ungrouped(n: Node) as Node := match n {
+	List(items, Round, separator) => if #items == 1 then ungrouped(items#1) else n
+	_ => n
+}
+

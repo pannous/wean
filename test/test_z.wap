@@ -1,0 +1,8 @@
+# lib/native/z.wap: zlib through its C library, texts crossing as their bytes
+use z
+use test.check
+
+check("zlib's version is a dotted number", zlibVersion().split(".").count >= 2, yes)
+check("compressBound gives room for the worst case", compressBound(100) >= 100, yes)
+check("crc32 of a text", crc32(0, "hello", 5), 907060870)
+check("adler32 of a text", adler32(1, "hello", 5), 103547413)

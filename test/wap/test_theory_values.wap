@@ -1,0 +1,16 @@
+# function values in laws through the elaborator's door: `x => e` is the kernel's λ x. e, a function's name as a value
+# its function, and a call through a function-typed parameter the value applied, so a law computes through them
+# Source: wiki/law.md (a law computes its sides), notes/coc-t5c-measures.md part 7
+use test.check
+use test.wap.scripted
+
+TWICE := "twice(f: (int) -> int, x: int): int := f(f(x))\n"
+check("a law computes a function given a lambda", elaborated("values_lambda", TWICE + "law t: Equal(int, twice(y => y + 1, 3), 5) := Equal.refl(int, 5)"), "")
+check("a law computes a function given a function's name", elaborated("values_named", TWICE + "inc(y: int): int := y + 1\nlaw t: Equal(int, twice(inc, 3), 5) := Equal.refl(int, 5)"), "")
+check("a law computes the sum of a list, the kernel's fold of it", elaborated("values_sum", "law summed: sum([1, 2, 3]) == 6 := refl"), "")
+check("a lambda giving ø where a signature giving an optional is wanted computes to none", elaborated("values_lambda_none", "maybe(f: (int) -> int?, x: int): int? := f(x)\nlaw none_given: present(maybe(y => ø, 3)) == no := refl"), "")
+check("a law computes through a lambda capturing a parameter of the function around it", elaborated("values_captured", TWICE + "add_twice(k: int, x: int): int := twice(y => y + k, x)\nlaw captured: add_twice(2, 3) == 7 := refl"), "")
+check("a law computes both arms of a function whose body returns early, ø included", elaborated("values_early_return", "lowered(n: int): int? := {\n\tif n < 1 { return ø }\n\tn - 1\n}\nplaced(n: int): int? := {\n\tat = lowered(n) ?? return ø\n\tat + 10\n}\nlaw some_arm: placed(3) == 12 := refl\nlaw none_arm: present(placed(0)) == no := refl"), "")
+# ø where an optional is wanted is its none in a choice written in place too
+check("a law computes a choice between ø and a value tested for its none", elaborated("values_choice_none", "law chosen_missing: missing(if yes then ø else 3) == yes := refl"), "")
+check("a law computes a choice between ø and a value given a default", elaborated("values_choice_default", "fallback(flag: bool): int := (if flag then ø else 3) ?? 7\nlaw fallen_back: fallback(yes) == 7 := refl\nlaw kept: fallback(no) == 3 := refl"), "")

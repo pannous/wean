@@ -1,0 +1,6 @@
+# UI values, lib/ui.wap (wiki/standard-library.md "ui")
+use ui
+use test.check
+
+check("a slider starts in the middle of its range", [slider(-2 to 2), slider(0, 10)], [0.0, 5.0])
+check("a slider given a value in its range starts there", slider(-2 to 2, -0.8), -0.8)

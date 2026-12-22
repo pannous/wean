@@ -1,0 +1,196 @@
+/* The typing stage gives each item, field and entry of data written as code the type its place expects
+   (wap/compiler.wap, the stages). Its dispatch calls this code (core/analyze/types.wap typed_form). */
+
+use folder
+use core.errors
+use core.stage
+use core.type_notation
+use kernel.forms
+use kernel.surface
+
+# `x[k]` counts from 0, so its place is k + 1.
+PLUS := "+"
+# A range as an item key takes the items in it, `xs[1 .. 3]`, `xs[2 ..]`, using the types module's slice.
+SLICE := "slice"
+# The function `from_map(person)` makes a record's instance from a map. Each record gets one such function.
+FROM_MAP_WORD := "from_map"
+# Data whose tag names no class is a Tag of the types module.
+TAG_WORD := "Tag"
+
+/* An instance written as data, `Point{x: 1, y: 2}`: each field of its record given a value of the field's type; its
+   type is the record's name, of the letters its head writes, `Pair<int, text>{…}`, or else its values bind */
+instance_typed(n: Node, head: Node, items: list, separator: Separator, s: TypingState, f: TypeFrame) as Node := {
+	record = record_named(s.records, type_term(head)) ?? return tag_typed(n, head, items, s, f)
+	/* a field left out is given the default its constructor's parameter gives it, `indented: bool = no` (kernel/forms.wap
+	   Record: the constructor is a Define); one without is refused */
+	left = fields_of(record).filter(field => not items.any(item => same_name(item, field)))
+	defaults = left.map(field => placed_like(Key(declared_name(field), Colon, parameter_default(defaulting(record, field, s) ?? refused(n, "this ${head} gives no value to its field ${declared_name(field)}"))), n))
+	valued = (items + defaults).map(item => field_valued(item, record, s, f))
+	holder = if written_parts(head) != ø then type_term(head) else holder_made(record, ø, valued.map(each => each.field), valued.map(each => each.typed), "class ${declaration_place(record_declared(record))}", head, s)
+	checked = valued.map(each => field_checked(each.typed, each.field, holder, record, each.value, s, f))
+	given = (1 to #valued).map(at => refitted(Key(declared_name(valued#at.field), Colon, checked#at), valued#at.item))
+	with_closed_term(with_type_of(refitted(Key(head, Op.None, List(given, Curly, separator)), n), holder), checked, s, f)
+}
+/* data whose tag names no class, `cat{x: 1, "t"}`, is a Tag (wap/types/tags.wap): its keys its entries, its other items
+   in order (wiki/data.md) */
+tag_typed(n: Node, head: Node, items: list, s: TypingState, f: TypeFrame) as Node := {
+	if not head is symbol { refused(head, "no class has this name") }
+	parts = [placed_like(Text(text(head)), head), List(items.filter(is_named), Curly, Comma), List(items.filter(item => not is_named(item)), Square, Comma)]
+	typed_form(named_call(TAG_WORD, definitions_named(TAG_WORD, s), parts.map(part => placed_like(part, n)), n, s), s, f, ø)
+}
+/* A list literal in memory (wap/types/memory_lists.wap) calls the reserving word with room for its items, then calls
+   the step word for each item in turn with its arguments. Each call has the list's type. */
+built_in_memory(n: Node, words: list<text>, steps: list<list<Node>>, type: Term, s: TypingState, f: TypeFrame) as Node := steps.fold(with_type_of(word_called(n, words#1, [counted(#steps, n, s, f)], ø, s, f), type), (made, arguments) => with_type_of(word_called(n, words#2, [made] + arguments, ø, s, f), type))
+counted(count: int, at: Node, s: TypingState, f: TypeFrame) as Node := typed_form(placed_like(Number(count), at), s, f, ø)
+# The memory layout describes how the program's texts, lists and records live in memory, or is ø for GC values.
+memory_of(s: TypingState) as MemoryLayout? := (s.kind_rules ?? return ø).language.build.memory
+fast_of(s: TypingState) as bool := (s.kind_rules ?? return no).language.build.fast
+/* An instance made from a map, built field by field, each field made into its type (wiki/conversion.md "Made from a
+   map"): `person({name: "Ann", age: "40"})` calls the function the typing stage writes once for the record,
+   from_map(person)(m) := person{name: text(m["name"]), age: int(m["age"])}, so the map is read once, each field its
+   entry, `keys` too
+   DEBT: a local named like a method shadows it, so `fields_of(record).map(...)` cannot call the method while a
+     parameter `map` is in scope; the parameter is named `source` here. Fix: `xs.map(...)` finds the list's method past such a local. */
+instance_from_map(n: Node, record: Node, source: Node, s: TypingState) as Node := {
+	name = name_once("${FROM_MAP_WORD}(${record_name(record)})", n, s)
+	made_once(name, [value_type(source)], [record_term(record)], reads => {
+		fields = fields_of(record).map(field => placed_like(Key(declared_name(field), Colon, field_made(field, placed_like(Item(reads#1, Text(text(declared_name(field)))), n), s)), n))
+		placed_like(Key(record_type(record), Op.None, List(fields, Curly, Comma)), n)
+	}, s)
+	word_called(n, text(name), [source], record_term(record), s, ø)
+}
+# The field's type maker converts its value to that type, `int(m["age"])`.
+field_made(field: Node, value: Node, s: TypingState) as Node := {
+	# A field without a written type holds the value as it is and takes the value's type.
+	type = written_type(declared_type(field)) ?? return value
+	maker = type_word(type)
+	named_call(maker, definitions_named(maker, s), [value], value, s)
+}
+# The constructor's parameter gives the field its default, or is ø when no parameter does.
+defaulting(record: Node, field: Node, s: TypingState) as Node? := {
+	definitions_named(record_name(record), s).flat_map(definition => parameters_in(definition, s)).find(parameter => same_name(parameter, field) and defaulted(parameter))
+}
+# A field's written value is typed for its field's type when it names no letter, before the instance's type is known.
+class Valued { item: Node; field: Node; value: Node; typed: Node }
+field_valued(item: Node, record: Node, s: TypingState, f: TypeFrame) as Valued := match item {
+	Key(name, Colon, value) => {
+		field = field_named(record, name) ?? refused(name, "${record_name(record)} has no field of this name")
+		Valued(item, field, value, typed_form(value, s, f, field_wanted(field, record)))
+	}
+	_ => refused(item, NOT_A_FIELD)
+}
+
+/* A list's items, each expected of the item type its place wants; all of one type T, the list is a list<T>, or all
+   fitting the item type its place wants, `[1, "a"]` a list<any>. An empty list takes the type its place wants, else an
+   unknown item type the first use that adds to it settles. */
+list_typed(n: Node, items: list, separator: Separator, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	if items.any(item => rest_named(item) != ø) { return spread_typed(n, items, separator, s, f, expected) }
+	# An unknown wanted item type, `xs: list = [1, "a"]`, takes the type all items share, rather than the first item's.
+	wanted = if is_unknown(item_type(written_as(expected))) then ø else item_type(written_as(expected))
+	typed = items.map(item => held_as(typed_form(item, s, f, wanted), wanted, s, f))
+	item = if items is empty then wanted ?? unknown_type(s) else common_type(typed, wanted, s)
+	# items all ø are of an optional the list's uses settle, as a name given only ø holds one: `[ø]` added to a list<int?>
+	if item == EMPTY_TERM { item = optional_type(unknown_type(s)) }
+	if item == ø or not all_fit(typed, item, s) { refused(n, "a list's items are of one type") }
+	values = typed.map(value => read_as(value, item, s, f))
+	if memory_of(s) != ø {
+		return built_in_memory(n, (memory_of(s)!).built_by["list"], values.map(value => [value]), list_type(item), s, f)
+	}
+	with_closed_term(with_type_of(refitted(List(values, Square, separator), n), list_type(item)), values, s, f)
+}
+
+/* the type a list or map written as data is read as where its place wants a type: a narrowing's parent, so the items of
+   `three: vector(nat, 3) := [1, 2]` are nats and the condition is decided on the list as written */
+written_as(expected: Term?) as Term? := narrowed_type(base_or_self(expected)) ?? base_or_self(expected)
+/* An item or a map's value takes the type its place holds, so a literal meets a subtype's condition as a scalar does,
+   `ps: list<positive> = [1, 2]`. It keeps its type if the place wants none, a letter or an unknown type. */
+held_as(value: Node, wanted: Term?, s: TypingState, f: TypeFrame?) as Node := if wanted == ø or has_letters(wanted) or has_unknowns(wanted, s.el) then value else converted(value, wanted!, s, value, ITEM_HOLDS, f)
+
+/* A list with the items of other lists spread in it, `[...xs, 4]`, joins its runs of items as lists with the spread
+   lists in order by +. */
+spread_typed(n: Node, items: list, separator: Separator, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	parts = []
+	run = []
+	listed = (values: list) => if values then [placed_like(List(values, Square, separator), n)] else []
+	for item in items {
+		spread = rest_named(item)
+		if spread == ø { run += [item] } else {
+			parts += listed(run) + [spread]
+			run = []
+		}
+	}
+	parts += listed(run)
+	typed = parts.map(part => typed_form(part, s, f, expected))
+	typed[1 ..].fold(typed#1, (joined, part) => word_called(n, PLUS, [joined, part], ø, s, f))
+}
+/* Typed values share the wanted type when each fits it, or the first of their types that each fits. A char reads
+   as its text beside texts, `["ab", "c"]` a list<text>. A settled type is tried before one holding an unknown, so
+   `[[1], []]` is a list<list<int>> and settles the empty list's item type. */
+common_type(values: list, wanted: Term?, s: TypingState) as Term? := {
+	if wanted != ø and all_fit(values, wanted, s) { return wanted }
+	types = values.map(value_type).compact()
+	for type in types.filter(type => not has_unknowns(type, s.el)) + types.filter(type => has_unknowns(type, s.el)) {
+		if all_fit(values, type, s) { return type }
+	}
+	# joined_type gives ø only when a type is missing, and none of these types is missing.
+	if types is empty then ø else types.drop(1).fold(types#1, (a, b) => joined_type(a, b, s) ?? a)
+}
+# a value as the type its place holds reads it: a char beside texts its text, a function value where a function type is
+read_as(value: Node, type: Term, s: TypingState, f: TypeFrame?) as Node := converted(value, type, s, value, "the others are of type", f)
+# Each value fits the wanted type, settling its unknowns: `[]` fits list<int>.
+all_fit(values: list, wanted: Term, s: TypingState) as bool := values.all(value => conversion(value_type(value), wanted, s) in STATIC_CONVERSIONS + [Settled, Adapted, Conversion.Held])
+
+/* A map written as data, `{yes: 1, no: 0}`: its keys words, so texts, its values each expected of the value type its
+   place wants; all of one type V, or all fitting the value type its place wants, the map is a map<text, V>. `{}`
+   holds the keys and values its place wants, else text keys and an unknown type its first entry settles, as `[]` does */
+map_typed(n: Node, items: list, separator: Separator, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	wanted = held_type(written_as(expected))
+	typed = items.map(item => entry_typed(item, wanted, s, f))
+	values = typed.map(entry_value)
+	held = if items is empty then wanted ?? ANY_TERM else common_type(values, wanted, s)
+	if held == ø or not all_fit(values, held, s) { refused(n, "a map's values are of one type") }
+	read = typed.map(entry => match entry {
+		Key(key, Colon, value) => refitted(Key(key, Colon, read_as(value, held, s, f)), entry)
+		_ => refused(entry, NOT_AN_ENTRY)
+	})
+	keys = if items is empty then key_type(written_as(expected)) ?? ANY_TERM else TEXT_TERM
+	if memory_of(s) != ø {
+		return built_in_memory(n, (memory_of(s)!).built_by["map"], read.map(entry_parts), map_type(keys, held), s, f)
+	}
+	with_type_of(refitted(List(read, Curly, separator), n), map_type(keys, held))
+}
+entry_typed(entry: Node, expected: Term?, s: TypingState, f: TypeFrame) as Node := match entry {
+	Key(key, Colon, value) => refitted(Key(entry_key(key, s, f), Colon, held_as(typed_form(value, s, f, expected), expected, s, f)), entry)
+	_ => refused(entry, NOT_AN_ENTRY)
+}
+# A map's key is a text. A word gives its spelling, another key gives its text, and `'a'` is a text too.
+entry_key(key: Node, s: TypingState, f: TypeFrame) as Node := {
+	typed = typed_form(if key is symbol then placed_like(Text(text(key)), key) else key, s, f, TEXT_TERM)
+	if not fits_type(typed, TEXT_TERM) { refused(key, "a map's keys are words or texts") }
+	typed
+}
+entry_value(entry: Key) as Node := match entry { Key(key, op, value) => value }
+entry_parts(entry: Key) as list<Node> := match entry { Key(key, op, value) => [key, value] }
+# A map's value by its key, `m["a"]` or `m.a`, uses the types module's `#` with the key typed as the map's keys.
+entry_read_typed(n: Node, map: Node, key: Node, key_type: Term, s: TypingState, f: TypeFrame) as Node := item_got(n, map, typed_form(key, s, f, key_type), s, f)
+
+/* A list's item at `xs#i` has the list's item type, with i an int counting from 1. On a value that is no list,
+   this calls `#(x, i)`, as a Range answers it. */
+get_typed(n: Node, held: Node, key: Node, s: TypingState, f: TypeFrame) as Node := as_found(n, item_got(n, held, typed_form(key, s, f, INT_TERM), s, f), s, f)
+# The item of a typed subject at a typed place calls the `#` defined by its type, such as a list, range or text.
+item_got(n: Node, held: Node, place: Node, s: TypingState, f: TypeFrame) as Node := word_called(n, PLACE_WORD, [held, place], ø, s, f)
+
+/* `x[k]` by the subject's type: a map's entry of that key, else the item counted from 0, at place k + 1 (a list's or a
+   text's, or what the type's own `#` gives); an any's by its key's type */
+item_typed(n: Node, subject: Node, key: Node, s: TypingState, f: TypeFrame) as Node := {
+	held = typed_form(subject, s, f, ø)
+	map_key = key_type(value_type(held))
+	if map_key != ø { return entry_read_typed(n, held, key, map_key, s, f) }
+	range = typed_form(key, s, f, ø)
+	if fits_type(range, RANGE_TERM) { return word_called(n, SLICE, [held, range], ø, s, f) }
+	/* A key that is no number reaches the subject's own # as written: `store["a"]` is #(store, "a"). An any's entry for
+	   that key is chosen when the program runs. */
+	if not fits_type(range, INT_TERM) { return item_got(n, held, range, s, f) }
+	one = with_type_of(placed_like(Number(1), key), INT_TERM)
+	item_got(n, held, word_called(key, PLUS, [typed_form(key, s, f, INT_TERM), one], ø, s, f), s, f)
+}

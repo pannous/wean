@@ -1,0 +1,17 @@
+# The rules every program gets (AGENTS.md "Layers"): the kernel forms' patterns, then the surface spellings by topic,
+# each a module of rules, loaded in this order
+use kernel.forms
+use kernel.surface
+use sugar.literals
+use sugar.conditions
+use sugar.loops
+use sugar.matching
+use sugar.data
+use sugar.records
+use sugar.definitions
+use sugar.types
+use sugar.ranges
+use sugar.calls
+use sugar.events
+use sugar.laws
+use extensions.markup

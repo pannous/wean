@@ -1,0 +1,2 @@
+# a variable a function shares with the blocks it gives, which write it: `f() := { n = 0; twice { n += 1 }; n }` is 2
+class Cell<T> { value: T }

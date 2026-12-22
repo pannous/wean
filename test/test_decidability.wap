@@ -1,0 +1,11 @@
+# the examples of wiki/decidability.md "Data from a proof": a decision computes its condition when the program runs and
+# gives its proof, or stops the program
+use test.check
+
+sure(holds: bool): holds := if holds then refl else raise "no"
+check("a decision whose condition holds lets the program go on", { sure(2 > 1); "on" }, "on")
+check("a decision whose condition fails raises", try { sure(1 > 2); "on" } catch e { e.message }, "no")
+# its proof may be given a name or given on to a function: the decision runs where it stands all the same
+taking(x: int, p: x > 0) as int := x
+check("a decision given a name raises as well", try { q = sure(1 > 2); "on" } catch e { e.message }, "no")
+check("a decision given on as a proof raises too", try { taking(-4, sure(-4 > 0)); "on" } catch e { e.message }, "no")

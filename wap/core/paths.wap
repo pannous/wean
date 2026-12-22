@@ -1,0 +1,87 @@
+/* The paths of the files a program uses (core/analyze/declarations.wap): a used path read against the folder of the
+   file that names it, its `.` and `..` parts resolved, so each file has one spelling. */
+
+# These definitions provide the standard language every program gets.
+TYPES_FILE := "types/types.wap"
+
+/* Resolve `use` beside its file: "../stage.wap" used by "core/analyze/scope.wap" is "core/stage.wap";
+   use the build's own file where it reads one in a library file's place. */
+beside(file: text, used: text) as text := in_place(normalized_path(if used.starts_with("/") then used else folder_of(file) + "/" + used))
+/* Find the file `use` names beside its file, or in the compiler's folder, the types module's folder, so a library
+   file's `use "types/host.wap"` reads it in a seed's folder and in the tree alike. */
+used_path(file: text, used: text) as text := {
+	here = beside(file, used)
+	there = compilers(used)
+	if exists(here) or not exists(there) then here else there
+}
+compilers(used: text) as text := in_place(normalized_path(program.folder + "/" + used))
+/* The build's files read in library files' places, keyed by the end of each path they replace (core/emit/memory.wap
+   files): "types/text_bytes.wap" read as "types/memory_texts.wap".
+   The build that has them (compiler.wap native) sets this global because `beside`'s callers hold no language. */
+placed_files: map<text, text> = {}
+in_place(path: text) as text := {
+	own = placed_files.keys.find(end => ("/" + path).ends_with("/" + end)) ?? return path
+	path.replace(own, placed_files[own])
+}
+# Sort the names in a file's folder so a compile reads them in one order regardless of the host's listing order.
+names_beside(file: text) as list<text> := list_files(folder_of(file)).sorted
+LIBRARY_FOLDER := "lib"
+/* Find the standard library: lib beside the compiler's folder (a seed's), or one folder above it (the tree's
+   wap/compiler.wap reads <tree>/lib). If neither exists, use the one beside, which lists nothing. */
+library_of(folder: text) as text := library_places(folder).find(exists) ?? library_places(folder)#1
+library_places(folder: text) as list<text> := [folder, folder_of(folder)].map(at => normalized_path(at + "/" + LIBRARY_FOLDER))
+/* Find the nearest folder that holds what a test asks, starting with the file's folder and going up its path as
+   written, then from the current folder up to the root, so a file named from the current folder sees the folders above
+   it, each folder spelled as `use "path"` spells it. Return ø if none holds it. */
+holding_above(file: text, holds: (text) -> bool) as text? := {
+	parts = normalized_path(file).split("/")
+	above = normalized_path(absolute_path(".")).split("/").map(part => "..")
+	folders = prefixes_joined(parts).reverse + (if parts#1 == "" then [] else ["."] + prefixes_joined(above))
+	folders.find(holds)
+}
+# each path a list of folder names leads through, from the first folder alone to the whole path
+prefixes_joined(parts: list<text>) as list<text> := ((1) .. #parts).list().map(n => parts[.. n].join("/"))
+# the names in each folder a compile has listed: its source folders are listed once, as they hold the same files throughout
+listings: map<text, list<text>> = {}
+# List the names in a folder, or return none if the folder does not exist.
+listed_in(folder: text) as list<text> := {
+	if not listings.has(folder) { listings[folder] = try { list_files(folder) } catch (e: text) { [] } }
+	listings[folder]
+}
+# a path without empty and `.` parts, each `..` taking back the part before it; "." for none
+normalized_path(path: text) as text := {
+	absolute = path.starts_with("/")
+	kept = []
+	for part in path.split("/") {
+		if part == ".." and kept and kept.last != ".." {
+			kept = kept[.. #kept - 1]
+		}
+		else if part == ".." {
+			if not absolute { kept += [part] }
+		}
+		else if part != "" and part != "." { kept += [part] }
+	}
+	written = kept.join("/")
+	if absolute then "/" + written else if written == "" then "." else written
+}
+/* Find a file's path inside its wap folder, which holds the types module: "types/host.wap" for the tree's file and
+   the compiler's own copy alike, so another path to the same library identifies it as the library. A file outside a
+   wap folder is its own place. */
+library_place(file: text) as text := {
+	parts = normalized_path(file).split("/")
+	# An absolute path's first part is the root's empty name; a relative path's folders start at the current folder.
+	for n in ((if parts#1 == "" then 1 else 0)) .. #parts {
+		if exists((parts[.. n] + [TYPES_FILE]).join("/")) { return parts[n ..].join("/") }
+	}
+	file
+}
+# A source file has this ending.
+SOURCE_ENDING := ".wap"
+LAW_HEADS := ["law ", "proof ", "axiom "]
+USE_HEAD := "use "
+# whether a source states a law, a proof or an axiom and uses one of these files, `use x`, `use a.x` or `use "x.wap"`
+states_laws_using(file: text, known: list<text>) as bool := {
+	lines = read(file).split("\n")
+	used = lines.filter(line => line.starts_with(USE_HEAD)).map(line => line[#USE_HEAD ..].trim().replace("\"", "").split("/").last.replace(SOURCE_ENDING, ""))
+	lines.any(line => LAW_HEADS.any(head => line.starts_with(head))) and known.any(path => used.any(word => path.ends_with("/${word}${SOURCE_ENDING}") or path.ends_with("/${word.split(".").last}${SOURCE_ENDING}")))
+}

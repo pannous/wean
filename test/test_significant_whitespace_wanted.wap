@@ -1,0 +1,6 @@
+# the forms wiki/significant-whitespace.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+halves = [2, 4]
+check("element-wise division glued", halves./2, [1, 2])
+check("element-wise division spaced", halves ./ 2, [1, 2])

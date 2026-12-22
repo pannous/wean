@@ -1,0 +1,107 @@
+/* `wap app [check] <file>`: the program runs with the page it shows (lib/markup.wap page_of) in a window of the
+   system's web view, its handlers live, till the window is closed; `check` prints the text the page shows instead, read
+   in a hidden web view, no window (tests, --no-window). A program with check lines (`# check: click "+1", click "+1" →
+   count: 2`) is checked instead: each line from a fresh run, its steps done by markup's page words, the page's text
+   then holding the text after → */
+use os
+use file
+use lib.host.native.webview
+
+THIS_FILE := "app/command.wap"
+CHECK_WORD := "check"
+USAGE := "wap app [check] <file.wap>  the page a markup program shows, in a window of the system's web view (check: the text it shows, or its # check: lines checked, no window)"
+PAGE_START := "<"
+CHECK_PREFIX := "# check: "
+CHECK_ARROW := " → "
+STEP_SEPARATOR := "\t"
+QUOTE := "\""
+STEP_BREAK := ","
+BLANK := " "
+EXIT_FAILED := 1
+
+/* the page the program shows after the steps (the page-steps option's lines, markup's page_after_steps), its HTML; the
+   run's failure raises */
+page_html(file: text, steps: text) as text := command(wap_command("--page-steps " + quoted_path(steps) + " " + quoted_path(file)))
+is_page(html: text) as bool := html.trim().starts_with(PAGE_START)
+
+/* a check's steps as the page-steps option takes them, one a line, the words by tabs: `click "+1", type "name" "Ann"` is
+   click⇥+1⏎type⇥name⇥Ann; a quoted word keeps its commas and spaces */
+step_lines(steps: text) as text := {
+	lines: list<text> = []
+	words: list<text> = []
+	word = ""
+	inside_quotes = no
+	for c in steps.graphemes {
+		if c == QUOTE { inside_quotes = not inside_quotes }
+		else if inside_quotes { word += c }
+		else if c == STEP_BREAK {
+			lines.add(words.join(STEP_SEPARATOR))
+			words = []
+		}
+		else if c == BLANK {
+			if word != "" {
+				words.add(word)
+				word = ""
+			}
+		}
+		else { word += c }
+		if not inside_quotes and c == QUOTE {
+			words.add(word)
+			word = ""
+		}
+	}
+	if word != "" { words.add(word) }
+	if #words > 0 { lines.add(words.join(STEP_SEPARATOR)) }
+	lines.join("\n")
+}
+
+# a text with each run of white space one space, trimmed: the page's lines and an expectation compare so
+spaced(t: text) as text := words(t).join(BLANK)
+
+# each check line of the program checked, said ok or FAIL with what the page showed; the number failing
+checks_failed(file: text, lines: list<text>) as int := {
+	failed = 0
+	for line in lines {
+		parts = line[#CHECK_PREFIX ..].split(CHECK_ARROW)
+		html = page_html(file, step_lines(parts[0]))
+		shown = spaced(if is_page(html) then webview_page_text(html) else html)
+		if #parts == 2 and shown.contains(spaced(parts[1])) {
+			print "ok   " + line
+		} else {
+			print "FAIL ${line}: the page shows ${shown}"
+			failed += 1
+		}
+	}
+	failed
+}
+
+shows_no_page(file: text, shown: text) as int := {
+	print "wap app: ${file} shows no page: ${shown.trim()}"
+	EXIT_FAILED
+}
+
+app_command(arguments: list<text>) as int := {
+	checking = #arguments > 0 and arguments[0] == CHECK_WORD
+	files = if checking then arguments[1 ..] else arguments
+	if #files != 1 {
+		print USAGE
+		return EXIT_FAILED
+	}
+	file = files[0]
+	check_lines = read(file).split("\n").filter(line => line.starts_with(CHECK_PREFIX))
+	if checking and #check_lines > 0 { return if checks_failed(file, check_lines) == 0 then 0 else EXIT_FAILED }
+	if checking {
+		html = page_html(file, "")
+		if not is_page(html) { return shows_no_page(file, html) }
+		print webview_page_text(html)
+		return 0
+	}
+	/* (what it printed, a failure's too: `|| true` keeps the output a failing command's error drops; nothing when the app
+	   ended itself, `on key { exit }`) */
+	shown = command(wap_command("--app-window " + quoted_path(file) + " " + quoted_path(file) + " 2>&1 || true"))
+	if is_page(shown) or shown.trim() == "" then 0 else shows_no_page(file, shown)
+}
+
+# the program being run, not a module used by one
+if program.file.ends_with(THIS_FILE) { exit(app_command(args[1 ..])) }
+

@@ -1,0 +1,7 @@
+# the forms wiki/unsigned.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+x: unsigned int = 3
+check("unsigned int is C's uint32", x + 1, 4)
+y: long long = 3
+check("long long is C's int64", y + 1, 4)

@@ -1,0 +1,9 @@
+# two values a quotient joins stated equal, for the tests of the checked types
+use test.check
+use test.wap.scripted
+
+# the value a quotient makes of a value of its carrier, and two such values equal by the axiom quotient_sound
+made(level: text, carrier: text, relation: text, value: text): text := "quotient.of[${level}](${carrier}, ${relation}, ${value})"
+one_made(name: text, level: text, carrier: text, relation: text, a: text, b: text, why: text): text :=
+	holds("", name, "Equal[${level}](quotient[${level}](${carrier}, ${relation}), ${made(level, carrier, relation, a)}, ${made(level, carrier, relation, b)})",
+		"quotient_sound[${level}](${carrier}, ${relation}, ${a}, ${b}, ${why})")

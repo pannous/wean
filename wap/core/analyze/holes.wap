@@ -1,0 +1,243 @@
+/* An elaboration's state (notes/elaborate.md) holds the holes for what a program left out and
+   their answers.
+
+   A term hole is a kernel free variable that the elaborator may answer, so the kernel can type and
+   compute terms with holes as they are: a hole is a variable about which nothing is known. A hole depends on its
+   surrounding binders only as a function of them: it is that function applied to their variables, so its
+   answer names no binder and remains valid when the binders close. A level hole is a level parameter named by
+   LEVEL_HOLE and a number, a name no program writes. The kernel trusts none of this: it receives a filled
+   term and judges it as a whole. */
+
+use core.type_notation
+use kernel.terms
+use kernel.levels
+use kernel.environment
+use kernel.compute
+
+LEVEL_HOLE := "?"
+
+/* A hole holds the id of its free variable, the name the program would have written for it, its answer
+   once found, and whether to keep that answer for good, so that a failed reading cannot take it back. */
+class Hole { id: int; name: text; answer: Term? = ø; kept: bool = no }
+# Two terms or two levels must be made equal once a hole is answered.
+class Problem { left: Term; right: Term }
+class LevelProblem { left: Level; right: Level }
+/* A declaration's elaboration holds a checker whose hypotheses include both entered binders and holes;
+   the binders in scope, outermost first; the holes by id, each with its answer; the level holes'
+   answers; and the deferred problems. */
+class Elaboration {
+	c: Checker
+	scope: list<Term> = []
+	holes: map<int, Hole> = {}
+	level_holes: int = 0
+	level_answers: map<text, Level> = {}
+	problems: list<Problem> = []
+	level_problems: list<LevelProblem> = []
+	/* The trail holds each answer before it is given or shortened, latest last, so a failed reading takes back only
+	   what it gave. */
+	trail: list<Trailed> = []
+	level_trail: list<text> = []
+}
+class Trailed { id: int; before: Term? }
+# Answer a hole and keep its previous answer on the trail.
+answer_given(el: Elaboration, id: int, value: Term) := {
+	hole = el.holes[id]
+	el.trail += [Trailed(id, hole.answer)]
+	hole.answer = value
+}
+# Return a hole's answer, or ø for an unanswered hole or any other variable.
+answer_of(el: Elaboration, id: int) as Term? := (el.holes.get(id) ?? return ø).answer
+level_answer_given(el: Elaboration, name: text, value: Level) := {
+	el.level_trail += [name]
+	el.level_answers[name] = value
+}
+# a type the checker finds holds the answers found since: `x: T`, T's level answered after x was gone into
+elaboration(e: Environment, levels: list<text>) as Elaboration := elaboration_over(checker(e, levels))
+# Create an elaboration over a checker that already holds binders.
+elaboration_over(c: Checker) as Elaboration := {
+	el = Elaboration(c)
+	el.c.filled_in = t => filled(el, t)
+	el
+}
+/* Return the result of an elaboration over a borrowed checker, restoring its levels and filling even on a raise,
+   so the checker keeps none of the elaboration's holes. */
+elaborated_over(c: Checker, work: (Elaboration) -> Term?) as Term? := {
+	levels = copy(c.levels)
+	filling = c.filled_in
+	restored(() => work(elaboration_over(c)), () => { c.levels = levels; c.filled_in = filling })
+}
+# work's result, with restore run after it, also where it raises
+restored(work: () -> Term?, restore: () -> ø) as Term? := {
+	result = try work() catch (e: text) { restore(); raise e.message }
+	restore()
+	result
+}
+
+# Enter a binder and put its variable in scope by name until the binder is left.
+scoped(el: Elaboration, binder: text, type: Term) as Term := {
+	variable = hypothesis(el.c, binder, type)
+	el.scope += [variable]
+	variable
+}
+# Close a term over binders, first filling the term and each binder's type so no answered hole remains.
+closed_filled(el: Elaboration, t: Term, variables: list<Term>, function: bool) as Term := closed_typed(el.c, filled(el, t), variables, function, variable => filled(el, variable_type_in(el, variable)))
+# Return the type of a hole or binder variable.
+variable_type_in(el: Elaboration, variable: Term) as Term := hypothesis_of(el.c, variable_id(variable)).type
+
+# Create a hole of a type for a letter, a `_` or an omitted argument, as a function of the binders in scope.
+hole(el: Elaboration, name: text, type: Term) as Term := hole_over(el, name, type, el.scope)
+# Create a hole as a function of these binders alone, applied to them; its type names no other binder.
+hole_over(el: Elaboration, name: text, type: Term, variables: list<Term>) as Term := {
+	function = hypothesis(el.c, name, closed_filled(el, type, variables, no))
+	id = variable_id(function)
+	el.holes[id] = Hole(id, name)
+	apply_all(function, variables)
+}
+# Create a level hole that the checker knows as a declaration's level parameter until it is answered or made one.
+level_hole(el: Elaboration) as Level := {
+	el.level_holes += 1
+	name = LEVEL_HOLE + "${el.level_holes}"
+	el.c.levels += [name]
+	Parameter(name)
+}
+is_level_hole(name: text) as bool := name.starts_with(LEVEL_HOLE)
+
+# Return the unanswered hole represented by a term, or ø for any other term.
+unanswered(el: Elaboration, t: Term) as Hole? := match t.shape {
+	Free(id) => if answer_of(el, id) != ø then ø else el.holes.get(id)
+	_ => ø
+}
+
+# Replace every answered level hole in a level with its answer.
+level_filled(el: Elaboration, level: Level) as Level := match level {
+	Zero => level
+	Successor(of) => Successor(level_filled(el, of))
+	Max(left, right) => Max(level_filled(el, left), level_filled(el, right))
+	Imax(left, right) => Imax(level_filled(el, left), level_filled(el, right))
+	Parameter(name) => {
+		answer = el.level_answers.get(name) ?? return level
+		level_filled(el, answer)
+	}
+}
+/* Replace every answered hole in a term, including its levels, with its answer before computing,
+   comparing or passing on the term. An answer holds no loose variable and names no binder, so it can be inserted as is;
+   an answered hole applied to its binders becomes the answer's body with those binders substituted. */
+filled(el: Elaboration, t: Term) as Term := {
+	if not t.holds_free and not t.holds_parameter { return t }
+	match t.shape {
+		Free(id) => {
+			answer = answer_of(el, id) ?? return t
+			shorter = filled(el, answer)
+			if shorter !== answer { answer_given(el, id, shorter) }
+			shorter
+		}
+		Sort(level) => universe(level_filled(el, level))
+		Constant(name, levels, id) => constant(id, name, levels.map(level => level_filled(el, level)))
+		Apply(function, argument) => {
+			applied = head(t)
+			given = arguments(t).map(each => filled(el, each))
+			if is_hole(el, applied) then beta(filled(el, applied), given) else apply_all(filled(el, applied), given)
+		}
+		_ => rebuilt(t, part => filled(el, part), (binder, domain, body) => filled_under(el, binder, domain, body))
+	}
+}
+/* Fill a binder's body after its domain. Enter a body that uses the binder's variable and may hold a hole with a free
+   variable, as the kernel enters a binder, so an answer's body takes only closed arguments. */
+filled_under(el: Elaboration, binder: text, domain: Term, body: Term) as Term := {
+	if body.loose == 0 or not body.holds_free { return filled(el, body) }
+	body_read(el.c, binder, domain, body, inner => filled(el, inner))
+}
+
+# Return the ids of unanswered holes in a filled term, each once.
+holes_in(el: Elaboration, t: Term) as list<int> := {
+	if not t.holds_free { return [] }
+	match t.shape {
+		Free(id) => if el.holes.has(id) and answer_of(el, id) == ø then [id] else []
+		_ => parts(t).flat_map(part => holes_in(el, part)).unique()
+	}
+}
+# Test whether a term is a hole, answered or not, or a binder's variable.
+is_hole(el: Elaboration, t: Term) as bool := el.holes.has(variable_id(t))
+is_binder_variable(el: Elaboration, t: Term) as bool := match t.shape {
+	Free(id) => not el.holes.has(id)
+	_ => no
+}
+/* Test whether a term names a binder's variable. A hole's answer may not do this, since a hole depends on
+   binders only as a function of them. It may name another hole, whose answer is judged when it is found, and a
+   variable of the checker's context, which every hole sees. */
+names_binder(el: Elaboration, t: Term) as bool := {
+	if not t.holds_free { return no }
+	if is_binder_variable(el, t) and el.scope.any(binder => variable_id(binder) == variable_id(t)) { return yes }
+	parts(t).any(part => names_binder(el, part))
+}
+# Return the unanswered level holes named by a filled level or a filled term, each once.
+level_holes_in(level: Level) as list<text> := level_parameters(level).filter(is_level_hole)
+term_level_holes(t: Term) as list<text> := term_levels(t).filter(is_level_hole)
+
+/* Save what the elaboration has found so a failed reading can return to it: the answers, the problems, and
+   the binders in scope, which a reading that fails halfway leaves behind. */
+class Found {
+	trail: int
+	level_trail: int
+	problems: list<Problem>
+	level_problems: list<LevelProblem>
+	scope: list<Term>
+}
+found_so_far(el: Elaboration) as Found := Found(#el.trail, #el.level_trail, el.problems.copy(), el.level_problems.copy(), el.scope.copy())
+# Return the result of an attempt and take back the answers it finds.
+taken_back(el: Elaboration, attempt: () -> T) as T := {
+	kept = found_so_far(el)
+	given = undone_if_raised(el, kept, attempt)
+	back_to(el, kept)
+	given
+}
+# Test whether an attempt holds, keeping its answers if it does and taking them back if it fails.
+kept_if(el: Elaboration, attempt: () -> bool) as bool := {
+	kept = found_so_far(el)
+	if undone_if_raised(el, kept, attempt) { return yes }
+	back_to(el, kept)
+	no
+}
+# Run an attempt; where it raises, take back the answers it found before raising on.
+undone_if_raised(el: Elaboration, kept: Found, attempt: () -> T) as T := try attempt() catch (e: text) {
+	back_to(el, kept)
+	raise e.message
+}
+# Keep a hole's answer for good, filling it so it holds no answer that a failed reading takes back.
+answer_kept(el: Elaboration, id: int) := {
+	hole = el.holes[id]
+	hole.answer = filled(el, hole.answer!)
+	hole.kept = yes
+}
+# Restore the answers given since, latest first, and restore the problems and binders.
+back_to(el: Elaboration, kept: Found) := {
+	while #el.trail > kept.trail {
+		given = el.trail.pop()
+		hole = el.holes[given.id]
+		if given.before != ø or not hole.kept { hole.answer = given.before }
+	}
+	while #el.level_trail > kept.level_trail { el.level_answers.remove(el.level_trail.pop()) }
+	el.problems = kept.problems.copy()
+	el.level_problems = kept.level_problems.copy()
+	el.scope = kept.scope.copy()
+}
+/* Apply a declaration at fresh level holes to a value for each parameter: what `given` finds at its position, or a hole.
+   Keep its proof, the applied constant, the values, and its conclusion; a premise written by a definition
+   (`a implies b`) is also a parameter (prove/goals.wap's laws, core/analyze/terms.wap kernel_called). */
+class LawInstance { proof: Term; holes: list<Term>; conclusion: Term }
+instance_at(el: Elaboration, law: Declaration, given: (int, Term) -> Term?) as LawInstance := {
+	levels = law.levels.map(level => level_hole(el))
+	instance = LawInstance(constant_of(el.c.environment, law.name, levels), [], with_levels(law.type, law.levels, levels))
+	while yes {
+		match computed(el.c, instance.conclusion).shape {
+			Pi(binder, domain, body) => {
+				found = given(#instance.holes + 1, domain) ?? hole(el, binder, domain)
+				instance.holes += [found]
+				instance.proof = apply(instance.proof, found)
+				instance.conclusion = instantiated(body, found)
+			}
+			_ => return instance
+		}
+	}
+	instance
+}

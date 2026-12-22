@@ -1,0 +1,12 @@
+# lib/os.wap's standard input words (wiki/standard-library.md os): input() a typed line, ø at the input's end, input(prompt)
+# shows the prompt first, stdin() all of it
+use test.check
+use test.wap.scripted
+
+# a program using os, compiled, then run with the given standard input
+typed(name: text, program: text, input: text): text := ran(name, "use os\n" + program, input: input)
+
+check("input gives a typed line without its line end", typed("typed_line", "print input() ?? \"none\"", "one\ntwo\n"), "one")
+check("input is missing at the input's end", typed("typed_none", "print input() ?? \"none\"", ""), "none")
+check("input shows its prompt first", typed("typed_prompt", "print input(\"name? \") ?? \"none\"", "ada\n"), "name? ada")
+check("stdin gives all of standard input", typed("typed_all", "print #stdin().split(\"\\n\")", "a\nb\nc"), "3")

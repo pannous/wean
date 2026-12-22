@@ -1,0 +1,76 @@
+/* Clauses (wiki/pattern-matching.md "Clauses" and "In parameters"): definitions of one name written one after another,
+   a pattern among their parameters, are one function trying them in order: `mul(0, y) := 0; mul(x, y) := x * y` is
+   `mul(a, b) := match (a, b) { (0, y) => 0; (x, y) => x * y }`, joined before the shape rules read the match. */
+use kernel.forms
+use core.stage
+use core.bindings
+use core.errors
+use core.language
+use core.parse.cascade
+use core.analyze.declarations
+use core.rules.lowering
+
+MATCH_WORD := "match"
+ARM_SIGN := "=>"
+# the name a clause's argument is held under
+GIVEN := "given"
+
+class Clause { statement: Node; name: Node; parameters: list<Node>; result: Node?; body: Node }
+
+# The language joins clauses before its shape rules.
+clauses_shaped(language: Language) := language.build.shapers.add(clauses_joined)
+
+clauses_joined(program: Node) as Node := {
+	runs: list<list<Node>> = []
+	for statement in top_level_statements(program) {
+		if runs is not empty and one_function(runs.last#1, statement) then runs.last.add(statement) else runs.add([statement])
+	}
+	if not runs.any(run => run.any(takes_pattern)) { return program }
+	rebuilt_statements(program, runs.flat_map(run => if run.any(takes_pattern) then [function_joined(run.map(statement => clause_of(statement)!))] else run))
+}
+one_function(first: Node, second: Node) as bool := {
+	clause = clause_of(first) ?? return no
+	next = clause_of(second) ?? return no
+	clause.name == next.name and #clause.parameters == #next.parameters
+}
+takes_pattern(statement: Node) as bool := (clause_of(statement) ?? return no).parameters.any(is_pattern)
+# A literal, a list, a map and a shape with its parts are patterns; a name, typed or not, takes any value.
+is_pattern(parameter: Node) as bool := match parameter {
+	Number(value) => yes
+	Text(value) => yes
+	List(items, bracket, separator) => bracket == Bracket.Square or bracket == Curly
+	Key(head, Op.None, parts) => yes
+	_ => no
+}
+# a definition with parameters, `f(0): int := body`; ø for any other statement
+clause_of(statement: Node) as Clause? := match statement {
+	Call(called, parts) => if text(called) == text(Op.Define) and #parts == 2 then clause_headed(statement, parts#1, ø, parts#2) else ø
+	_ => ø
+}
+clause_headed(statement: Node, head: Node, result: Node?, body: Node) as Clause? := match head {
+	Key(signature, Colon, type) => clause_headed(statement, signature, type, body)
+	Key(name, Op.None, List(parameters, Round, separator)) => Clause(statement, name, parameters, result, body)
+	_ => ø
+}
+function_joined(clauses: list<Clause>) as Node := {
+	first = clauses#1
+	names = first.parameters.map(parameter => fresh_symbol(GIVEN))
+	parameters = (1 to #names).map(at => typed_as(names#at, type_at(clauses, at)))
+	arms = clauses.map(clause => placed_like(Call(symbol(ARM_SIGN), [row(clause.parameters.map(type_dropped)), clause.body]), clause.statement))
+	matched = List([symbol(MATCH_WORD), row(names), List(arms, Curly, Newline)], Bracket.None, Space)
+	result = clauses.find(clause => clause.result != ø)
+	head = typed_as(Key(first.name, Op.None, List(parameters, Round, Comma)), if result == ø then ø else (result!).result)
+	refitted(Call(symbol(text(Op.Define)), [head, placed_like(matched, first.statement)]), first.statement)
+}
+# the type the clauses write for a parameter, one for all of them
+type_at(clauses: list<Clause>, at: int) as Node? := {
+	types = clauses.flat_map(clause => match clause.parameters#at { Key(name, Colon, type) => [type]; _ => [] })
+	if types is empty { return ø }
+	other = types.find(type => type != types#1)
+	if other != ø { refused(other!, "the clauses of one function give a parameter one type, here ${types#1} and ${other!}") }
+	types#1
+}
+typed_as(name: Node, type: Node?) as Node := if type == ø then name else Key(name, Colon, type!)
+type_dropped(parameter: Node) as Node := match parameter { Key(name, Colon, type) => name; _ => parameter }
+# one value as it is, several as a row, `(a, b)`
+row(items: list<Node>) as Node := if #items == 1 then items#1 else List(items, Round, Comma)

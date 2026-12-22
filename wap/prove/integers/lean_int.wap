@@ -1,0 +1,84 @@
+/* Lean writes int as natural(n) | negative(n); negative(n) means -(n + 1) (kernel/counting.wap int_declared).
+   This file defines its words, proofs by both ints' cases, `(a == b) == yes` as `Equal(int, a, b)`, and steps up and
+   down at each case. */
+
+use kernel.terms
+use kernel.levels
+use kernel.environment
+use kernel.equal
+use kernel.show
+use kernel.numbers
+use kernel.recursors
+use kernel.equality
+use kernel.counting
+use prove.integers.proofs
+use prove.integers.counts
+
+# The bridge's theorems connect `(a == b) == yes` and `Equal(int, a, b)`.
+EQUAL_INTEGERS_ITSELF := "·equal_integers_itself"
+EQUALS_SOUND := "·equals_sound"
+EQUALS_COMPLETE := "·equals_complete"
+# These theorems connect steps up and down to int's two cases, each by computing.
+NATURAL_STEP := "·natural_step"
+NEGATIVE_ZERO_STEP := "·negative_zero_step"
+NEGATIVE_STEP := "·negative_step"
+ZERO_STEP_BACK := "·zero_step_back"
+
+int_of(b: Building) as Term := named(b, INT_WORD)
+sum(b: Building, left: Term, right: Term) as Term := called(b, SUM, [left, right])
+minus(b: Building, x: Term) as Term := called(b, MINUS, [x])
+zero_of(b: Building) as Term := valued(b, 1, named(b, COUNT_ZERO))
+not_above(b: Building, left: Term, right: Term) as Term := called(b, NOT_ABOVE, [left, right])
+complete(b: Building, i: Identity) as Term := called(b, EQUALS_COMPLETE, [i.left, i.right, i.proof])
+sound(b: Building, left: Term, right: Term, proof: Term) as Identity := applied(b, EQUALS_SOUND, [left, right, proof])
+
+# A theorem of two ints uses both ints' cases, each given the index and count of a's case, then of c's.
+both_cases(b: Building, name: text, a: Local, c: Local, stated: (Term, Term) -> Term, case: (int, Term, int, Term) -> Term) := theorem(b, name, [a, c], stated(a.variable, c.variable), () => both_split(b, stated, case, a.variable, c.variable))
+# A proof of `stated(x, y)` uses both ints' cases, each given the index and count of x's case, then of y's.
+both_split(b: Building, stated: (Term, Term) -> Term, case: (int, Term, int, Term) -> Term, x: Term, y: Term) as Term := {
+	int = int_of(b)
+	against = (i: int, p: Term) => function_of(b, "c", int, z => int_split(b, Zero, t => stated(valued(b, i, p), t), (j, q) => case(i, p, j, q), z))
+	apply(int_split(b, Zero, t => for_every(b, int, z => stated(t, z)), against, x), y)
+}
+
+# --- the bridge between `(a == b) == yes` and `Equal(int, a, b)`
+
+# int's equal_integers says yes to itself, says yes only to equal ints, and says yes to equal ints.
+int_bridge_declared(b: Building) := {
+	int = named(b, INT_WORD)
+	zero = named(b, COUNT_ZERO)
+	x = entered(b.c, "x", int)
+	theorem(b, EQUAL_INTEGERS_ITSELF, [x], told(b, x.variable, x.variable), () => called(b, COUNT_EQUALS_ITSELF, [called(b, ADD, [called(b, UPS, [x.variable]), called(b, DOWNS, [x.variable])])]))
+	# Two negatives' counts are told equal when shifted by zero's add: `(zero + n == zero + m) == yes`.
+	unshifted = (m: Term, n: Term, h: Term) => {
+		shifted = (t: Term) => called(b, ADD, [zero, t])
+		followed(b.c, [flipped(b.c, zero_added(b, m)), flipped(b.c, applied(b, COUNT_EQUALS_SOUND, [shifted(n), shifted(m), h])), zero_added(b, n)])
+	}
+	# Naturals and negatives in the same case are equal when their counts are equal.
+	same = (at: int, m: Term, n: Term, h: Term) => mapped(b.c, int, t => valued(b, at, t), if at == 1 then applied(b, COUNT_EQUALS_SOUND, [m, n, h]) else unshifted(m, n, h)).proof
+	# For every b, a's cases use b's cases: two different cases are never told equal.
+	sound_at = (left: Term, right: Term) => pis([entered(b.c, "h", told(b, left, right))], ints_equal(b, left, right))
+	against = (at: int, m: Term) => function_of(b, "r", int, right => int_split(b, Zero, t => sound_at(valued(b, at, m), t), (other, n) => assuming(b, told(b, valued(b, at, m), valued(b, other, n)), proof => if other == at then same(at, m, n, proof) else refuted(b, ints_equal(b, valued(b, at, m), valued(b, other, n)), proof)), right))
+	a = entered(b.c, "a", int)
+	r = entered(b.c, "r", int)
+	h = entered(b.c, "h", told(b, a.variable, r.variable))
+	every = int_split(b, Zero, t => for_every(b, int, y => sound_at(t, y)), against, a.variable)
+	theorem(b, EQUALS_SOUND, [a, r, h], ints_equal(b, a.variable, r.variable), () => apply(apply(every, r.variable), h.variable))
+	same_ints = entered(b.c, "h", ints_equal(b, a.variable, r.variable))
+	theorem(b, EQUALS_COMPLETE, [a, r, same_ints], told(b, a.variable, r.variable), () => rewritten(b.c, same_ints.domain, same_ints.variable, called(b, EQUAL_INTEGERS_ITSELF, [a.variable]), y => told(b, a.variable, y)))
+}
+
+/* The provers rewrite x + 1 and x - 1 at int's cases without unfolding the sum:
+   natural(c) + 1 == natural(c + 1), negative(0) + 1 == natural(0), negative(c + 1) + 1 == negative(c) and
+   natural(0) - 1 == negative(0), each by computing (natural is int's first case, negative its second). */
+step_laws_declared(b: Building) := {
+	int = int_of(b)
+	zero = named(b, COUNT_ZERO)
+	one = valued(b, 1, successor(b, zero))
+	c = entered(b.c, "c", count_of(b))
+	stepped = (name: text, binders: list<Local>, left: Term, right: Term) => theorem(b, name, binders, ints_equal(b, left, right), () => reflexive(b.e, TYPE_LEVEL, int, left))
+	stepped(NATURAL_STEP, [c], sum(b, valued(b, 1, c.variable), one), valued(b, 1, successor(b, c.variable)))
+	stepped(NEGATIVE_ZERO_STEP, [], sum(b, valued(b, 2, zero), one), valued(b, 1, zero))
+	stepped(NEGATIVE_STEP, [c], sum(b, valued(b, 2, successor(b, c.variable)), one), valued(b, 2, c.variable))
+	stepped(ZERO_STEP_BACK, [], called(b, SUBTRACTED, [valued(b, 1, zero), one]), valued(b, 2, zero))
+}

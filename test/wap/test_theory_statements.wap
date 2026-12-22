@@ -1,0 +1,50 @@
+# statements read as terms through `wap verify`'s door: a block's
+# statements in order, a value given to a name a new binding of it whose type may change, a return the block's value.
+# Source: wiki/effect.md
+use test.check
+use test.wap.scripted
+
+check("a block's names are lets", elaborated("statements_let", "f(n: nat): nat := { s = n; s }\ntype of f"), "nat -> nat")
+check("a let computes", elaborated("statements_computes", "f(n: nat): nat := { n = n + 2; n = n + 3; n }\nlaw r: f(1) == 6 := refl"), "")
+check("a name given a value of another type holds that type from there on", elaborated("statements_retyped", "f(n: nat): bool := { s = n + 1; s = (s == 0); s }\nlaw r: f(0) == no := refl"), "")
+check("a name written with its type holds a value of it", elaborated("statements_typed", "f(n: nat): nat := { s: nat = n; nat.successor(s) }\ntype of f"), "nat -> nat")
+
+# a range walk: the loop and the rest of the block read as the number type's recursor over the rounds
+SUM_TO := "sum_to(n: nat): nat := { s = 0; for i in 1 to n { s = s + i }; s }\n"
+check("a range walk is a function of its bound", elaborated("for_range", SUM_TO + "type of sum_to"), "nat -> nat")
+check("a range walk computes", elaborated("for_range_computes", SUM_TO + "law r: sum_to(3) == 6 := refl"), "")
+check("a range walk over no number runs no round", elaborated("for_range_none", SUM_TO + "law r: sum_to(0) == 0 := refl"), "")
+# a break calls the rest after the loop at once, a continue the round after; the statements after either are never read
+SUM_BEFORE := "sum_before(n: nat, stop: nat): nat := { s = 0; for i in 1 to n { if i == stop { break }; s = s + i }; s }\n"
+SUM_SKIPPING := "sum_skipping(n: nat, skip: nat): nat := { s = 0; for i in 1 to n { if i == skip { continue }; s = s + i }; s }\n"
+check("a break leaves the walk", elaborated("for_break", SUM_BEFORE + "law r: sum_before(5, 3) == 3 := refl"), "")
+check("a continue skips the rest of its round", elaborated("for_continue", SUM_SKIPPING + "law r: sum_skipping(4, 2) == 8 := refl"), "")
+check("a break outside a loop leaves nothing", refused_by(elaborated("for_break_outside", "f(n: nat): nat := { break; n }")), "refused by statement")
+
+# a choice before the rest of the block joins again: the rest read once, each part ending by calling it; a return skips it
+check("a choice's parts join again for the rest of the block", elaborated("statements_join", "f(n: nat): nat := {\n s = n\n if n == 0 { s = 5 } else { s = 7 }\n s + 1\n}\nlaw a: f(0) == 6 := refl\nlaw b: f(3) == 8 := refl"), "")
+check("a choice without an else keeps the name's value", elaborated("statements_one_part", "f(n: nat): nat := {\n s = n\n if n == 0 { s = 5 }\n s + 1\n}\nlaw a: f(0) == 6 := refl\nlaw b: f(3) == 4 := refl"), "")
+check("a return in a part skips the rest of the block", elaborated("statements_return", "f(n: nat): nat := {\n if n == 0 { return 9 }\n n + 1\n}\nlaw a: f(0) == 9 := refl\nlaw b: f(3) == 4 := refl"), "")
+check("a name both parts give is seen after the choice", elaborated("statements_both", "f(n: nat): nat := {\n if n == 0 { t = 2 } else { t = 3 }\n t\n}\nlaw a: f(0) == 2 := refl\nlaw b: f(1) == 3 := refl"), "")
+check("choices in a row each see the one before", elaborated("statements_in_a_row", "f(n: nat): nat := {\n s = n\n if s == 0 { s = 1 }\n if s == 0 { s = 2 }\n if s == 0 { s = 3 }\n s\n}\nlaw a: f(0) == 1 := refl"), "")
+check("a choice inside a choice joins too", elaborated("statements_nested", "f(n: nat): nat := {\n s = 1\n if n == 0 { if s == 0 { s = 2 } else { s = 3 } }\n s + 1\n}\nlaw a: f(0) == 4 := refl\nlaw b: f(5) == 2 := refl"), "")
+check("a wrong value after a choice is refused", refused_by(elaborated("statements_join_wrong", "f(n: nat): nat := {\n s = n\n if n == 0 { s = 5 }\n s\n}\nlaw a: f(0) == 0 := refl")), "refused by value type")
+check("a part of a value is never given a value as if it were a name", refused_by(elaborated("statements_part", "f(n: nat): nat := {\n s = n\n s#1 = n\n s\n}")), "refused by statement")
+
+# walks within walks and choices: what a loop gives is seen by the loop or choice around it, in the order of its rounds
+computes(name: text, program: text, call: text, value: text): text := elaborated(name, program + "\nlaw r: ${call} == ${value} := refl")
+check("a loop in a loop gives to the rest after both", computes("for_nested", "nested(n: nat): nat := { s = 0; for i in 1 to n { for j in 1 to n { s = s + j } }; s }", "nested(2)", "6"), "")
+check("a loop in a choice gives to the rest after the choice", computes("for_in_choice", "chosen(n: nat): nat := { s = 0; if n == 0 { s = 9 } else { for i in 1 to n { s = s + i } }; s }", "chosen(3)", "6"), "")
+check("a break in an inner loop leaves only that loop", computes("for_inner_break", "inner_break(n: nat): nat := { s = 0; for i in 1 to n { for j in 1 to n { if j == 2 { break }; s = s + j } }; s }", "inner_break(3)", "3"), "")
+check("a loop gives every name its rounds give", computes("for_two_names", "both(n: nat): nat := { s = 0; c = 0; for i in 1 to n { s = s + i; c = c + 1 }; s * c }", "both(3)", "18"), "")
+check("a return in a loop is the function's value", computes("for_return", "first_from(n: nat, limit: nat): nat := { for i in 1 to n { if limit <= i { return i } }; 0 }", "first_from(5, 2)", "2"), "")
+check("a loop that returns in no round gives the rest after it", computes("for_return_none", "first_from(n: nat, limit: nat): nat := { for i in 1 to n { if limit <= i { return i } }; 0 }", "first_from(1, 2)", "0"), "")
+check("a walk's rounds run from the start up", computes("for_order", "alternating(n: nat): nat := { s = 10; for i in 1 to n { s = (if s <= i then i - s else 0) }; s }", "alternating(3)", "1"), "")
+# a while: the number type's recursor over the rounds its measure counts, each round the body while the condition
+# holds (wiki/effect.md "Div": a loop whose variables step toward its bound ends)
+check("a while runs its body while its condition holds", computes("while_sum", "summed(n: int): int := { total = 0; i = 0; while i < n { i = i + 1; total = total + i }; total }", "summed(2)", "3"), "")
+check("a return in a while is the function's value", computes("while_return", "first_over(n: int): int := { at = 0; while at < n { at = at + 1; if at > 1 { return at } }; 0 }", "first_over(3)", "2"), "")
+check("a while that may not end has no value a law reads", refused_by(computes("while_stuck", "stuck(n: int): int := { i = 0; while i < n { i = i + 0 }; i }", "stuck(2)", "0")), "refused by value type")
+# the same whiles over nat: a counted while ends over nat as over int
+check("a while over nat runs its body while its condition holds", computes("while_sum_nat", "summed(n: nat): nat := { total = 0; i = 0; while i < n { i = i + 1; total = total + i }; total }", "summed(2)", "3"), "")
+check("a return in a while over nat is the function's value", computes("while_return_nat", "first_over(n: nat): nat := { at = 0; while at < n { at = at + 1; if at > 1 { return at } }; 0 }", "first_over(3)", "2"), "")

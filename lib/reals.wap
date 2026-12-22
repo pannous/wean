@@ -1,0 +1,82 @@
+# The standard module reals: `use reals`, every real number a program names, kept exact as far as it goes (lib/
+# exact_reals.wap holds the part where every equality is decided; Lean twin Hyper/RealClosure.lean; why == is right:
+# notes/exact-reals-proof.md). A Real is a fraction of two sums of terms c·√r·π^a·ℯ^x·α^k…: c a rational of
+# lib/exact.wap, r a whole radicand without square factors, a a rational power of π, x any Real, and α a root: a real
+# root of a polynomial over the reals made before it, the one its polynomial has between two rational bounds, or a
+# function value, sin(x), cos(x) or log(x) of a real x. exact_pi, exact_tau and exact_e are π, τ and ℯ, real(n) and
+# real(x) make one of an int or an Exact. + - * / and whole powers ^ stay exact: √3 * √3 is 3, π/2 stays π/2,
+# (√2 + √3)² is 5 + 2√6, 1 / (1 + π) stays 1/(1 + π). √x and root(x, k) take any root of any real: √(1 + √2) is a root
+# of y² - (1 + √2), and its square is 1 + √2 again; x ^ (p/k) is root(x, k) ^ p. exp(x) and exact_e ^ x are ℯ^x for
+# every real x: ℯ^√2, ℯ^π, ℯ^(ℯ^√2); any other positive real to any power is ℯ^(y·log(x)), written x^y: 2^√2, π^ℯ.
+# sin, cos and tan of a whole number of π/2 are exact, of any other real a function value: sin(π^ℯ/7); log(ℯ^x) is x,
+# log(2) a function value, and ℯ^log(2) is 2 again.
+# == is decided, never guessed, for reals without function values: by Schanuel's theorem π and the ℯ^x of different x
+# satisfy no equation, so sums of different terms differ, and a root is zero in a sum exactly where the greatest
+# common divisor of the sum and the root's polynomial has the root. Function values satisfy equations their terms do
+# not show, sin(1)² + cos(1)² is 1: a sum holding one is zero where it is formally zero, else where its bounds agree
+# with 0 to MOST_DIGITS digits, which is not proven. < and > compare by rational bounds, refined until they tell.
+# text(x) writes it as read: 2π, 3√2, √π, 3/π, 2 + 2π, ℯ², 3π/4, √(1 + √2), ℯ^√2, sin(1). float(x) is the nearest
+# float, digits(x, count) its first count significant digits, exact. The number sets ℕ ℤ ℚ ℝ hold what they hold:
+# √2 ∈ ℚ is no, 2/3 ∈ ℚ yes.
+use exact
+use math
+include "extra/real_field.wap"
+
+# a program using reals names exact constants: π is exact_pi (wiki/number.md "use exact (also use reals)")
+π := exact_pi
+pi := exact_pi
+
+# --- function values: sin(x), cos(x), log(x) of any real, exact where the value is known, else kept as written
+
+# the function values made so far, by their text: one root each, so log(2) - log(2) is 0
+class Made_values { written: list<text>, roots: list<Root> }
+VALUES := Made_values([], [])
+function_value(function: Function, name: text, x: Real): Real := {
+	written = name + "(" + text(x) + ")"
+	at = VALUES.written.index_where(w => w == written)
+	if at > 0 { return Real([power_term(VALUES.roots#at, 1)], []) }
+	root = Root(depth_over(x.terms + x.below), [], exact(0), exact(0), yes, written, function, x, yes)
+	VALUES.written = VALUES.written + [written]
+	VALUES.roots = VALUES.roots + [root]
+	Real([power_term(root, 1)], [])
+}
+# sin and cos of a whole number of half π are exact: sin(π) is 0, cos(π) -1; of any other real a function value
+sin(x: Real): Real := {
+	turns = quarter_turns(x)
+	if turns != ø then real(half_turn_sine(turns!)) else function_value(Function.sine, "sin", x)
+}
+cos(x: Real): Real := {
+	turns = quarter_turns(x)
+	if turns != ø then real(half_turn_sine(turns! + 1)) else function_value(Function.cosine, "cos", x)
+}
+tan(x: Real): Real := sin(x) / cos(x)
+# x as a whole number of π/2, ø for any other real
+quarter_turns(x: Real): int? := {
+	turns = if is_opaque(x.terms + x.below) or has_roots(x) then ø else rational(x / exact_pi * 2)
+	if turns == ø or not is_whole(turns!) then ø else int(turns!)
+}
+
+# the natural logarithm of a positive real: of a single term c·√r·π^a·ℯ^x the sum log(c) + log(r)/2 + a·log(π) + x,
+# log(ℯ^x) is x; of a whole number past 1 and of any other real a function value
+log(x: Real): Real := {
+	if sign(x) <= 0 { raise "reals: ${text(x)} is not positive and has no real logarithm" }
+	if not (x.below is empty and #x.terms == 1 and x.terms[0].powers is empty) { return function_value(Function.logarithm, "log", x) }
+	t = x.terms[0]
+	whole_log(numerator(t.coefficient)) - whole_log(denominator(t.coefficient)) + whole_log(exact(t.radicand)) / 2 + (if t.pi_power == 0 then ZERO else real(t.pi_power) * function_value(Function.logarithm, "log", exact_pi)) + t.e_power
+}
+whole_log(n: Exact): Real := if n == 1 then ZERO else function_value(Function.logarithm, "log", real(n))
+log(n: int): Real := log(real(n))
+
+# a whole number over another is exact: 2/3 is the Real 2/3
+/(a: int, b: int): Real := real(a) / real(b)
+
+# --- powers of any real
+
+# any other positive real to a power not rational is ℯ^(y·log(x)), written x^y: 2^√2, π^ℯ
+^(x: Real, y: Real): Real := {
+	power = rational_power(x, y)
+	if power != ø { return power! }
+	if sign(x) <= 0 { raise "reals: ${text(x)} is not positive, so ${text(x)} ^ (${text(y)}) is not real" }
+	exp(y * log(x))
+}
+^(x: int, y: Real): Real := real(x) ^ y

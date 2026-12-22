@@ -1,0 +1,67 @@
+/* Quotient types (notes/coc-plan.md 6.4 and 6.6; this folder's files: notes/theory.md "The declarations that bind
+   names"). The statement `quotients(Equal)` names the type of equality and adds four constants: the quotient of a type
+   by a relation, a constructor for its values, and two eliminators, lift and induct, which compute on a made value
+   (compute.wap). That joined values are equal is an axiom of the prelude, never the kernel's. */
+
+use folder
+
+# The statement adds four constants.
+QUOTIENT := "quotient"
+QUOTIENT_OF := "quotient.of"
+QUOTIENT_LIFT := "quotient.lift"
+QUOTIENT_INDUCT := "quotient.induct"
+# These are the level parameters of the type being eliminated and the type lift produces.
+QUOTIENT_LEVELS := ["u", "v"]
+
+/* These are the positions of an eliminator's function and the constructed value it computes on among its arguments.
+   A part that never computes has position 0. */
+QUOTIENT_FUNCTION := 4
+# Values of quotient(T, r) are held as T, its carrier, as Lean erases Quot.mk.
+QUOTIENT_CARRIER := 1
+quotient_major(part: QuotientPart) as int := if part == Lift then 6 else if part == Induct then 5 else 0
+
+/* `quotients(equality)`: equality has the shape of `Equal`; the four constants are checked by typing and added, resting
+   on nothing. It stands once */
+quotients_declared(e: Environment, equality: Term) := {
+	if e.quotients is not ø { refused(QUOTIENTS, "the quotients are declared already") }
+	equality_checked(e, equality, QUOTIENTS)
+	names = [QUOTIENT, QUOTIENT_OF, QUOTIENT_LIFT, QUOTIENT_INDUCT]
+	declared_together(e, names, ids => quotient_parts(e, equality, ids), part => {
+		level_of(checker(e, part.levels), part.type)
+		rested(e, part)
+	})
+	# The parts take the last ids, in the order of their names.
+	first = size(e) - #names
+	e.quotients = Quotients(constant(first + 1, QUOTIENT, []), constant(first + 2, QUOTIENT_OF, []))
+	e.held_as[first + 1] = QUOTIENT_CARRIER
+}
+# The four quotient constants take the given ids.
+quotient_parts(e: Environment, equality: Term, ids: list<int>) as list<Declaration> := {
+	u = Parameter(QUOTIENT_LEVELS#1)
+	v = Parameter(QUOTIENT_LEVELS#2)
+	c = checker(e, QUOTIENT_LEVELS)
+	t = entered(c, "T", universe(u))
+	r = entered(c, "r", pis([entered(c, "a", t.variable), entered(c, "b", t.variable)], PROP))
+	shared = [t, r]
+	quotiented = apply_all(constant(ids#1, QUOTIENT, [u]), variables(shared))
+	a = entered(c, "a", t.variable)
+	b = entered(c, "b", t.variable)
+	q = entered(c, "q", quotiented)
+	# lift takes a function that gives equal results on related values.
+	into = entered(c, "B", universe(v))
+	f = entered(c, "f", pis([a], into.variable))
+	related = entered(c, "joined", apply_all(r.variable, [a.variable, b.variable]))
+	results = [into.variable, apply(f.variable, a.variable), apply(f.variable, b.variable)]
+	respects = entered(c, "respects", pis([a, b, related], apply_all(at_levels(equality, [v]), results)))
+	# induct says that a property of every constructed value holds for every value.
+	motive = entered(c, "motive", pis([q], PROP))
+	constructed = apply_all(constant(ids#2, QUOTIENT_OF, [u]), variables(shared) + [a.variable])
+	h = entered(c, "h", pis([a], apply(motive.variable, constructed)))
+	induct_type = pis(shared + [motive, h, q], apply(motive.variable, q.variable))
+	[
+		Declaration(QUOTIENT, [QUOTIENT_LEVELS#1], pis(shared, universe(u)), Quotient(QuotientPart.Former)),
+		Declaration(QUOTIENT_OF, [QUOTIENT_LEVELS#1], pis(shared + [a], quotiented), Quotient(Of)),
+		Declaration(QUOTIENT_LIFT, QUOTIENT_LEVELS, pis(shared + [into, f, respects, q], into.variable), Quotient(Lift)),
+		Declaration(QUOTIENT_INDUCT, [QUOTIENT_LEVELS#1], induct_type, Quotient(Induct))
+	]
+}

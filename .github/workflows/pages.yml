@@ -1,0 +1,214 @@
+# .github/workflows/pages.yml
+name: Playground
+
+# The browser playground (web/playground) on GitHub Pages, custom domain wap.pannous.com: this checkout's compiler
+# wap.wasm with the sources it reads (wap-lib/: built from the seed by test/wap/compile.sh, web/playground/build.sh),
+# the page and samples/<chapter>/*.wap.
+# The Integrator pushes main after its tests and never waits for this. Every push to main that changes the compiler,
+# the library or the page is built and deployed at once; by hand (`gh workflow run Playground -R pannous/wap`) for a
+# branch check. A failure keeps the last good site up and is fixed forward.
+on:
+  push:
+    branches: [main]
+    paths: [wap/**, lib/**, web/playground/**, test/wap/compile.sh, scripts/lib/**, wap-seed.lock, .github/workflows/pages.yml, .github/actions/samples/**]
+  workflow_dispatch:
+    inputs:
+      runner:
+        # validate the next image before ubuntu-latest moves to it: `gh workflow run … --ref <branch> -f runner=ubuntu-26.04`
+        description: the runner image to run on
+        default: ubuntu-latest
+      skip_checks:
+        # publish at once, the tours and suites skipped (user: an urgent fix must be live in a minute):
+        # `gh workflow run pages.yml --ref main -f skip_checks=true`
+        description: deploy right after the build, without tours and test suites
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+env:
+  # the runner has no GPU: headless Chrome gets SwiftShader's software WebGPU adapter, else samples/graphics/webgpu logs
+  # "No available adapters." and the tour refuses the deploy
+  AGENT_BROWSER_ARGS: --enable-unsafe-webgpu,--enable-unsafe-swiftshader,--use-webgpu-adapter=swiftshader,--enable-features=Vulkan
+  # the wasmtime command, which runs the seed and the compilers built from it (scripts/lib/wap-host.sh wasmtime_ran),
+  # as .github/workflows/windows.yml takes it; the Linux runner builds no native wap (no wasm2c)
+  WASMTIME: v49.0.2
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@v7
+    # the compiler the page runs is this checkout's: the seed wap-seed.lock names builds it (test/wap/compile.sh)
+    - uses: ./.github/actions/samples
+    - name: wasmtime, the seed and a wap that runs modules on wasmtime
+      # the seed where the wap on PATH finds it, wap-seed/ beside it (test/wap/compile.sh), as windows.yml has it
+      run: |
+        native="$RUNNER_TEMP/native" && mkdir -p "$native/wap-seed" && cd "$RUNNER_TEMP"
+        gh release download "$WASMTIME" --repo bytecodealliance/wasmtime --pattern "wasmtime-$WASMTIME-x86_64-linux.tar.xz"
+        tar -xJf "wasmtime-$WASMTIME-x86_64-linux.tar.xz" && echo "$RUNNER_TEMP/wasmtime-$WASMTIME-x86_64-linux" >>"$GITHUB_PATH"
+        cd "$native/wap-seed"
+        gh release download "$(cut -d' ' -f1 "$GITHUB_WORKSPACE/wap-seed.lock")" --repo pannous/wap --pattern wap.wasm --pattern wap-seed-beside.tar.gz
+        tar -xzf wap-seed-beside.tar.gz && rm wap-seed-beside.tar.gz
+        printf '#!/bin/bash\nsource "%s/scripts/lib/wap-host.sh" && wasmtime_ran "$@"\n' "$GITHUB_WORKSPACE" >"$native/wap" && chmod +x "$native/wap"
+        echo "$native" >>"$GITHUB_PATH"
+    - name: Build the compiler folder and samples.js
+      run: web/playground/build.sh
+    - name: Collect the site
+      run: web/playground/build.sh site _site
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: _site
+    # the tour jobs check this very site, in parallel : Chrome and Firefox each take minutes
+    - uses: actions/upload-artifact@v7
+      with:
+        name: site
+        path: _site
+        retention-days: 1
+
+  # the one gate of a deploy, on every run but an urgent one: the tour's first example shows its value in headless
+  # Chrome, so a page whose hello throws is never deployed (pushes deployed one for an hour: card pages-ci)
+  hello:
+    needs: build
+    if: ${{ !inputs.skip_checks }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/samples
+    - uses: actions/download-artifact@v8
+      with:
+        name: site
+        path: _site
+    - name: Install agent-browser (headless Chrome)
+      run: npm install -g agent-browser && agent-browser install --with-deps
+    - name: The tour's hello shows its value in headless Chrome
+      run: python3 web/playground/test_in_browser.py --examples hello --site _site
+
+  # every tour example shows what it promises (examples.js) and no example or sample writes an error or warning to the
+  # console, in the collected site, else no deploy
+  tour-chrome:
+    needs: build
+    if: ${{ !inputs.skip_checks && github.event_name != 'push' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/samples
+    - uses: actions/download-artifact@v8
+      with:
+        name: site
+        path: _site
+    - name: Install agent-browser (headless Chrome)
+      run: npm install -g agent-browser && agent-browser install --with-deps
+    - name: The tour in headless Chrome
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # api.github.com's limit for samples/web/live_region (console_watch.mjs)
+      run: python3 web/playground/test_in_browser.py --examples --site _site
+
+  # the same in headless Firefox: the runner's own, driven by firefox_driver.mjs
+  tour-firefox:
+    needs: build
+    if: ${{ !inputs.skip_checks && github.event_name != 'push' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/samples
+    - uses: actions/download-artifact@v8
+      with:
+        name: site
+        path: _site
+    - name: Software Vulkan for Firefox's WebGPU (lavapipe)
+      run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers
+    - name: The tour in headless Firefox
+      # a run takes about 3 minutes; a stuck one fails loudly instead of holding the deploy (card deploy-firefox-hang)
+      # a failed first attempt runs again once, loudly (card tour-firefox-stall: an intermittent worker-start stall in
+      # Firefox); a real bug fails both
+      timeout-minutes: 25
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # api.github.com's limit for samples/web/live_region (firefox_driver.mjs)
+        # Linux Firefox keeps WebGPU off; on lavapipe it runs the GPU samples as the user's Firefox does (card shaders-firefox)
+        FIREFOX_PREFS: "{'dom.webgpu.enabled': true, 'gfx.webgpu.ignore-blocklist': true}"
+      run: |
+        set -o pipefail
+        tour() { python3 web/playground/test_in_browser.py --examples --firefox --site _site 2>&1 | tee "$1"; }
+        tour first-attempt.log && exit 0
+        # `|| true`: under the step's bash -e and pipefail, a first attempt without a stall line (grep finds nothing)
+        # ended the step here, so the second attempt never ran (Playground run 38856999410)
+        stall=$(grep -o "gave no sign for [^:]*" first-attempt.log | head -1 || true)
+        echo "::warning title=Firefox tour failed once, running it again::${stall:-the first attempt is in the log above} (card tour-firefox-stall)"
+        tour second-attempt.log
+
+  # the painting checks in Safari on a macOS runner (card webgpu-safari: samples/graphics/webgpu ran Safari out of memory). The
+  # runner's Safari has navigator.gpu but no adapter, so the GPU samples show their no-adapter error. Beside the deploy,
+  # not before it: macOS runners queue longer
+  tour-safari:
+    needs: build
+    if: ${{ !inputs.skip_checks && github.event_name != 'push' }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/samples
+    - uses: actions/download-artifact@v8
+      with:
+        name: site
+        path: _site
+    - name: Allow remote automation
+      run: sudo safaridriver --enable
+    - name: The painting checks in Safari
+      run: python3 web/playground/test_in_browser.py --examples --safari --site _site webgpu shader_trails "(the view's size stays as paintings of that size are shown)" "(many GPU jobs in one run)" "(many tasks in one run)" async "(named GPU arrays, a shader painted into the page's canvas)"
+
+  # only main may deploy (the github-pages environment). The deploy follows the build and its hello; the tours run
+  # beside it as checks whose failures are fixed forward, never a gate (a red tour held every deploy for a day)
+  # A push runs no tour, so pushes every few minutes don't queue browser runs; verify checks its live hello. Deploys
+  # run one at a time per ref, never cancelled: GitHub keeps one pending deploy, the newest, so the site follows main's
+  # latest push. An urgent run (skip_checks) deploys without the hello
+  deploy:
+    needs: [build, hello]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.build.result == 'success' && needs.hello.result != 'failure' }}
+    concurrency:
+      group: pages-deploy-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - id: deployment
+      uses: actions/deploy-pages@v5
+
+  # the same check against the deployed page: its console stays clean too (card console-errors); a push checks its
+  # hello only, red when the live page shows another value (card pages-ci)
+  verify:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    steps:
+    - uses: actions/checkout@v7
+    # the built files: the check waits until the live site serves every one of them, not a CDN's mix of old and new
+    # (card playground-verify)
+    - uses: ./.github/actions/samples
+    - uses: actions/download-artifact@v8
+      with:
+        name: site
+        path: _site
+    - name: Install agent-browser
+      run: npm install -g agent-browser && agent-browser install --with-deps
+    - name: The live playground shows the tour (a push its hello) and its console stays clean
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: python3 web/playground/test_in_browser.py --examples ${{ github.event_name == 'push' && 'hello' || '' }} --url https://wap.pannous.com/ --site _site
+    # the page is deployed by now: a Firefox failure here (the intermittent worker-start hang, card firefox-hello) is a
+    # warning annotation on the run, not a failed run mailing the user
+    - name: The same in headless Firefox (a warning, not a failure)
+      if: github.event_name != 'push'
+      timeout-minutes: 15
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        python3 web/playground/test_in_browser.py --examples --firefox --url https://wap.pannous.com/ --site _site ||
+          echo "::warning title=Firefox check of the live playground failed::see this step's log (card firefox-hello)"

@@ -1,0 +1,76 @@
+# the forms wiki/trait.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+check("a number is Comparable", 3 is Comparable, yes)
+class aged {name: text; age:int}
+compare(a:aged, b:aged) := a.age - b.age
+people = [aged("Ann", 40), aged("Bob", 30)]
+check("sort uses a class's compare", (sort people)#1.name, "Bob")
+check("> uses a class's compare", aged("Ann", 40) > aged("Bob", 30), yes)
+class word {spelling: text}
+equals(a:word, b:word) := a.spelling.lower == b.spelling.lower
+check("== uses a class's equals", word("Hi") == word("hi"), yes)
+trait shape { area(); perimeter() }
+class square {side:int}
+area(s:square) := s.side*s.side
+perimeter(s:square) := 4*s.side
+check("a class defining a trait's words is of the trait", square(1) is shape, yes)
+class bag {a:int; b:int}
+iterate(g:bag) := [g.a, g.b]
+walked = 0
+for item in bag(3, 4) { walked += item }
+check("for walks what iterate gives", walked, 7)
+class circle {r: int}
+area(c: circle) := 3 * c.r * c.r
+describe(x: T): int := area(x)
+shapes: list<shape> = [square(2), circle(1)]
+check("a generic call on mixed boxed values picks each type's area", shapes.map(describe), [4, 3])
+
+class strip {w:int; h:int}
+area(s:strip) := s.w*s.h
+shapes: list<shape> = [square(2), strip(3, 1)]
+check("a list of a trait holds values of different classes", shapes.map(area), [4, 3])
+ranked: list<Comparable> = [3, 1, 2]
+check("a list of a trait sorts by its words", sort ranked, [1, 2, 3])
+# each item of a list of mixed types takes its own type's word (wiki/trait.md "Dispatch")
+perimeter(c:circle) := 6*c.r
+check("each item of a mixed list takes its own type's word", [square(2), circle(1)].map(area), [4, 3])
+perimeter(s: strip) := 2 * (s.w + s.h)
+mixed: list<shape> = [square(2), strip(3, 1)]
+held: any = mixed#1
+check("a held value of a trait in an any is the trait when the program runs", held is shape, yes)
+plain: any = square(1)
+check("a value of a type doing a trait, in an any, is the trait when the program runs", plain is shape, yes)
+trait sized { size(); described(s) := size(s) * 2 }
+class box {w: int}
+size(b: box) := b.w
+class crate {w: int}
+size(c: crate) := c.w
+described(c: crate) := 0
+packed: list<sized> = [box(3), crate(5)]
+check("a held value takes its type's own word, else the trait's default body", packed.map(described), [6, 0])
+trait measured { size(); doubled(s: measured) := size(s) * 2 }
+measures: list<measured> = [box(3), crate(5)]
+check("a default whose receiver is written as the trait is held as a bare one is", measures.map(doubled), [6, 10])
+class meters {n: int}
+compare(a: meters, b: meters) := a.n - b.n
+class grams {n: int}
+compare(a: grams, b: grams) := a.n - b.n
+weighed: list<Comparable> = [meters(1), grams(2)]
+check("a trait's list holds values of two classes doing it", #weighed, 2)
+trait lit { glow() }
+glow(x: T) := x.brightness
+class lamp {brightness: int}
+class stone {weight: int}
+check("a generic word does a trait's word for a type whose instance of it types", lamp(3) is lit, yes)
+check("a type the generic word's instance cannot type does not do the trait", stone(1) is lit, no)
+trait signalled { signal() }
+signal(x: T) := if x is signalled then 1 else 0
+class flare {n: int}
+check("a generic word whose instance asks the trait it does ends, its answer the trait's", signal(flare(1)), 1)
+trait beacon { beam(); hum() }
+beam(x: T) := if x is beacon then 1 else 0
+hum(x: T) := x.volume
+class rock {mass: int}
+check("a type one of whose words fails elsewhere is no trait, though a trial asked it while open", rock(1) is beacon, no)
+check("a call that asks that answer gives the no value", beam(rock(1)), 0)

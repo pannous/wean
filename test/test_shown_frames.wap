@@ -1,0 +1,12 @@
+# lib/shown_frames.wap: a paint loop run each frame of the window, or once when none opens, each frame emitting the
+# frame event
+use shown_frames
+use events
+use test.check
+
+painted = []
+seen = []
+listen(FRAME_EVENT, (data: any) => seen.add("frame"), no)
+shown_frames(() => painted.add(1))
+check("without a window the paint loop runs once", #painted, 1)
+check("each frame emits the frame event", #seen, 1)

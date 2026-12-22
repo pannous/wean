@@ -1,0 +1,152 @@
+/* Definitional equality (notes/coc-plan.md 6.5; this folder's files: notes/theory.md): two terms are equal when the
+   first rule that applies says so. Both sides are computed by beta and zeta; two proofs of one proposition are equal;
+   then definitions unfold lazily, the later-declared one first, until the heads agree; then the shapes are compared,
+   and what is left is eta: a function is compared with any other term by applying both, a structure's constructor
+   with any other term of the structure by projecting it, and two terms of a structure without fields are equal.
+   A pair found equal is kept for the rest of the check: a free variable is never made twice, so the answer holds. */
+
+use folder
+
+/* A walk compares two terms' parts and levels and enters a binder's domain with the unifier's comparer, which answers
+   holes on the way (core/analyze/unify.wap), or, where none is given, with the kernel's own equality. */
+class Comparer { terms: (Checker, Term, Term) -> bool; levels: (Level, Level) -> bool; entering: (Term) -> Term }
+terms_equal(c: Checker, a: Term, b: Term, k: Comparer?) as bool := (k ?? return equal(c, a, b)).terms(c, a, b)
+levels_matched(a: Level, b: Level, k: Comparer?) as bool := (k ?? return levels_equal(a, b)).levels(a, b)
+domain_entered(domain: Term, k: Comparer?) as Term := (k ?? return domain).entering(domain)
+
+equal(c: Checker, a: Term, b: Term) as bool := {
+	if same(a, b) or kept_pair(c.equalities, a, b) or kept_pair(c.equalities, b, a) { return yes }
+	stepped(c)
+	found = equal_by_rules(c, computed_folded(c, a), computed_folded(c, b))
+	if found { remember(c.equalities, a, b) }
+	found
+}
+equal_by_rules(c: Checker, left: Term, right: Term) as bool := {
+	if proofs_equal(c, left, right, ø) { return yes }
+	while yes {
+		if same(left, right) or alike(c, left, right, ø) { return yes }
+		left_place = unfolding_place(c, left)
+		right_place = unfolding_place(c, right)
+		if left_place == 0 and right_place == 0 { break }
+		if left_place >= right_place { left = computed_folded(c, unfolded(c, left) ?? left) }
+		if right_place >= left_place { right = computed_folded(c, unfolded(c, right) ?? right) }
+	}
+	unlike_equal(c, left, right, ø)
+}
+/* Two terms of unlike shapes: a literal and the case it stands for, eta for functions and structures, two terms of a
+   structure without fields. */
+unlike_equal(c: Checker, left: Term, right: Term, k: Comparer?) as bool := {
+	if both_ways(c, left, right, k, literal_opened) or both_ways(c, left, right, k, eta) { return yes }
+	both_ways(c, left, right, k, structure_eta) or fieldless_equal(c, left, right, k)
+}
+# The rule checks the two terms in both orders.
+both_ways(c: Checker, a: Term, b: Term, k: Comparer?, rule: (Checker, Term, Term, Comparer?) -> bool) as bool := {
+	rule(c, a, b, k) or rule(c, b, a, k)
+}
+
+# Proof irrelevance means that two proofs of one proposition are equal.
+proofs_equal(c: Checker, a: Term, b: Term, k: Comparer?) as bool := {
+	type = type_of(c, a)
+	is_proposition(c, type) and terms_equal(c, type, type_of(c, b), k)
+}
+
+# A term's head constant has its declaration place, or 0 when it unfolds to nothing; the later of two unfolds first.
+unfolding_place(c: Checker, t: Term) as int := match head(t).shape {
+	Constant(name, levels, id) => if unfolding(declared_at(c.environment, id) ?? return 0) is ø then 0 else id
+	_ => 0
+}
+
+# A number or a text equals a nonliteral term of its type when the case it stands for equals that term.
+literal_opened(c: Checker, literal: Term, other: Term, k: Comparer?) as bool := {
+	if not is_literal(literal) or is_literal(other) { return no }
+	case = as_case(c, literal)
+	not same(case, literal) and terms_equal(c, case, other, k)
+}
+
+/* two terms of one shape with equal parts: sorts at equal levels, equal numbers, one free variable, constants of one
+   name at equal levels, binders with equal domains and bodies, projections of one field, applications of alike heads
+   to equal arguments: heads are compared without unfolding, the loop in `equal` unfolds the later one with its arguments */
+alike(c: Checker, a: Term, b: Term, k: Comparer?) as bool := match a.shape {
+	Sort(level) => match b.shape {
+		Sort(other) => levels_matched(level, other, k)
+		_ => no
+	}
+	Numeral(value) => match b.shape {
+		Numeral(other) => value == other
+		_ => no
+	}
+	Quoted(value) => match b.shape {
+		Quoted(other) => value == other
+		_ => no
+	}
+	Free(id) => match b.shape {
+		Free(other) => id == other
+		_ => no
+	}
+	Constant(name, levels, id) => match b.shape {
+		Constant(other, other_levels, other_id) => {
+			id == other_id and pairwise(levels, other_levels, (one, another) => levels_matched(one, another, k))
+		}
+		_ => no
+	}
+	Lambda(binder, domain, body) => match b.shape {
+		Lambda(other_binder, other_domain, other_body) => bodies_equal(c, binder, domain, body, other_domain, other_body, k)
+		_ => no
+	}
+	Pi(binder, domain, body) => match b.shape {
+		Pi(other_binder, other_domain, other_body) => bodies_equal(c, binder, domain, body, other_domain, other_body, k)
+		_ => no
+	}
+	Projection(structure, field, of) => match b.shape {
+		Projection(other_structure, other_field, other_of) => field == other_field and terms_equal(c, of, other_of, k)
+		_ => no
+	}
+	Apply(function, argument) => match b.shape {
+		Apply(other_function, other_argument) => {
+			alike(c, head(a), head(b), k) and pairwise(arguments(a), arguments(b), (one, other) => terms_equal(c, one, other, k))
+		}
+		_ => no
+	}
+	_ => no
+}
+
+# Two binders are equal when their domains are equal and their bodies are equal under one fresh variable.
+bodies_equal(c: Checker, binder: text, domain: Term, body: Term, other_domain: Term, other_body: Term, k: Comparer?) as bool := {
+	if not terms_equal(c, domain, other_domain, k) { return no }
+	variable = hypothesis(c, binder, domain_entered(domain, k))
+	terms_equal(c, instantiated(body, variable), instantiated(other_body, variable), k)
+}
+
+/* Function eta: `x => f(x)` equals `f`. A function and a nonfunction term are compared by applying both to
+   one variable; two functions are compared by their binders. */
+eta(c: Checker, function: Term, other: Term, k: Comparer?) as bool := match function.shape {
+	Lambda(binder, domain, body) => {
+		if other.shape is Lambda { return no }
+		variable = hypothesis(c, binder, domain_entered(domain, k))
+		terms_equal(c, instantiated(body, variable), apply(other, variable), k)
+	}
+	_ => no
+}
+
+/* eta for structures: a structure's constructor given all its fields equals a term of the same type whose
+   projections equal those fields (`p` equals `Pair.make(A, B, p.1, p.2)`) */
+structure_eta(c: Checker, made: Term, other: Term, k: Comparer?) as bool := {
+	match (declared_at(c.environment, constant_id(head(made))) ?? return no).kind {
+		Constructor(of, place, fields) => {
+			facts = structure_facts(c.environment, of) ?? return no
+			given = arguments(made)
+			parameters = facts.block.parameters
+			#given == parameters + fields and terms_equal(c, type_of(c, made), type_of(c, other), k) and ((1) .. fields + 1).all(at => terms_equal(c, given#(parameters + at), projection(of, at, other), k))
+		}
+		_ => no
+	}
+}
+
+# Unit eta means that two terms of one structure without fields are equal.
+fieldless_equal(c: Checker, a: Term, b: Term, k: Comparer?) as bool := {
+	type = type_of(c, a)
+	facts = structure_of(c, type) ?? return no
+	facts.fields#1#1 == 0 and terms_equal(c, type, type_of(c, b), k)
+}
+# The structure a type computes to, or ø for any other type.
+structure_of(c: Checker, type: Term) as InductiveFacts? := structure_facts(c.environment, head(computed(c, type)))

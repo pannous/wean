@@ -1,0 +1,20 @@
+# the forms wiki/cli.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+use test.wap.scripted
+
+app = written("app", "print \"hi\"")
+check("a build mode before the program: wap release", wap_said(["release", app]), "hi")
+check("wap format check lists what would change and exits 0 when nothing would", wap_ran(["format", "check", written("formatted", "x = 1")]).status, 0)
+built = wap_ran(["build", "app.wap"], folder: script.stage)
+check("wap build makes an executable that runs without wap", if built.status == 0 then said(["./app"], folder: script.stage) else "", "hi")
+check("--no-window runs a program", wap_said(["--no-window", app]), "hi")
+check("exec runs a command and gives what it printed", wap_said(["exec(\"sh\", \"echo hi\")"]), "\"hi\\n\"")
+check("wap --sandbox refuses a process", lines_with(wap_said(["--sandbox", written("exec", "exec(\"sh\", \"echo hi\")")]), "capability denied"), 1)
+check("a whole-number result is the exit status", wap_ran([written("answer", "42")]).status, 42)
+unformatted = written("unformatted", "x=1+2")
+wap_ran(["format", unformatted])
+check("wap format writes a file's canonical layout in place", read(unformatted), "x = 1 + 2\n")
+# a run's value is shown as it ends (wiki/cli.md), a class value with a function in a field too
+check("a run whose value is a class holding a function ends well", ran_status("function_field", "class Job { act: () -> int }\nJob(() => 1)"), 0)
+# the debug build mode, the default, names an error's file and line, as `wap release` does not (wiki/cli.md "Build modes")
+check("an error in the debug build mode names its file and line", wap_said([written("fails", "xs = [1, 2]\n\n\n\nprint xs[5]")]).contains("fails.wap:5:"), yes)

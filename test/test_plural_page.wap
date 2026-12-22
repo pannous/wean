@@ -1,0 +1,7 @@
+# the examples of wiki/plural.md, each as the page writes it
+use test.check
+
+friends = ["james", "peter"]
+greeted = ""
+for friend in friends { greeted += friend }
+check("a singular name walks the list of its plural", greeted, "jamespeter")

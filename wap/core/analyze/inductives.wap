@@ -1,0 +1,357 @@
+/* Enums as kernel inductive blocks (notes/theory.md "What core enters into the kernel"): where typing adds its records, every
+   enum the program and its library declare becomes a block of the compile's environment, its cases the block's
+   constructors, and its word, the axiom every typed node already names, is filled by it (kernel/environment.wap
+   declared_together): no typed node changes. Enums that name each other are one block. An enum stays the axiom it is
+   where a field's type is open (a bare field, a letter), where its sort has indices, or where the kernel refuses its
+   block (a field of the enum inside another type's parts), each counted by why; its cases are then assumed, each
+   constructor an axiom of the types its case writes, as is the case of a class that extends or is extended. */
+
+use folder
+use core.errors
+use core.stage
+use core.type_notation
+use core.bindings
+use kernel.forms
+use kernel.terms
+use kernel.environment
+use kernel.inductive
+use kernel.typing
+use kernel.recursors
+use kernel.equality
+use kernel.show
+
+# The census counts each enum's outcome by its word's id (TYPES.enums).
+ENUM_DEFINED := "defined"
+ENUM_OPEN := "open"
+ENUM_REFUSED := "refused"
+
+/* an enum as a block reads it: its word, its type as its cases give it (the word applied to its letters, the block's
+   parameters), its key in the environment, its sort, the indices' types first for a family (`enum Even: nat -> Prop`),
+   ø for a sort not understood, and its cases */
+class EnumRead { word: Term; whole: Term; key: text; sort: Term?; cases: list<CaseTyped> }
+# Enter each new enum with the enums it names that name it back, after the other enums it names.
+enums_entered(records: list<Node>, s: TypingState) := {
+	enums: map<text, EnumRead> = {}
+	/* a class another extends holds the extending ones' values too, and one that extends a class holds that class's
+	   fields: neither is made only by its constructor, so neither is closed (fits.wap extends_class); one that extends
+	   a type that is no class, `class Range < list<int>`, is its own fields, read as that type by a function */
+	bases = records.map(class_extended).compact().map(base => text(base))
+	closed = (record: Node) => not bases.contains(record_name(record)) and record_named(s.records, type_term(class_extended(record) ?? return yes)) == ø
+	for record in records {
+		enum = enum_read(record)
+		if not TYPES.environment.promised.has(constant_id(enum.word)) { continue }
+		if closed(record) and (cases_of(record) is not empty or is_structure(record)) { enums[enum.key] = enum } else { cases_assumed([enum]) }
+	}
+	keys = enums.keys
+	# An enum names the enums in its fields and the types in its index domains, whose constructors its indices may use.
+	named = (key: text) => (enums[key].cases.flat_map(case => case.fields).map(field => field ?? DATA_TERM) + domains_of(header_of(enums[key]))).flat_map(type => constants_in(type).map(word => word_key(constant_id(word)))).filter(other => keys.contains(other))
+	for group in groups_of(keys, named) { block_entered(group.map(key => enums[key]), s) }
+}
+# A class is a one-case block whose constructor takes its fields; a protocol is not a structure.
+is_structure(record: Node) as bool := cases_of(record) is empty and not is_protocol(record)
+enum_read(record: Node) as EnumRead := {
+	whole = record_term(record)
+	word = head(whole)
+	EnumRead(word, whole, word_key(constant_id(word)), record_sort(record_declared(record)), enum_cases(record, arguments(whole)))
+}
+/* an enum's case as the kernel reads it: its name, its definer's place, its fields' names and types, ø for a field
+   whose type is open, the letters it finds (a one-letter name its types write that is none of the enum's, an
+   implicit binder in front of its fields) and the family member it gives, ø where it gives the enum itself */
+class CaseTyped {
+	name: text
+	definer: text
+	binders: list<text>
+	fields: list<Term?>
+	found: list<LetterFound> = []
+	result: Term? = ø
+	result_open: bool = no
+	node: Node? = ø
+}
+# A letter a case finds has a word that stands for it in types until binders name it, and a type.
+class LetterFound { word: Term; domain: Term; variable: Term? = ø }
+enum_cases(record: Node, letters: list<Term>) as list<CaseTyped> := record_cases(record).map(case => {
+	found = case_letters(case, letters)
+	allowed = letters + found.map(each => each.word) + case_fields(case).map(field => named_word(text(declared_name(field))))
+	written = case_result(case)
+	result = if written == ø then ø else closed_type(written_type(written), allowed)
+	CaseTyped(text(case_name(case)), place_key(case_name(case)), case_fields(case).map(field => text(declared_name(field))), case_fields(case).map(field => closed_type(written_type(declared_type(field)), allowed)), found, result, written != ø and result == ø, case)
+})
+# an enum's cases, a class's its one case, its constructor taking its fields (C1b: a class is a one-case block)
+record_cases(record: Node) as list<Node> := if is_structure(record) then [refitted(Call(record_declared(record), fields_of(record)), record)] else cases_of(record)
+/* a field's type as the kernel reads it, a function type's Πs without the mark of what it returns; ø where it is open:
+   an unknown in it or a letter that is none of its enum's; the variables of the letters a case finds are its own, which its binders take (found_closed) */
+closed_type(type: Term?, letters: list<Term>, variables: list<Term> = []) as Term? := if type == ø or variables.fold(type!, (t, variable) => abstracted(t, variable_id(variable))).holds_free or foreign_letter(type!, letters) then ø else returns_dropped(type!)
+foreign_letter(type: Term, letters: list<Term>) as bool := letters_in(type).any(letter => not letters.any(own => type_text(own) == letter))
+# Represent an enum's letters as the terms its cases' types use for them.
+record_letter_terms(record: Node) as list<Term> := record_letters(record_declared(record)).map(letter => named_word(text(letter)))
+/* the letters a case's field types and result write, in the order written: read where scope binds the case, its
+   names by what the scope defines, else by the bindings scope gave them
+   (a case's own field names are no letters it finds: `m` of `pair(m: nat, e: Even(m))` is a field) */
+found_written(case: Node, own: list<Term>, scope: Scope? = ø) as list<LetterFound> := {
+	named = own + case_fields(case).map(field => word_term(text(declared_name(field))))
+	(case_fields(case).map(declared_type) + [case_result(case)]).flat_map(written => if written == ø then [] else found_in(if scope == ø then written! else type_named_bound(written!, scope!), named, scope))
+}
+/* a name in a family's value place that nothing defines and the enum does not take, `n` of `Even(n)`: a letter its
+   case finds, of the type the family's header gives that place (wiki/proposition.md); a record's field is no
+   definition of a bare name, `n` of `successor(n: nat)` read only through its record */
+is_found_name(n: Node, own: list<Term>, scope: Scope?) as bool := n is symbol and not own.any(letter => type_text(letter) == text(n)) and (if scope == ø then fact_of(n, DECLARED_BY) == ø and (fact_of(n, DEFINED_AT) == ø or has_fact(fact_of(n, DEFINED_AT)!, FOUND_LETTER)) else named_in(scope!, text(n)).all(definition => definition.kind == DefinitionKind.Field))
+found_in(n: Node, own: list<Term>, scope: Scope?) as list<LetterFound> := {
+	call = call_written(n) ?? return []
+	domains = domains_of(family_type(call#1) ?? DATA_TERM)
+	items = call.drop(1)
+	left = #left_out(call)
+	(1 to #items).list().flat_map(at => if takes_value(call, at) and is_found_name(items#at, own, scope) then [LetterFound(word_term(text(items#at)), domains#(left + at))] else found_in(items#at, own, scope))
+}
+# A case's letters appear once each; a letter with two types is refused.
+case_letters(case: Node, letters: list<Term>) as list<LetterFound> := found_distinct(found_written(case, letters), text(case_name(case)))
+found_distinct(all: list<LetterFound>, case: text) as list<LetterFound> := {
+	started: list<LetterFound> = []
+	all.fold(started, (kept, each) => {
+		same = kept.find(other => other.word == each.word) ?? return kept + [each]
+		if same.domain != DATA_TERM and each.domain != DATA_TERM and same.domain != each.domain {
+			raise("${case} writes ${type_text(each.word)} as a ${type_text(same.domain)} and as a ${type_text(each.domain)}")
+		}
+		kept.map(other => if other.word == each.word and other.domain == DATA_TERM then each else other)
+	})
+}
+/* a case's types as the kernel holds them, each subtype its parent as a value's type has it, read once the groups
+   before its own are entered (their constructors are what an index may name): its letters of a value type entered as
+   locals of one checker, each field's type and its result read under them, the letters' variables kept in `found` for
+   case_type to abstract over */
+case_indexed(case: CaseTyped, letters: list<Term>, s: TypingState) as CaseTyped := {
+	node = case.node!
+	c = checker(TYPES.environment, [])
+	values = case.found.filter(each => each.domain != DATA_TERM)
+	locals = values.map(each => entered(c, type_text(each.word), each.domain))
+	found = case.found.map(each => {
+		at = values.map(value => value.word).index_of(each.word)
+		LetterFound(each.word, each.domain, if at > 0 then locals#at.variable else ø)
+	})
+	allowed = letters + found.map(each => each.word) + case.binders.map(named_word)
+	definers = values.map(each => found_definer(each.word, node))
+	# Read after typing an index has reached the functions it calls.
+	reading = () => fresh_reading(c, instances_keyed(s.functions), s).under(locals, definers.map(place_key))
+	read = (written: Node?) => closed_type(kernel_type(case_read(written, letters, values, definers, reading, s)), allowed, locals.map(local => local.variable))
+	written = case_result(node)
+	result = if written == ø then ø else read(written)
+	CaseTyped(case.name, case.definer, case.binders, case_fields(node).map(field => read(declared_type(field))), found, result, written != ø and result == ø, node)
+}
+/* a type a case writes as the kernel holds it: a family applied to values reads each value, its enum's own parameter
+   as the letter the block's parameter takes, a function type is the kernel's Π over its parts read so (`Even(n) ->
+   Even(n)` takes a Prop), any other type as written */
+case_read(written: Node?, letters: list<Term>, values: list<LetterFound>, definers: list<Node>, reading: () -> Entering, s: TypingState) as Term? := {
+	if written == ø { return ø }
+	arrow = written_parts_of(FUNCTION_ARROW, written!)
+	if arrow != ø {
+		read = (arrow!).map(part => case_read(part, letters, values, definers, reading, s))
+		if read.any(part => part == ø) { return ø }
+		return read.reverse.drop(1).fold(read.last!, (body, domain) => pi("_", domain!, body))
+	}
+	call = call_written(written!)
+	if call != ø and (call!)#1 is symbol and letters.any(letter => type_text(letter) == text((call!)#1)) {
+		return apply_all(named_word(text((call!)#1)), (call!).drop(1).map(arg => named_word(text(arg))))
+	}
+	# a family written bare, `iterate(): list`, is read applied to any, as the kernel reads one (any_items)
+	if call == ø or not is_type_former(family_type((call!)#1)) { return any_items(written_type(written) ?? return ø) }
+	family_read(call!, item => if item is symbol and letters.any(letter => type_text(letter) == text(item)) then named_word(text(item)) else index_read(item, values, definers, reading, s), type_term)
+}
+/* a value in a family's argument place read as a function's result is (terms.wap family_term): typed under the letters
+   the case finds, each a parameter named by the case, then as a term over their locals. A function an index calls is
+   entered on the way, before the enum: it may use a constructor of an earlier group, never one of this enum */
+index_read(item: Node, values: list<LetterFound>, definers: list<Node>, reading: () -> Entering, s: TypingState) as Term := {
+	written = (1 to #values).list().fold(item, (body, at) => substituted(body, type_text(values#at.word), definers#at))
+	if not is_value_written(written) { return type_term(item) }
+	frame = TypeFrame()
+	for at in 1 to #values { frame.variables += [Binding(place_key(definers#at), values#at.domain)] }
+	frame.gamma = reading()
+	# typing's Γ, which promises a function the index calls before the kernel takes it in
+	(frame.gamma!).typing = yes
+	typed = typed_form(written, s, frame, ø)
+	term_of(typed, reading()) ?? refused(item, "an index may call only what the kernel computes without this enum: its own constructors are made after its cases")
+}
+# The parameter for a letter a case finds is named like the case and used to type its indices.
+found_definer(word: Term, case: Node) as Node := {
+	bare = name_for(type_text(word), case_name(case))
+	with_fact(with_fact(with_binding(bare, DefinitionKind.Parameter), DEFINED_AT, bare), FOUND_LETTER, True)
+}
+/* One block of enums declared, filling their words, each case's definer then naming its constructor, or each left the
+   axiom it is, counted by why */
+block_entered(enums: list<EnumRead>, s: TypingState) := {
+	ids = enums.map(enum => constant_id(enum.word))
+	keys = enums.map(enum => enum.key)
+	counts = enums.map(enum => #arguments(enum.whole)).unique()
+	if #counts > 1 {
+		hint("${keys.join(", ")} take ${counts.join(" and ")} letters: a block's enums take as many each, so their cases have no recursor")
+		return enums_assumed(enums, ENUM_OPEN)
+	}
+	if enums.any(enum => enum.sort == ø) { return enums_assumed(enums, ENUM_OPEN) }
+	headers = enums.map(header_of)
+	try {
+		indexed = enums.map(enum => enum.cases.map(case => case_indexed(case, arguments(enum.whole), s)))
+		/* an enum with a case whose result or field the kernel cannot read stays open, unless its sort is not data's:
+		   that asks for a kernel type, so it is refused at the case */
+		for at in 1 to #enums {
+			open = find(indexed#at, is_open)
+			if open != ø and enums#at.sort != DATA_TERM {
+				refused((open!).node!, "${enums#at.key} is written a ${type_text(enums#at.sort!)}, and the kernel cannot read its case ${open!.name}")
+			}
+		}
+		if indexed.any(cases => cases.any(is_open)) { return enums_assumed(enums, ENUM_OPEN) }
+		types = (1 to #enums).list().map(at => BlockType(enums#at.key, headers#at, indexed#at.map(case => WrittenCase(case_constructed(enums#at.key, case.name), case_type(case, enums#at, ids, keys, headers)))))
+		if not equality_bound(enums#1, types) {
+			inductive_declared(TYPES.environment, InductiveBlock([], #arguments(enums#1.whole), types))
+		}
+	} catch (refusal: text) {
+		refusal_only(refusal.message)
+		/* a refused enum stays the program's data, counted by the census; where the compile keeps refusals (wap verify)
+		   it says why, and a law over it says Tested, never Proved */
+		kept: map<text, text> = TYPES.refused ?? {}
+		for enum in enums { kept[enum.key] = warning_of(enum.cases#1.node!, refusal.message) }
+		# DONE (card nested-inductive, b5b16a8dd) the kernel takes an enum holding a list of itself, wap/nodes.wap's Node
+		return enums_assumed(enums, ENUM_REFUSED)
+	}
+	enums_counted(ids, ENUM_DEFINED)
+	constructors_kept(enums)
+}
+# an enum the kernel holds no block of, counted by why, its cases assumed
+enums_assumed(enums: list<EnumRead>, why: text) := {
+	enums_counted(enums.map(enum => constant_id(enum.word)), why)
+	cases_assumed(enums)
+}
+/* each case's constructor an axiom the kernel does not check: its type the one a block's constructor has, a field or
+   a result the kernel cannot read as written, each family written bare applied to any (type_notation.wap any_items) */
+cases_assumed(enums: list<EnumRead>) := {
+	for enum in enums {
+		kept_opaque(enum.key)
+		for case in enum.cases {
+			node = case.node!
+			fields: list<Term?> = (1 to #case.fields).list().map(at => case.fields#at ?? field_type(case_fields(node)#at))
+			result = case.result ?? written_type(case_result(node)) ?? enum.whole
+			type = any_items(case_over(CaseTyped(case.name, case.definer, case.binders, fields, case.found, result), enum, []))
+			axiom_added(TYPES.environment, case_constructed(enum.key, case.name), type)
+		}
+	}
+	constructors_kept(enums)
+}
+# a case's definer names its constructor, which takes the letters it finds
+constructors_kept(enums: list<EnumRead>) := {
+	for enum in enums {
+		for case in enum.cases {
+			id = named_id(TYPES.environment, case_constructed(enum.key, case.name))!
+			TYPES.constructors[case.definer] = id
+			TYPES.found[id] = case.found.map(each => type_text(each.word))
+		}
+	}
+}
+/* An enum of equality's shape, `enum Equal(a: T): T -> Prop { refl: Equal(a, a) }` (wiki/enum.md), is the core's
+   Equal at its type, so a law it states is an equation the provers know: its word is filled by the core's Equal and
+   its case is the core's refl, each at the type of its first parameter where the enum leaves it a letter, and the
+   kernel's check of the two definitions is the check of its shape; no for any other enum, which declares its block.
+   Equality's structure is one index and one case without fields; one the kernel refuses stays an enum of its own, said
+   in a note */
+equality_bound(enum: EnumRead, types: list<BlockType>) as bool := {
+	if #types != 1 or #types#1.cases != 1 { return no }
+	domains = domains_of(types#1.type)
+	case = types#1.cases#1
+	reflexive_type = match case.type.shape { Pi(binder, domain, body) => instantiated(body, enum.word); _ => case.type }
+	parameters = #domains - 1
+	if not [1, 2].contains(parameters) or #arguments(enum.whole) != parameters or #domains_of(reflexive_type) != parameters {
+		return no
+	}
+	e = TYPES.environment
+	given = if parameters == 1 then [domains#1] else []
+	reach = mark(e)
+	try {
+		declared(e, Declaration(enum.key, [], types#1.type, DeclarationKind.Defined(apply_all(constant_of(e, EQUAL, [TYPE_LEVEL]), given))))
+		declared(e, Declaration(case.name, [], reflexive_type, DeclarationKind.Defined(apply_all(constant_of(e, REFL, [TYPE_LEVEL]), given))))
+		yes
+	} catch (shape: text) {
+		back_to(e, reach)
+		hint("${type_text(enum.word)} has equality's shape but stays an enum of its own, so its laws are tested, never proved: ${shape.message}")
+		no
+	}
+}
+# An enum's header is its word's declared type: a function of its parameters that gives its sort.
+header_of(enum: EnumRead) as Term := (declared_at(TYPES.environment, constant_id(enum.word))!).type
+is_open(case: CaseTyped) as bool := case.result_open or case.fields.any(field => field == ø)
+enums_counted(ids: list<int>, why: text) := for id in ids { TYPES.enums[id] = why }
+/* a case's type as a block writes it: a function of its fields giving its enum, under a binder for each of the enum's
+   parameters, of the type its header gives it, under one for each type of the block; each binder stands where a field
+   names its type */
+case_type(case: CaseTyped, enum: EnumRead, ids: list<int>, keys: list<text>, headers: list<Term>) as Term := {
+	result = case.result ?? enum.whole
+	if head(result) != head(enum.whole) {
+		raise("${case.name} gives ${type_text(result)}, and a case of ${enum.key} gives a ${enum.key}")
+	}
+	(1 to #keys).list().reverse.fold(case_over(case, enum, ids), (body, at) => pi(keys#at, headers#at, body))
+}
+# a case's type under its enum's letters, the words of `outer` bound before them
+case_over(case: CaseTyped, enum: EnumRead, outer: list<int>) as Term := {
+	fields = (1 to #case.fields).list().reverse.fold(case.result ?? enum.whole, (body, at) => pi(case.binders#at, case.fields#at!, words_bound(body, [constant_id(named_word(case.binders#at))])))
+	letters = arguments(enum.whole)
+	domains = domains_of(header_of(enum))
+	found = (1 to #case.found).list().reverse.fold(fields, (body, at) => pi(type_text(case.found#at.word), case.found#at.domain, found_closed(body, case.found#at)))
+	(1 to #letters).list().reverse.fold(words_bound(found, outer + letters.map(constant_id)), (body, at) => pi(type_text(letters#at), domains#at, body))
+}
+
+/* A case's value as a term: the constructor of the case its definer declares applied to its enum's parameters, read off the
+   value's type, and to its fields, where its enum is a block,
+   each field given a value of its own type and the whole of the type the node has */
+case_term(n: Node, constructed: int?, arguments: list, x: Entering) as Term? := {
+	id = constructed ?? return ø
+	constructor = declared_constructor(id)
+	/* a family's indices follow its parameters in its type, `Even(4)` takes none: the constructor's binders before the
+	   letters it finds and its fields, `Equal.refl` two of `Equal(bool, x, x)` */
+	type = lettered_parents(kernel_type(value_type(n) ?? return ø)!, x)
+	parameters = spine(type).drop(1).take(#domains_of(constructor.type) - #found_names(id) - #arguments)
+	if parameters.any(part => has_letters(part) or has_unknowns(part, x.s.el)) { return ø }
+	opened = (binders_opened(constructor.type, #parameters, (at, binder, domain) => parameters#at)!).type
+	if found_names(id) is not empty { return found_applied(id, constructor, parameters, opened, arguments, n, x) }
+	# Compare the kernel's type of the case, as typing names it, with the types given by typing.
+	if not same(fields_given(opened, arguments) ?? return ø, type) { return ø }
+	terms_applied(apply_all(constant(id, constructor.name, []), parameters), arguments, x)
+}
+# Close a type over a letter a case finds: its local for a value, or its constant for a type.
+found_closed(body: Term, each: LetterFound) as Term := words_bound(if each.variable == ø then body else abstracted(body, variable_id(each.variable!)), [constant_id(each.word)])
+# The letters a constructor's case finds are the binders before its fields.
+found_names(id: int) as list<text> := TYPES.found.get(id) ?? []
+# A case's name identifies its constructor, or ø if it declares none.
+constructor_called(called: Node) as int? := TYPES.constructors.get(place_key(fact_of(called, DEFINED_AT) ?? return ø))
+/* A type's first binders opened, each standing for the term `made` gives of its place, its binder and its domain once
+   the binders before it stand for theirs: the terms made and the type past them; ø where `made` gives ø */
+class Opening { terms: list<Term>; type: Term }
+binders_opened(type: Term, count: int, made: (int, text, Term) -> Term?, terms: list<Term> = []) as Opening? := if #terms == count then Opening(terms, type) else match type.shape {
+	Pi(binder, domain, body) => {
+		term = made(#terms + 1, binder, domain) ?? return ø
+		binders_opened(instantiated(body, term), count, made, terms + [term])
+	}
+	_ => raise "a kernel type has ${#terms} binders where ${count} are opened: ${type_text(type)}"
+}
+/* A call of a case that finds letters: each letter a hole, solved from the kernel's type of each argument given
+   where a field's type writes it (`Even.step(Even.zero)` takes n from `Even(0)`), then from the type wanted where only
+   the result writes it, and the call refused where neither tells which; the result is not unified with the type wanted
+   when the arguments gave every letter, the kernel's conversion compares `Even(0 + 2 + 2)` with `Even(4)` */
+found_applied(id: int, constructor: Declaration, parameters: list<Term>, opened: Term, arguments: list<Node>, n: Node, x: Entering) as Term? := elaborated_over(x.c, el => found_solved(el, id, constructor, parameters, opened, arguments, n, x))
+found_solved(el: Elaboration, id: int, constructor: Declaration, parameters: list<Term>, opened: Term, arguments: list<Node>, n: Node, x: Entering) as Term? := {
+	names = found_names(id)
+	holes = binders_opened(opened, #names, (at, binder, domain) => hole(el, names#at, domain))!
+	given: list<Term?> = arguments.map(argument => term_of(argument, x))
+	values = given.compact()
+	if #values != #given { return ø }
+	type = (binders_opened(holes.type, #values, (at, binder, domain) => if unified(el, domain, type_of(el.c, values#at)) then values#at else ø) ?? return ø).type
+	wanted = kernel_value(n)
+	if holes.terms.any(made => is_hole(el, filled(el, made))) and wanted != ø { unified(el, type, wanted!) }
+	if not problems_retried(el) { return ø }
+	solved = holes.terms.map(made => filled(el, made))
+	open = (1 to #solved).list().filter(at => is_hole(el, solved#at)).map(at => names#at)
+	if open is not empty {
+		raise("${constructor.name} cannot tell which ${open.join(", ")} it means: write the type wanted, or an argument that has it")
+	}
+	apply_all(apply_all(constant(id, constructor.name, []), parameters + solved), values)
+}
+/* the type a constructor gives for these values, each of its field's own type as the kernel reads a value's; ø where
+   they are other values */
+fields_given(type: Term, arguments: list) as Term? := match type.shape {
+	Pi(binder, domain, body) => if arguments is not empty and same(returns_dropped(kernel_value(arguments#1) ?? return ø), domain) then fields_given(body, arguments.drop(1)) else ø
+	_ => if arguments is empty then type else ø
+}

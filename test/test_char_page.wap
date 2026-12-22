@@ -1,0 +1,18 @@
+# the examples of wiki/char.md: characters of a text
+use test.check
+
+check("a one-character text is a character", 'a' == "a", yes)
+check("# reads a character, safely past wide ones", "aβc"#2, 'β')
+check("# counts characters, byte_size counts bytes", [#"aβc", byte_size("aβc")], [3, 4])
+kind_of(xs: list<text>) := "texts"
+kind_of(xs: list<int>) := "ints"
+check("one-character texts are texts where a definition takes texts", [kind_of(["x", "n"]), kind_of(["x", "no"]), kind_of(["no", "x"]), kind_of([1])], ["texts", "texts", "texts", "ints"])
+check("count bytes of a text counts its UTF-8 bytes", count bytes of: "aβc", 4)
+check("count chars of a text counts its characters", count chars of: "aβc", 3)
+check("a text's bytes are still its bytes beside the counting unit", "aé".bytes, [97, 195, 169])
+# a character is a one-character text, and no number (wiki/Footguns.md): int of it is the number it writes
+check("int of a character is the number it writes, as for any text", int('7'), 7)
+check("a character's code point is ord", ord('a'), 97)
+# a character in quotes is its code point where one is wanted, as a reader compares them (wiki/char.md, wiki/type.md)
+codes = "a b".codepoints
+check("a character in quotes compares with a code point", [codes[1] == ' ', codes[0] == ' '], [yes, no])

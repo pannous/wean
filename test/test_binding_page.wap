@@ -1,0 +1,5 @@
+# the examples of wiki/binding.md: a function's names bound by a call naming its arguments
+use test.check
+
+area(x, y) := x*y
+check("a call binds the parameters it names", area(x: 2, y: 3), 6)

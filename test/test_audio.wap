@@ -1,0 +1,5 @@
+# lib/audio.wap: another name of sound (wiki/sound.md)
+use audio
+use test.check
+check("use audio gives sound's notes", hertz(A4), 440.0)
+check("use audio gives sound's transpose", transpose(C4, 12) == C5, yes)

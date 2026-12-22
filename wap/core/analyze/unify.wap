@@ -1,0 +1,145 @@
+/* Unification (notes/elaborate.md) checks whether two terms can be made equal, answering holes along the way.
+
+   The kernel compares two terms without holes (equal.wap). With holes, the walk follows the same rules
+   and adds a rule for holes: a hole applied to distinct binder variables is answered by the function
+   of those variables that gives the other side, provided the function names neither the hole itself nor any other
+   binder; unifying the answer's type with the hole's type finds a letter's level from its value.
+   A hole applied to anything else waits as a deferred problem, which is retried whenever a hole is answered. A
+   failed reading leaves no answer behind.
+
+   The kernel trusts none of this. An invalid answer produces a term that the kernel refuses. */
+
+use kernel.terms
+use kernel.levels
+use kernel.environment
+use kernel.compute
+use kernel.equal
+use kernel.typing
+use core.analyze.holes
+use core.type_notation
+
+# Check whether a and b can be made equal; discard answers found during a failed attempt.
+unified(el: Elaboration, a: Term, b: Term) as bool := {
+	left = filled(el, a)
+	right = filled(el, b)
+	if same(left, right) { return yes }
+	# The kernel compares two closed terms; an ill-typed term, such as a candidate overload, does not match.
+	if not open(el, left) and not open(el, right) {
+		return try { equal(el.c, left, right) } catch (e: text) { mismatch(e.message) }
+	}
+	kept = found_so_far(el)
+	if made_equal(el, left, right) { return yes }
+	back_to(el, kept)
+	no
+}
+
+# Check whether a filled term contains an unanswered hole or level hole.
+open(el: Elaboration, t: Term) as bool := #holes_in(el, t) > 0 or #term_level_holes(t) > 0
+
+made_equal(el: Elaboration, a: Term, b: Term) as bool := {
+	left = computed_folded(el.c, a)
+	right = computed_folded(el.c, b)
+	if same(left, right) { return yes }
+	if is_hole(el, head(left)) or is_hole(el, head(right)) { return hole_made_equal(el, left, right) }
+	k = unifying(el)
+	kept = found_so_far(el)
+	if alike(el.c, left, right, k) { return yes }
+	back_to(el, kept)
+	# Try the kernel's rules for proofs and for unlike shapes; a term that is ill-typed as it stands is no match.
+	ruled = try {
+		proofs_equal(el.c, left, right, k) or unlike_equal(el.c, left, right, k)
+	} catch (e: text) {
+		mismatch(e.message)
+	}
+	if ruled { return yes }
+	back_to(el, kept)
+	# For two unlike heads, unfold the later-declared one, as in the kernel's equality check.
+	left_place = unfolding_place(el.c, left)
+	right_place = unfolding_place(el.c, right)
+	if left_place == 0 and right_place == 0 { return no }
+	next_left = if left_place >= right_place then unfolded(el.c, left) ?? left else left
+	next_right = if right_place >= left_place then unfolded(el.c, right) ?? right else right
+	made_equal(el, next_left, next_right)
+}
+
+/* For two computed terms, at least one headed by a hole, answer the left hole with the right side, or else the
+   right hole with the left side. If neither answer works and the side the hole cannot take contains no hole, the
+   terms mismatch; otherwise, the problem waits because a later answer may solve it. */
+hole_made_equal(el: Elaboration, left: Term, right: Term) as bool := {
+	kept = found_so_far(el)
+	if function_answered(el, left, right) { return yes }
+	back_to(el, kept)
+	if function_answered(el, right, left) { return yes }
+	back_to(el, kept)
+	if is_pattern(el, left) and not open(el, right) or is_pattern(el, right) and not open(el, left) { return no }
+	el.problems += [Problem(left, right)]
+	yes
+}
+# Check whether a term is a hole applied to distinct binder variables, so that an answer can be found.
+is_pattern(el: Elaboration, t: Term) as bool := {
+	given = arguments(t)
+	is_hole(el, head(t)) and given.all(each => is_binder_variable(el, each)) and #given.map(variable_id).unique() == #given
+}
+# Answer a hole applied to its variables with the function of those variables that gives the other side.
+function_answered(el: Elaboration, applied: Term, other: Term) as bool := {
+	if not is_pattern(el, applied) { return no }
+	h = unanswered(el, head(applied)) ?? return no
+	answered(el, h, closed_filled(el, other, arguments(applied), yes))
+}
+
+# The unifier's comparer for the kernel's walk makes parts and levels equal and fills a binder's domain.
+unifying(el: Elaboration) as Comparer := Comparer((c, a, b) => unified(el, a, b), (a, b) => levels_unified(el, a, b), t => filled(el, t))
+
+/* Answer a hole with a term that names neither the hole nor a binder and whose type can be made the hole's
+   type, or when both are universes: a type answers a hole standing for a type at any level, and the kernel's entry
+   check judges levels; a typing type writing its families at their own levels, `quotient[u](fraction, same_value)`,
+   is a type at a level the kernel judges as it enters. Then retry the deferred problems. */
+answered(el: Elaboration, h: Hole, t: Term) as bool := {
+	value = filled(el, t)
+	if occurs(free(h.id), value) or names_binder(el, value) { return no }
+	answer_given(el, h.id, value)
+	wanted = hypothesis_of(el.c, h.id).type
+	given = if term_levels(value).all(is_level_hole) then type_of(el.c, value) else universe(level_hole(el))
+	typed = try {
+		unified(el, wanted, given) or filled(el, wanted).shape is Sort and given.shape is Sort
+	} catch (e: text) {
+		mismatch(e.message)
+	}
+	typed and problems_retried(el)
+}
+# Retry each deferred problem and check whether it holds.
+problems_retried(el: Elaboration) as bool := {
+	waiting = el.problems
+	el.problems = []
+	levels = el.level_problems
+	el.level_problems = []
+	waiting.all(problem => unified(el, problem.left, problem.right)) and levels.all(problem => levels_unified(el, problem.left, problem.right))
+}
+
+/* Check whether two levels can be made equal: answer a level hole standing alone with the other side, and compare
+   two successors by the levels below them; levels equal regardless of their holes already match; defer anything else
+   to the end of the declaration. */
+levels_unified(el: Elaboration, a: Level, b: Level) as bool := {
+	left = level_filled(el, a)
+	right = level_filled(el, b)
+	if #level_holes_in(left) == 0 and #level_holes_in(right) == 0 { return levels_equal(left, right) }
+	if level_answered(el, left, right) or level_answered(el, right, left) or levels_equal(left, right) { return yes }
+	below_left = below(left)
+	below_right = below(right)
+	if below_left is not ø and below_right is not ø { return levels_unified(el, below_left, below_right) }
+	el.level_problems += [LevelProblem(left, right)]
+	yes
+}
+level_answered(el: Elaboration, hole: Level, value: Level) as bool := match hole {
+	Parameter(name) => {
+		if not is_level_hole(name) or level_parameters(value).contains(name) { return no }
+		level_answer_given(el, name, value)
+		yes
+	}
+	_ => no
+}
+# Return the level below a successor, or ø for any other level.
+below(level: Level) as Level? := match level {
+	Successor(of) => of
+	_ => ø
+}

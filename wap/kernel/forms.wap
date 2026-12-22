@@ -1,0 +1,83 @@
+# The kernel contains exactly the forms wap's emitter understands. Everything a program writes (`for`, `unless`,
+# operators, `match` …) is rewritten into these forms first. The emitter has one case per form, so a new spelling
+# does not change it. The kernel excludes `use`, `rule` and operator rows because they compute nothing; they build
+# the language a program is written in.
+#
+# Each form is a named pattern of Node: code with holes. Nodes hold positions in their
+# metadata. One declaration lets code build a form, `Call(print, ["Hello"])`, test it, `n is Call`, take it
+# apart, `Call(called, arguments) => …`, and read it, `n.called` of a parameter `n: Call`.
+#
+# A form's head is its own name, `(Call print ["Hello"])`: readable when printed and never a keyword. Only
+# lowering builds kernel nodes, so a program's own `(Call …)` group never reaches the emitter as one. Literals (texts,
+# numbers) are Node cases themselves and need no declaration. A form joins only with a written case (what the
+# emitter cannot do without it) and the user's OK.
+
+# A call gives a function and its arguments: `print "Hello"` is Call(print, ["Hello"]), (Call print "Hello");
+# the called function is a name or code giving a function value, `make(1)(2)`.
+pattern Call = (Call $called: Node $arguments...: Node)
+
+# A block runs forms in order and takes the last one's value: a program, `{…}`, indented lines. `[a, b]` builds a
+# list value; a block runs a, then b.
+pattern Block = (Block $statements...: Node)
+
+# A definition names a function or constant. Its parameters form a list because the body follows: `f(x) := x * 2`
+# is Define(f, [x], x * 2), (Define f [x] …); its Meta holds `global` and other annotations as facts (core/stage.wap).
+# Its name carries the result type when the program writes one, as a parameter does: `f(n: int): int := n` is
+# Define((f: int), [n: int], n).
+pattern Define = (Define $name: Node $parameters: List $body: Node)
+
+# A function value has no name: `x => x + 1`, `{ it * 2 }`, `|x| …` are Fn([x], x + 1), (Fn [x] …).
+pattern Fn = (Fn $parameters: List $body: Node) # todo: rename to Lambda
+
+# A get reads a place's value, a list's item or a record's field: `xs#2` is Get(xs, 2), counting from 1, and `p.x` is
+# Get(p, "x"). The field's name is text, as a map's key is (`m.a` is `m#"a"`); a text key that names no field is the
+# function of that name taking the subject (`xs.sum` is sum(xs)), as typing settles it.
+pattern Get = (Get $subject: Node $key: Node)
+
+# Set assigns a place, name or Get: `x = 1`, `xs#1 = 2`, `x += 1` are Set(x, 1), Set(Get(xs, 1), 2) …, (Set x 1).
+pattern Set = (Set $place: Node $value: Node)
+
+# A primitive is an operation the emitter performs, the leaf where warp ends and wasm or the host begins. Only types
+# writes one in a built-in: `print(t: text) := prim print_text(t)` is Define(print, [t: text], Prim(print_text, [t])).
+pattern Prim = (Prim $operation: Symbol $arguments...: Node)
+
+# This form declares a type with its name, fields and variants. `class Point { x: int; y: int }` is
+# Record(Point, [x: int, y: int], []), (Record Point [x: int, y: int] []); the same rule writes an ordinary Define
+# as its constructor, `Point(x: int, y: int) := Point{x: x, y: y}`, whose body is the instance as data.
+pattern Record = (Record $name: Symbol $fields: List $variants: List)
+
+/* If chooses between forms by a condition, yes or no, as the Case on a bool of a yes arm and a no arm: `if c then a else
+   b`, `if c { a }` are If(c, a, b), If(c, a, ø), (Case c (Arm True a) (Arm False b)); when both parts have one type, its
+   value is the chosen part's; otherwise it has none. */
+pattern If = (Case $condition: Node (Arm True() $then_part: Node) (Arm False() $else_part: Node))
+
+# A Case arm gives a pattern and its result when it fits the subject: `1 => "one"` is Arm(1, "one"), (Arm 1 "one").
+pattern Arm = (Arm $pattern: Node $result: Node)
+
+# A Case gives the result of the first arm whose pattern fits the subject: `match x { 1 => "one"; n => "other" }` is
+# Case(x, Arm(1, "one"), Arm(n, "other")), (Case x (Arm 1 "one") …). A literal fits the value equal to it; a name fits
+# any value and holds it in its arm; `_` fits any. When the last arm fits any value, the Case has the arms' value;
+# otherwise it has none.
+pattern Case = (Case $subject: Node $arms...: Arm)
+
+# Try(parse(t), Fn([error], ø)), (Try (Call parse t) (Fn [error] ø)) gives the body's value or the handler's on a raise.
+# A raise ends the body; the handler is a function value written in place and takes the raised value (kernel-try).
+pattern Try = (Try $body: Node $handler: Fn)
+
+# A while runs a body while a condition holds, yes or no: `while c { b }` is While(c, b), (While c b); it has
+# no value.
+pattern While = (While $condition: Node $body: Node)
+
+# A for runs a body once for each place from 1 up to a count read once, naming the place in the body: For(at, n, b),
+# (For at n b), the form every `for` is (sugar/loops.wap); it has no value.
+pattern For = (For $place: Node $count: Node $body: Node)
+
+# A return leaves the function at once with a value: `return x` is Return(x), a bare `return` Return(ø).
+pattern Return = (Return $value: Node)
+
+# A break leaves the innermost loop at once: `break`.
+pattern Break = (Break)
+
+# A continue starts the innermost loop's next run at once: `continue`.
+pattern Continue = (Continue)
+

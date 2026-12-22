@@ -1,0 +1,13 @@
+/* wap dev's words (lib/dev/command.wap): a .wap page that exists is named, else the usage is the answer; a request for
+   a file the build does not have is answered 404. */
+use lib.dev.command
+use test.check
+
+check("no page named is a refusal", dev_command([]), 1)
+check("a page that is not there is a refusal too", dev_command(["no_such_page.wap"]), 1)
+check("a file of no build is answered 404", answered("/nothing.js").starts_with("HTTP/1.1 404 Not Found"), yes)
+check("a page with no extension of ours is any bytes", content_type("a.bin"), "application/octet-stream")
+check("a file's type is its extension's", content_type("build/app.wasm"), "application/wasm")
+check("an answer says the dev server's headers", dev_answer(200, "text/plain", "hi").contains("Cache-Control: no-store"), yes)
+check("and its body's length", dev_answer(200, "text/plain", "hi").contains("Content-Length: 2"), yes)
+

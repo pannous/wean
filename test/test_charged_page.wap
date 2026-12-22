@@ -1,0 +1,32 @@
+# the examples of wiki/charged.md: when code runs
+use test.check
+
+square_named(x: int) := x*x
+square_alias = square_named
+check("a function given to a name is that function", square_alias(3), 9)
+base = 3
+area := base*base
+base = 4
+check("a getter reads a changed variable at each use, no global needed", area, 16)
+doubled := n => n*2
+check("a function value after := is called as that function", doubled(3), 6)
+ran_at_once = {1+2}
+check("braces after = run at once and give their value", ran_at_once, 3)
+adders = []
+for step in 0..3 { adders.add(n => n + step) }
+check("a function made in a loop takes that iteration's loop variable", [(adders#1)(0), (adders#2)(0), (adders#3)(0)], [0, 1, 2])
+global y = 3
+x = y*y
+z := y*y
+w := {y*y}
+y = 4
+check("a value fires once, a getter at every use, a block when called", [x, z, w()], [9, 16, 16])
+global counter = 1
+inc := {counter+1}
+counter = inc()
+check("a block reads a global variable as it is when called", counter, 2)
+class Tally { count: int }
+TALLY := Tally(0)
+TALLY.count += 1
+TALLY.count += 1
+check("a constant built by a call without effects is built once, at its first read, and kept", TALLY.count, 2)

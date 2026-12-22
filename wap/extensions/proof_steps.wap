@@ -1,0 +1,265 @@
+/* Paper-style proof steps (wiki/proof.md "By steps of facts"): transforms unnamed laws, `assume A`,
+   `statement by reason`, `∃a, b: T P by reason`, `contradiction of assumption A`, `☑`, and `=` as `==`
+   in statements into kernel-checked wap proof terms before shape rules run. */
+
+use kernel.forms
+use types.questions
+use core.stage
+use core.bindings
+use core.errors
+use core.language
+
+DEFINES_SIGN := ":="
+EQUALS_SIGN := "="
+ASSUME_WORD := "assume"
+EXISTS_WORD := "exists"
+CONTRADICTION_WORD := "contradiction"
+ASSUMPTION_WORD := "assumption"
+OF_WORD := "of"
+AND_WORD := "and"
+BOOL_OPS := ["==", "!=", "<", "<=", ">", ">=", "∣", "even"]
+AND_TYPE_WORD := "And"
+EXISTS_TYPE_WORD := "Exists"
+WITNESS_WORD := "witness"
+FALSE_TYPE_WORD := "False"
+AUTO_WORD := "auto"
+NOT_WORD := "not"
+IN_WORD := "in"
+NOT_IN_WORDS := ["∉", "not_in"]
+LAW_HEAD_WORDS := ["law", "theorem", "lemma", "corollary", "conjecture", "claim"]
+AXIOM_HEAD_WORDS := ["axiom", "postulate"]
+
+# The language turns paper-style proof steps into proof terms before its shape rules.
+proof_steps_shaped(language: Language) := language.build.shapers.add(proof_steps_desugared)
+
+class SplitStep { statement: Node; reason: Node }
+# `a, b: T body`, its body the words written after the type
+class BoundStatement { binders: list<Node>; type: Node; body: list<Node> }
+class UnnamedLaws { labels: map<text, text> = {}; count: int = 0 }
+UNNAMED_LAWS := UnnamedLaws()
+unnamed_laws_reset() := { UNNAMED_LAWS.labels = {}; UNNAMED_LAWS.count = 0 }
+
+# The words of a phrase or call, its head first; none of any other node
+words_of(node: Node) as list<Node> := match node {
+	Call(called, arguments) => [called] + arguments
+	List(items, Bracket.None, Separator.Space) => items
+	_ => []
+}
+# A phrase or call with other words, written as it was
+reworded(node: Node, words: list<Node>) as Node := refitted(match node { Call(_, _) => Call(words#1, words.drop(1)); _ => phrase_list(words) }, node)
+single_phrase(words: list<Node>) as Node := if #words == 1 then words#1 else phrase_list(words)
+
+# Desugar paper-style proof steps and `∃` quantifiers across a program's top-level statements.
+proof_steps_desugared(code: Node) as Node := match code {
+	List(items, bracket, separator) => if separator == Separator.Space then statement_desugared(code) else refitted(List(items.map(statement_desugared), bracket, separator), code)
+	_ => statement_desugared(code)
+}
+
+# A law's proof stands after its statement, `(law a) := proof`, or inside it, `law (a := proof)`.
+statement_desugared(statement: Node) as Node := match words_of(statement) {
+	[head, stated] if LAW_HEAD_WORDS.contains(text(head)) => match words_of(stated) {
+		[defines, claim, body] if text(defines) == DEFINES_SIGN => reworded(statement, [head, reworded(stated, [defines] + law_desugared(claim, body))])
+		_ => statement
+	}
+	[head, stated] if AXIOM_HEAD_WORDS.contains(text(head)) => reworded(statement, [head, axiom_desugared(stated)])
+	[defines, head, body] if text(defines) == DEFINES_SIGN => {
+		law = law_peeled(head) ?? return statement
+		proven = law_desugared(law#2, body)
+		reworded(statement, [defines, refitted(phrase_list([law#1, proven#1]), head), proven#2])
+	}
+	_ => statement
+}
+
+# Expand `∃a: T ...` in an axiom's result type.
+axiom_desugared(head: Node) as Node := match head {
+	Key(declared, Op.Colon, result) => refitted(Key(declared, Op.Colon, quantifier_expanded(result)), head)
+	_ => head
+}
+
+is_colon_key(node: Node) as bool := match node { Key(_, Op.Colon, _) => yes; _ => no }
+
+# Peel a leading `law` / `theorem` off the left spine of an infix statement like `law 2 + 2 == 4`.
+law_peeled(node: Node) as list<Node>? := match words_of(node) {
+	[word, claim] if LAW_HEAD_WORDS.contains(text(word)) => [word, claim]
+	[infix, left, right] => {
+		law = law_peeled(left) ?? return ø
+		[law#1, reworded(node, [infix, law#2, right])]
+	}
+	_ => ø
+}
+
+# A law's head and proof: a law without a name is named by its statement, `law √2 ∉ ℚ := …`, and proof steps are lowered.
+law_desugared(claim: Node, body: Node) as list<Node> := {
+	named = if is_colon_key(claim) then claim else refitted(Key(symbol(unnamed_law_id(claim)), Op.Colon, claim), claim)
+	written = match body { List(items, _, _) => items; Block(items) => items; _ => [] }
+	if not written.any(line => is_step_line(line) or is_qed_line(line)) { return [named, body] }
+	lines = if #written > 1 and is_qed_line(written.last) then written.take(#written - 1) else written
+	denial_desugared(named, lines) ?? [named, steps_lowered(lines, 1)]
+}
+
+unnamed_law_id(statement: Node) as text := {
+	UNNAMED_LAWS.count += 1
+	id = "unnamed_law_${UNNAMED_LAWS.count}"
+	UNNAMED_LAWS.labels[id] = (written_span(statement) ?? text(statement)).trim
+	id
+}
+
+/* A law stating `not A` (or `a ∉ b`, not (a ∈ b)) whose body is `assume A; ...; contradiction of assumption A [; ☑]`
+   takes `assumption: A` as its parameter and gives False, which is `not A` by definition; a law stating anything else
+   keeps its statement for the kernel to check */
+denial_desugared(named: Node, lines: list<Node>) as list<Node>? := match named {
+	Key(name, Op.Colon, result) => {
+		assumption = assumed(lines#1) ?? return ø
+		if not (name is symbol and is_contradiction_line(lines.last)) or "${negated_statement(result) ?? return ø}" != "${assumption}" { return ø }
+		taking = refitted(Key(name, Op.None, List(assumption_parameter(assumption), Bracket.Round, Separator.None)), name)
+		[refitted(Key(taking, Op.Colon, symbol(FALSE_TYPE_WORD)), named), steps_lowered(lines.drop(1).take(#lines - 2), 2)]
+	}
+	_ => ø
+}
+assumption_parameter(assumption: Node) as list<Node> := [Key(symbol(ASSUMPTION_WORD), Op.Colon, assumption)]
+
+# the statement a stated `not A`, `not(A)` or `a ∉ b` denies, ø for any other statement
+negated_statement(result: Node) as Node? := {
+	words = match result { Key(head, Op.None, List(items, Bracket.Round, _)) => [head] + items; _ => words_of(result) }
+	match words {
+		[word, denied] if text(word) == NOT_WORD => statement_read(denied)
+		[word, item, group] if NOT_IN_WORDS.contains(text(word)) => call_node(IN_WORD, [eq_fixed(item), eq_fixed(group)], result)
+		_ => ø
+	}
+}
+
+is_qed_line(line: Node) as bool := match line {
+	Symbol(name) => name == "yes" or name == "☑"
+	True => yes
+	_ => no
+}
+is_step_line(line: Node) as bool := assumed(line) != ø or is_contradiction_line(line) or split_by(line) != ø
+
+# the statement a line `assume A` assumes; `assume h: A` names its proof itself
+assumed(line: Node) as Node? := match words_of(line) {
+	[word, statement] if text(word) == ASSUME_WORD and not is_colon_key(statement) => statement_read(statement)
+	_ => ø
+}
+# `contradiction of assumption A`, or its first words glued to a head
+is_contradiction_line(line: Node) as bool := match words_of(line) {
+	[of, contradiction, _, ..._] if text(of) == OF_WORD and text(contradiction) == CONTRADICTION_WORD => yes
+	[head, ..._] => is_contradiction_line(head)
+	_ => no
+}
+
+# Lower a sequence of paper-style proof steps into nested lets, matches, lambdas, and `by` calls.
+steps_lowered(lines: list<Node>, index: int) as Node := {
+	if lines is empty or (#lines == 1 and is_qed_line(lines#1)) { return Call(symbol(BY_WORD), [symbol(AUTO_WORD)]) }
+	first = lines#1
+	rest = lines.drop(1)
+	step = symbol("step_${index}")
+	statements = (items: list<Node>) => refitted(List(items, Bracket.Curly, Separator.Newline), first)
+	assumption = assumed(first)
+	if assumption != ø {
+		end = rest.index_where(is_contradiction_line)
+		after = if end > 0 then rest.drop(end) else []
+		proof = refitted(function_node(assumption_parameter(assumption!), steps_lowered(if end > 0 then rest.take(end - 1) else rest, index + 1)), first)
+		return if after is empty or (#after == 1 and not is_step_line(after#1)) then proof else statements([Call(symbol(EQUALS_SIGN), [step, proof]), steps_lowered(after, index + 1)])
+	}
+	split = split_by(first)
+	if split == ø { return if rest is empty then first else statements([first, steps_lowered(rest, index + 1)]) }
+	proven = (type: Node) => refitted(Call(symbol(EQUALS_SIGN), [Key(step, Op.Colon, type), refitted(Call(symbol(BY_WORD), [(split!).reason]), first)]), first)
+	found = existential((split!).statement)
+	if found != ø { return statements([proven(exists_node(found!)), exists_unpacked(step, (found!).binders, steps_lowered(rest, index + 1), first)]) }
+	statements([proven(statement_read((split!).statement)), if rest is empty then step else steps_lowered(rest, index + 1)])
+}
+
+function_node(parameters: list<Node>, body: Node) as Node := Call(symbol("=>"), [List(parameters, Bracket.Round, Separator.Comma), body])
+
+# Unpack `Exists` witnesses with nested `match` arms so witnesses and the fact are in scope for `body`.
+exists_unpacked(subject: Node, binders: list<Node>, body: Node, at: Node) as Node := match binders {
+	[binder, ...rest] => {
+		fact = symbol("${text(subject)}_fact")
+		refitted(Case(subject, [Arm(refitted(Call(symbol(WITNESS_WORD), [binder, fact]), at), exists_unpacked(fact, rest, body, at))]), at)
+	}
+	_ => body
+}
+
+# Peel a trailing `by reason` off the right spine of a proof-step line.
+split_by(node: Node) as SplitStep? := match node {
+	List(items, bracket, Separator.Comma) => last_split(items, kept => refitted(List(kept, bracket, Separator.Comma), node))
+	_ => match words_of(node) {
+		[word, statement, reason] if text(word) == BY_WORD => SplitStep(statement, reason)
+		[head, ...arguments] => last_split(arguments, kept => reworded(node, [head] + kept))
+		_ => ø
+	}
+}
+last_split(items: list<Node>, rebuilt: (list<Node>) -> Node) as SplitStep? := {
+	if items is empty { return ø }
+	last = split_by(items.last) ?? return ø
+	SplitStep(rebuilt(items.take(#items - 1) + [last.statement]), last.reason)
+}
+
+# A stated line as its law declares it: `false` is False, `x ∈ S` the call of `in`, `=` is `==`.
+statement_read(statement: Node) as Node := match statement {
+	Symbol(name) => if name == "no" or name == "false" then refitted(symbol(FALSE_TYPE_WORD), statement) else statement
+	False => refitted(symbol(FALSE_TYPE_WORD), statement)
+	_ => match eq_fixed(statement) { Call(called, arguments) => if text(called) == IN_WORD then call_node(IN_WORD, arguments, called) else Call(called, arguments); other => other }
+}
+
+# Replace `=` with `==` and `∧` with And in a statement; `a = b ∧ c`, parsed as `a = (b ∧ c)`, is `(a = b) ∧ c`.
+eq_fixed(node: Node) as Node := match words_of(node) {
+	[word, left, right] if text(word) == AND_WORD => prop_and(eq_fixed(left), eq_fixed(right), node)
+	[word, left, right] if text(word) == EQUALS_SIGN => match words_of(right) {
+		[and, value, more] if text(and) == AND_WORD => eq_fixed(reworded(node, [and, reworded(node, [word, left, value]), more]))
+		_ => refitted(Call(symbol(EQUALITY_WORD), [eq_fixed(left), eq_fixed(right)]), node)
+	}
+	[head, ...arguments] => reworded(node, [head] + arguments.map(eq_fixed))
+	_ => node
+}
+
+call_node(name: text, arguments: list<Node>, at: Node) as Node := refitted(Key(symbol(name), Op.None, List(arguments, Bracket.Round, if #arguments > 1 then Separator.Comma else Separator.None)), at)
+
+as_prop(node: Node) as Node := match words_of(node) {
+	[word, ..._] if BOOL_OPS.contains(text(word)) => call_node("Equal", [symbol("bool"), node, symbol("yes")], node)
+	_ => node
+}
+
+prop_and(left: Node, right: Node, at: Node) as Node := call_node(AND_TYPE_WORD, [as_prop(left), as_prop(right)], at)
+
+# Expand `∃a: T ...` in a proposition (such as an axiom's result type).
+quantifier_expanded(node: Node) as Node := exists_node(existential(node) ?? return eq_fixed(node))
+
+# Build nested `Exists(T, (a: T) => ... => body)`.
+exists_node(found: BoundStatement) as Node := found.binders.reverse.fold(as_prop(quantifier_expanded(single_phrase(found.body))), (body: Node, binder: Node) =>
+	call_node(EXISTS_TYPE_WORD, [found.type, function_node([Key(binder, Op.Colon, found.type)], body)], binder))
+
+# A statement `∃a, b: T body`, its first binder written after `exists` or glued to it, `∃a` as `existsa`
+existential(node: Node) as BoundStatement? := {
+	found = quantified(node) ?? return ø
+	first = match found.binders#1 {
+		Symbol(name) => if name.starts_with(EXISTS_WORD) and #name > #EXISTS_WORD then refitted(symbol(name[#EXISTS_WORD ..]), found.binders#1) else return ø
+		glued => match direct_parts(glued) { [word, binder] if text(word) == EXISTS_WORD => binder; _ => return ø }
+	}
+	if found.body is empty then ø else BoundStatement([first] + found.binders.drop(1), found.type, found.body)
+}
+
+# `a, b: T body` in each way the operators group it: `=` and `∧` read outside the body go back into it.
+quantified(node: Node) as BoundStatement? := match node {
+	List(items, _, Separator.Comma) => {
+		if items is empty { return ø }
+		last = quantified(items.last) ?? return ø
+		BoundStatement(items.take(#items - 1) + last.binders, last.type, last.body)
+	}
+	Key(binder, Op.Colon, typed) => match words_of(typed) { [type, ...body] => BoundStatement([binder], type, body); _ => BoundStatement([binder], typed, []) }
+	_ => match words_of(node) {
+		[word, left, right] if [EQUALS_SIGN, AND_WORD].contains(text(word)) => {
+			inner = quantified(left) ?? return ø
+			BoundStatement(inner.binders, inner.type, [eq_fixed(reworded(node, [word, single_phrase(inner.body), right]))])
+		}
+		[word, ...rest] if text(word) == EXISTS_WORD => {
+			inner = quantified(single_phrase(rest)) ?? return ø
+			BoundStatement([phrase_list([word, inner.binders#1])] + inner.binders.drop(1), inner.type, inner.body)
+		}
+		[head, ...body] => {
+			inner = quantified(head) ?? return ø
+			BoundStatement(inner.binders, inner.type, inner.body + body)
+		}
+		_ => ø
+	}
+}

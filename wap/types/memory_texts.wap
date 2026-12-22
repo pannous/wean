@@ -1,0 +1,78 @@
+/* How a text holds its UTF-8 bytes in a native build (extensions/native/build.sh), which takes this file for text_bytes.wap, as
+   wasm2c takes no GC type: a text is the address of its byte count (4 bytes), its bytes and a zero in the module's
+   memory, so C takes its bytes at the address + 4 as a C string. The emitter places a literal in the module's data
+   (core/emit/values.wap memory_text); a new text is taken past the memory the module started with, which grows.
+   DEBT: a text's memory is never freed, which a long-running program cannot afford.
+     Fix: free a text once nothing refers to it, and forget it in texts.wap's found_text and counted_text too.
+   (copied over text_bytes.wap in a native build, so beside host.wap) */
+use types.host
+
+/* A text's header: its byte count, where its bytes are, as an offset from the text's own address, and how many other
+   texts share them; a text's own bytes follow its header, then a zero. A slice is a header of its own whose offset
+   reaches into the bytes it is cut from, an offset back kept as a 32-bit word that comes round modulo the address
+   range. */
+enum TextHeader { Count, Offset, Shares }
+TEXT_HEADER_BYTES := 12
+ADDRESS_RANGE := 4294967296
+
+# a text as the address it is, and back
+address_of(t: text) as int := prim i64.extend_i32_u(t)
+text_at(at: int) as text := prim i32.wrap_i64(at)
+# the address of a text's bytes, and how many other texts share them
+bytes_address(t: text) as int := (address_of(t) + memory_word(field_address(address_of(t), TextHeader.Offset))) % ADDRESS_RANGE
+shares(t: text) as int := memory_word(field_address(address_of(t), TextHeader.Shares))
+set_shares(t: text, count: int) := set_memory_word(field_address(address_of(t), TextHeader.Shares), count)
+
+# a text's byte count, a byte (from 0)
+byte_count(t: text) as int := memory_word(field_address(address_of(t), TextHeader.Count))
+byte_at(t: text, at: int) as int := memory_byte(bytes_address(t) + at)
+# whether two texts are at one address: then equal without reading a byte
+one_text(a: text, b: text) as bool := address_of(a) == address_of(b)
+# a text of `count` zero bytes (the memory grown is zero), its own, and one of them set
+text_made(count: int) as text := {
+	at = memory_taken(TEXT_HEADER_BYTES + count + 1)
+	set_memory_word(field_address(at, TextHeader.Count), count)
+	set_memory_word(field_address(at, TextHeader.Offset), TEXT_HEADER_BYTES)
+	text_at(at)
+}
+/* the address of `bytes` new zero bytes past the memory the module started with, which grows; never freed (texts and
+   lists share it, list_items.wap) */
+memory_taken(bytes: int) as int := prim memory_taken(bytes)
+set_text_byte(t: text, at: int, b: int) := {
+	owned(t)
+	set_memory_byte(bytes_address(t) + at, b)
+}
+# A text whose bytes other texts share takes a copy of its own before it is written, its address unchanged.
+owned(t: text) := if shares(t) != 0 {
+	own = text_made(byte_count(t))
+	bytes_copied(t, 0, byte_count(t), own, 0)
+	set_memory_word(field_address(address_of(t), TextHeader.Offset), bytes_address(own) - address_of(t))
+	set_shares(t, 0)
+}
+# the bytes of a text from `start` up to `stop` set in another from `at`
+bytes_copied(source: text, start: int, stop: int, target: text, at: int) := {
+	owned(target)
+	from = bytes_address(source) - start
+	to = bytes_address(target) + at - start
+	for offset in (start) .. stop { set_memory_byte(to + offset, memory_byte(from + offset)) }
+}
+# the text of the bytes from `start` up to `stop`: a view sharing them, never a copy
+bytes_between(t: text, start: int, stop: int) as text := {
+	at = memory_taken(TEXT_HEADER_BYTES)
+	set_memory_word(field_address(at, TextHeader.Count), stop - start)
+	set_memory_word(field_address(at, TextHeader.Offset), bytes_address(t) + start - at)
+	set_memory_word(field_address(at, TextHeader.Shares), 1)
+	set_shares(t, shares(t) + 1)
+	text_at(at)
+}
+# a text no longer shares the bytes of the text it was cut from: that text's count of sharers drops
+unshare(t: text) := if shares(t) != 0 { set_shares(t, shares(t) - 1) }
+# the address of a text's bytes in the memory, where the host reads them: where they are
+bytes_placed(t: text) as int := bytes_address(t)
+/* whether a text is in the module's memory, and the address of its bytes there, zero-ended as C takes them, its own
+   bytes so C may write them (c.wap) */
+texts_in_memory() as bool := yes
+text_address(t: text) as int := {
+	owned(t)
+	bytes_address(t)
+}

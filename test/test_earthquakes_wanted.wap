@@ -1,0 +1,6 @@
+# what lib/earthquakes.wap promises (wiki/world.md) that wap does not compile yet: each red line is a to-do
+use earthquakes
+use test.check
+
+check("a day's quakes are listed with their place", quakes_now(2.5).all(quake => as_data_map(quake).has("place")), yes)
+check("the first quake of the feed has a magnitude", { seen = []; for quake in quakes(4.5).take(1) { seen.add(quake) }; #seen }, 1)

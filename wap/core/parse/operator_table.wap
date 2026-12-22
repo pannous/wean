@@ -1,0 +1,290 @@
+/* The operator stage (core/parse/operators.wap) reads the operator table (wap/types/operators.wap), checks its
+   precedence relations, adds the operators a program declares, and uses the canonical word for each spelling. */
+
+use core.errors
+use core.stage
+use core.bindings
+use kernel.forms
+use folder
+use types.operators
+use core.language
+
+# An alias line, `alias length => count`, uses these arrows; the first places the new name first.
+ALIAS_ARROWS := ["=>", "<="]
+
+# ---- the table, checked when it is read
+
+# The named group is returned; the table refuses an unknown name.
+group_named(language: Language, name: text) as Group := {
+	found = items_named(language.grammar.group_names, language.grammar.groups, name, group => group.name)
+	if found is empty { raise "operator table: no precedence group " + name }
+	found#1
+}
+
+# The named group binds tighter than these groups, directly or through others; `path` names a cycle when it closes.
+looser_groups(language: Language, name: text, path: list<text>) as list<text> := {
+	if path.contains(name) { raise "operator table: the precedence groups form a cycle: " + (path + [name]).join(" > ") }
+	group_named(language, name).tighter_than.flat_map(looser => [looser] + looser_groups(language, looser, path + [name]))
+}
+
+/* group name → every group it binds tighter than: the topological order of the relations, read again whenever a
+   program adds to them */
+related_groups(language: Language) := {
+	for group in language.grammar.groups {
+		language.grammar.looser_than[group.name] = looser_groups(language, group.name, [])
+	}
+}
+
+binds_tighter(language: Language, group: text, other: text) as bool := {
+	looser = language.grammar.looser_than[group]
+	looser.contains(other)
+}
+
+# ---- a program's own operators
+
+# Each operator the code declares joins the table; its precedence declarations wait until all operators exist.
+operators_declared(language: Language, n: Node, placements: list) := match n {
+	List(items, Bracket.None, Space) => {
+		declaration_read(language, n, declaration_words(language, items), placements)
+		for item in items { operators_declared(language, item, placements) }
+	}
+	_ => for part in direct_parts(n) { operators_declared(language, part, placements) }
+}
+
+# An item spells its word, or the call's head for `⊕(a, b)` (a glyph is still a glued run); anything else spells "".
+declared_word(item: Node) as text := match item {
+	Symbol(name) => name
+	Key(head, Op.None, group) => declared_word(head)
+	List(items, Bracket.None, Separator.None) => declared_word(items#1)
+	_ => ""
+}
+
+# A precedence declaration names the operator's spelling, the operator it is placed against, and whether it is above it.
+class Placement { spelling: text, other: text, above: bool, written: Node }
+
+/* a head with parameters without the result type written after it, `⊕(a, b)` of `⊕(a, b): T` (a call, or a glyph's
+   glued run); a typed name, a rule's `$name: Symbol`, stays as it is and declares nothing */
+untyped(item: Node) as Node := match item {
+	Key(head, Colon, type) => if head is Key or head is List then head else item
+	_ => item
+}
+/* the words of a phrase declaring an operator, its declaring word and the spelling, and for a placement the placing
+   words: `[fixity] operator ⊕`, its parameters glued after it with a result type or none (`⊕(a, b)`, `⊕(a, b): T`),
+   `operator ⊕ has precedence above|below *`, or `circumfix operator ‖ ‖`, its two glyphs; none for any other phrase */
+declaration_words(language: Language, items: list) as list<text> := {
+	tokens = tokens_of(language, items)
+	words = spelled_words(tokens)
+	start = if words#1 == operator_word then 1 else if #words > 1 and words#2 == operator_word then 2 else 0
+	if start == 0 or not declaring_words.any(row => row.word == words#1) and not Circumfix == words#1 { return [] }
+	rest = words[start ..]
+	if Circumfix == words#1 { return if #rest == 2 and not rest.contains("") then [words#1] + rest else [] }
+	parameters = #rest == 2 and tokens.last.glued_before and is_bracketed(tokens.last.item)
+	declares = #rest == 1 or parameters or #rest == 5 and [precedence_above, precedence_below].contains(rest[(1) .. 4])
+	if declares then [words#1] + (if parameters then [rest#1] else rest) else []
+}
+
+# A word glued after another is spelled with it: `operator ⊕s(a, b)` declares `⊕s`.
+spelled_words(tokens: list) as list<text> := {
+	words: list<text> = []
+	for token in tokens {
+		word = declared_word(untyped(token.item))
+		glued = token.glued_before and not is_bracketed(token.item) and words is not empty
+		words.add(if glued then words.pop() + word else word)
+	}
+	words
+}
+
+# `[fixity] operator ⊕ …` declares ⊕; `operator ⊕ has precedence above|below *` places it
+declaration_read(language: Language, n: Node, words: list<text>, placements: list) := {
+	if words is empty { return }
+	language.grammar.declares = yes
+	if #words == 6 { placements.add(Placement(words#2, words#6, words[(2) .. 5] == precedence_above, n)); return }
+	if Circumfix == words#1 { language.grammar.circumfix[words#2] = words#3; return }
+	declared(language, words#2, declaring_words.filter(row => row.word == words#1)#1)
+}
+
+/* The operator joins the table in the declaring word's fixity and group; an operator already there is an overload. A
+   word read as another operator only between operands, `plus`, is the program's own once declared */
+declared(language: Language, spelling: text, declaring: Declaring) := {
+	if aliased(spelling, declaring.fixity) != aliased(spelling, Anywhere) { language.grammar.reading.add(Alias(spelling, spelling)) }
+	if group_of(language, spelling, declaring.fixity) != "" { return }
+	found = operator_spelled(language, spelling)
+	operator = found ?? Operator(spelling, spelling)
+	if found == ø { language.grammar.operators.add(operator) }
+	grouped(language, operator, declaring.fixity, declaring.group)
+}
+
+grouped(language: Language, operator: Operator, fixity: Fixity, group: text) := {
+	language.grammar.placed_by[operator.spelling] = language.grammar.file
+	match fixity {
+		Infix => (operator.infix = group)
+		Prefix => (operator.prefix = group)
+		_ => (operator.postfix = group)
+	}
+}
+
+# A declared operator has a group of its own, related to the group of the operator it is placed against.
+placed(language: Language, placement: Placement) := {
+	operator = operator_spelled(language, placement.spelling)
+	if operator == ø { refused(placement.written, "declare operator " + placement.spelling + " before placing it") }
+	fixity = declared_fixity(operator)
+	other = group_of_any(language, canonical(language, placement.other, Anywhere))
+	if other == "" {
+		refused(placement.written, "no operator " + placement.other + " to place " + placement.spelling + " against")
+	}
+	own = Group(placement.spelling, if placement.above then [other] else [])
+	if not placement.above { group_named(language, other).tighter_than.add(placement.spelling) }
+	language.grammar.groups.add(own)
+	grouped(language, operator, fixity, placement.spelling)
+}
+
+declared_fixity(operator: Operator) as Fixity := {
+	if operator.infix != "" then Infix else if operator.prefix != "" then Prefix else Postfix
+}
+
+# An operator's group in its first fixity is returned: infix first, then prefix, then postfix.
+group_of_any(language: Language, spelling: text) as text := {
+	for fixity in [Infix, Prefix, Postfix] {
+		group = group_of(language, spelling, fixity)
+		if group != "" { return group }
+	}
+	""
+}
+
+# ---- a program's own words
+
+/* A call of a function a file defines at its top is the program's own: no rule of that glued head rewrites it
+   (core/rules/stages.wap programs_own) */
+
+# Each name defined at the top of the code is a key of words.
+words_defined(code: Node, words: map<text, bool>) := { for word in words_named(code) { words[word] = yes } }
+words_named(code: Node) as list<text> := top_level_statements(code).flat_map(named_by)
+# A definition's side names what it defines; any other node gives ø.
+definition_side(n: Node) as Node? := match n {
+	Key(left, op, right) => if op in [Op.Assign, Op.Define] then left else ø
+	_ => ø
+}
+# A definition defines its names, such as `f` in `f(x) := …`.
+named_by(n: Node) as list<text> := names_of(definition_side(n) ?? return [])
+/* the name a defining side names: a name, a typed one, a function's, `f(x) as int`'s f, the part before its `as`; a
+   phrase's last part, the words before it leading the phrase: `law four: 2 + 2 == 4 := refl` defines four, never law */
+names_of(side: Node) as list<text> := match side {
+	Symbol(spelling) => [spelling]
+	Key(name, op, value) => if op in [Colon, Op.Assign, Op.None] then names_of(name) else []
+	List(items, Bracket.None, Space) => names_of(items#((items.map(spelling_written).index_of(RESULT_WORD) or #items + 1) - 1))
+	_ => []
+}
+
+# ---- spellings
+
+# A spelling's canonical word is the spelling itself when no alias applies in that fixity.
+canonical(language: Language, spelling: text, fixity: Fixity) as text := {
+	read = language.grammar.reading.find(alias => alias.spelling == spelling)
+	if read != ø { return (read!).canonical }
+	written = aliased(spelling, fixity)
+	if written != spelling { return written }
+	compound = compound_assignment(language, spelling)
+	if compound != "" { return compound }
+	spelling
+}
+# The types module's aliases give a spelling its canonical word, or the spelling itself when none applies.
+aliased(spelling: text, fixity: Fixity) as text := {
+	for alias in aliases_spelled(spelling) {
+		if alias.fixity == fixity or alias.fixity == Anywhere { return alias.canonical }
+	}
+	spelling
+}
+
+# The types module's aliases of a spelling are looked up by it in alias_names.
+alias_names = NameIndex()
+aliases_spelled(spelling: text) as list<Alias> := items_named(alias_names, aliases, spelling, alias => alias.spelling)
+# A plain word names its canonical word (types/operators.wap word_aliases), or itself when it names none.
+word_alias_names = NameIndex()
+word_aliased(word: text) as text := {
+	named = items_named(word_alias_names, word_aliases, word, alias => alias.spelling)
+	if named is empty then word else named#1.canonical
+}
+
+# A discouraged alias is returned for its spelling; any other spelling gives ø.
+discouraged_alias(spelling: text) as Alias? := aliases_spelled(spelling).find(alias => alias.discouraged)
+
+# `+=` of the infix `+`: an infix operator's spelling followed by `=`, unless the table knows the spelling itself
+compound_assignment(language: Language, spelling: text) as text := {
+	if not spelling.ends_with(text(Op.Assign)) or #spelling < 2 or operator_spelled(language, spelling) != ø { return "" }
+	inner = canonical(language, spelling[(0) .. #spelling - 1], Infix)
+	operator = operator_spelled(language, inner)
+	if operator == ø or operator.infix == "" { return "" }
+	inner + text(Op.Assign)
+}
+
+# A canonical spelling names its operator, or ø when there is none.
+operator_spelled(language: Language, spelling: text) as Operator? := {
+	grammar = language.grammar
+	found = items_named(grammar.operator_names, grammar.operators, spelling, operator => operator.spelling)
+	if found is empty then ø else found#1
+}
+
+# An operator's spelling names its group in that fixity, or "" when it has no such fixity.
+group_of(language: Language, spelling: text, fixity: Fixity) as text := {
+	if fixity == Infix and compound_assignment(language, spelling) == spelling { return compound_assignment_group }
+	operator = operator_spelled(language, spelling) ?? return ""
+	match fixity { Infix => operator.infix; Prefix => operator.prefix; Postfix => operator.postfix; _ => "" }
+}
+
+/* An applied operator has a canonical spelling, fixity and group, the item that wrote it (for its place), and the
+   operator after it read inside its operand without an order between them, "" for none. */
+class Use { spelling: text, fixity: Fixity, group: text, written: Node, mixed: text = "" }
+# The table reads a word or glyph in that fixity, or gives ø when it is no operator there.
+reading_as(language: Language, item: Node, fixity: Fixity) as Use? := match item {
+	Symbol(spelling) => {
+		word = canonical(language, spelling, fixity)
+		group = group_of(language, word, fixity)
+		if group == "" { ø } else { Use(word, fixity, group, item) }
+	}
+	_ => ø
+}
+
+/* A file's alias line (wiki/alias.md), `alias length => count` or `alias count <= length`, taken out of it: its row
+   joins the aliases the file's lines below it are read by, and those of the files using it. Kept, for format, it is
+   written back as its row reads. Its two sides are taken as written, never through the aliases read before it */
+alias_line_taken(language: Language, line: Node, kept: bool) as list := {
+	if phrase_items(line)#1 != symbol(text(AliasDeclaration)) { return [line] }
+	reading = language.grammar.reading
+	language.grammar.reading = []
+	row = alias_read(operated(language, line))
+	language.grammar.reading = reading
+	found = row ?? return [line]
+	language.grammar.reading.add(found)
+	language.grammar.declares = yes
+	if kept then [with_fact(line, WRITTEN, Text(alias_line(found)))] else []
+}
+# an alias row written as its line reads, `alias length => count`
+alias_line(row: Alias) as text := "${Keyword.AliasDeclaration} ${row.spelling} ${ALIAS_ARROWS#1} ${row.canonical}"
+# the line `alias (a => b)` as the arrow binds looser than the phrase or tighter, `alias (count <= length)`
+alias_read(line: Node) as Alias? := match line {
+	Call(called, arguments) => {
+		aliasing = #arguments == 2 and is_alias_phrase(arguments#1)
+		if aliasing then alias_row(line, spelling_written(called), items_of(arguments#1)#2, arguments#2) else ø
+	}
+	List(items, Bracket.None, Space) => if is_alias_phrase(line) then arrow_row(line, items#2) else ø
+	_ => ø
+}
+# the row an alias line's arrow writes, `count <= length` of `alias count <= length`
+arrow_row(line: Node, arrow: Node) as Alias? := match arrow {
+	Call(called, arguments) => {
+		if #arguments == 2 then alias_row(line, spelling_written(called), arguments#1, arguments#2)
+		else ø
+	}
+	_ => ø
+}
+is_alias_phrase(n: Node) as bool := {
+	items = items_of(n)
+	#items == 2 and items#1 == symbol(text(Keyword.AliasDeclaration))
+}
+alias_row(line: Node, arrow: text, left: Node, right: Node) as Alias := {
+	if not ALIAS_ARROWS.contains(arrow) {
+		refused(line, "an alias points from the new name to its meaning: write alias ${left} => ${right}")
+	}
+	if arrow == ALIAS_ARROWS#1 then Alias(text(left), text(right)) else Alias(text(right), text(left))
+}
+

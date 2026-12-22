@@ -1,0 +1,204 @@
+/* Matching tests a Case's arms in order against its subject, extracts the parts of a case
+   pattern from the value, and constructs a case's value from its tag and fields. */
+
+use folder
+use kernel.opcodes
+use core.errors
+use core.stage
+use core.bindings
+use kernel.forms
+use core.type_notation
+
+# The Node case wraps a node with its facts; a pattern of any other Node case looks through it.
+META_CASE := "Meta"
+
+/* Pattern matching keeps the subject in its own slot, then tests each arm in order with an If until one
+   fits; a name binds the subject. Typing gives the Case a value only when its last arm fits any value.
+     subject, local.set held;  held == p1, if  r1  else  held == p2, if  r2  else …  end  end */
+case_code(form: Node, subject: Code, arms: list<Node>, p: Emission, f: Frame) as Code := {
+	held = slotted(f, "subject held in slot ${#f.slots}", subject.type)
+	chosen = arms_code(form, arms, held, p, f)
+	Code(chosen.type, subject.instructions + local_set(held.index) + chosen.instructions)
+}
+arms_code(form: Node, arms: list<Node>, held: Placed, p: Emission, f: Frame) as Code := {
+	if arms is empty { return if valued_type(form) == ø then Code() else Code(NEVER, UNREACHABLE) }
+	match arms#1 {
+		Arm(pattern, result) => {
+			if names_any(pattern) or #arms == 1 and valued_type(form) != ø and only_names(pattern, p) {
+				return arm_taken(form, pattern, result, held, p, f)
+			}
+			test = Code(I32, pattern_test(pattern, fetched(held), p, f))
+			chosen_arm = labelled(f, [Other], () => arm_taken(form, pattern, result, held, p, f))
+			others = labelled(f, [Other], () => arms_code(form, arms[1 ..], held, p, f))
+			if_code(form, test, chosen_arm, others, p)
+		}
+		_ => refused(arms#1, "a match's arm is written pattern => result")
+	}
+}
+/* An arm gives its result after its pattern's names are bound to parts of the subject. The last arm of a Case that
+   names every case always fits without a test when its fields are only names. */
+arm_taken(form: Node, pattern: Node, result: Node, held: Placed, p: Emission, f: Frame) as Code := {
+	named = names_held(pattern, fetched(held), held.type, p, f)
+	given = code(result, p, f)
+	Code(given.type, named + given.instructions)
+}
+# A pattern that fits any value is a name or _.
+names_any(pattern: Node) as bool := pattern is symbol and not is_case(pattern) and fact_of(pattern, VALUED) == ø
+only_names(pattern: Node, p: Emission) as bool := {
+	not has_fact(pattern, INVERSE) and not has_fact(pattern, Fact.UnionPart) and field_parts(pattern, [], p).all(part => names_any(part.pattern))
+}
+
+# A part of a value holds the field's pattern, the code that gives its value, and its layout.
+class Part {
+	pattern: Node
+	value: list<int>
+	type: list<int>
+}
+/* the parts of a case pattern, `Circle(r)`, each field of the value cast to the case, or of a list pattern, each item
+   and the rest; none for any other pattern */
+field_parts(pattern: Node, value: list<int>, p: Emission) as list<Part> := match pattern {
+	List(items, Square, separator) => item_parts(items, value, type_of(pattern), p)
+	Call(called, patterns) => {
+		inverse = fact_of(pattern, INVERSE)
+		if inverse != ø {
+			return patterns.map(field => Part(field, value + optional_value(inverse!, p), typed_layout(inverse!, p)))
+		}
+		# A constant's call is a value pattern and has no parts.
+		if not is_case(called) { return [] }
+		record = enum_declaring(p.records, called)
+		cast = case_struct_of(record, case_declaring(p.records, called), p.m, p.records)
+		types = case_fields(case_declaring(p.records, called)).map(field => known_layout(field_declared(field, record), p))
+		(1 to #patterns).map(at => Part(patterns#at, value + case_field_read(cast, record, at), types#at))
+	}
+	_ => []
+}
+# A list pattern's parts are its items by their places, and the remaining items as a new list.
+item_parts(items: list<Node>, value: list<int>, type: Term, p: Emission) as list<Part> := {
+	fixed = #fixed_items(items)
+	rest_at = (1 to #items).find(at => rest_named(items#at) != ø) ?? #items + 1
+	(1 to #items).map(at => item_part(items#at, at, fixed, rest_at, #items, value, type, p))
+}
+# An item is found by its place, counted from the end after the rest; the rest lies between the surrounding items.
+item_part(item: Node, at: int, fixed: int, rest_at: int, count: int, value: list<int>, type: Term, p: Emission) as Part := {
+	rest = rest_named(item)
+	place = if at < rest_at then i32_const(at - 1) else value + count_in(type, ø, p) + i32_const(count - at + 1) + I32_SUB
+	if rest == ø { return Part(item, item_read(type, value, place, p), item_layout(type, p)) }
+	rest_end = value + count_in(type, ø, p) + i32_const(fixed) + I32_SUB + I64_EXTEND_I32_U
+	Part(rest, value + i64_const(rest_at - 1) + rest_end + typed_helper_called(LIST_SLICE, type, p), list_layout(type, p))
+}
+/* A value fits a case by its tag or a list by its count, then each part by its own
+   pattern, tested only when the shape fits. A literal fits by equality of its type, which typing gives the value, and
+   a value read as the subject's type, `text(':')` of a char spelling, fits by equality with its code.
+   `written` is the code that gives the value. */
+pattern_test(pattern: Node, written: list<int>, p: Emission, f: Frame) as list<int> := {
+	seeing = seen(pattern, written, p, f)
+	value = seeing.value
+	shape = shape_test(pattern, value, p)
+	if shape != ø {
+		tested = field_parts(pattern, value, p).filter(part => not names_any(part.pattern))
+		conjoined = (fits, part) => fits + IF + I32 + pattern_test(part.pattern, part.value, p, f) + ELSE + i32_const(0) + END
+		return seeing.before + tested.fold(shape, conjoined)
+	}
+	given = if has_fact(pattern, VALUED) then code(pattern, p, f) else literal(pattern, p.m) ?? if valued_type(pattern) != ø then code(pattern, p, f) else refused(pattern, "wap matches literals, names, cases and _ so far")
+	value + given.instructions + type_equality(type_of(pattern), p)
+}
+# the test of a case pattern's tag or a list pattern's count, ø for any other pattern
+shape_test(pattern: Node, value: list<int>, p: Emission) as list<int>? := {
+	if has_fact(pattern, INVERSE) { return value + missing_tested(p.m) + I32_EQZ }
+	# A missing value, an optional's ø, is no case.
+	if is_case(case_name(pattern)) {
+		tag_test = value + tagged(p.m) + i32_const(tag_of(case_name(pattern), p)) + I32_EQ
+		return if plain_enums(p.m) then tag_test else value + REF_IS_NULL + IF + I32 + i32_const(0) + ELSE + tag_test + END
+	}
+	items = list_pattern_items(pattern) ?? return ø
+	fixed = #fixed_items(items)
+	value + count_in(type_of(pattern), ø, p) + i32_const(fixed) + (if fixed < #items then I32_GE_U else I32_EQ)
+}
+# A pattern's names are bound to their parts of the value after every test fits; the code leaves nothing. _ binds none.
+names_held(pattern: Node, value: list<int>, type: list<int>, p: Emission, f: Frame) as list<int> := {
+	if text(pattern) == WILDCARD { return [] }
+	if names_any(pattern) { return value + kept(added_variable(pattern, type, p, f)) + DROP }
+	seeing = seen(pattern, value, p, f)
+	bound_parts = field_parts(pattern, seeing.value, p)
+	seeing.before + bound_parts.flat_map(part => names_held(part.pattern, part.value, part.type, p, f))
+}
+/* A node's facts live in Meta, never in its shape: a pattern of another Node case, `List(items, b, s)`, tests the node
+   inside the Meta wrappers, so a pattern written for one stage matches in the next (core/stage.wap). The node has
+   its own local, which every test and part of the pattern reads after the node is taken out once. */
+class Seen { before: list<int>; value: list<int> }
+seen(pattern: Node, value: list<int>, p: Emission, f: Frame) as Seen := {
+	if has_fact(pattern, INVERSE) { return inverse_seen(boxed_operand(fact_of(pattern, INVERSE)!), value, p, f) }
+	if has_fact(pattern, Fact.UnionPart) { return part_seen(pattern, value, p, f) }
+	pattern_case = case_name(pattern)
+	plain_pattern = not is_case(pattern_case) or text(pattern_case) == META_CASE
+	if plain_pattern or record_name(enum_declaring(p.records, pattern_case)) != NODE_TYPE {
+		return Seen([], value)
+	}
+	slot = slotted(f, "node seen in slot ${#f.slots}", known_layout(NODE_TERM, p)).index
+	node = local_get(slot)
+	# The helper is called only for a node in a Meta; most nodes are in none.
+	meta_tested = BLOCK + VOID_BLOCK + meta_left(node, 0, p) + node
+	unwrapped = meta_tested + helper_call(p, "meta_unwrapped", meta_unwrapped_function) + local_set(slot) + END
+	Seen(value + local_set(slot) + unwrapped, node)
+}
+# A case pattern on a union sees the value as its enum, or ø where the value is of another part, in a local of its own.
+part_seen(pattern: Node, value: list<int>, p: Emission, f: Frame) as Seen := {
+	if plain_enums(p.m) { refused(pattern, "this pattern can never fit a value of type ${type_text(type_of(pattern))}") }
+	wanted = known_layout(type_of(pattern), p)
+	held = any_held(wanted, pattern, p)
+	slot = slotted(f, "part seen in slot ${#f.slots}", wanted).index
+	Seen(value + held.test + IF + wanted + value + held.taken + ELSE + null_of(heap_of(wanted)) + END + local_set(slot), local_get(slot))
+}
+/* A pattern by inverse sees what its inverse gives the value, or ø where it does not fit, in a local of its own; the
+   test and the binding each call it, as a Node pattern looks through Meta twice. */
+inverse_seen(given: Call, value: list<int>, p: Emission, f: Frame) as Seen := match given { Call(called, arguments) => {
+	slot = slotted(f, "inverse seen in slot ${#f.slots}", typed_layout(given, p)).index
+	Seen(value + instruction(CALL, [called_function(given, called, p).index]) + local_set(slot), local_get(slot))
+} }
+# The helper takes a node out of its Meta wrappers and leaves ø as it is. Local 0 holds the node.
+meta_unwrapped_function(p: Emission) as int := {
+	node = node_record(p, "a Node pattern looks through Meta")
+	meta = case_struct_of(node, node_case(node, META_CASE), p.m, p.records)
+	not_meta = meta_left(local_get(0), 1, p)
+	inner = local_get(0) + case_field_read(meta, node, 1) + local_set(0)
+	layout = known_layout(NODE_TERM, p)
+	added_function(p.m, [layout], [layout], [], looped(not_meta + inner + instruction(BRANCH, [0])) + local_get(0))
+}
+# The branch leaves the block `depth` levels up unless the node is in a Meta: ø or any other case leaves.
+meta_left(node: list<int>, depth: int, p: Emission) as list<int> := {
+	record = node_record(p, "a Node pattern looks through Meta")
+	leaving = instruction(BRANCH_IF, [depth])
+	meta_tag = i32_const(declared_tag(node_case(record, META_CASE), p))
+	node + REF_IS_NULL + leaving + node + tagged(p.m) + meta_tag + I32_NE + leaving
+}
+/* A case's value, `Dime` or `Circle(3)`, puts its tag and fields' values in a new struct of its case and enum type;
+   a case of constant values, `Symbol("int")`, is built once as the global it initializes. */
+case_value_code(form: Node, called: Node, arguments: list<Node>, p: Emission, f: Frame) as Code := {
+	record = enum_declaring(p.records, called)
+	named = case_declaring(p.records, called)
+	fieldless = case_fields(named) is empty
+	if plain_enums(p.m) and fieldless { return Code(I32, i32_const(tag_of(called, p))) }
+	made = if fieldless then struct_of(record, p.m, p.records) else case_struct_of(record, named, p.m, p.records)
+	tag = i32_const(tag_of(called, p))
+	built = values => Code(layout(form, p), tag + values.flat_map(value => value) + instruction(STRUCT_NEW, [made]))
+	fixed = arguments.map(argument => fixed_value(argument, p))
+	if fixed.all(value => value != ø) then constant_global(built(fixed.compact()), p)
+	else built(arguments.map(argument => code(argument, p, f).instructions))
+}
+# A value's constant instructions are ø when the value is not a constant.
+fixed_value(value: Node, p: Emission) as list<int>? := {
+	(constant(value, p.m) ?? fixed_text(value, p.m) ?? return ø).instructions
+}
+# The program's Node record is needed for what `why` names.
+node_record(p: Emission, why: text) as Record := {
+	record_named(p.records, NODE_TERM) ?? refused(Text(NODE_TYPE), why + ", and the program declares no Node")
+}
+node_case(node: Record, word: text) as Node := {
+	named = cases_of(node).filter(case => text(case_name(case)) == word)
+	if named is empty then refused(Text(word), "the Node enum has no case of this name") else named#1
+}
+/* A bound case's tag is its place among the cases of every enum the program declares, found by the declaration's
+   place, so cases of two enums never share a tag, even when they have the same name and shape. */
+tag_of(case: Node, p: Emission) as int := declared_tag(case_declaring(p.records, case), p)
+declared_tag(declared: Node, p: Emission) as int := index_where(p.records.items.flat_map(cases_of), each => case_declared(each, case_name(declared))) - 1
+is_case(name: Node) as bool := is_bound(name, DefinitionKind.Case)

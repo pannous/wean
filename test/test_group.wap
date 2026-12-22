@@ -1,0 +1,11 @@
+# finite groups, lib/math/group.wap
+use lib.math.group
+use test.check
+
+check("the cyclic group of 5 has 5 elements and is an abelian group", [#cyclic(5), is_group(cyclic(5)), abelian(cyclic(5))], [5, yes, yes])
+check("an element's order in the cyclic group of 6", order_of(Cyclic(2, 6)), 3)
+check("a power in the cyclic group of 5", power(Cyclic(3, 5), 2).value, 1)
+check("the permutations of 3 places are a group of 6 that is not abelian", [#permutations(3), is_group(permutations(3)), abelian(permutations(3))], [6, yes, no])
+check("a swap has order 2, a rotation order 3", [order_of(Permutation([1, 0, 2])), order_of(Permutation([1, 2, 0]))], [2, 3])
+check("a rotation's inverse is the other rotation", inverse(Permutation([1, 2, 0])).images, [2, 0, 1])
+check("the elements 2 generates in the cyclic group of 6", generated(Cyclic(2, 6)).map(c => c.value), [2, 4, 0])

@@ -1,0 +1,38 @@
+# A group: values with an associative `*`, an identity and an inverse for each (wiki/trait.md: a class is a group
+# by defining these three for itself). The checks below hold for any finite group given as the list of its elements.
+
+# the cyclic group of n elements: whole numbers added modulo n
+class Cyclic { value: int; order: int }
+*(a: Cyclic, b: Cyclic): Cyclic := Cyclic((a.value + b.value) % a.order, a.order)
+identity(of: Cyclic): Cyclic := Cyclic(0, of.order)
+inverse(a: Cyclic): Cyclic := Cyclic((a.order - a.value) % a.order, a.order)
+cyclic(order: int): list<Cyclic> := (0 .. order).map(v => Cyclic(v, order))
+
+# the permutations of n places, composed one after the other: S3 is the smallest group whose order matters
+class Permutation { images: list<int> }
+*(p: Permutation, q: Permutation): Permutation := Permutation(q.images.map(i => p.images[i]))
+identity(of: Permutation): Permutation := Permutation((0 .. #of.images).map(i => i))
+inverse(p: Permutation): Permutation := Permutation((0 .. #p.images).map(i => p.images.index(i)))
+# every ordering of 0 … n-1
+permutations(n: int): list<Permutation> := orderings((0 .. n).map(i => i)).map(images => Permutation(images))
+orderings(xs: list<int>): list<list<int>> := if #xs <= 1 then [xs] else xs.flat_map(x => orderings(xs.filter(y => y != x)).map(rest => [x] + rest))
+
+# a raised to the k-th power: a * a * … k times, the identity for 0
+power(a: T, k: int): T := if k == 0 then identity(a) else a * power(a, k - 1)
+# the smallest k > 0 with a^k the identity
+order_of(a: T): int := {
+	k = 1
+	while power(a, k) != identity(a) { k += 1 }
+	k
+}
+
+# the group laws, checked on every element of a finite group
+closed(xs: list<T>): bool := xs.all(a => xs.all(b => xs.contains(a * b)))
+associative(xs: list<T>): bool := xs.all(a => xs.all(b => xs.all(c => (a * b) * c == a * (b * c))))
+has_identity(xs: list<T>): bool := xs.all(a => a * identity(a) == a and identity(a) * a == a)
+has_inverses(xs: list<T>): bool := xs.all(a => a * inverse(a) == identity(a))
+is_group(xs: list<T>): bool := closed(xs) and associative(xs) and has_identity(xs) and has_inverses(xs)
+abelian(xs: list<T>): bool := xs.all(a => xs.all(b => a * b == b * a))
+
+# the elements a generates: a, a², … up to the identity
+generated(a: T): list<T> := (1 ... order_of(a)).map(k => power(a, k))

@@ -1,0 +1,13 @@
+theorem evidence_kept(p: Prop, evidence: p): p := evidence
+theorem implication_used(p: Prop, q: Prop, implication: p -> q, evidence: p): q := implication(evidence)
+theorem implication_composed(p: Prop, q: Prop, r: Prop, first: p -> q, second: q -> r, evidence: p): r := second(first(evidence))
+theorem implication_identity(p: Prop): p -> p := evidence => evidence
+theorem twice_zero(n: nat): n + 0 + 0 == n := by add_zero
+theorem false_excluded(evidence: False): False := evidence
+
+axioms of evidence_kept
+axioms of implication_used
+axioms of implication_composed
+axioms of implication_identity
+axioms of twice_zero
+axioms of false_excluded

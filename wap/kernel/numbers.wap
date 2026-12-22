@@ -1,0 +1,297 @@
+/* Numbers in the theory (notes/coc-plan.md 6.7; this folder's files: notes/theory.md "The declarations that bind
+   names"). A number literal is a count of any size, a short way to write `successor(… zero)`, and eight shortcuts
+   compute arithmetic on two literals at once. The count's declaration names the number type (counting.wap); each
+   shortcut is bound to a function once the theorems that fix it on every number are declared. */
+
+use folder
+
+# The theorems fix each shortcut for every number; divide also binds the remainder.
+enum Shortcut { Add, Subtract, Multiply, Power, Equal, AtMost, Divide, Remainder, Difference }
+# the largest count a Numeral holds, i64's (primitives.wap); a larger one is a Large (6.7)
+LARGEST_MAGNITUDE := magnitude(WHOLE_LARGEST)
+# The power shortcut takes exponents up to Lean's limit; larger exponents unfold by power's theorems.
+POWER_LARGEST := magnitude(16777216)
+
+/* The constants of the number type and its two cases, the truth values' type and cases, the type of equality, and
+   the functions bound to shortcuts. */
+class Numbers {
+	number: Term
+	zero: Term
+	successor: Term
+	truth: Term
+	yes_case: Term
+	no_case: Term
+	equality: Term
+	shortcuts: list<BoundFunction> = []
+}
+/* What core's int is made of (counting.wap): its type and cases, the functions its rows mean that the provers read,
+   and the two theorems joining `(a == b) == yes` and `Equal(int, a, b)` */
+class Integers { type: Term; natural: Term; negative: Term; sum: Term; minus: Term; not_above: Term }
+# A whole number uses an int case with a count literal as its payload.
+int_numeral(e: Environment, value: int) as Term := {
+	i = e.integers!
+	if value >= 0 then apply(i.natural, numeral(value)) else apply(i.negative, numeral(-1 - value))
+}
+# A whole number written in decimal digits uses an int case, including one past the largest int.
+int_written(e: Environment, written: text) as Term := {
+	i = e.integers!
+	size = magnitude_of_digits(written.replace("-", ""))
+	if written.starts_with("-") and not is_zero(size) {
+		apply(i.negative, count_literal(difference(size, ONE)))
+	} else {
+		apply(i.natural, count_literal(size))
+	}
+}
+/* a function bound to a shortcut
+   a function a shortcut binds, its kind and the statements fixing the shortcut's functions, read once (equation_fired) */
+class BoundFunction { function: Term; kind: Shortcut; statements: list<Term> = [] }
+
+# A theorem's statement uses these free variables; they become binders when the statement uses them.
+class Quantified { id: int; binder: text }
+FOR_M := Quantified(1, "m")
+FOR_N := Quantified(2, "n")
+
+# A shortcut binds these functions; divide also binds the remainder.
+bound_kinds(kind: Shortcut) as list<Shortcut> := if kind == Divide then [Divide, Remainder] else [kind]
+
+TYPE := type_at(Zero)
+
+/* the function bound to a shortcut, ø while none is
+   the type of the numbers */
+number_type(n: Numbers) as Term := n.number
+bound_function(n: Numbers, kind: Shortcut) as Term? := {
+	(n.shortcuts.find(bound => bound.kind == kind) ?? return ø).function
+}
+# The statement needs this function bound first.
+needed(n: Numbers, kind: Shortcut, by: Shortcut) as Term := {
+	bound_function(n, kind) ?? refused(SHORTCUT, "${by} needs ${kind} bound first")
+}
+
+# A shortcut takes two numbers and returns a number, a truth value for a comparison, or an int for difference.
+function_type(e: Environment, kind: Shortcut) as Term := {
+	n = e.numbers!
+	whole = number_type(n)
+	result_type = if compares(kind) then n.truth else if kind == Difference then (e.integers!).type else n.number
+	pi("m", whole, pi("n", whole, result_type))
+}
+compares(kind: Shortcut) as bool := kind == Shortcut.Equal or kind == AtMost
+
+# The statements that fix a shortcut's functions on every number, in the order of the table in notes/theory.md
+shortcut_statements(e: Environment, kind: Shortcut, functions: list<Term>) as list<Term> := {
+	n = e.numbers!
+	m = free(FOR_M.id)
+	k = free(FOR_N.id)
+	z = n.zero
+	f = functions#1
+	successor_not_zero = () => truths_equal(n, call(f, next(n, m), z), truth(n, no))
+	successors_step = () => truths_equal(n, call(f, next(n, m), next(n, k)), call(f, m, k))
+	match kind {
+		Add => [numbers_equal(n, call(f, m, z), m), numbers_equal(n, call(f, m, next(n, k)), next(n, call(f, m, k)))]
+		Subtract => [
+			numbers_equal(n, call(f, m, z), m),
+			numbers_equal(n, call(f, z, k), z),
+			numbers_equal(n, call(f, next(n, m), next(n, k)), call(f, m, k))
+		]
+		Multiply => [
+			numbers_equal(n, call(f, m, z), z),
+			numbers_equal(n, call(f, m, next(n, k)), call(needed(n, Shortcut.Add, kind), call(f, m, k), m))
+		]
+		Power => [
+			numbers_equal(n, call(f, m, z), next(n, z)),
+			numbers_equal(n, call(f, m, next(n, k)), call(needed(n, Multiply, kind), call(f, m, k), m))
+		]
+		Equal => [
+			truths_equal(n, call(f, z, z), truth(n, yes)),
+			successor_not_zero(),
+			truths_equal(n, call(f, z, next(n, k)), truth(n, no)),
+			successors_step()
+		]
+		AtMost => [truths_equal(n, call(f, z, k), truth(n, yes)), successor_not_zero(), successors_step()]
+		Divide => {
+			/* m ÷ k and m % k by m, their recursion equations: both zero at zero; where m % k's successor reaches k,
+			   ÷ counts one more and % returns to zero */
+			rest = functions#2
+			returns = call(needed(n, Shortcut.Equal, kind), next(n, call(rest, m, k)), k)
+			at_zero = (g: Term) => numbers_equal(n, call(g, z, k), z)
+			by_returns = (g: Term, at_yes: Term, at_no: Term) => {
+				at_successor = call(g, next(n, m), k)
+				numbers_equal(n, at_successor, truth_split(e, TYPE_LEVEL, lambda("t", n.truth, n.number), at_no, at_yes, returns))
+			}
+			[
+				at_zero(f),
+				by_returns(f, next(n, call(f, m, k)), call(f, m, k)),
+				at_zero(rest),
+				by_returns(rest, z, next(n, call(rest, m, k)))
+			]
+		}
+		Remainder => []
+		Difference => {
+			i = e.integers!
+			ints_equal = (left: Term, right: Term) => for_all(n, equation(n, i.type, left, right))
+			[
+				ints_equal(call(f, z, z), apply(i.natural, z)),
+				ints_equal(call(f, next(n, m), z), apply(i.natural, next(n, m))),
+				ints_equal(call(f, z, next(n, k)), apply(i.negative, k)),
+				ints_equal(call(f, next(n, m), next(n, k)), call(f, m, k))
+			]
+		}
+	}
+}
+call(f: Term, a: Term, b: Term) as Term := apply(apply(f, a), b)
+next(n: Numbers, t: Term) as Term := apply(n.successor, t)
+# The equation `left == right` quantifies every m and n it names, between numbers or between truth values.
+numbers_equal(n: Numbers, left: Term, right: Term) as Term := for_all(n, equation(n, n.number, left, right))
+truths_equal(n: Numbers, left: Term, right: Term) as Term := for_all(n, equation(n, n.truth, left, right))
+# The equation `left == right` uses a type in Type.
+equation(n: Numbers, type: Term, left: Term, right: Term) as Term := {
+	apply_all(at_levels(n.equality, [Successor(Zero)]), [type, left, right])
+}
+# The statement quantifies every m and n it names, with m first.
+for_all(n: Numbers, statement: Term) as Term := {
+	result = statement
+	for variable in [FOR_N, FOR_M] {
+		inner = abstracted(result, variable.id)
+		if inner.loose > 0 { result = pi(variable.binder, number_type(n), inner) }
+	}
+	result
+}
+
+# --- computing
+
+/* a shortcut on two count literals of any size: a count, or for a comparison a truth value. Subtracting past zero
+   gives zero, dividing by zero gives zero and the remainder is then the number itself, as the theorems fix them; int's
+   difference is zero for equal counts, else the case of the larger side over the gap's count before it; ø for a power
+   past POWER_LARGEST */
+shortcut_value(e: Environment, shortcut: Shortcut, x: Term, y: Term) as Term? := {
+	a = whole_of(x)!
+	b = whole_of(y)!
+	match shortcut {
+		Add => count_literal(sum(a, b))
+		Subtract => count_literal(if compared(a, b) <= 0 then ZERO else difference(a, b))
+		Multiply => count_literal(product(a, b))
+		Power => if compared(b, POWER_LARGEST) > 0 then ø else count_literal(raised(a, whole(b)))
+		Divide => count_literal(if is_zero(b) then ZERO else divided(a, b).quotient)
+		Remainder => count_literal(if is_zero(b) then a else divided(a, b).rest)
+		Equal => truth(e.numbers!, compared(a, b) == 0)
+		AtMost => truth(e.numbers!, compared(a, b) <= 0)
+		Difference => match compared(a, b) {
+			0 => apply((e.integers!).natural, numeral(0))
+			1 => apply((e.integers!).natural, count_literal(difference(a, b)))
+			_ => gap_case((e.integers!).negative, b, a)
+		}
+	}
+}
+truth(n: Numbers, holds: bool) as Term := if holds then n.yes_case else n.no_case
+
+# A Numeral holds this int; any other term gives ø.
+literal(t: Term) as int? := match t.shape {
+	Numeral(value) => value
+	_ => ø
+}
+# A count literal is a Numeral or a Large.
+is_count(t: Term) as bool := t.shape is Numeral or t.shape is Large
+# A count literal holds this count; any other term gives ø.
+whole_of(t: Term) as Magnitude? := match t.shape {
+	Numeral(value) => magnitude(value)
+	Large(value) => value
+	_ => ø
+}
+# A count has one literal spelling: a Numeral up to WHOLE_LARGEST and a Large past it.
+count_literal(value: Magnitude) as Term := {
+	if compared(value, LARGEST_MAGNITUDE) <= 0 then numeral(whole(value)) else large(value)
+}
+
+/* the count t computes to, as its literal: a literal, the zero case, or the successor case of a count; ø for any other
+   term, and for one holding a free variable, which only computing it whole could show to be a count: `x + 2147483647`
+   would be taken apart one successor at a time down to x. It is computed one level deeper, so a count a long chain of
+   unfoldings makes gives up before the stack does */
+number_computed(c: Checker, n: Numbers, t: Term) as Term? := {
+	if t.holds_free { return ø }
+	u = deeper(c, () => computed(c, t))
+	given = arguments(u)
+	former = head(u)
+	match former.shape {
+		Constant(name, levels, _) => {
+			if is_constant(former, n.zero) and given is empty {
+				numeral(0)
+			} else if is_constant(former, n.successor) and #given == 1 {
+				predecessor_count = number_computed(c, n, given#1) ?? return ø
+				shortcut_value(c.environment, Shortcut.Add, predecessor_count, numeral(1))
+			} else {
+				ø
+			}
+		}
+		_ => if is_count(u) then u else ø
+	}
+}
+
+/* What a shortcut makes of t: ø unless t is a bound function applied to two arguments that compute to
+   numbers */
+shortcut_fired(c: Checker, t: Term) as Term? := {
+	n = c.environment.numbers ?? return ø
+	shortcut = (bound_of(n, t) ?? return ø).kind
+	given = arguments(t)
+	if #given != 2 { return ø }
+	a = number_computed(c, n, given#1) ?? return ø
+	b = number_computed(c, n, given#2) ?? return ø
+	stepped(c)
+	shortcut_value(c.environment, shortcut, a, b)
+}
+
+# The shortcut t's head names, ø for a head no shortcut computes.
+bound_of(n: Numbers, t: Term) as BoundFunction? := n.shortcuts.find(bound => constant_id(bound.function) == constant_id(head(t)))
+/* What the statements fixing a shortcut's function make of t, for a checker computing by equations: the right side of
+   the first whose left side t's arguments fit, each argument computed to its case where the side names one, so
+   subtract(successor(m), successor(n)) is subtract(m, n) whatever m and n are; ø where none fits */
+equation_fired(c: Checker, t: Term) as Term? := {
+	n = c.environment.numbers ?? return ø
+	bound = bound_of(n, t) ?? return ø
+	for statement in bound.statements {
+		binders = binders_counted(statement)
+		sides = arguments(body_under(statement, binders))
+		taken: map<int, Term> = {}
+		if fitted(c, sides#2, t, taken) and #taken == binders {
+			stepped(c)
+			return instantiated_all(sides#3, (1 to binders).map(at => taken[binders - at]!))
+		}
+	}
+	ø
+}
+/* a side's part against a term: a binder takes it (the same term wherever it is named again), a constant applied fits
+   that constant applied, each argument computed to its case where the part names one, as iota opens a major premise */
+fitted(c: Checker, part: Term, t: Term, taken: map<int, Term>) as bool := {
+	index = binder_index(part)
+	if index != ø {
+		if taken.has(index!) { return equal(c, taken[index!]!, t) }
+		taken[index!] = t
+		return yes
+	}
+	parts = arguments(part)
+	given = arguments(t)
+	if not same(head(part), head(t)) or #parts != #given { return no }
+	for at in 1 to #parts {
+		argument = if binder_index(parts#at) != ø then given#at else case_computed(c, given#at)
+		if not fitted(c, parts#at, argument, taken) { return no }
+	}
+	yes
+}
+# A bound variable has this index; any other term gives ø.
+binder_index(t: Term) as int? := match t.shape { Bound(index) => index; _ => ø }
+
+# The int case holds the count before larger - smaller.
+gap_case(case: Term, larger: Magnitude, smaller: Magnitude) as Term := {
+	apply(case, count_literal(difference(difference(larger, smaller), ONE)))
+}
+
+/* a count or a text taken as the case it stands for, any other term as it is: a recursor's major premise, a
+   structure's value. A literal stays as written while computing, so a row reads it, and opens only here */
+as_case(c: Checker, t: Term) as Term := opened(c.environment.numbers ?? return t, t)
+is_literal(t: Term) as bool := is_count(t) or t.shape is Quoted
+/* a count where a rule asks for a case of the number type: zero, or the successor of the count before it (6.4); any
+   other term as it is. The count before is made by count_literal, so it has the one spelling every count has and its
+   hash and `same` agree */
+opened(n: Numbers, t: Term) as Term := match t.shape {
+	Numeral(value) => if value == 0 then n.zero else next(n, numeral(value - 1))
+	Large(value) => next(n, count_literal(difference(value, ONE)))
+	_ => t
+}

@@ -1,0 +1,5 @@
+# lib/polymarket.wap (wiki/world.md): prediction markets from Polymarket's public API
+use polymarket
+use test.check
+
+check("the busiest market has a question", markets(1).all(market => market.has("question")), yes)

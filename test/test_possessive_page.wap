@@ -1,0 +1,6 @@
+# the examples of wiki/possessive.md, each as the page writes it
+use test.check
+
+person = {name: "Joe", number: 12345}
+check("a property read with a dot", person.name, "Joe")
+check("a property read by index", person["name"], "Joe")

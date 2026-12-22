@@ -1,0 +1,67 @@
+/* The library compiled once (notes/OLD/compile_inputs.md): the types module compiled as the module types.wasm, which a
+   program reads as a module used (modules.wap: its export names declare its functions) instead of the types module's
+   source. The compiler holds the library it was built with in its own bytes (compiler.wap LIBRARY), so no file beside
+   it can drift from it, and writes it once beside itself, named by its hash, where a module compiled against it links it
+   by that path, so another compiler's library is never linked in its place. */
+use extensions.wasm.modules
+use core.pipeline
+use core.emit.wasm
+use core.paths
+use core.stage
+use core.bindings
+use core.emit.functions
+use core.analyze.types
+use kernel.forms
+use core.language
+use core.emit.emitter
+use core.emit.erasure
+use extensions.c.functions
+use extensions.warm
+use extensions.debug.dwarf
+
+/* The library's location among the compiler's files. It carries the files it uses (modules.wap carried_files), so it
+   reads no source. */
+LIBRARY_MODULE := "types.wasm"
+
+# Hold the library's bytes; empty bytes hold nothing.
+library_held(folder: text, bytes: text) := { if bytes { held_modules[in_folder(folder, LIBRARY_MODULE)] = bytes } }
+/* Read the library from the held module in the folder, or from the source if none is held. When the types module is the
+   program being compiled, read the source. */
+library_file(folder: text, program: text) as text := if is_library(folder, program) or not held_modules.has(in_folder(folder, LIBRARY_MODULE)) then TYPES_FILE else LIBRARY_MODULE
+# Return the files the library carries when the types module is being compiled.
+library_carried(folder: text, program: text) as list<text> := if is_library(folder, program) then carried_files(program) else []
+/* A program shares its raise tag with the library when it reads the compiled library, which defines its tag even
+   when it raises nothing. The program can then catch a raise in the library or a module compiled against it; otherwise,
+   the program has its own tag. */
+raise_module(folder: text, library: text) as text := if library == LIBRARY_MODULE then linked_name(in_folder(folder, LIBRARY_MODULE)) else ""
+# Check whether the program being compiled is the library, the types module.
+is_library(folder: text, program: text) as bool := library_place(program) == library_place(in_folder(folder, TYPES_FILE))
+
+/* What a compile types a program with, the compiler's and wap verify's alike (prove/laws.wap), so a module
+   either writes links the library modules the compiler wrote: the language warmed by the warm state, or reading every
+   file where the state is "", its build's rules loaded, the library's bytes held ("" holds none), and the types module
+   declared from the file the library is read from */
+class Warmed { types: Module; library: text }
+warmed(language: Language, folder: text, state: text, rules: text, held: text, program: text) as Warmed := {
+	if state != "" {
+		warm_brought(language, folder, state)
+	} else {
+		language.build.standard = standard_words(language, folder)
+	}
+	language.build.use_free_modules = USE_FREE_MODULES
+	rules_files_loaded(language, folder)
+	rules_files_loaded(language, folder, rules)
+	if state != "" { rules_checked(language) }
+	library_held(folder, held)
+	library = library_file(folder, program)
+	Warmed(types_declared(language, folder, library), library)
+}
+/* Write a typed program as a module's bytes. Compile and export each function once, and put the rest of its code,
+   as read, in its wap section. */
+module_written(language: Language, folder: text, warm: Warmed, modules: list<Module>, typed: Block, file: text) as list<int> := {
+	own = modules.last
+	exported = compiled_once(own, added_records(Records(), statements_in(typed)))
+	m = emitted(typed, file, (exported + library_exports(language.modules.values.filter(module => module.file != file) + [modules.last])).map(signature => export_key(signature.definer)), language.build.memory, raise_module(folder, warm.library), is_library(folder, file), language.build.debug, language.build.fast)
+	m.header = module_section(language, file, own, module_exports(m), library_carried(folder, file), statements_in(erased_program(typed)))
+	costed(Stage.Encode, () => c_described(m, module_bytes(m)) + (if shares_library(m) then library_section(folder) else []) + debug_sections(m, file))
+}

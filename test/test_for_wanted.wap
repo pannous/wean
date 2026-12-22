@@ -1,0 +1,22 @@
+# the forms wiki/for.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+named = 0
+for x in [1, 2] { named += it }
+check("in for x in xs the variable is also it", named, 3)
+spelled = ""
+for c in "hey": spelled += c
+check("for walks a text's characters, a colon before the body", spelled, "hey")
+rubyish = 0
+for x in 0..3; rubyish += x; end
+check("Ruby's for … end works too", rubyish, 3)
+
+class friend{name:text}
+class foe{name:text}
+# wiki/for.md: where after the list takes the items its condition holds for; a loop name like a type's takes every item
+filtered = ""
+for x in [foe("Ann"), friend("Bob"), foe("Cy"), friend("Di")] where it is friend: filtered += x.name
+check("for x in xs where it is friend takes only the friends", filtered, "BobDi")
+everyone = 0
+for friend in [foe("Ann"), friend("Bob")]: everyone += 1
+check("a loop variable named like a type takes every item", everyone, 2)

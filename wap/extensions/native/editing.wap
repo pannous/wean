@@ -1,0 +1,204 @@
+/* The console's line on a terminal (console.wap line_read), as warp's console edits it (core/native/warp.warp
+   edited_line): the terminal gives a key at a time without echo while the line is edited; ←/→ move the cursor over a
+   character's UTF-8 bytes whole, Alt+←/→ (or Alt+B/F) a word; Home/End or Ctrl+A/E go to the line's start and end;
+   ⌫ deletes before the cursor, Delete under it, Alt+⌫ the word before it, Alt+Delete (or Alt+D) the word after it;
+   ↑/↓ step through the lines typed before, the earlier consoles' too (HISTORY_FILE); Ctrl+C drops the line, and on
+   an empty line a second Ctrl+C ends the console, as Ctrl+D does. */
+use foreign
+use extensions.native.c
+use types.host
+use extensions.native.run
+
+# the standard files the console reads and prompts on, the newline
+NEWLINE := 10
+# The terminal gives one key at a time without echo; Ctrl+C is a key while editing and a signal while a line runs.
+KEYS_MODE := "stty -icanon -echo -isig min 1"
+LINES_MODE := "stty icanon echo isig"
+# The history file keeps terminal lines for the next console, below the home folder.
+HISTORY_FILE := "/.wap_history"
+APPENDING := "a"
+EMPTY_LINE_INTERRUPTED := "\n(Ctrl+C again or Ctrl+D to exit)\n"
+LINE_INTERRUPTED := "^C\n"
+# These keys end the line, drop it, or end the input; a typed character's first byte is at least a space.
+RETURN := "\r"
+INTERRUPT := ""
+END_OF_INPUT := ""
+SPACE := 32
+# Control sequence numbers and their separator use bytes 0 to ; between ESC [ or ESC O and the final byte.
+DIGIT_ZERO := 48
+SEMICOLON := 59
+# A UTF-8 byte that continues a character is 10xxxxxx.
+CONTINUATION_UNIT := 64
+CONTINUATION := 2
+
+/* A key asks for an edit: a cursor move, a deletion from the cursor to where the move would reach, or a step through
+   the history. */
+enum Edit { Typed, Left, Right, Up, Down, Start, End, WordLeft, WordRight, Back, Delete, WordBefore, WordAfter }
+
+/* Edit the line after the prompt; return it with a newline as console.wap line_read does, or "" at input's end.
+   The history contains earlier lines; add the line to it. */
+edited_line(prompt: text, history: list<text>) as text := {
+	system(KEYS_MODE)
+	# The prompt appears once the terminal gives keys; the line after it is edited, never echoed by the terminal.
+	written(STANDARD_OUTPUT, prompt)
+	line = ""
+	at = 0
+	back = 0
+	interrupted = no
+	known = known_keys()
+	typed = key()
+	while typed != RETURN and typed != "\n" and typed != "" and not (typed == END_OF_INPUT and line == "") and not (typed == INTERRUPT and interrupted) {
+		edit = edit_of(typed, known)
+		interrupted = typed == INTERRUPT and line == ""
+		if typed == INTERRUPT {
+			written(STANDARD_OUTPUT, if interrupted then EMPTY_LINE_INTERRUPTED else LINE_INTERRUPTED)
+			line = ""
+			at = 0
+			back = 0
+		}
+		if edit == Up and back < #history or edit == Down and back > 0 {
+			back = if edit == Up then back + 1 else back - 1
+			line = if back == 0 then "" else history#(#history + 1 - back)
+			at = byte_count(line)
+		}
+		if edit == Typed and byte_at(typed, 0) >= SPACE {
+			line = spliced(line, at, at, typed)
+			at += byte_count(typed)
+		}
+		reached = reached_by(line, at, edit)
+		if edit in [Back, Delete, WordBefore, WordAfter] {
+			line = spliced(line, min(at, reached), max(at, reached), "")
+			reached = min(at, reached)
+		}
+		at = reached
+		redrawn(prompt, line, at)
+		typed = key()
+	}
+	system(LINES_MODE)
+	written(STANDARD_OUTPUT, "\n")
+	if typed != RETURN and typed != "\n" { return "" }
+	if line != "" { history_added(history, line) }
+	line + "\n"
+}
+/* Read the next key's bytes: one byte, ESC and the next key (ESC ESC and one more for iTerm's Alt with an arrow),
+   or ESC [ or ESC O and its numbers through the final byte; return "" at input's end. */
+key() as text := {
+	c = byte()
+	typed = if c < 0 then "" else byte_text(c)
+	while typed == "\e" or typed == "\e\e" { typed += byte_text(byte()) }
+	# ESC O, the terminal's application mode, sends what ESC [ does.
+	if typed == "\eO" { typed = "\e[" }
+	if typed == "\e[" or typed == "\e\e[" {
+		c = byte()
+		while c >= DIGIT_ZERO and c <= SEMICOLON {
+			typed += byte_text(c)
+			c = byte()
+		}
+		typed += byte_text(c)
+	}
+	typed
+}
+# The terminal gives the next byte, or -1 at the end of input.
+byte() as int := {
+	cell = text_made(1)
+	if bytes_read(STANDARD_INPUT, c_text(cell), 1) <= 0 then (-1) else byte_at(cell, 0)
+}
+# A key has the sequence the terminal sends and the edit it asks for.
+class Key { sequence: text, edit: Edit }
+/* macOS Terminal, iTerm and xterm send arrows and Home/End as ESC [ sequences, ESC [ <number> ~
+   for Home 1 or 7, Delete 3, End 4 or 8; they send Alt as ESC before a key or as the ;3 modifier. */
+known_keys() as list<Key> := [
+	Key("\e[D", Left),
+	Key("\e[C", Right),
+	Key("\e[A", Up),
+	Key("\e[B", Down),
+	Key("", Start),
+	Key("\e[H", Start),
+	Key("\e[1~", Start),
+	Key("\e[7~", Start),
+	Key("", End),
+	Key("\e[F", End),
+	Key("\e[4~", End),
+	Key("\e[8~", End),
+	Key("\eb", WordLeft),
+	Key("\e[1;3D", WordLeft),
+	Key("\e\e[D", WordLeft),
+	Key("\ef", WordRight),
+	Key("\e[1;3C", WordRight),
+	Key("\e\e[C", WordRight),
+	Key("", Back),
+	Key("", Back),
+	Key("\e[3~", Delete),
+	Key("\e", WordBefore),
+	Key("\e", WordBefore),
+	Key("\ed", WordAfter),
+	Key("\e[3;3~", WordAfter)
+]
+# A known key asks for its edit; a character asks for Typed.
+edit_of(typed: text, known: list<Key>) as Edit := {
+	for k in known { if k.sequence == typed { return k.edit } }
+	Typed
+}
+# An edit moves the cursor; a deletion reaches the same place as its move.
+reached_by(line: text, at: int, edit: Edit) as int := {
+	if edit == Start { return 0 }
+	if edit == End { return byte_count(line) }
+	step = if edit in [Left, Back, WordLeft, WordBefore] then (-1) else 1
+	if edit in [Left, Right, Back, Delete] { return character_edge(line, at, step) }
+	if edit in [WordLeft, WordRight, WordBefore, WordAfter] {
+		return word_edge(line, at, step)
+	}
+	at
+}
+
+/* --- the line's text ---
+   Replace the line's bytes from start until stop with a text. */
+spliced(line: text, start: int, stop: int, put: text) as text := bytes_between(line, 0, start) + put + bytes_between(line, stop, byte_count(line))
+# A step from at may stay in the line and pass over a byte.
+stays(line: text, at: int, step: int) as bool := if step < 0 then at > 0 else at < byte_count(line)
+passed(line: text, at: int, step: int) as int := byte_at(line, if step < 0 then at - 1 else at)
+# A step from at passes the blanks first, then the word's bytes.
+word_edge(line: text, from: int, step: int) as int := {
+	at = from
+	while stays(line, at, step) and passed(line, at, step) == SPACE { at += step }
+	while stays(line, at, step) and passed(line, at, step) != SPACE { at += step }
+	at
+}
+# A step from at passes one character, including its continuing bytes.
+character_edge(line: text, from: int, step: int) as int := {
+	at = if stays(line, from, step) then from + step else from
+	while at > 0 and at < byte_count(line) and continues(line, at) { at += step }
+	at
+}
+continues(line: text, at: int) as bool := byte_at(line, at) ÷ CONTINUATION_UNIT == CONTINUATION
+/* Write the prompt and the line again, clear the rest of the terminal's line, and move the cursor back over the
+   characters after it. */
+redrawn(prompt: text, line: text, at: int) := {
+	characters_after = 0
+	for i in (at) .. byte_count(line) { if not continues(line, i) { characters_after += 1 } }
+	back = if characters_after > 0 then "\e[${characters_after}D" else ""
+	written(STANDARD_OUTPUT, "\r" + prompt + line + "\e[K" + back)
+}
+
+# --- the history: the lines typed before, one a line of HISTORY_FILE ---
+history_path() as text := getenv("HOME") + HISTORY_FILE
+# Read the history's lines once for the console and report once if the file cannot be written.
+history_read() as list<text> := {
+	appending = fopen(history_path(), APPENDING)
+	if appending == 0 { eprint("wap: history not kept: can't write ${history_path()}") } else { fclose(appending) }
+	all = file_text(history_path())
+	# Each line ends in a newline; the part after the last one is no line.
+	lines = all.split("\n")
+	lines.remove_at(#lines - 1)
+	lines
+}
+# Add a line to the history and append it to the file.
+history_added(history: list<text>, line: text) := {
+	file = fopen(history_path(), APPENDING)
+	# If the file cannot be opened, history_read has reported it; the history stays in this console.
+	if file != 0 {
+		fputs(line + "\n", file)
+		fclose(file)
+	}
+	history.add(line)
+}

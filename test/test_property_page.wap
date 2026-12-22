@@ -1,0 +1,17 @@
+# the examples of wiki/property.md, each as the page writes it
+use test.check
+
+person = {name: "Joe"}
+person.name = "Bo"
+check("a property is an assignment target", person.name, "Bo")
+# assigning calls the setter where there is one, and a read calls the getter; inside them the field is the plain field
+class Account { balance: int }
+log: list<text> = []
+set(to: int, of: Account, name: text) := { log.add("${name} ${to}"); of.balance = to }
+get(of: Account, name: text): int := of.balance * 10
+account = Account(5)
+account.balance = 7
+check("a field written goes to its class's set", log, ["balance 7"])
+check("a field read goes to its class's get", account.balance, 70)
+account.balance += 1
+check("a field changed reads through get and writes through set", log, ["balance 7", "balance 71"])

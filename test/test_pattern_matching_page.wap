@@ -1,0 +1,45 @@
+# the examples of wiki/pattern-matching.md, each as the page writes it
+use test.check
+
+fib(0) := 0
+fib(1) := 1
+fib(n): int := fib(n - 1) + fib(n - 2)
+check("clauses are tried in order", fib(10), 55)
+mul(0, y) := 0
+mul(x, y) := x * y
+check("a clause takes a literal beside a name", [mul(0, 7), mul(3, 7)], [0, 21])
+summed([]) := 0
+summed([first, ...rest]): int := first + summed(rest)
+check("clauses take a list apart", summed([1, 2, 3]), 6)
+pair_sum([a, b]) := a + b
+check("a parameter is a list pattern", pair_sum([3, 4]), 7)
+
+check("match [\"\", \"x\", \"\"] { [\"\", middle, \"\"] => middle + \"!\"; _ => \"never mind\" }", match ["", "x", ""] { ["", middle, ""] => middle + "!"; _ => "never mind" }, "x!")
+check("match (1, 2) { (1, t) => t; _ => 0 }", match (1, 2) { (1, t) => t; _ => 0 }, 2)
+check("match (3, 4) { (a, b) => a + b }", match (3, 4) { (a, b) => a + b }, 7)
+check("match [3, \"b\"] { [int, x] => x; _ => \"no\" }", match [3, "b"] { [int, x] => x; _ => "no" }, "b")
+xs = [1, 2]
+check("match xs { [a, b] => xs.length }", match xs { [a, b] => xs.length }, 2)
+check("match \"bob\" { \"alice\" => \"hi Al\"; name => \"hi \" + name }", match "bob" { "alice" => "hi Al"; name => "hi " + name }, "hi bob")
+check("match [1, 2, 3] { [.., last] => last }", match [1, 2, 3] { [.., last] => last }, 3)
+response = {status: 200, data: {user: {name: "Ann"}}}
+check("a map pattern takes a field at any depth", match response { {status: 404} => "gone"; {status: 200, data: {user: {name}}} => name; _ => "?" }, "Ann")
+picture = {type: "image", src: "cat.jpg", width: 3}
+check("a map pattern names only the fields it needs, by a value, a new name or its own", match picture { {type: "text", src} => src; {type: "image", width: w, src} => "${src} ${w}"; _ => "?" }, "cat.jpg 3")
+check("a map pattern naming a missing field does not fit", match picture { {height} => "high"; _ => "?" }, "?")
+check("a map pattern fits no value but a map", match 5 { {status: s} => s; n => n + 1 }, 6)
+shown_kind(v: any) := match v { "image" => "a text"; 3 => "a number"; _ => "?" }
+check("a text pattern fits the text an any holds", [shown_kind("image"), shown_kind(3), shown_kind("sound")], ["a text", "a number", "?"])
+labelled: list<any> = ["image", 7]
+check("a text pattern fits the text a list of any holds", match labelled { ["text", x] => 0; ["image", x] => x; _ => 1 }, 7)
+state(v: any) := match v { {status} if status == 3 => "three"; {status: 404} => "gone"; _ => "?" }
+check("a guarded map pattern stands beside a plain one", [state({status: 3}), state({status: 404}), state(7)], ["three", "gone", "?"])
+sized(n: int) := match n { < 0 => "negative"; 0 => "none"; <= 9 => "digit"; > 1000 => "huge"; _ => "some" }
+check("a comparison stands for the values it holds of", [sized(-3), sized(0), sized(9), sized(2000), sized(50)], ["negative", "none", "digit", "huge", "some"])
+grown(person) := match person { {age: >= 18} => "adult"; {age: < 18} => "child"; _ => "unknown" }
+check("a comparison in a map pattern's field", [grown({age: 20}), grown({age: 3})], ["adult", "child"])
+couple = [3, 4]
+check("is names a list's parts for the then branch", [if couple is [a, b] then a * b else 0, if couple is [a] then a else 0], [12, 0])
+check("is with a wildcard tests the pattern", [couple is [_, 4], couple is [_, 5], couple is [_]], [yes, no, no])
+counted(xs: list<int>) := if xs is [] { "none" } else if xs is [one] { "one ${one}" } else { "many" }
+check("is patterns chain through else if", [counted([]), counted([5]), counted([5, 6])], ["none", "one 5", "many"])

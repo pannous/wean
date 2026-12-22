@@ -1,0 +1,6 @@
+# the forms wiki/null.md shows that wap does not build yet: each red line is a to-do, fixed by building the form
+use test.check
+
+class contact { name: text; email: text? }
+ann = contact("Ann")
+check("an optional field left out is missing", if ann.email then 1 else 2, 2)

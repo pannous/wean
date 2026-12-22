@@ -1,0 +1,72 @@
+/* Typed rules (stage 3): typed kernel → typed kernel (wap/compiler.wap, the stages).
+
+   A rule with a hole of a value type, `$xs: list<int>` or `$f: (float) -> float`, fires on code whose type is settled
+   (core/analyze/fits.wap fits_type). Its pattern and template are lowered like the program (core/rules/stages.wap).
+   It fires inside the type walk, on each node as typing writes it and before elaborate: what it wrote is bound and
+   typed in place, with the frame and the type expected there, so the code around it reads the type it gives; the code
+   its holes took stays as typed (core/bindings.wap Fact.TypedHole).
+
+     rule twice $x: int => $x + $x      a rule only ints take
+     twice 3                            3 + 3, typed in place */
+use core.rules.stages
+use core.type_notation
+use core.rules.lowering
+use core.analyze.scope
+use core.analyze.names
+use core.analyze.types
+use core.errors
+use core.stage
+use core.bindings
+use kernel.forms
+use core.language
+use core.analyze.declarations
+use core.analyze.definers
+
+# Typed rules bind what they write in the program's top-level scope, inside the library.
+class KindRules { language: Language; scope: Scope; uses: map<text, list<text>> = {} }
+
+/* Typed rules fire as the bound program is typed (one shows a script's value, sugar/calls.wap).
+   Definitions are checked against the words every program has; a file of definitions only is a library, which may
+   replace one, as a module a program uses may. */
+typed_by_rules(language: Language, program: Block, library: list<Signature>, types: Library, signatures: list<Signature>, written: list<Signature>, runs: bool, uses: map<text, list<text>>) as Block := costed(Stage.Type, () => {
+	scope = block_scope(program, statements_in(program), scope_around(library, []), PROGRAM_DEPTH)
+	typed_program(program, types, KindRules(language, scope, uses), signatures, library, written, runs)
+})
+/* A matching typed rule rewrites typed code. What the rule writes is bound and typed in its place; the names it
+   defines get their ids first, `held = $a`. Typed rules never fire on what a rule wrote, so it is typed once. */
+kind_rewritten(typed: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node := {
+	rule_rewritten(typed, s, f, expected) ?? typed
+}
+rule_rewritten(typed: Node, s: TypingState, f: TypeFrame, expected: Term?) as Node? := {
+	rules = s.kind_rules ?? return ø
+	if f.rewritten { return ø }
+	steps = rule_applied(rules.language, rules.language.grammar.typed_rules, typed)
+	if steps is empty { return ø }
+	f.rewritten = yes
+	rewritten = try typed_form(bound_in(steps#1, rules, s), s, f, expected) catch (e: text) {
+		f.rewritten = no
+		raise e.message
+	}
+	f.rewritten = no
+	rewritten
+}
+/* Code the typing stage writes is bound like the program's top level, with ids for its definers: a rule's template,
+   or a subtype's condition lowered first (core/analyze/shapes.wap narrowing_test). */
+bound_in(code: Node, rules: KindRules, s: TypingState) as Node := {
+	identified = definers_identified(code, s.ids)
+	bound(identified, rules.scope, PROGRAM_DEPTH)
+}
+# A condition's `it` is already a one-parameter function; its body goes under the longer parameter list.
+lambda_body(lowered: Node) as Node := match lowered { Fn(parameters, body) => body; _ => lowered }
+written_bound(code: Node, s: TypingState) as Node := {
+	rules = s.kind_rules ?? raise("a subtype's condition is read where no rules are")
+	/* a condition written in a value's place comes lowered with it, one in a type's place as notation
+	   one reading earlier parameters is their function first, `(n, it) => it < n`, typed at what each use gives them */
+	names = condition_reads(code).map(each => symbol(text(each)))
+	/* the condition as the code bound for it: notation lowered, a function value as it is; one reading earlier
+	   parameters their function, its `it` last, the lowered one's body under the longer list too */
+	parameters = List(names.map(each => placed_like(each, code)) + [symbol(IT_WORD)], Round, Comma)
+	taken = if code is Fn then code else lowered(rules.language, code)
+	condition = if names is empty then taken else Fn(parameters, lambda_body(taken))
+	bound_in(condition, rules, s)
+}

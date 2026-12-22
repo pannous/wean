@@ -1,0 +1,18 @@
+# effects through the elaborator's door as wiki/effect.md writes them: a host operation is IO, and a law of a
+# computation is tested by running it
+# Source: wiki/effect.md, notes/coc-plan.md 3.8 and 9.3 (E5)
+use test.check
+use test.wap.scripted
+
+AWAY := "away(n: nat): nat := if n == 0 then 1 else away(n + 1)\n"
+
+check("the other branch runs no computation: it is the computation of its value alone", verified("effects_other_branch", AWAY + "f(b: bool): nat := if b then away(1) else 0\nlaw other: Equal(Eff[1](diverging, nat), f(bool.no), pure[1](diverging, nat, 0))"), "other: Tested")
+
+# a loop that returns early ends the computation with that value: the early exit is the loop's result, no effect
+# (wiki/effect.md "Div": a loop's ending is proved by its measure)
+FIRST_BIG := "first_big(xs: list<int>) as int := {\n\tat = 0\n\twhile at < #xs {\n\t\tat += 1\n\t\tif xs#at > 9 { return at }\n\t}\n\t0\n}\n"
+check("a loop that returns early computes without acting, so a law reads its function's value", verified("loop_returns_early", FIRST_BIG + "law first_one: Equal(int, first_big([10]), 1) := Equal.refl(int, 1)"), "first_one: Proved")
+# a while counting up toward a nat bound ends: its guard gives the measure n - i > 0 whatever n's type (wiki/effect.md "Div")
+SUMMED_NAT := "summed(n: nat): nat := { total = 0; i = 0; while i < n { i = i + 1; total = total + i }; total }\n"
+check("a while counting up toward a nat bound ends: no Div", verified("nat_bound_loop", SUMMED_NAT + "effects of summed").contains("Div"), no)
+check("a while over nat locals counting up toward a nat bound is Pure", verified("nat_locals_loop", "summed(n: nat): nat := { total: nat = 0; i: nat = 0; while i < n { i = i + 1; total = total + i }; total }\neffects of summed"), "Pure")

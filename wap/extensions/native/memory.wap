@@ -1,0 +1,34 @@
+/* A native build stores values in memory as wasm2c takes no GC type (core/emit/memory.wap MemoryLayout): texts,
+   lists, maps and enums are i32s: a text, list, map or class instance address, or an enum case tag. Their literals are
+   built by the words of types/memory_lists.wap. An uncaught raise writes its text to stderr and ends the program. */
+use core.emit.memory
+use kernel.opcodes
+use core.emit.wasm
+use core.emit.host
+
+/* A text in memory has a header of its count, the offset of its bytes from its address and how many texts share them,
+   each a word of these bytes; its own bytes follow, then one byte past them that a line end may take. The header
+   mirrors types/memory_texts.wap's TextHeader, which the compiler's side cannot see. */
+enum TextWord { Count, Offset, Shares }
+WORD_BYTES := 4
+TEXT_HEADER_BYTES := 12
+NATIVE_MEMORY := MemoryLayout{
+	built_by: { "list": ["reserved", "extended"], "map": ["map_reserved", "entered"] }
+	layouts: { "text": I32, "list": I32, "map": I32, "enum": I32 }
+	text_bytes: memory_text_bytes
+	raised: raise_written
+	files: { "types/text_bytes.wap": "types/memory_texts.wap", "types/list_items.wap": "types/memory_lists.wap" }
+}
+
+# A text in the module's data has its header, its bytes its own and shared by none, followed by its bytes.
+memory_text_bytes(t: text) as list<int> := [#t.bytes, TEXT_HEADER_BYTES, 0].flat_map(word => little_endian(word, WORD_BYTES)) + t.bytes
+# the load of a word of the text header on the stack
+text_word(field: TextWord) as list<int> := instruction(I32_LOAD, [2, WORD_BYTES * (field as index)])
+# An uncaught raise takes its text from local 0, writes it and a line end to stderr, and ends the program.
+raise_written(fd_write: int, proc_exit: int) as list<int> := {
+	count = local_get(0) + text_word(TextWord.Count)
+	bytes = local_get(0) + local_get(0) + text_word(TextWord.Offset) + I32_ADD
+	line_end = bytes + count + I32_ADD + i32_const(NEWLINE) + instruction(I32_STORE8, [0, 0])
+	iovec = i32_const(IOVEC_ADDRESS) + bytes + instruction(I32_STORE, [2, 0]) + i32_const(IOVEC_ADDRESS + 4) + count + i32_const(1) + I32_ADD + instruction(I32_STORE, [2, 0])
+	line_end + iovec + i32_const(STDERR) + i32_const(IOVEC_ADDRESS) + i32_const(1) + i32_const(WRITTEN_ADDRESS) + instruction(CALL, [fd_write]) + DROP + i32_const(RAISED_STATUS) + instruction(CALL, [proc_exit])
+}

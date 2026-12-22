@@ -1,0 +1,114 @@
+/* Function values include `x => x + 1` and a function's name, their captures, and calls to them. A value of its own
+   type calls its one function directly (functions.wap); a value of a signature, `(int) -> int`, is chosen at
+   run time and called through its function's reference. */
+
+use folder
+use kernel.opcodes
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+
+/* A function value's function first takes its captures from its first parameter, the value, into its own variables.
+   Its body reads them like any local variables; a function that captures nothing takes none. */
+captures_loaded(form: Define, parameters: list<Node>, p: Emission, f: Frame) as list<int> := {
+	captures = captures_of(form)
+	if captures is empty or parameters is empty { return [] }
+	value = declared_name(parameters#1)
+	parts = function_value_parts(type_of(value)) ?? return []
+	layouts = captured_layouts(parts, p)
+	loads = []
+	for at in 1 to #captures {
+		slot = slotted(f, place_key(captures#at), layouts#at).index
+		if p.m.memory != ø { loads += field_read(local_get(0), layouts, at) }
+		else { loads += local_get(0) + instruction(STRUCT_GET, [closure_of(value, p), at - 1]) }
+		loads += local_set(slot)
+	}
+	loads
+}
+captured_layouts(parts: list<Term>, p: Emission) as list<list<int>> := parts.map(capture => known_layout(capture, p))
+/* A function value of a signature, `(int) -> int`, chosen at run time, holds a reference to its function and what it
+   captures. A value of its own type holds its captures in a struct and calls its function directly. A function's name
+   captures nothing when used as a value. */
+function_value_code(form: Node, p: Emission, f: Frame) as Code := {
+	if function_parts(type_of(form)) != ø { return signature_value_code(form, p, f) }
+	Code(layout(form, p), captures_made(form, type_of(form), p, f))
+}
+# what a function value captures, in a new struct of its own type's, in the memory at a new address
+captures_made(form: Node, own: Term, p: Emission, f: Frame) as list<int> := {
+	captured = captures_code(form, p, f)
+	captured + struct_made(captured_layouts(function_value_parts(own)!, p), () => closure_of_type(own, form, p), p)
+}
+/* A function value of a signature holds a reference to its function's adapter, then its captures. A λ builds their
+   struct, a variable holds it, and a function's name uses ø. FUNCTION_VALUE, from the typing stage, is the value's own
+   type; it names its function and its captures' types. */
+signature_value_code(form: Node, p: Emission, f: Frame) as Code := {
+	own_fact = fact_of(form, FUNCTION_VALUE)
+	own = fact_type(own_fact) ?? refused(form, "this function value reached the emitter without the function it is")
+	captures = if form is Fn then captures_made(form, own, p, f) else if names_function(form) then (if p.m.memory != ø then i32_const(0) else null_of(ANY_HEAP)) else variable_code(form, p, f).instructions
+	adapter_key = "adapter ${adapted_key(form)} ${type_text(type_of(form), yes)}"
+	adapter = helper(p, adapter_key, q => adapting_function(form, own, q))
+	made = struct_made(SIGNATURE_MEMORY, () => signature_struct(p.m), p)
+	Code(layout(form, p), function_reference(p.m, adapter) + captures + made)
+}
+# The adapter calls the function typed for the signature using this key.
+adapted_key(form: Node) as text := place_key(fact_of(form, ADAPTED) ?? refused(form, "this function value reached the emitter without the function it adapts"))
+# A function value's type is its signature.
+value_signature(value: Node) as FunctionType := {
+	function_parts(type_of(value)) ?? refused(value, "this function value's type is no function type")
+}
+/* Every value of a signature calls this function, which passes its captures and parameters to its own function.
+   ADAPTED names that function, typed for the signature. A λ's function takes more than the signature and receives the
+   value's captures first, cast to their struct. A named function takes none, whether held by name or variable. */
+adapting_function(form: Node, own: Term, p: Emission) as int := {
+	adapted = adapted_key(form)
+	typed_function = placed_by_key(p.functions, adapted) ?? in_place_function(adapted, p)
+	function = typed_function ?? refused(form, "the typing stage typed no function for this value")
+	parts = value_signature(form)
+	parameters = signature_parameters(parts, p.m, p.records)
+	captures = []
+	if #function.parameters != #parameters {
+		cast = if p.m.memory != ø then [] else heap_instruction(REF_CAST_NULL, closure_of_type(own, form, p))
+		captures = local_get(0) + cast
+	}
+	forwarded = captures + (1 to #parameters).flat_map(local_get) + instruction(CALL, [function.index])
+	added_function(p.m, [captures_layout(p.m)] + parameters, signature_results(parts, p.m, p.records), [], forwarded)
+}
+/* A call of a function value of a signature: the value kept in a slot of its own, then its captures, the arguments and
+   its function's reference, called by call_ref */
+value_call_code(form: Node, called: Node, arguments: list<Node>, p: Emission, f: Frame) as Code := {
+	parts = value_signature(called)
+	value = code(called, p, f)
+	slot = slotted(f, "value called from slot ${#f.slots}", value.type).index
+	held = local_get(slot)
+	taken = signature_parameters(parts, p.m, p.records)
+	if #arguments != #taken { refused(form, "the call gives ${#arguments} arguments, the function value takes ${#taken}") }
+	given = arguments.flat_map(argument => code(argument, p, f).instructions)
+	results = signature_results(parts, p.m, p.records)
+	called_by = instruction(CALL_INDIRECT, [signature_function_index(parts, p.m, p.records), 0])
+	result = if results is empty then [] else results#1
+	value_kept = value.instructions + local_set(slot) + signature_part(held, SignaturePart.Captures, p) + given
+	finished(Code(result, value_kept + signature_part(held, SignaturePart.Function, p) + called_by))
+}
+# A value of a signature in memory holds its function's slot in the module's table, then the address of its captures.
+SIGNATURE_MEMORY := [I32, I32]
+# A part of a value of a signature: its function or its captures.
+signature_part(value: list<int>, part: SignaturePart, p: Emission) as list<int> := {
+	if p.m.memory != ø then field_read(value, SIGNATURE_MEMORY, part as position)
+	else value + instruction(STRUCT_GET, [signature_struct(p.m), part as index])
+}
+# A function value reads its captured values from variables where it is made, including the program's globals.
+captures_code(form: Node, p: Emission, f: Frame) as list<int> := {
+	captures_of(form).flat_map(definer => fetched(captured_variable(definer, p, f)))
+}
+captured_variable(definer: Node, p: Emission, f: Frame) as Placed := {
+	definer_key = place_key(definer)
+	capture_place = placed_by_key(f.slots, definer_key) ?? placed_by_key(p.globals, definer_key)
+	capture_place ?? refused(definer, "this capture reached the emitter before its value")
+}
+# A typed function value has a GC struct.
+closure_of(n: Node, p: Emission) as int := closure_of_type(type_of(n), n, p)
+closure_of_type(type: Term, n: Node, p: Emission) as int := {
+	function_value_index(type, p.m, p.records) ?? refused(n, "this is no function value")
+}

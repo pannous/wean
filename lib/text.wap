@@ -1,0 +1,192 @@
+# The text words beyond the types module's (wiki/string.md): a spelled number, quotes and escapes, and a Cursor that
+# reads a text piece by piece.
+# Standard functions of every program, `repeat(t, 2)` or `t.repeat(2)`, no `use` needed (`use text` only for the
+# qualified `text.repeat(t, 2)`).
+# - repeat(t, n), pad_left(t, width), pad_right(t, width), lines(t), capitalize(t), center(t, width), title(t),
+#   truncate(t, width), remove_prefix(t, prefix), remove_suffix(t, suffix), is_palindrome(t), word_count(t),
+#   kebab_case(t)
+# - format(template, values): format("{} has {} items", ["cart", 3]): each {} takes the next value
+# - words(t): the words between runs of spaces
+# - slug(t): lower case letters and digits, the rest as single dashes: "Hello, World!" → "hello-world"
+# - is_blank(t): only spaces, tabs and line breaks, or nothing
+# - is_upper(t): has letters, all upper (or lower) case; is_lower(t)
+# - snake_case(t): "helloWorld", "Hello World", "hello-world" → "hello_world"
+# - camel_case(t): "hello_world" → "helloWorld"
+# - indent(t, n): each line indented by n spaces
+# - is_numeric(t): a whole or decimal number, optionally signed: "12.5", "-3"
+# - between(t, opening, closing): the text between the first opening and the next closing after it, "" when either is
+#   missing
+# - wrap(t, width): the words in lines of at most width characters
+# - class Cursor { source, at, c_comments }: a reading position in a text: peek(), advance(), rest(), at_end(),
+#   looking_at(mark), skip(mark), take_while(test), skip_while(test): `Cursor("ab12").take_while(is_letter)` is "ab";
+#   a cursor of C comments (JSON5's) skips // and /* */ comments with its blanks
+
+# the text without its start, or its end, where it begins or ends with that (wiki/standard-library.md):
+# `remove_prefix("Error: boom", "Error: ")` is "boom", any other text stays as it is
+remove_prefix(t: text, prefix: text): text := if t.starts_with(prefix) then t[#prefix ..] else t
+remove_suffix(t: text, suffix: text): text := if t.ends_with(suffix) then t[0 .. #t - #suffix] else t
+# the text n times over: `repeat("ab", 3)` is "ababab", the types module's `"ab" * 3`
+repeat(t: text, n: int): text := t * n
+# the mark in a template that format fills
+PLACEHOLDER := "{}"
+# the template with each {} given the next value: `format("{} has {} items", ["cart", 3])` is "cart has 3 items"
+format(template: text, values: list): text := {
+	parts = template.split(PLACEHOLDER)
+	filled = parts[0]
+	for i in 1 .. #parts { filled += "\(values[i - 1])" + parts[i] }
+	filled
+}
+# the int or float a text spells, digits and all (a sign, a fraction, an exponent and _ between digits allowed):
+# `spelled_number("1_000")` is 1000, `spelled_number("1.5")` 1.5; ø for any other text
+spelled_number(t: text): any := {
+	plain = t.replace("_", "")
+	if not plain.codepoints.any(c => c >= '0' and c <= '9') { return ø }
+	try int(plain) else try float(plain) else ø
+}
+# the escapes a backslash writes in a double-quoted text, and the character each stands for
+BACKSLASH_ESCAPES := [["\\\\", "\\"], ["\\\"", "\""], ["\\n", "\n"], ["\\t", "\t"], ["\\r", "\r"], ["\\b", text(codepoint(8))], ["\\f", text(codepoint(12))]]
+# and those only read, written as themselves
+READ_ESCAPES := BACKSLASH_ESCAPES + [["\\/", "/"]]
+# \u and four hex digits, the character of that code point: `\u00e9` is é
+UNICODE_ESCAPE := "\\u"
+# the escapes written by the two characters, none or one
+escapes_written(two: text): list<list<text>> := READ_ESCAPES.filter(escape => two == escape[0])
+# a double-quoted text's inside with its escapes read: `a\"b\n` is a"b and a line break, `\u00e9` é
+unescaped(t: text): text := {
+	out = ""
+	at = 0
+	while at < #t {
+		pair = escapes_written(t[at:at + 2])
+		if t[at:at + 2] == UNICODE_ESCAPE {
+			out += text(codepoint(hex_value(t[at + 2:at + 6])))
+			at += 6
+		} else if pair is empty {
+			out += t[at:at + 1]
+			at += 1
+		} else {
+			out += pair[0][1]
+			at += 2
+		}
+	}
+	out
+}
+# the text in double quotes, its quotes, backslashes and line breaks escaped
+double_quoted(t: text): text := "\"" + BACKSLASH_ESCAPES.fold(t, (out, escape) => out.replace(escape[1], escape[0])) + "\""
+# where part first comes at or after from outside '…' and "…" (a backslash escaping inside "…"), 0-based; ø for none
+place_outside_quotes(t: text, part: text, from: int): int? := {
+	quote = ""
+	at = from
+	while at < #t {
+		c = t[at:at + 1]
+		if quote == "" and t[at:at + #part] == part { return at }
+		if quote == "\"" and c == "\\" { at += 1 }
+		else if quote == "" and (c == "\"" or c == "'") { quote = c }
+		else if c == quote { quote = "" }
+		at += 1
+	}
+	ø
+}
+# the text before mark's first place and the text after it, ø when t holds no mark
+split_once(t: text, mark: text): list<text>? := {
+	at = find(t, mark)
+	if at == 0 then ø else [t[0:at - 1], t[at - 1 + #mark:]]
+}
+# [the text before the first mark, the text after it]; [t, ""] without a mark
+split_off(t: text, mark: text): list<text> := split_once(t, mark) ?? [t, ""]
+# the pieces between the separators outside quotes
+split_outside_quotes(t: text, separator: text): list<text> := {
+	at = place_outside_quotes(t, separator, 0)
+	if at is ø then [t] else [t[0:at]] + split_outside_quotes(t[at + #separator:], separator)
+}
+# the text before a comment mark outside quotes
+without_comment(t: text, mark: text): text := {
+	at = place_outside_quotes(t, mark, 0)
+	if at is ø then t else t[0:at]
+}
+
+# a reading position in a text, for scanners and parsers: at is the index of the next character; a cursor of C comments
+# (JSON5's) takes // and /* */ comments for blanks
+class Cursor { source: text, at: int = 0, c_comments: bool = no }
+# the next character without reading it, "" at the end
+peek(c: Cursor): text := c.source[c.at:c.at + 1]
+at_end(c: Cursor): bool := c.at >= #c.source
+# the text not read yet
+rest(c: Cursor): text := c.source[c.at:]
+# whether the text goes on with mark at the cursor
+looking_at(c: Cursor, mark: text): bool := c.source[c.at:c.at + #mark] == mark
+# the next character, read
+advance(c: Cursor): text := {
+	next = peek(c)
+	c.at += #next
+	next
+}
+# mark read where the text goes on with it, and whether it did
+skip(c: Cursor, mark: text): bool := {
+	found = looking_at(c, mark)
+	if found { c.at += #mark }
+	found
+}
+# the characters read while test holds for each, given as one text
+take_while(c: Cursor, test: (text) -> bool): text := {
+	from = c.at
+	while not at_end(c) and test(peek(c)) { c.at += 1 }
+	c.source[from:c.at]
+}
+# the characters read while test holds for each, counted
+skip_while(c: Cursor, test: (text) -> bool): int := #take_while(c, test)
+# the blanks read, and the comments of a cursor of C comments
+skip_blanks(s: Cursor) := {
+	while s.at < #s.source and " \t\n\r".contains(peek(s)) { s.at += 1 }
+	if s.c_comments and looking_at(s, "//") { skip_past(s, "\n") }
+	else if s.c_comments and looking_at(s, "/*") { skip_past(s, "*/") }
+}
+# the cursor after the next end, or at the text's end
+skip_past(s: Cursor, end: text) := {
+	# find counts from 1, 0 for none
+	place = find(s.source, end, s.at + 3)
+	s.at = if place == 0 then #s.source else place - 1 + #end
+	skip_blanks(s)
+}
+# the text quoted by the character at the cursor, its escapes read, the cursor after its closing quote
+quoted_at(s: Cursor): text := {
+	quote = peek(s)
+	closing = s.at + 1
+	while closing < #s.source and s.source[closing:closing + 1] != quote { closing += if s.source[closing:closing + 1] == "\\" then 2 else 1 }
+	inside = s.source[s.at + 1:closing]
+	s.at = closing + 1
+	unescaped(inside)
+}
+# whether another item follows in brackets being read, the cursor past the blanks and comma before it; at the
+# closing bracket no, the cursor past it. The cursor starts just inside the opening bracket.
+more_items(s: Cursor, closing: text): bool := {
+	skip_blanks(s)
+	if peek(s) == "," { s.at += 1 }
+	skip_blanks(s)
+	if s.at >= #s.source { raise "${closing} missing in ${s.source}" }
+	if peek(s) != closing { return yes }
+	s.at += 1
+	no
+}
+# the text with each %XY read as the byte of hex XY, either case: "a%20b" is "a b"; a % without two hex digits stays
+HEX_DIGITS := "0123456789abcdef"
+is_hex(t: text): bool := t != "" and ascii_lower(t).codepoints.all(c => HEX_DIGITS.contains("${c}"))
+percent_decoded(t: text): text := {
+	out = ""
+	at = 0
+	while at < #t {
+		if t[at:at + 1] == "%" and #t[at + 1:at + 3] == 2 and is_hex(t[at + 1:at + 3]) {
+			out += byte_text(hex_value(t[at + 1:at + 3]))
+			at += 3
+		} else {
+			out += t[at:at + 1]
+			at += 1
+		}
+	}
+	out
+}
+# the number hex digits write (find counts from 1)
+hex_value(digits: text): int := ascii_lower(digits).codepoints.fold(0, (value, c) => value * 16 + find(HEX_DIGITS, "${c}") - 1)
+
+# a text's UTF-8 bytes and back: `from_utf8(to_utf8("é"))` is "é"
+to_utf8(t: text): list<int> := t.bytes
+from_utf8(bytes: list<int>): text := bytes_text(bytes)

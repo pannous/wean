@@ -1,0 +1,78 @@
+/* A representation whose addition is commutative and associative with a zero orders the atoms of two sums
+   and proves the sums equal, using a law of the commutative monoid at each step. */
+
+use kernel.terms
+use kernel.environment
+use kernel.equal
+use kernel.show
+use kernel.equality
+
+/* A commutative monoid has a type, zero, addition and the laws `0 + t == t`,
+   `(a + b) + c == a + (b + c)` and `a + b == b + a`. Its sums are ordered by rank, lowest first. */
+class Monoid {
+	c: Checker
+	type: Term
+	zero: Term
+	addition: Term
+	zero_law: (Term) -> Identity
+	grouping_law: (Term, Term, Term) -> Identity
+	order_law: (Term, Term) -> Identity
+	rank: (Term) -> int
+}
+# Atoms are ranked by their hashes.
+hash_rank(t: Term) as int := t.hash
+# The ordered terms come with a proof that a sum equals their sum in that order.
+class Ordered { atoms: list<Term>; identity: Identity }
+plus(m: Monoid, left: Term, right: Term) as Term := apply_all(m.addition, [left, right])
+# The sum of the atoms in order is `((0 + x1) + …) + xk`.
+total(m: Monoid, atoms: list<Term>) as Term := atoms.fold(m.zero, (sum, atom) => plus(m, sum, atom))
+# The term t is the sum of its atoms in order: each part that is no sum and does not compute to zero.
+ordered(m: Monoid, t: Term) as Ordered := {
+	if equal(m.c, t, m.zero) {
+		return Ordered([], Identity(m.type, t, m.zero, reflexive(m.c.environment, TYPE_LEVEL, m.type, t)))
+	}
+	if #arguments(t) != 2 or not is_constant(head(t), m.addition) { return Ordered([t], flipped(m.c, m.zero_law(t))) }
+	left = ordered(m, arguments(t)#1)
+	right = ordered(m, arguments(t)#2)
+	both = merged(m, left.atoms, right.atoms)
+	Ordered(both.atoms, followed(m.c, [both_added(m, left.identity, right.identity), both.identity]))
+}
+# `total(xs) + total(ys) == total(both in order)`, with xs in order.
+merged(m: Monoid, xs: list<Term>, ys: list<Term>) as Ordered := {
+	if ys is empty { return Ordered(xs, followed(m.c, [m.order_law(total(m, xs), m.zero), m.zero_law(total(m, xs))])) }
+	rest = ys.take(#ys - 1)
+	top = ys.last()
+	regrouped = flipped(m.c, m.grouping_law(total(m, xs), total(m, rest), top))
+	further = appended(m, merged(m, xs, rest), top)
+	Ordered(further.atoms, followed(m.c, [regrouped, further.identity]))
+}
+# Add one more atom to a sum in order, and put the result in order.
+appended(m: Monoid, inner: Ordered, atom: Term) as Ordered := {
+	further = inserted(m, inner.atoms, atom)
+	Ordered(further.atoms, followed(m.c, [mapped(m.c, m.type, z => plus(m, z, atom), inner.identity), further.identity]))
+}
+# Put `total(xs) + atom` in order by swapping the atom past each atom that goes after it.
+inserted(m: Monoid, xs: list<Term>, atom: Term) as Ordered := {
+	if xs is empty or m.rank(xs.last()) <= m.rank(atom) {
+		return Ordered(xs + [atom], itself(m.c, m.type, plus(m, total(m, xs), atom)))
+	}
+	rest = xs.take(#xs - 1)
+	top = xs.last()
+	inner = inserted(m, rest, atom)
+	Ordered(inner.atoms + [top], followed(m.c, [swapped(m, total(m, rest), top, atom), mapped(m.c, m.type, z => plus(m, z, top), inner.identity)]))
+}
+# `(x + a) + c == (x + c) + a`
+swapped(m: Monoid, x: Term, a: Term, c: Term) as Identity := followed(m.c, [m.grouping_law(x, a, c), mapped(m.c, m.type, z => plus(m, x, z), m.order_law(a, c)), flipped(m.c, m.grouping_law(x, c, a))])
+# `a + c == b + d` follows from `a == b` and `c == d`.
+both_added(m: Monoid, first: Identity, second: Identity) as Identity := mapped_both(m.c, m.type, (x, y) => plus(m, x, y), first, second)
+/* `from == to` holds for two sums of the same atoms. Each atom of to is ranked by the place of the atom of from
+   it computes to. Other sums are refused. */
+rearranged(m: Monoid, from: Term, to: Term) as Identity := {
+	one = ordered(m, from)
+	place_of_match = (atom: Term) => one.atoms.index_where(known => equal(m.c, known, atom))
+	other = ordered(Monoid(m.c, m.type, m.zero, m.addition, m.zero_law, m.grouping_law, m.order_law, place_of_match), to)
+	if not equal(m.c, one.identity.right, other.identity.right) {
+		raise "the sums ${shown_by(m.c, from)} and ${shown_by(m.c, to)} are not of the same atoms"
+	}
+	followed(m.c, [one.identity, flipped(m.c, other.identity)])
+}

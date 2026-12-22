@@ -1,0 +1,8 @@
+/* a==a alone constructs an Equal proof object. It is the only introduction form. Every equality proof unfolds to refl.
+   Computing a reflexive equivalence relationship gives, e.g.  2+2==4 => 4==4
+   The examples a + b = b + a and x = y, y = z => x = z are propositional equalities; they need proofs 'on top'.
+   Equality is the proposition that two values of a type are one (wiki/enum.md, wiki/proposition.md): `Equal(nat, 1, 2)`
+   says 1 is 2, and `Equal.refl(nat, 1)` proves 1 is 1. An enum of equality's shape is the core's Equal (core/analyze/
+   inductives.wap equality_bound), so a program names it by these words, and its laws are equations the
+   provers know. */
+enum Equal(T: Type, a: T): T -> Prop { refl: Equal(T, a, a) }

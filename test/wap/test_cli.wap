@@ -1,0 +1,28 @@
+# the wap command as wiki/cli.md shows it: running a file or code, the exit status; it runs the wap on PATH
+use test.check
+use test.wap.scripted
+use shell
+
+app = written("app", "print \"hi\"")
+check("wap runs a file", wap_ran([app]).out, "hi")
+check("wap run runs a file", wap_ran(["run", app]).out, "hi")
+check("wap runs code given in a file's place", wap_ran(["2+3"]).out, "5")
+check("code starting with a command's name as a variable is code", wap_ran(["lower = \"abc\"; lower"]).out, "\"abc\"")
+check("wap help lists the commands", lines_with(wap_ran(["help"]).out, "wap run"), 1)
+check("a float result exits 0", wap_ran([written("float", "2.5")]).status, 0)
+check("a failed run exits 1", wap_ran([written("failed", "x: int = \"a\"")]).status, 1)
+# a dotted use's first folder is found beside the program or above it (wiki/use.md), also from a program named from its own folder
+uses_lib = written("uses_lib", "use lib.math.group\nprint 1")
+check("wap format finds the folder of a dotted use above a program named from its own folder", wap_ran(["format", "uses_lib.wap"], folder: script.stage).out, "use lib.math.group\nprint 1")
+# a module used by its path and by its dotted name is one module, its classes one class (wiki/use.md "folders written with dots")
+mkdir(path_join(script.stage, "parts"))
+written("parts/cell", "class Cell {\n\tx: int\n}\nvalue_of(c: Cell) as int := c.x")
+written("parts/doubled", "use parts.cell\ndoubled(c: Cell) as int := value_of(c) * 2")
+check("a module used by its path and by its dotted name is one module", wap_ran([written("both_spellings", "use \"parts/cell.wap\"\nuse parts.doubled\nprint doubled(Cell(21))")]).out, "42")
+# wap format given a folder writes each .wap file below it in its canonical layout (wiki/cli.md "Formatting")
+mkdir(path_join(script.stage, "laid"))
+laid = written("laid/spaced", "x=1+2")
+wap_ran(["format", path_join(script.stage, "laid")])
+check("wap format rewrites every .wap file below a folder in place", read(laid), "x = 1 + 2\n")
+check("exit alone ends the run, with or without its brackets", [ran("exit_bare", "print 1\nif 1 { exit }\nprint 2"), ran("exit_called", "print 1\nif 1: exit()\nprint 2")], ["1", "1"])
+check("a block kept with := exits when it is called", ran("exit_later", "later := {exit}\nprint 1\nlater()\nprint 2"), "1")

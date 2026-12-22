@@ -1,0 +1,112 @@
+/* The nodes that wait (core/analyze/terms.wap Pending): a node whose term typing cannot read yet, one calling a
+   function not typed yet or holding a part whose letters are unknown, holds a fresh local in its term's place. Its
+   function's close reads it once more, the settle of the late unknowns the ones still waiting then and a statement's
+   outside every function, and the kernel's entry a proof's, where the provers answer; the local then stands for the
+   term read, or for the refusal the reading raised, which the kernel's entry raises again. */
+
+use core.errors
+use core.stage
+use core.type_notation
+use kernel.forms
+use kernel.terms
+use kernel.environment
+use kernel.recursors
+use core.analyze.types
+use core.analyze.terms
+use core.analyze.holes
+use core.analyze.letters
+
+# the binder a node waiting for a function not typed yet holds in its place (postponed)
+PENDING_NAME := "·pending"
+# a node that waits holds its fresh local, applied to the let locals around it (core/analyze/terms.wap Pending)
+postponed(n: Node, x: Entering, s: TypingState, f: TypeFrame) as Node := {
+	# the let locals: the variables Γ's lets unfold to their values
+	params = if f.typed_function == ø then [] else variables(f.typed_function!.locals)
+	over = if not asks_proof(n) then x.entered.filter(variable => variable_id(variable) != 0 and variable_id(x.lets_unfolded(variable)) != variable_id(variable)) else (1 to #x.entered).list().filter(at => {
+		v = x.entered#at
+		id = variable_id(v)
+		if id == 0 or binder_place(x, x.binders#at) != at or params.contains(v) { return no }
+		name = hypothesis_of(x.c, id).binder
+		if variable_id(x.lets_unfolded(v)) != id { return yes }
+		if name == PENDING_NAME { return no }
+		if name.starts_with("·") { return no }
+		last_at = (1 to #x.entered).list().reverse.find(i => variable_id(x.entered#i) != 0 and hypothesis_of(x.c, variable_id(x.entered#i)).binder == name) ?? at
+		last_at == at
+	}).map(at => x.entered#at)
+	local = entered(x.c, PENDING_NAME, closed_over(x.c, value_headed(n, x) ?? return n, over, no))
+	waits = Pending(n, local, x, over)
+	# a statement outside every function waits with the late ones, for the end of typing
+	if f.typed_function == ø { s.late += [waits] } else { f.typed_function!.pending += [waits] }
+	s.open[variable_id(local.variable)] = yes
+	with_term(n, apply_all(local.variable, over))
+}
+# a waiting node's term as its local stands for it: a function of the variables of the binders it waited under
+pending_id(p: Pending) as int := variable_id(p.local.variable)
+pending_filled(p: Pending, term: Term) as Node := type_fact(closed_over(p.gamma.c, term, p.over, yes))
+/* nodes that waited, each read once more under its Γ, its local then standing for that term:
+   at its function's close, where one that waits again for unknowns is kept for the settle of the late unknowns, and
+   there, where one that waits again for unknowns holds the Error that it is never settled (M6); a proof's, at either,
+   is kept for the kernel's entry (entry_resumed), and one that reads to no term without waiting, a `sorry`, holds Empty, as body_termed writes */
+pending_resumed(waits: list<Pending>, s: TypingState, late: bool = no) := {
+	waited = s.waiting
+	for p in waits {
+		s.waiting = no; s.waits_for_unknown = no
+		id = pending_id(p)
+		# a refusal is kept in its term's place, an Error the kernel's entry raises (written_read)
+		term = try answered_read(p.node, p.gamma, s) catch (e: text) { s.resumed[id] = error(e.message); continue }
+		if term != ø and not s.waiting { s.resumed[id] = pending_filled(p, resumed_in(term!, s)) }
+		else if late and s.waiting and s.waits_for_unknown { s.late += [p] }
+		else if s.waiting and not s.waits_for_unknown { s.at_entry[id] = p }
+		else { s.resumed[id] = if s.waiting then never_settled(p) else Empty }
+	}
+	# the waits read stay open till all are, as the ones kept for the late settle do
+	for p in waits { s.open.remove(pending_id(p)) }
+	# a proof asked of the provers stays listed, whoever enters it first: it is judged where typing ends (bodies.wap typing_settled)
+	asked = waits.filter(p => asks_proof(p.node))
+	waits.clear()
+	for p in s.late { s.open[pending_id(p)] = yes }
+	waits.extend(asked)
+	s.waiting = waited
+}
+# a proof asked of the provers: a `by` or a chain of equal steps
+asks_proof(n: Node) as bool := match n {
+	Call(called, parts) => PROOF_SPELLINGS.any(word => question_word(called, word))
+	_ => no
+}
+/* a waiting node read once more under the answers typing found since it waited: its parts' types and its Γ's locals'
+   alike, so `marks = []` read in a loop is the list of the item type its `+=` answered (M6) */
+answered_read(node: Node, x: Entering, s: TypingState) as Term? := {
+	filling = x.c.filled_in
+	x.c.filled_in = t => filled(s.el, filling(t))
+	restored(() => typing_formed(settled_everywhere(node, s), x), () => { x.c.filled_in = filling })
+}
+/* a term read by the kernel's entry, its locals still waiting once typing is done read there once more, where the
+   provers answer, each standing for that term, or its refusal raised there; one they find no proof for stays free, an
+   open proof */
+entry_resumed(term: Term, x: Entering) as Term := {
+	opened = resumed_in(term, x.s)
+	for id in free_variables(opened).filter(id => not x.typing and x.s.at_entry.has(id)) {
+		p = x.s.at_entry[id]
+		x.s.at_entry.remove(id)
+		allowed = x.entered + p.over
+		gamma = if asks_proof(p.node) then scoped_gamma(p.gamma, allowed) else p.gamma
+		read = try answered_read(p.node, proving_reading(gamma, x.by_key), x.s) catch (e: text) { x.s.resumed[id] = error(e.message); ø }
+		if read != ø { x.s.resumed[id] = pending_filled(p, entry_resumed(read!, x)) }
+	}
+	for id in free_variables(opened) { kept_refusal_raised(x.s.resumed.get(id), x) }
+	resumed_in(opened, x.s)
+}
+# a refusal typing kept, on a node or a pending local, raised where the kernel reads it once typing is done
+kept_refusal_raised(fact: Node?, x: Entering) := if not x.typing { match fact { Error(reason) => raise text(reason); _ => {} } }
+# a waiting node no reading settles: its local stands for the Error saying so, counted where typing ends (M6)
+never_settled(p: Pending) as Node := {
+	stage_costs.unsettled += 1
+	error(warning_of(p.node, "typing never settles this"))
+}
+# a term whose pending locals stand for the terms their functions' closes read, a fill holding locals read before them resumed too
+resumed_in(term: Term, s: TypingState) as Term := free_variables(term).filter(id => fact_type(s.resumed.get(id)) != ø).fold(term, (t, id) => replaced_by(t, id, resumed_in(fact_type(s.resumed[id])!, s)))
+
+scoped_gamma(g: Entering, keep: list<Term>) as Entering := {
+	places = (1 to #g.entered).list().filter(at => keep.contains(g.entered#at))
+	Entering(places.map(at => g.binders#at), places.map(at => g.variables#at), places.map(at => g.entered#at), g.c, g.by_key, g.s, g.lets_unfolded, g.typing, g.whose)
+}

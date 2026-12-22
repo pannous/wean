@@ -1,0 +1,6 @@
+/* wap fix's default rules (wiki/cli.md "Formatting") use wap format's canonical choices. A rule file lists a built-in
+   canonical rule by its name, `canonical words` or `canonical uses`, beside its own `rule old => new` lines.
+   Each other spelling of a word or sign is written as the word: `import` as `use`, `×` as `*`. */
+canonical words
+# A module named by its path is named by its dotted name: `use "../kernel/terms.wap"` as `use kernel.terms`.
+canonical uses

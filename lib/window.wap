@@ -1,0 +1,5 @@
+# The standard module window (wiki/graphics.md "Sizes"): `window` is the window the paintings show in, `window.width`
+# and `window.height` its size in points, `window.width = 800` resizes it; the size follows one its user drags
+use lib.host.native.window
+
+window(): Window := host_window()

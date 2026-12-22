@@ -1,0 +1,108 @@
+# How a value gets to another type (wiki/conversion.md: fitting, repacking, making `T(x)`, testing; wiki/truthiness.md,
+# wiki/falsey.md: `empty` is the one word a condition asks; wiki/reference.md: `copy`). One line per decided rule
+use test.check
+
+check("a float made into an int is cut, written either way: int(2.7)", int(2.7), 2)
+check("a float made into an int is cut, written either way: 2.7 as int", 2.7 as int, 2)
+check("a bool made from a text is read from it: bool(\"no\")", bool("no"), no)
+check("a bool made from a text is read from it: bool(\"0\")", bool("0"), no)
+check("a bool made from a text is read from it: bool(\"yes\")", bool("yes"), yes)
+check("a bool made from any other value is its test: bool([])", bool([]), no)
+check("a bool made from any other value is its test: bool(3)", bool(3), yes)
+check("a condition tests a text, it does not read it", if "0" then 1 else 2, 1)
+a = [1]
+b = copy(a)
+b.add(2)
+check("a copy is a list of its own: #a", #a, 1)
+check("a copy is a list of its own: #b", #b, 2)
+class Box { items: list<int> = [] }
+check("an instance whose class says nothing counts as yes", if Box() then "yes" else "no", "yes")
+size(xs: list) := #xs
+check("a range where a list is wanted", size(1 to 3), 3)
+check("a text and a number join: \"a\" + 3", "a" + 3, "a3")
+check("a text and a number join: \"x·\" + 12", "x·" + 12, "x·12")
+# decision atom-into-node: a plain atom given where a Node is wanted becomes its case
+shown(n: Node) as text := match n { Text(value) => "Text ${value}"; Number(value) => "Number ${value}"; Symbol(name) => "Symbol ${name}"; _ => "other" }
+c: Node = 'a'
+k = 2
+arm: Node = match k { 1 => "one"; 2 => 2; _ => Symbol("many") }
+turned: Node = match k { 1 => Symbol("many"); 2 => 2; _ => "one" }
+check("an atom where a Node is wanted is its case, in assignments, arguments and arms", shown(c) + ", " + shown(3) + ", " + shown("hi") + ", " + shown(arm) + ", " + shown(turned) + ", " + shown(if k > 1 then 2.5 else Symbol("x")), "Text a, Number 3, Text hi, Number 2, Number 2, Number 2.5")
+point = "é" as codepoint
+check("a text of one character is that character", text(point) + " " + text(point == char(233)), "é yes")
+# the decided conversions and truthiness (wiki/conversion.md, wiki/truthiness.md)
+class person { name: text; age: int }
+check("an instance made from a map, each field made into its type", person({name: "Ann", age: "40"}).age + 1, 41)
+hi() as int := 42
+hi() as text := "fourtytwo"
+t = hi() as int
+check("a word with several results gives the one that is wanted", t, 42)
+class Bag { items: list<int> = [] }
+empty(bag: Bag): bool := #bag.items == 0
+empty_bag = Bag()
+full_bag = Bag([1])
+check("a class says when it is empty, and every test follows: if empty_bag then \"full\" else \"empty\"", if empty_bag then "full" else "empty", "empty")
+check("a class says when it is empty, and every test follows: if full_bag then \"full\" else \"empty\"", if full_bag then "full" else "empty", "full")
+check("a class says when it is empty, and every test follows: if empty_bag is empty then \"empty\" else \"full\"", if empty_bag is empty then "empty" else "full", "empty")
+check("a class says when it is empty, and every test follows: if not full_bag then \"empty\" else \"full\"", if not full_bag then "empty" else "full", "full")
+# a character is a text too, also held in an any (wiki/Footguns.md "Tiny surprises")
+texted(x: any) := if x is text then x + "!" else "?"
+check("an any holding a character is a text", [texted("a"), texted("ab"), texted(3)], ["a!", "ab!", "?"])
+# a list of one-letter texts made anew, `:=`, read where a list of texts is wanted (wiki/char.md:19)
+LETTERS := ["a"]
+holds_letter(word: text): bool := LETTERS.contains(word)
+check("a constant list of one-letter texts is a list of texts inside a function", holds_letter("a"), yes)
+# a value that is a T already stays itself with as T, an any holding a T is that T (wiki/conversion.md §3)
+held_box: any = Box([1, 2])
+check("an any holding an instance is that instance with as", #((held_box as Box).items), 2)
+# a number holding an int is that int with as, and a condition's test finds the name it gives (wiki/conversion.md §3)
+whole_of(value: number): int := value as int
+check("a number holding an int is that int with as", whole_of(3), 3)
+# a bool counts as 1 or 0 in arithmetic, never where an int is declared (wiki/Footguns.md "Booleans count as 1/0")
+check("a bool counts as 1 or 0 in arithmetic", [true + true, false * 3, (1 < 2) + 1], [2, 0, 2])
+check("a bool is still a bool", "${3 > 2}", "yes")
+# an any holding a range passes the test for its list, in every build (wiki/conversion.md "a range is a list of its numbers")
+held_range: any = 1 to 3
+check("an any holding a range is a list of its numbers", held_range is list<int>, yes)
+# a computed any holding a range is read as its list where one is wanted, computed once
+range_given(): any := 1 to 3
+check("a computed any holding a range reads as its list", range_given() as list<int>, [1, 2, 3])
+# a value that reads as a subtype's parent is read, then narrowed (wiki/subtype.md "A char is a text")
+type letter = text where #it == 1
+lettered(l: letter): text := l + "!"
+check("a written character is a subtype of text where one is wanted", lettered("a"), "a!")
+# a narrowing of a narrowing is reached through each, the value read to the first parent on the way (wiki/type.md
+# "Dependent Types": position is nat where …, nat int where …)
+type word = text where #it > 0
+type short = word where #it < 5
+shouted(s: short): text := s + "!"
+check("a written character is a subtype of a subtype of text where one is wanted", shouted("a"), "a!")
+# a machine word with a plain int gives an exact int (wiki/number.md "Whole numbers"): an i32 reads as an int; an int
+# is made an i32 as written
+widened(n: int): int := n * 2 ^ 32
+kept(w: i32): int := w
+small: i32 = 3
+check("an i32 is read as an int where an int is wanted", widened(small), 12884901888)
+check("an int is made an i32 by its maker", kept(i32(1 + 2)), 3)
+check("an int too big for an i32 raises as it is made one", try kept(i32(2 ^ 40)) else -1, -1)
+bounded(n: int): i32 := if n >= -2147483647 then i32(n) else i32(0)
+check("an int is made an i32 in a choice on a bound as large as the word's", bounded(3), 3)
+matched(n: int): i32 := if n == -2147483647 then i32(1) else i32(0)
+check("an int is made an i32 in a choice on its equality with a number as large as the word's", matched(-2147483647), 1)
+check("an int is read as a float where a float is wanted", sqrt(#[1, 2, 3, 4]), 2.0)
+# a list read item by item as a list of another item type, a copy (conversions-declared 11-28; wiki/conversion.md "Making")
+cs: list<char> = ["a", "b"]
+check("a list of chars as a list of texts is each char's text", cs as list<text>, ["a", "b"])
+check("a list of ints as a list of floats is each int's float", [1, 2] as list<float>, [1.0, 2.0])
+type positive = int where it > 0
+check("a list of ints as a list of a subtype is checked and copied", [1, 2] as list<positive>, [1, 2])
+check("an empty list as a list of texts is an empty list", [] as list<text>, [])
+anything: any = [1, 2]
+check("an any holding ints as a list of a subtype fits", anything as list<positive>, [1, 2])
+check("an empty list as a list of anys is an empty list", #([] as list<any>), 0)
+# a list whose items go into an any fits where a list of anys is, and back, each item checked (wiki/subtype.md)
+numbers: list<number> = [1.5, 2]
+anys: list<any> = numbers
+check("a list of numbers is a list of anys where one is wanted", #anys, 2)
+numbers_of(held: any): list<number> := held.map(item => number(item))
+check("an any's items made numbers are the list of numbers a function gives", numbers_of([1, 2]), [1, 2])

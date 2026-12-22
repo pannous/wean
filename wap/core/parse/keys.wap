@@ -1,0 +1,120 @@
+/* The keys the reader built read as code (core/parse/operators.wap operated_form): a colon after a block-taking rule's
+   phrase its block, the colon of a choice, an assignment and where it goes in a rule's phrase or an arrow */
+use folder
+use core.errors
+use core.stage
+use kernel.forms
+use types.operators
+use core.language
+
+/* A phrase led by a block-taking rule's word takes what follows its colon as the block: `for n in xs: print n`,
+   `if c: f()` (wiki/for.md) */
+rule_led(language: Language, items: list) as bool := #items > 1 and leads_block(language, spelling_written(items#1))
+leads_block(language: Language, word: text) as bool := {
+	leading = language.grammar.phrase_words.leading
+	leading.has(word) and leading[word]
+}
+colon_read(language: Language, left: Node, right: Node) as Node := {
+	read = chosen(operated(language, left), operated(language, right))
+	takes_block = read is Key and rule_led(language, phrase_items(left)) and not ends_in_block(language, right)
+	if takes_block then operated(language, with_block(phrase_items(left), right)) else read
+}
+colon_block(language: Language, items: list, led: bool) as Node? := match items.last {
+	Key(last, Colon, body) => {
+		takes_block = led and not is_hole_word(last) and not ends_in_block(language, body)
+		if takes_block then operated(language, with_block(items[.. #items - 1] + [last], body)) else ø
+	}
+	_ => ø
+}
+# a colon before a phrase that ends in its own block types what stands before it (`enum nat: Type { zero }`), unless a block word leads that phrase (`for n in xs: if n > 1 { print n }`)
+ends_in_block(language: Language, n: Node) as bool := {
+	items = phrase_items(n)
+	#items > 1 and is_block(items.last) and not rule_led(language, items)
+}
+with_block(items: list, body: Node) as Node := {
+	braced = if is_block(body) then body else List([body], Curly, Separator.None)
+	phrase_list(items + [braced])
+}
+
+/* `c ? a : b`: the reader keys `c ? a` with b; the colon closes the choice left open at the key's end, (Call ? c a b),
+   also as a phrase's last argument, `print c ? a : b`; any other colon key stays a key */
+chosen(left: Node, right: Node) as Node := match left {
+	Call(called, arguments) => if open_choice(left) then Call(called, arguments + [right]) else keyed(left, Colon, right)
+	List(items, Bracket.None, Space) => {
+		if not open_choice(items.last) then keyed(left, Colon, right)
+		else phrase_list(items[.. #items - 1] + [chosen(items.last, right)])
+	}
+	_ => keyed(left, Colon, right)
+}
+open_choice(n: Node) as bool := match n {
+	Call(called, arguments) => spelling_written(called) == CHOICE and #arguments == 2
+	_ => no
+}
+
+# A key the reader built with an operator (`a = 1`, the colon's rules) applies that infix operator: (Call = a 1).
+key_read(language: Language, n: Node, left: Node, spelling: text, right: Node) as Node := {
+	use = reading_as(language, placed_like(symbol(spelling), n), Infix)
+	if use == ø { refused(n, "no infix operator " + spelling + " in the operator table") }
+	infix_call(language, use.spelling, operated(language, left), operated(language, right))
+}
+
+/* An infix operator applied: (Call + a b). A compound assignment of the table, `x += 1`, is the assignment it means,
+   x = x + 1, (Call = x (Call + x 1)), both calls written_as `+=`: `wap format` prints it again, a type's own += is found */
+infix_call(language: Language, spelling: text, left: Node, right: Node) as Node := {
+	assigns = is_assignment(language, spelling)
+	if assigns and text(declared_name(last_assigned(left))) == IT_WORD {
+		refused(left, "it is a block's parameter; name the variable otherwise")
+	}
+	if assigns and arrow_parts(language, left) != ø { return arrow_assigned(language, spelling, left, right) }
+	phrase = if assigns then rule_phrase(language, left) else ø
+	if phrase != ø { return phrase_assigned(language, spelling, phrase, right) }
+	if compound_assignment(language, spelling) != spelling { return Call(symbol(spelling), [left, right]) }
+	computed = written_as(Call(symbol(spelling[.. #spelling - 1]), [left, right]), spelling)
+	written_as(Call(symbol(text(Op.Assign)), [left, computed]), spelling)
+}
+# An assignment's left side assigns this name last: `b` of `a, b = …`.
+last_assigned(left: Node) as Node := match left { List(items, Bracket.None, separator) => items.last; _ => left }
+written_as(call: Node, spelling: text) as Node := with_fact(call, COMPOUND, symbol(spelling))
+
+is_assignment(language: Language, spelling: text) as bool := {
+	Op.Assign == spelling or compound_assignment(language, spelling) == spelling
+}
+
+/* A rule's phrase is no place to assign to either: `if c then xs[0] = 5 else xs.add(2)` assigns to its last word, the
+   value running to the next word the rule's phrase continues with, `if c then (xs[0] = 5) else xs.add(2)`; so does
+   `… else x = 2`. A block after the value ends it too, `if x = 2 { … }`, where a value that is a block stays one,
+   `if c then m = {a: 1}` */
+phrase_assigned(language: Language, spelling: text, words: list, value: Node) as Node := {
+	after = phrase_items(value)
+	cut = 0
+	while cut < #after and not continuation_item(language, after#(cut + 1), words) and not (cut > 0 and is_block(after#(cut + 1))) { cut += 1 }
+	given = if cut == 1 then after#1 else phrase_list(after[.. cut])
+	assigned = assigned_last(language, spelling, words.last, given)
+	phrase_list(words[.. #words - 1] + [assigned] + after[cut ..])
+}
+# A phrase's assignment goes to the last statement of a block: `for x in xs: total = total + x`.
+assigned_last(language: Language, spelling: text, place: Node, value: Node) as Node := match place {
+	List(items, Curly, separator) => {
+		assigned = assigned_last(language, spelling, items.last, value)
+		List(items[.. #items - 1] + [assigned], Curly, separator)
+	}
+	_ => infix_call(language, spelling, place, value)
+}
+# A phrase containing a rule's word, `if`, `else`, yields its words; any other code yields ø.
+rule_phrase(language: Language, n: Node) as list? := match n {
+	List(items, Bracket.None, Space) => if items.any(item => rule_word(language, item)) then items else ø
+	_ => ø
+}
+
+/* An arrow is no place to assign to: `1 => y = 2` assigns in the arrow's result, `1 => (y = 2)`, as a match arm or a
+   function's body means it */
+arrow_assigned(language: Language, spelling: text, arrow: Call, value: Node) as Node := match arrow {
+	Call(called, parts) => with_facts_of(Call(called, [parts#1, infix_call(language, spelling, parts#2, value)]), arrow)
+}
+arrow_parts(language: Language, n: Node) as list? := match n {
+	Call(called, parts) => {
+		arrow = #parts == 2 and group_of(language, spelling_written(called), Infix) == parameters_group
+		if arrow then parts else ø
+	}
+	_ => ø
+}

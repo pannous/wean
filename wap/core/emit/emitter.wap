@@ -1,0 +1,389 @@
+/* Kernel forms to a wasm module (wap/kernel/forms.wap): one case per form, any other node refused.
+
+   read wasm-representation.md (todo: even copy it here?) :
+   names, exports, imports, class shapes and source positions come by convention from wasm’s standard sections.
+   Everything wasm erases (real types, defaults, overloads, enums, rules, generic bodies, version stamp) goes into the wap section as warp declaration data */
+
+/* Input: the kernel (wap/kernel/forms.wap and the literals); output: a WasmModule (core/emit/wasm.wap). The emitter
+   never sees a surface spelling, and it decides nothing a rule could decide: it translates. Which wasm type holds a
+   value is core/emit/values.wap's; the bytes are wasm.wap's.
+
+   Names arrive bound (core/analyze/scope.wap): each carries what it refers to and the name that defined it, so the
+   emitter never looks a name up by its spelling; a call's name refers to the one typed function it means
+   (core/analyze/types.wap). A function is placed by the signature typing gave it, at the start of its block, and its
+   body emitted where its definition stands; a global a body reads before its statement sets it takes its type from
+   typing too.
+
+   The emitter knows no library word: the types module's functions the program calls (wap/types/prelude.wap) come before
+   the program's statements, emitted like its own functions, and a built-in's body is a Prim
+   (core/emit/primitives.wap). Functions and calls are core/emit/functions.wap's, matching patterns.wap's, and where
+   values live places.wap's. */
+
+/* The emitter emits the conversions typing wrote and never decides a fit of its own: a choice, a place and a
+   function's result take the layout typing gave, and wasm checks a reference given where its supertype is taken. */
+
+use folder
+use kernel.opcodes
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+use kernel.primitives
+
+/* the layout of never (core/type_notation.wap NEVER_TYPE), a byte no wasm value type has, so a layout list holds it
+   as it holds the others */
+NEVER_LAYOUT := 0x00
+NEVER := [NEVER_LAYOUT]
+/* the labels wasm's structured instructions open, so a jump can count how far out its target is
+   the labels code is emitted inside: a loop's exit and next run, a try's catch (a call inside it returns to it), others */
+enum Label { Exit, Next, Caught, Other }
+# These bindings have variables in the function's frame.
+FRAME_BINDINGS := [DefinitionKind.Local, DefinitionKind.Parameter, Capture]
+
+/* The module of a program: its statements but the value shown become `warp/start`, which a host runs once for a
+   module a program uses, and `main`, which the host runs for the program, runs it, then shows the value: the script
+   rule made the program print it, `prim shown(print(show(it)))` (sugar/calls.wap), so main gives nothing back. The
+   functions the program's file defines at the top level are exported (core/emit/functions.wap).
+   DEBT: a program's value is shown only when it is an int; any other value is dropped, which bends "refuse, never guess".
+     An int is shown as warp shows it (main's i64 result), while a float would show host digits (0.1 as 0.10000000000000001).
+     Fix: values show through the runtime's show words, boxed into a $Node.
+   (tag_shared: the module defines and exports its raise tag though it may raise nothing, as the library does, whose
+   users share it, library.wap raise_module) */
+emitted(program: Block, file: text, exports: list<text> = [], memory: MemoryLayout? = ø, tag_module: text = "", tag_shared: bool = no, debug: bool = no, fast: bool = no) as WasmModule := costed(Stage.Emit, () => {
+	m = WasmModule(fast: fast)
+	m.places = if debug then [] else ø
+	m.memory = memory
+	m.tag_module = tag_module
+	p = Emission(m, file)
+	kept = reached_only(erased_program(program), exports)
+	if not fast { p.writes = writes_in(kept) }
+	statements = statements_in(kept)
+	for name in host_calls(kept) {
+		p.host[name] = imported(m, WASI, name, PRIMITIVES[name].takes, PRIMITIVES[name].gives)
+	}
+	p.records = added_records(Records(), statements)
+	# the reads typing found, the types module's too where it comes compiled, so an any's test passes what typing said
+	p.records.reads = TYPES.reads
+	foreign = foreign_calls(kept)
+	for call in foreign { foreign_imported(call, foreign, p) }
+	foreign_values_imported(statements, p)
+	/* a call into a compiled module may raise by the library's tag, so that tag is the program's and main catches a
+	   raise left uncaught */
+	if tag_shared or tag_module and m.imported_functions.any(function => function.module.ends_with(MODULE_ENDING)) {
+		raised_tag(p)
+	}
+	shown = statements.drop(#statements - 1).filter(statement => match statement {
+		Prim(operation, given) => Primitive.Shown == text(operation)
+		_ => no
+	})
+	run = Frame()
+	init = function_of(m, [], Code([], dropped(code(Block(statements.take(#statements - #shown)), p, run))), run)
+	exported(m, INIT_EXPORT, FUNCTION_KIND, init)
+	f = Frame()
+	body = instruction(CALL, [init]) + dropped(code(Block(shown), p, f))
+	main_body = if #m.tags + #m.tag_imports == 0 then body else uncaught_ended(body, p)
+	exported(m, MAIN_EXPORT, FUNCTION_KIND, function_of(m, [], Code([], main_body), f))
+	functions_exported(statements, exports, p)
+	values_exported(program, exports, p)
+	any_equality_bodied(p)
+	exported(m, MEMORY_EXPORT, MEMORY_KIND, 0)
+	exported(m, TABLE_EXPORT, TABLE_KIND, 0)
+	started(m)
+	if m.tags { exported(m, RAISED_EXPORT, TAG_KIND, RAISED_TAG) }
+	m
+})
+
+# The program's primitives call these host functions, each listed once in the order met.
+host_calls(program: Node) as list<text> := {
+	hosted = primitives_in(program).filter(operation => PRIMITIVES.has(operation) and is_imported(PRIMITIVES[operation]))
+	(RAISING_CALLS + hosted).unique
+}
+primitives_in(n: Node) as list<text> := match n {
+	Prim(operation, arguments) => [text(operation)] + arguments.flat_map(primitives_in)
+	_ => direct_parts(n).flat_map(primitives_in)
+}
+
+/* What the emitter knows of the whole program: the module, the host functions it imported, and the functions and
+   globals emitted so far, each a Placed */
+class Emission {
+	m: WasmModule
+	# the program's own file, whose functions are emitted, so never kept in place
+	source: text = ""
+	# The imported host functions map name → index.
+	host: map<text, int> = {}
+	functions: map<text, Placed> = {}
+	globals: map<text, Placed> = {}
+	# A value from another module is imported once code reads or sets it (host.wap foreign_placed).
+	foreign_values: list<Node> = []
+	# These functions compile calls to their primitive in place, indexed by function key.
+	in_place: map<text, Node> = {}
+	/* the bodies of the functions of no parameters, `LIMIT := 3`, by their function key: a call of one whose body is a
+	   constant is that constant (functions.wap constant_called) */
+	bodies_of_none: map<text, Node> = {}
+	# The helper functions primitives call map operation → index.
+	helpers: map<text, int> = {}
+	# Globals built once from constant instructions are indexed by those instructions.
+	constants: map<text, int> = {}
+	# The Records the program declares lay out their instances.
+	records: Records = Records()
+	# each variable's writes, by its key, where guards are emitted (core/emit/primitives.wap name_bits)
+	writes: map<text, list<Node>> = {}
+}
+# The layout of a type the program lays out is refused where it has none.
+known_layout(type: Term, p: Emission, at: Node? = ø) as list<int> := known_layout(type, p.m, p.records, at)
+# A constant value is read from the global built with it at start, with one global for equal instructions.
+constant_global(value: Code, p: Emission) as Code := {
+	slot = made_once(p.constants, "${value.instructions}", () => constant_built(p.m, value.type, value.instructions))
+	Code(value.type, instruction(GLOBAL_GET, [slot]))
+}
+# The function being emitted holds its parameters, then its locals, each a Placed numbered as wasm numbers them.
+class Frame {
+	slots: list<Placed> = []
+	parameter_count: int = 0
+	# A function's frame accepts returns; the program's frame does not.
+	function: bool = no
+	# The function's signature gives the layout of its result.
+	signed: list<int> = []
+	# The labels open around the code being emitted have the innermost last.
+	labels: list<Label> = []
+}
+/* A definition where wasm keeps it: its index, the type of its value (a function's result) and, for a function,
+   its parameters' types. Its key is where it was defined: file, line and column. */
+class Placed {
+	key: text
+	index: int
+	type: list<int>
+	parameters: list<list<int>> = []
+	# A frame variable belongs to wasm's locals rather than the module.
+	local: bool = no
+	# the name a program wrote, for a variable a debugger shows; none for a slot the emitter keeps for itself
+	name: text = ""
+	# the most bits the variable holds, as its writes show (core/emit/primitives.wap name_bits); ø until asked
+	bits: int? = ø
+}
+
+/* the code of a kernel form, `last` where it is in the function's last place: its value is the function's, so a call
+   there reuses the caller's frame (wasm return_call) and a function calling itself last runs in constant stack */
+code(form: Node, p: Emission, f: Frame, last: bool = no) as Code := {
+	match form {
+		Block(statements) => block_code(statements, p, f, last)
+		Define(name, parameters, body) => if p.in_place.has(function_key(form)) then Code() else {
+			function_bodied(form, p)
+			Code()
+		}
+		Set(place, value) => if is_foreign_value(form) then Code() else assigned_code(form, place, value, p, f)
+		Call(called, arguments) => call_code(form, called, arguments, p, f, last)
+		Try(body, handler) => try_code(form, body, handler, p, f)
+		If(condition, then_part, else_part) => {
+			condition_code = code(condition, p, f)
+			if_code(form, condition_code, arm_code(then_part, p, f, last), arm_code(else_part, p, f, last), p)
+		}
+		While(condition, body) => while_code(form, condition, body, p, f)
+		For(place, count, body) => for_code(form, place, count, body, p, f)
+		Case(subject, arms) => case_code(form, code(subject, p, f), arms, p, f)
+		Return(value) => return_code(form, value, p, f)
+		Break() => Code(NEVER, instruction(BRANCH, [jump(form, f, Exit)]))
+		Continue() => Code(NEVER, instruction(BRANCH, [jump(form, f, Next)]))
+		List(entries, Curly, separator) => map_code(form, entries, p, f)
+		List(items, Square, separator) => {
+			item = list_item(type_of(form))
+			Code(layout(form, p), list_made(item, items.map(each => code(each, p, f)), p))
+		}
+		Get(subject, key) => {
+			field = place_of(subject, key, p, f)
+			Code(layout(form, p), read_code(field.held, field).instructions)
+		}
+		Record(name, fields, variants) => Code([], [])
+		Key(head, Op.None, List(items, Curly, separator)) => {
+			record = record_named(p.records, type_term(head))
+			instance_code(form, record ?? refused(head, "an instance of a type the program declares no record for"), items, p, f)
+		}
+		Prim(operation, arguments) => {
+			if Primitive.Foreign == text(operation) then foreign_code(form, p, f)
+			else if DataAddress == text(operation) then data_code(form, p)
+			else primitive_code(form, operation, arguments, p, f)
+		}
+		Fn(parameters, body) => function_value_code(form, p, f)
+		Symbol(name) => name_code(form, p, f)
+		Empty => missing_code(form, p)
+		_ => big_literal(form, p) ?? literal(form, p.m) ?? refused(form, "not a kernel form")
+	}
+}
+
+/* Statements run in order, the value the last one's, every other value dropped. The functions the block defines are
+   placed at its start, so a call before a definition's line finds it; a definition emits its body and leaves no value. */
+block_code(statements: list<Node>, p: Emission, f: Frame, last: bool = no) as Code := {
+	for definition in statements.filter(s => s is Define) {
+		if is_in_place(definition) and file_of(defined_name(definition)) != p.source {
+			p.in_place[function_key(definition)] = definition
+		} else { function_placed(definition, p) }
+	}
+	for definition in statements.filter(s => s is Define) {
+		match definition {
+			Define(name, parameters, body) => {
+				if items_of(parameters) is empty { p.bodies_of_none[function_key(definition)] = body }
+			}
+			_ => ø
+		}
+	}
+	codes = (1 to #statements).map(at => {
+		statement = statements#at
+		line_marked(statement, code(statement, p, f, at == #statements and last), p)
+	})
+	if codes is empty { return Code() }
+	Code(codes.last.type, codes[.. #codes - 1].flat_map(dropped) + codes.last.instructions)
+}
+
+# A statement's code starts with its place's mark in a debug build (core/emit/wasm.wap places).
+line_marked(statement: Node, c: Code, p: Emission) as Code := {
+	if p.m.places == ø or c.instructions is empty or line_of(statement) == ø { return c }
+	p.m.places = p.m.places! + [SourcePlace(file_of(statement) ?? p.source, line_of(statement)!)]
+	Code(c.type, [0 - #p.m.places!] + c.instructions)
+}
+
+/* A choice by a condition, yes or no (an i32), of the type typing gives it: with none, each part's value is dropped, as
+   a missing else part's ø is. Where neither part finishes, neither does the choice. */
+if_code(form: Node, condition: Code, then_part: Code, else_part: Code, p: Emission) as Code := {
+	type = typed_layout(form, p)
+	chosen = condition.instructions + IF + block_type(type) + kept(then_part, type) + ELSE + kept(else_part, type) + END
+	finished(Code(if then_part.type == NEVER and else_part.type == NEVER then NEVER else type, chosen))
+}
+/* The body's value, or the handler's when a raise in the body is thrown (kernel-try): the handler's body runs in
+   place, no closure made, its parameter a local of the frame holding the value raised, its text beside it dropped
+     block (done)  block (caught: text, value)  try_table (raise → caught)  body  end  br done  end
+     local.set error  drop  handler  end */
+try_code(form: Node, body: Node, handler: Node, p: Emission, f: Frame) as Code := match handler {
+	Fn(parameters, handling) => {
+		tried = labelled(f, [Other, Other, Caught], () => code(body, p, f))
+		name = declared_name(items_of(parameters)#1)
+		wanted = known_layout(type_of(name), p, form)
+		error = slotted(f, place_key(name), wanted)
+		instead = arm_code(handling, p, f)
+		type = typed_layout(form, p)
+		result_block = block_type(type)
+		catch_opened = BLOCK + raised_block(p)
+		caught = catch_opened + try_table(result_block, raised_tag(p), 0, kept(tried, type)) + instruction(BRANCH, [1]) + END
+		Code(type, BLOCK + result_block + caught + raised_taken(name, wanted, error.index, p, f) + kept(instead, type) + END)
+	}
+	_ => refused(handler, "a Try's handler is a function written in place, `error => …`")
+}
+/* the value raised put in the catch's variable, the text beside it dropped; a catch of a type, `catch (e: text)`, takes
+   only a value of that type and raises any other on to the next catch, as a build keeping values in the memory raises
+   every value but a text on (wiki/Error.md) */
+RAISED_VALUE_SLOT := " raised"
+RAISED_TEXT_SLOT := " raised text"
+raised_taken(name: Node, wanted: list<int>, error: int, p: Emission, f: Frame) as list<int> := {
+	if wanted == raised_values(p).last { return local_set(error) + extra_dropped(p) }
+	if p.m.memory != ø { return instruction(THROW, [raised_tag(p)]) }
+	value = slotted(f, place_key(name) + RAISED_VALUE_SLOT, ANYREF).index
+	said = slotted(f, place_key(name) + RAISED_TEXT_SLOT, text_layout(p.m)).index
+	held = any_held(wanted, name, p)
+	raised_on = local_get(said) + local_get(value) + instruction(THROW, [raised_tag(p)])
+	mismatch_raised = local_get(value) + held.test + I32_EQZ + if_block(raised_on)
+	local_set(value) + local_set(said) + mismatch_raised + local_get(value) + held.taken + local_set(error)
+}
+# the program's code, a raise no Try caught written and the program ended
+uncaught_ended(body: list<int>, p: Emission) as list<int> := {
+	raise_tried = BLOCK + raised_block(p) + try_table(VOID_BLOCK, raised_tag(p), 0, body) + RETURN + END
+	raise_tried + extra_dropped(p) + uncaught(p)
+}
+/* the type of the block a raise is caught into, the values its tag carries; the value on top, dropped where only the
+   text beneath is wanted */
+raised_block(p: Emission) as list<int> := {
+	if #raised_values(p) == 1 then raised_values(p)#1
+	else signed(added_type(p.m, function_type([], raised_values(p))))
+}
+extra_dropped(p: Emission) as list<int> := if #raised_values(p) == 1 then [] else DROP
+# A structured instruction's type is the value it leaves, or none.
+block_type(type: list<int>) as list<int> := if valued(type) then type else VOID_BLOCK
+# A part's code keeps its value when its choice has a type, or drops it when the choice has none.
+kept(part: Code, type: list<int>) as list<int> := if valued(type) then part.instructions else dropped(part)
+arm_code(part: Node, p: Emission, f: Frame, last: bool = no) as Code := {
+	labelled(f, [Other], () => code(part, p, f, last))
+}
+# an ø typing gave an optional reference's type is that reference's null, so no cast makes it one
+missing_code(form: Node, p: Emission) as Code := {
+	type = typed_layout(form, p)
+	if is_reference(type) then Code(type, null_of(heap_of(type))) else missing_value(p.m)
+}
+valued(type: list<int>) as bool := not type is empty and type != NEVER
+
+/* A loop: its condition tested before each run of its body, the loop left when it is no. It has no value.
+     block (exit)  loop (next)  condition, not, br_if exit; body; br next  end  end */
+while_code(form: Node, condition: Node, body: Node, p: Emission, f: Frame) as Code := {
+	finished(Code(if has_fact(form, JUMPS) then NEVER else [], loop_code(form, () => code(condition, p, f).instructions + I32_EQZ, [], body, p, f)))
+}
+# A loop exits when `leaves` gives yes; otherwise `step` and the body run and the loop repeats.
+loop_code(form: Node, leaves: () -> list<int>, step: list<int>, body: Node, p: Emission, f: Frame) as list<int> := {
+	looped(labelled(f, [Exit, Next], () => {
+		left = leaves() + instruction(BRANCH_IF, [jump(form, f, Exit)])
+		Code([], left + step + dropped(code(body, p, f)) + instruction(BRANCH, [jump(form, f, Next)]))
+	}).instructions)
+}
+
+/* A counted loop: the count held in the frame, the place counted up before the body, so `continue` moves on; it has no
+   value */
+for_code(form: Node, place: Node, count: Node, body: Node, p: Emission, f: Frame) as Code := {
+	last = slotted(f, "${place_of_code(form)} count", I64)
+	at = variable_of(place, p, f) ?? added_variable(place, I64, p, f)
+	count_set = code(count, p, f).instructions + local_set(last.index) + i64_const(0) + kept(at) + DROP
+	step_code = fetched(at) + i64_const(1) + I64_ADD + kept(at) + DROP
+	Code([], count_set + loop_code(form, () => fetched(at) + local_get(last.index) + I64_GE_S, step_code, body, p, f))
+}
+
+/* The function left with a value, or with none for a bare return of a function that gives nothing (`return ø` of a
+   function giving P? gives its ø); the code after it never runs */
+return_code(form: Node, value: Node, p: Emission, f: Frame) as Code := {
+	if not f.function { refused(form, "a return leaves a function; the program has none to leave") }
+	given = if value is Empty and not valued(f.signed) then Code() else code(value, p, f, not f.labels.has(Caught))
+	Code(NEVER, given.instructions + RETURN)
+}
+
+/* The helper casting an `any` to a type: the value when it holds one of that type, a plain value taken out of its box,
+   a reference type taking ø too; else a raise naming the type and the place that wanted it. `form` is the code
+   wanting it, whose type names a plain value's box; `name` the type's name. Its locals: 0 the value, 1 the place. */
+ANY_OF_ANOTHER_TYPE := "this any holds a value of another type than the"
+checked_cast(p: Emission, wanted: list<int>, name: text, form: Node) as int := {
+	held = any_held(wanted, form, p)
+	fits = local_get(0) + held.test + if_block(local_get(0) + held.taken + RETURN)
+	signature = [ANYREF, text_layout(p.m)]
+	wrong_type = raised_with("${ANY_OF_ANOTHER_TYPE} ${name} wanted at ", local_get(1), p)
+	added_function(p.m, signature, [wanted], [], fits + wrong_type)
+}
+/* whether an any holds a value of a type, and the code taking it out: a plain value out of its box, a reference type
+   taking ø too; `form` is code whose type names a plain value's box */
+any_held(wanted: list<int>, form: Node, p: Emission) as Held := {
+	if boxed_word(valued_type(form)) == ø then Held(REF_TEST_NULL + heap_of(wanted), REF_CAST_NULL + heap_of(wanted))
+	else held_in_any(valued_type(form)!, form, p)
+}
+# a casting helper's call given the place, one helper for each type, the type's name for the raise
+cast_called(wanted: list<int>, name: text, form: Node, p: Emission) as list<int> := {
+	place_literal = text_literal(place_of_code(form), p.m).instructions
+	place_literal + helper_call(p, "cast to ${wanted} ${name}", q => checked_cast(q, wanted, name, form))
+}
+# The place where code was written has the form file:line:column.
+place_of_code(form: Node) as text := "${file_of(form)}:${line_of(form)}:${column_of(form)}"
+# wasm's structured instructions open these labels around the code being emitted.
+labelled(f: Frame, labels: list<Label>, emit: function) as Code := {
+	f.labels += labels
+	emitted_code = emit()
+	f.labels = f.labels[.. #f.labels - #labels]
+	emitted_code
+}
+# The innermost label of that kind is this many labels out, as br counts.
+jump(form: Node, f: Frame, label: Label) as int := {
+	out = f.labels.reverse.index_of(label)
+	if out == 0 { refused(form, "this jumps out of a loop, and no loop is around it") }
+	out - 1
+}
+
+/* the instructions of code whose value nobody takes
+   (ø, the value of an If's missing else, dropped is no code: a module that never uses ø holds no reference type) */
+dropped(c: Code) as list<int> := {
+	if c.instructions == null_of(ANY_HEAP) then []
+	else c.instructions + (if valued(c.type) then DROP else [])
+}
+
+# Code that never finishes ends unreachable, so wasm types what follows as any.
+finished(c: Code) as Code := if c.type == NEVER then Code(NEVER, c.instructions + UNREACHABLE) else c

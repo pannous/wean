@@ -1,0 +1,46 @@
+/* The linear prover builds proofs of int's laws (linear.wap), each a theorem the kernel checks
+   (notes/OLD/unify-provers.md "Recommended proof route"). An int is the difference of its two counts, so each law becomes
+   an equation or a comparison of counts: the count's add laws regroup the counts' sums, and `difference_parts` regroups
+   the parts of a difference. The laws are declared once, before the prover receives its first goal (goals.wap), so a
+   compile that proves nothing never checks them. */
+
+use kernel.environment
+use kernel.equality
+use prove.integers.proofs
+use prove.integers.counts
+use prove.integers.lean_int
+use prove.integers.bridges
+use prove.integers.difference
+use prove.integers.machine_int
+use extensions.typed_cache
+
+# int's laws are declared once, when core has declared int and the laws have not yet been declared.
+/* int's laws are declared once, when core has declared int and the laws have not yet been declared: read from the
+   declarations a signed certificates file keeps (typed_cache.wap), else built and kept */
+integer_laws_ready(e: Environment) := if e.integers != ø and declaration(e, ZERO_ADD) is ø {
+	kept = kept_declarations()
+	if kept != ø { declarations_unpacked(e, kept!) } else {
+		first = #e.log
+		integer_laws_declared(e)
+		kept_declarations_written(e, first)
+	}
+	bridge = bridge_at(e, (e.integers!).type)!
+	bridge.sound = constant_of(e, EQUALS_SOUND, [])
+	bridge.complete = constant_of(e, EQUALS_COMPLETE, [])
+}
+integer_laws_declared(e: Environment) := {
+	b = building(e)
+	count_bridge_declared(b)
+	int_bridge_declared(b)
+	count_laws_declared(b)
+	division_laws_declared(b)
+	crossed_laws_declared(b)
+	difference_laws_declared(b)
+	rounds_laws_declared(b)
+	sum_laws_declared(b)
+	product_laws_declared(b)
+	order_laws_declared(b)
+	truncated_bounds_declared(b)
+	truth_laws_declared(b)
+	step_laws_declared(b)
+}

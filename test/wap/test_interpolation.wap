@@ -1,0 +1,7 @@
+# wap's texts with holes (wiki/string.md "templates interpolation"), as `wap format` prints them; their values are
+# test/test_interpolation.wap
+use test.check
+use test.wap.scripted
+
+# wap format prints a text with holes as it was written
+format_check("print \"n is \${n + 1}, \\(m)\"", "print \"n is \${n + 1}, \\(m)\"")

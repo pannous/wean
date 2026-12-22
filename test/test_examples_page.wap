@@ -1,0 +1,10 @@
+# the examples of wiki/examples.md: selection, joining lists, a module
+use test.check
+use math
+
+letters = 'abcde'
+check("[] selects from 0", letters[0], 'a')
+check("# selects from 1", letters#4, 'd')
+check("a list and a round list join", [1 2 3] + (4 5), [1, 2, 3, 4, 5])
+check("use math gives sin", sin π/2, 1.0)
+check("a map without commas reads a key", {a:1 b:2}.b, 2)

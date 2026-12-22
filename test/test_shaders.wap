@@ -1,0 +1,24 @@
+/* Shaders through a raw parameter (lib/shaders.wap; wiki/dsl.md "Raw block", wiki/graphics.md): the braced WGSL block
+   is kept as written, a block without an entry of its own is a fragment shader's body, and a pass names its values. */
+use shaders
+use test.check
+
+glow = shader { return vec4f(0.0, 0.0, 1.0 - at.x / 200.0, 1.0) }
+check("a raw block keeps its own operators and words", glow.code.contains("1.0 - at.x / 200.0"), yes)
+check("a block without an entry is a fragment shader's body", glow.code.contains("@fragment"), yes)
+whole = shader { @fragment fn main(@builtin(position) at: vec4f) -> @location(0) vec4f { return vec4f(1.0) } }
+check("a block with its own entry stays as written", whole.code.contains("fn main"), yes)
+first = glow.with({ which: 1 })
+check("a pass names the values of its own", first.values["which"], 1)
+check("and leaves the shader it was made of", #glow.values, 0)
+# where a graphics card can paint, the pixels a shader gives, 0xAARRGGBB
+if gpu_paints() {
+	blue = shader { return vec4f(0.0, 0.0, 1.0, 1.0); }
+	check("a shader renders its pixels", rendered(blue, 2, 1), [0xFF0000FF, 0xFF0000FF])
+	level = shader { return vec4f($levels.y / 255.0, 0.0, 0.0, 1.0); }
+	check("a shader reads a list among its values", rendered(level, 1, 1, { levels: [1, 16] }), [0xFF100000])
+	spots = shader { return vec4f($spots[1].y / 255.0, 0.0, 0.0, 1.0); }
+	check("a shader reads a list of vectors among its values", rendered(spots, 1, 1, { spots: [[1, 2], [3, 16]] }), [0xFF100000])
+	grain = shader { return vec4f(vec3f(hash(vec2f(3.0, 4.0))), 1.0); }
+	check("hash gives a cell the same number each time", rendered(grain, 1, 1), rendered(grain, 1, 1))
+}

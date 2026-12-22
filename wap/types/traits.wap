@@ -1,0 +1,30 @@
+/* The traits wap has words for (wiki/trait.md "Built-in traits"): what a value can do, each a class of the words a
+   type conforms by defining for itself, no claim needed. The table's other traits come when a word of theirs exists. */
+class Equatable { equals(b: Equatable): bool }
+class Orderable { less(b: Orderable): bool }
+class Comparable { compare(b: Comparable): int }
+class Sized { count(): int }
+class Iterable { iterate(): list }
+class Stepping { next() }
+class Addable { add(b: Addable) }
+class Printable { text(): text }
+
+# the order of numbers and texts as Comparable reads it: negative, 0 or positive as a is before, at or after b
+compare(a: int, b: int) as int := order_of(a < b, a > b)
+compare(a: float, b: float) as int := order_of(a < b, a > b)
+compare(a: text, b: text) as int := order_of(a < b, a > b)
+order_of(before: bool, after: bool) as int := if before then (-1) else if after then 1 else 0
+compare(a: codepoint, b: codepoint) as int := ord(a) - ord(b)
+/* a value equals one of its type field by field, cases by tag and fields, lists item by item (core/emit/equality.wap),
+   as `==` compares two values of one type through equals (prelude.wap); a type's own equals is the more specific choice */
+equals(a: T, b: T) as bool := prim tag_equal(a, b)
+/* the order of a type that conforms, through its own compare: `<`, and with it `>`, `<=` and `>=` (prelude.wap),
+   `sorted` and `min`; a type's own `<` is the more specific choice */
+<(a: Comparable, b: Comparable) as bool := compare(a, b) < 0
+# what a type walks as, through its own iterate, as `for` takes it (sugar/loops.wap); a list walks as itself
+iterate(xs: list<T>) as list<T> := xs
+walked(g: Iterable) as list := iterate(g)
+# an iterator walks as what its next() gives until ø (wiki/switch.md): `for x in Countdown(3)`
+walked(g: Stepping) as list := { items = []; item = g.next(); while item != ø { items.add(item!); item = g.next() }; items }
+# x as a value of model's type, checked when the program runs: a trait word's held argument read as its receiver's type
+alike(model: T, x: any) as T := { read: T = x; read }

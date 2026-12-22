@@ -1,0 +1,13 @@
+# wap's match, the refusals a program of checks cannot hold (wiki/pattern-matching.md); the rest is test/test_matching.wap
+use test.check
+use test.wap.scripted
+
+# a variable around the match reads two ways as a pattern's name, compare or take, so it is refused, naming both
+check("a bare name of a variable in a pattern is refused, naming compare and take", lines_with(ran("variable_pattern", "pace = 5\npaced(n: int): int := match n { pace => pace + 1 }\nprint(paced(3))"), "`x if x == pace`, or take the part"), 1)
+# an enum case compares with a value of its own enum: on a value of another type it is refused where it stands
+check("a case as a pattern on a value of another type is refused", lines_with(compiled("case_on_int", "enum Light { red, green }\nshade(n: int): int := match n { red => 1; _ => 2 }\nprint(shade(0))").out, "this pattern can never fit a value of type int"), 1)
+check("a case of another enum as a pattern is refused", lines_with(compiled("case_on_other_enum", "enum Light { red, green }\nenum Mood { calm, red }\nshade(n: Mood): int := match n { green => 1; _ => 2 }\nprint(shade(Mood.calm))").out, "this pattern can never fit a value of type Mood"), 1)
+check("names taking a written row apart are as many as its values", lines_with(compiled("row_arity", "x, y, z = 1, 2\nprint z").out, "3 names take 2 values apart"), 1)
+check("a call giving fewer values than the names taking them apart fails naming both counts", lines_with(ran("call_arity", "divmod(a, b) := return a /! b, a % b\nx, y, z = divmod(17, 5)\nprint z"), "divmod(17, 5) gives 2 values, not 3"), 1)
+check("a type word as a pattern is refused with the test and the name to write instead", ran("type_pattern", "v = \"x\"\nprint(match v { int => \"i\"; _ => \"o\" })").contains("write `if x is int`, or a name for the value"), yes)
+check("a name twice in one pattern is refused, naming compare and take", lines_with(compiled("named_twice", "pair(xs: list<int>) := match xs { [a, a] => \"same\"; _ => \"no\" }\nprint pair([1, 2])").out, "a is named twice in this pattern"), 1)

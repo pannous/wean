@@ -1,0 +1,5 @@
+# lib/native/m.wap (wiki/c.md): libm's C functions through their own module
+use test.check
+use test.wap.scripted
+
+check("libm's C functions come from its own module, use m", ran("libm_module", "use m\nprint(text(ldexp(0.75, 2)) + \" \" + text(hypot(3.0, 4.0)))"), "3 5")

@@ -1,0 +1,234 @@
+/* The matcher runs a compiled Matcher (rules/patterns.wap) against code and binds each hole to the code it takes.
+   It also measures specificity, so the most specific rule of a head wins. It takes a Matcher and Nodes and returns
+   yes or no and the bindings. */
+use core.rules.patterns
+use core.analyze.fits
+use core.analyze.letters
+use core.analyze.types
+use core.parse.operators
+use core.parse.operator_table
+use types.operators
+use core.errors
+use core.stage
+use core.type_notation
+use core.parse.atoms
+use core.language
+use kernel.forms
+use core.bindings
+use core.analyze.declarations
+
+# A literal part of a pattern weighs twice as much as a typed hole in its specificity.
+LITERAL_WEIGHT := 4
+
+/* The matcher checks whether the code fits and binds its holes in `bindings` (a hole met twice must meet equal code).
+   Round brackets around one key or call only group it: `($f: $t)` in a pattern is the key, and code in such brackets is
+   matched as its key; a hole or a sequence still takes the group as written. Brackets around a phrase or a list keep their meaning. */
+matches(m: Matcher, n: Node, bindings: map<text, Node>) as bool := annotated_as(m, n) and match m.test {
+	Test.Hole => hole_matches(m, n, bindings)
+	Test.Sequence => sequence_matches(m, if is_form(m) then call_ungrouped(n) else n, bindings)
+	_ => item_matches(m, grouped_item(n) ?? n, bindings)
+}
+/* A call in round brackets is the call where a pattern asks for a form, `($a + $b)`, whose normalized pattern is the
+   call (rules/patterns.wap normalized); `f(x + 1)` keeps its argument group for `($arguments...)`. */
+is_form(m: Matcher) as bool := {
+	round_phrase = m.bracket == Round and m.separator == Space
+	round_phrase and m.parts is not empty and m.parts#1.test == Test.Literal
+}
+call_ungrouped(n: Node) as Node := match n {
+	List(items, Round, separator) => if #items == 1 and items#1 is Call then items#1 else n
+	_ => n
+}
+# The code must carry each annotation the pattern places before it.
+annotated_as(m: Matcher, n: Node) as bool := {
+	given = annotations_of(n)
+	m.annotations.all(wanted => given.any(said => "${said}" == "${wanted}"))
+}
+item_matches(m: Matcher, n: Node, bindings: map<text, Node>) as bool := match m.test {
+	Test.Literal => same_atom(m, n)
+	Test.Repeat => repeat_matches(m.parts#1, [n], bindings)
+	Pair => match n {
+		Key(left, op, right) => op == m.op and matches(m.parts#1, left, bindings) and matches(m.parts#2, right, bindings)
+		_ => no
+	}
+	_ => refused(n, "this matcher tests no single item")
+}
+
+hole_matches(m: Matcher, n: Node, bindings: map<text, Node>) as bool := {
+	if not of_shape(m, n) { return no }
+	if bindings.has(m.name) { return "${bindings[m.name]}" == "${n}" }
+	bindings[m.name] = taken_by_hole(m, n)
+	yes
+}
+/* A name taken by a declaration hole carries the name of the declaration it denotes, so binding
+   refuses a local that hides that declaration (core/bindings.wap Fact.ReadWith). */
+taken_by_hole(m: Matcher, n: Node) as Node := {
+	if m.stage != DECLARED_STAGE or is_type_hole(m) { return n }
+	declaration = hole_declaration(m, n)!
+	with_fact(if spelling_written(m.type) == CLASS_HOLE then declaration.record! else n, Fact.ReadWith, declaration.definer)
+}
+
+# A literal matcher accepts a word spelled by any of its aliases and any other atom written alike.
+same_atom(m: Matcher, n: Node) as bool := match m.literal {
+	Symbol(name) => match n { Symbol(other) => canonical_word(other) == m.spelled; _ => no }
+	_ => "${n}" == m.spelled
+}
+canonical_word(spelling: text) as text := word_aliased(aliased(spelling, Anywhere))
+
+sequence_matches(m: Matcher, n: Node, bindings: map<text, Node>) as bool := match n {
+	List(items, bracket, separator) => {
+		separated = #m.parts < 2 or #items < 2 or bracket == Bracket.Square or separators_fit(m.separator, separator)
+		bracket == m.bracket and separated and parts_match(m.parts, items_matched(m, items, bracket, separator), bindings)
+	}
+	Empty => EMPTY_GROUPS.contains(m.bracket) and parts_match(m.parts, [], bindings)
+	_ => no
+}
+
+/* A round phrase is one item where the pattern is no phrase, as a call's argument is (rules/lowering.wap arguments_of):
+   `$x.$f($arguments...)` takes `(if c then 2 else 3)` whole; a line of words in braces is one statement where the
+   pattern has one plain hole: `{ print x }` fits `{ $body }`, while `{ red green }` gives `{ $cases... }` two. */
+items_matched(m: Matcher, items: list, bracket: Bracket, separator: Separator) as list := {
+	round_item = bracket == Round and m.separator != Space
+	one_statement = bracket == Curly and #m.parts == 1 and m.parts#1.test == Test.Hole and not m.parts#1.rest
+	if separator == Space and (round_item or one_statement) then [List(items, Bracket.None, separator)]
+	else braced_items(items, bracket)
+}
+# Braces split comma rows into items: `{ A, B⏎ C }` holds three; square brackets keep a row a list.
+braced_items(items: list, bracket: Bracket) as list := {
+	if bracket != Curly then items
+	else items.flat_map(row_items)
+}
+
+/* A group of one item has no separator to compare: `{ x: int }` fits `{ ($f: $t)... ($m := $b)... }`; nor has a list,
+   since `[a b]` and `[a, b]` are one list. */
+separators_fit(wanted: Separator, given: Separator) as bool := {
+	wanted_statements = wanted == Space or STATEMENT_SEPARATORS.contains(wanted)
+	wanted == given or STATEMENT_SEPARATORS.contains(given) and wanted_statements
+}
+
+/* Parts match items in order. A rest hole takes as few items as let the parts after it match, all that
+   remain when it is last: `if $c... then $a...` stops the condition at the first then. A failed try leaves no binding. */
+parts_match(parts: list, items: list, bindings: map<text, Node>) as bool := {
+	if parts is empty { return items is empty }
+	part = parts#1
+	if not part.rest {
+		return items is not empty and matches(part, items#1, bindings) and parts_match(parts[1 ..], items[1 ..], bindings)
+	}
+	known = bindings.keys
+	for taken in 0 to #items {
+		if taken_by(part, items[.. taken], bindings) and parts_match(parts[1 ..], items[taken ..], bindings) { return yes }
+		for name in bindings.keys { if not known.contains(name) { bindings.remove(name) } }
+	}
+	no
+}
+
+taken_by(m: Matcher, items: list, bindings: map<text, Node>) as bool := {
+	if m.test == Test.Repeat then repeat_matches(m.parts#1, items, bindings)
+	else rest_matches(m, items, bindings)
+}
+
+# Each item fits the repeated part on its own; each hole is bound to the sequence of what it matched.
+repeat_matches(part: Matcher, items: list<Node>, bindings: map<text, Node>) as bool := {
+	met: map<text, list<Node>> = {}
+	# Taking no items binds each name to the empty sequence, so a template writes the part no times.
+	for name in names_bound(part) { met[name] = [] }
+	for item in items {
+		own: map<text, Node> = {}
+		if not matches(part, item, own) { return no }
+		for name in own.keys { continued(met, name, [own[name]]) }
+	}
+	for name in met.keys { bindings[name + REST_MARK] = phrase_list(met[name]) }
+	yes
+}
+
+# A matcher binds its holes' names when it fits, with a repetition's names under `$p...`.
+names_bound(m: Matcher) as list<text> := match m.test {
+	Test.Hole => [m.name]
+	Test.Repeat => names_bound(m.parts#1).map(name => name + REST_MARK)
+	_ => m.parts.flat_map(names_bound)
+}
+
+rest_matches(m: Matcher, items: list, bindings: map<text, Node>) as bool := {
+	for item in items { if not of_shape(m, item) { return no } }
+	bindings[m.name] = phrase_list(items)
+	yes
+}
+
+# The code must have the shape a hole asks for.
+of_shape(m: Matcher, n: Node) as bool := {
+	if m.stage == TYPED_STAGE {
+		return if spelling_written(m.type) == VALUE_HOLE then gives_value(n) else fits_type(n, type_term(m.type))
+	}
+	if m.stage == DECLARED_STAGE { return if is_type_hole(m) then is_type_name(m, n) else hole_declaration(m, n) != ø }
+	pattern = m.pattern ?? return of_type(m, n)
+	matches(pattern.matcher, n, {})
+}
+# The code must have the shape named by a hole's type: Symbol, List, Key, Text, Number or Node.
+of_type(m: Matcher, n: Node) as bool := {
+	type = spelling_written(m.type)
+	if m.type == Empty or type == NODE_TYPE { return yes }
+	match type {
+		"Symbol" => n is symbol
+		"List" => n is List
+		"Key" => n is Key
+		"Text" => n is Text
+		_ => n is Number
+	}
+}
+
+is_type_hole(m: Matcher) as bool := spelling_written(m.type) == TYPE_HOLE
+# A type's name is a type word, a class or a type named for another (`type Long = int`) among the declarations in force.
+is_type_name(m: Matcher, n: Node) as bool := {
+	word = spelling_written(n)
+	declared = m.declarations.by_name.get(word) ?? []
+	is_name(n) and (TYPE_WORDS.contains(word) or declared.any(signature => signature.kind == DefinitionKind.Record or universe_level(signature.result) != ø))
+}
+/* A declaration hole asks for the declaration of a function, a test of one
+   value with result bool, or a class; the lookup returns ø when the code is no such name. */
+hole_declaration(m: Matcher, n: Node) as Signature? := {
+	declared = m.declarations.by_name
+	if not is_name(n) or not declared.has(spelling_written(n)) or TYPE_WORDS.contains(spelling_written(n)) { return ø }
+	records = declared[spelling_written(n)].filter(signature => signature.kind == DefinitionKind.Record)
+	if spelling_written(m.type) == CLASS_HOLE {
+		if #records > 1 { refused(n, "${n} names ${#records} classes: rename all but one") }
+		return if records is empty then ø else records#1
+	}
+	/* A type name, a type word or a declared class or record, is a type test, never its conversion called as a
+	   predicate: `x is bool` asks x's type. */
+	if records is not empty { return ø }
+	functions = declared[spelling_written(n)].filter(signature => is_function(signature))
+	is_test = signature => #signature.parameters == 1 and signature.result == BOOL_TERM
+	tests = if spelling_written(m.type) == FUNCTION_HOLE then functions else functions.filter(is_test)
+	if tests is empty then ø else tests#1
+}
+
+# A matcher's rule runs in the latest stage any of its holes asks for: stage 3 on typed code.
+matcher_stage(m: Matcher) as int := {
+	if m.test == Test.Hole then m.stage
+	else m.parts.map(matcher_stage).fold(SHAPE_STAGE, (a, b) => max(a, b))
+}
+
+/* A pattern's literal part and each annotation it asks for count twice a typed hole, as each fits one
+   node, a type many; a hole of any value, `$x: value`, or of a type over letters, `$x: T?`, counts half a typed one;
+   brackets count as a typed hole, a rest hole in them nothing, so `@protocol Record($b, $f, [])` (14) beats
+   `Record($b, [$f...], [])` (12); a hole written again counts as a typed hole, as it narrows what the first took but
+   names no node, so `If($a: Prop, $a, $b)` (10) yields to `If($a: Prop, $b, True())` (12). */
+specificity(m: Matcher) as int := weight(m) + LITERAL_WEIGHT ÷ 2 * repeats(hole_matchers(m).map(hole => hole.name))
+weight(m: Matcher) as int := LITERAL_WEIGHT * #m.annotations + match m.test {
+	Test.Literal => LITERAL_WEIGHT
+	Test.Hole => {
+		word = spelling_written(m.type)
+		if m.type == Empty or word == NODE_TYPE then 0
+		else if word == VALUE_HOLE or m.stage == TYPED_STAGE and has_letters(type_term(m.type)) then 1
+		else 2
+	}
+	_ => 2 + m.parts.map(weight).sum()
+}
+hole_matchers(m: Matcher) as list<Matcher> := if m.test == Test.Hole then [m] else m.parts.flat_map(hole_matchers)
+/* Where the one item a rule rewrites among others stands, X of `{ $before...; X; $after... }`: the count of the items
+   before it. Rules at different items are no tie, as each rewrites its own. */
+item_place(m: Matcher, bindings: map<text, Node>) as int := {
+	if #m.parts == 3 and m.parts#1.rest and m.parts#3.rest { return #direct_parts(bindings.get(m.parts#1.name) ?? Empty) }
+	m.parts.map(part => item_place(part, bindings)).sum()
+}
+# Count the names that repeat an earlier name.
+repeats(names: list<text>) as int := #names - #names.unique()

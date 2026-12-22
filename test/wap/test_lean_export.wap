@@ -1,0 +1,23 @@
+# what the kernel accepted, written as Lean by `wap verify --lean` and checked again by an installed Lean
+# (wiki/proof.md "Checking proofs", "A second opinion"; user 2026-11-30): Lean is a checker of the test, never a dependency of wap
+use test.check
+use test.wap.scripted
+use process
+
+NO_LEAN := "no lean on PATH, the checker these lines call"
+# what Lean says of the export of a program's kernel environment: accepted, or its errors
+lean_said(name: text, program: text): text := {
+	exported = absolute_path(staged(name + ".lean"))
+	door = door_ran(door_module(), name, program, ["--lean", exported])
+	if not exists(exported) { return door.out }
+	checked = try run(["lean", exported], merged: yes) catch e { return NO_LEAN }
+	if checked.status == 0 then "accepted" else checked.out
+}
+
+check("a law proved by computing is accepted by Lean", lean_said("four", "law four: 2 + 2 == 4 := refl"), "accepted")
+check("a law proved for every value of its parameter is accepted by Lean", lean_said("add_zero", "law add_zero_right(n: nat): Equal(nat, add(n, 0), n)\n"), "accepted")
+# Source: wiki/type.md (a class holding its own type, a function type): Lean reads their fields as wap's kernel does
+check("a law over a field of a class that holds its own type is accepted by Lean", lean_said("own_type_field", "class Tree { left: Tree?; v: int }\nlaw valued(t: Tree?): Tree(t, 2).v == 2 := refl"), "accepted")
+check("a law over a class with a function field is accepted by Lean", lean_said("function_field", "class rule {apply: (int) -> int; weight: int}\nlaw weighed: rule((n: int) => n, 2).weight == 2 := refl"), "accepted")
+check("a law over a field of a class that holds a map of itself is accepted by Lean", lean_said("own_map_field", "class Folder { inner: map<int, Folder>; size: int }\nlaw sized(m: map<int, Folder>): Folder(m, 2).size == 2 := refl"), "accepted")
+check("nested applications and a nullary function export to Lean", lean_said("nested_calls", "seven(): nat := 7\ncombine(a: nat, b: nat): nat := a * 10 + b\nlaw nested: combine(combine(1, 2), seven()) == 127 := refl"), "accepted")

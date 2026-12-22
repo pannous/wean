@@ -1,0 +1,75 @@
+# wap's texts compared and joined (wap/types/prelude.wap; wiki/text.md): `==` and `!=` compare the characters, `+`
+# joins two texts
+use test.check
+
+warp_name = "warp"
+check("texts are equal by their characters", warp_name == "wa" + "rp", yes)
+check("texts of other characters or lengths differ: \"warp\" != \"wasp\"", "warp" != "wasp", yes)
+check("texts of other characters or lengths differ: \"warp\" == \"war\"", "warp" == "war", no)
+greeting(name: text) := "Hello, " + name + "!"
+check("two texts joined", greeting("wap"), "Hello, wap!")
+# a one-character text is a character (wiki/char.md), and a character is a text wherever one is wanted
+greet() := "x"
+check("a character given where a text is wanted: greet()", greet(), "x")
+check("a character given where a text is wanted: \"a\" + greet()", "a" + greet(), "ax")
+code_of(c: codepoint): int := prim i64.extend_i32_u(c)
+char_of(n: int): codepoint := prim i32.wrap_i64(n)
+byte_count_of(t: text): int := prim array.len(t)
+byte_of(t: text, at: int): int := prim array.get_u(t, at)
+check("a text's bytes and characters' codes by primitives", "${code_of(char_of(97))} ${byte_count_of("é")} ${byte_of("ab", 1)} ${bytes_between("hello", 1, 4)}", "97 2 98 ell")
+check("int of a text of decimal digits, a leading - its sign: int(\"-42\") + 1", int("-42") + 1, -41)
+check("int of a text of decimal digits, a leading - its sign: int(\"7\")", int("7"), 7)
+# wiki/in.md: `"ell" in "hello"` is yes, a text in a text as an item in a list
+check("a text or a char in a text: \"ell\" in \"hello\"", "ell" in "hello", yes)
+check("a text or a char in a text: \"x\" in \"hello\"", "x" in "hello", no)
+check("a text or a char in a text: 'e' in \"hello\"", 'e' in "hello", yes)
+# wiki/text.md "Embedded files": `embedded("file")` is the file's bytes, read when the program is compiled
+check("a file embedded when the program is compiled", "check(name: text" in embedded("check.wap"), yes)
+# a text and an int join in either order, a text spelling a number too, with a note (wiki/string.md "text + anything",
+# user 2026-11-22)
+check("a text and an int join in either order: 1 + \"xy\"", 1 + "xy", "1xy")
+check("a text and an int join in either order: \"a\" + 3", "a" + 3, "a3")
+check("a text that spells a number joins as a text: 1 + \"2\"", 1 + "2", "12")
+check("a text that spells a number joins as a text: \"3\" + 3", "3" + 3, "33")
+# a list's texts joined, the separator between each two (wiki/argument.md `parts.join(" ")`)
+check("a list's texts joined with a separator", ["a", "b", "c"].join(", "), "a, b, c")
+check("a list's numbers joined as their texts", [1, 2].join(" "), "1 2")
+# a text's character by its place, counted from 1, in any order and across texts (wiki/text.md `"abc"#2` is "b")
+check("characters by their places, read out of order and from two texts", "héllo"#5 + "wörld"#2 + "héllo"#2 + "héllo"#1, "oöéh")
+# a long text's characters read back and forth, and its count asked again (wiki/text.md `"abc"#2` is "b")
+long = "é" + "abcdefghij" * 10 + "ö"
+check("a long text's characters by their places, read forward, back and forward again", long#102 + long#101 + long#2 + long#1 + long#102, "öjaéö")
+check("a long text's count, asked twice", "${#long} ${#long}", "102 102")
+# a constant interpolated in another text (wiki/String.md): the two texts joined
+MARK := "·"
+check("a text constant interpolated in another: \"${MARK}False\"", "${MARK}False", "·False")
+# a slice of a text shares its characters, never copied (wiki/string.md "Slices"): what a program sees is a copy's
+line = "hello, wide world"
+word = line[7 .. 11]
+check("a slice is the text of its characters", word, "wide")
+check("a slice equals a fresh text of the same characters", word == "wi" + "de", yes)
+check("a slice of a slice", word[1 .. 3], "id")
+check("a character of a slice by place", word#2, "i")
+check("slices joined", line[0 .. 5] + line[11 ..], "hello world")
+check("a slice is found as a map's key", { "wide": 1 }.get(word) ?? 0, 1)
+check("the text a slice is cut from is unchanged", line, "hello, wide world")
+check("a slice's count", #word, 4)
+check("a part split from a text", "a,bc,def".split(",")#3, "def")
+check("a text trimmed", "  wide  ".trim(), "wide")
+check("a slice interpolated in a text", "<${word}>", "<wide>")
+check("a slice of a text of multi-byte characters", "größer"[1 .. 4], "röß")
+whole = "ab" + "cd"
+part = whole[1 .. 3]
+unshare(whole)
+check("a text unshared from a slice of it reads the same, as does the slice", whole + part, "abcdbc")
+
+# a text's code points read twice are its own each time: a list one caller changed leaves the next read as it was
+mixed = "aé" + "b"
+first = mixed.codepoints
+first.add(codepoint(1))
+check("code points read again are the text's", mixed.codepoints, [97, 233, 98])
+check("the list a caller changed has its own items", first, [97, 233, 98, 1])
+check("the characters of a text read twice", mixed.chars + mixed.chars, ["a", "é", "b", "a", "é", "b"])
+check("a text reversed after its code points were read", mixed.reverse, "béa")
+check("a character by place after its code points were read", mixed#2, "é")
+check("a text and a float join in either order", "a" + 2.5 + " " + (1.5 + "x"), "a2.5 1.5x")

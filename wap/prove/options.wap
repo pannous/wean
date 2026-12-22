@@ -1,0 +1,64 @@
+/* wap verify takes arguments (notes/theory.md "The door"): the wap folder it reads the language from, given as
+   `--tree <root>`, a wap tree whose wap/ it is, or `--seed <folder>`, a seed folder that holds the same, wherever it
+   stands; and the programs, one for a door that reads one. It refuses anything else with the usage. */
+use core.pipeline
+use extensions.options
+
+# A door exits with this status when a verdict fails, a fix is refused, or a word is unread.
+FAILED_EXIT := 1
+# An option starts with this mark; a program's path never does.
+OPTION_MARK := "--"
+# The folder named by an option contains wap's sources in this folder.
+WAP_IN_TREE := "wap"
+# A tree keeps what a door builds for its next run in this folder, never among its sources.
+DATA_IN_TREE := "data"
+# where a door keeps what it builds for its next run: the seed folder it reads, or the data folder of the tree it reads
+class DoorKept { folder: text = "" }
+DOOR_KEPT: DoorKept = DoorKept()
+NO_TREE := "the theory needs ${CommandOption.Tree} <wap tree> or ${CommandOption.Seed} <seed folder>"
+class DoorArguments {
+	wap_folder: text
+	programs: list<text>
+	module: text = ""
+	strict: bool = no
+	built: text = ""
+	lean: text = ""
+	certificates: bool = no
+	certify: text = ""
+	signed: list<text> = []
+	again: bool = no
+	used: text = ""
+	certified: bool = no
+	costs: bool = no
+}
+# the options a door takes alone, without a value
+DOOR_FLAGS: list<CommandOption> = [Strict, Certificates, Again, Certified, StageCosts]
+door_arguments(given: list<text>) as DoorArguments := {
+	flagged = (flag: CommandOption) => given.contains(flag as text)
+	module = option_taken(given.filter(word => not DOOR_FLAGS.any(flag => flag == word)), [CommandOption.Module])
+	built = option_taken(module.rest, [Built])
+	lean = option_taken(built.rest, [Lean])
+	certify = option_taken(lean.rest, [Certify])
+	used = option_taken(certify.rest, [Used])
+	signed = options_taken(used.rest, Signed)
+	folder = wap_folder_taken(signed.rest, NO_TREE)
+	DoorArguments(folder.value, folder.rest, module.value, flagged(Strict), built.value, lean.value, flagged(Certificates), certify.value, signed.values, flagged(Again), used.value, flagged(Certified), flagged(StageCosts))
+}
+/* The arguments name a wap folder, a tree's wap/ by `--tree <root>` or a seed by `--seed <folder>`. The remaining
+   arguments cannot be options; the tool reports its usage otherwise. */
+wap_folder_taken(given: list<text>, usage: text) as Taken := {
+	folder = option_taken(given, [Tree, Seed])
+	if folder.value == "" { raise NO_TREE }
+	stray = folder.rest.find(word => word.starts_with(OPTION_MARK))
+	if stray is not ø { raise "${stray!} is no option: ${usage}" }
+	tree = given.contains(Tree as text)
+	DOOR_KEPT.folder = if tree then in_folder(folder.value, DATA_IN_TREE) else folder.value
+	Taken(if tree then in_folder(folder.value, WAP_IN_TREE) else folder.value, folder.rest)
+}
+# A door that reads one program takes this program from the arguments.
+door_program(arguments: DoorArguments) as text := {
+	if #arguments.programs != 1 {
+		raise "a theory door takes one program besides ${CommandOption.Tree} <wap tree>, not: ${arguments.programs.join(" ")}"
+	}
+	arguments.programs#1
+}

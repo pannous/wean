@@ -1,0 +1,30 @@
+/* The library a program is bound in (core/pipeline.wap library_code_of) contains the bound types module except its
+   functions. Typing binds each function when it first reaches it, so a program binds only the functions it calls.
+   Input: the lowered types; output: its statements, the unbound functions (Fact.Unbound), and their binding scope. */
+use folder
+use core.stage
+use core.bindings
+use kernel.forms
+
+class Library { code: Block; scopes: map<text, Scope>; signatures: list<Signature> = [] }
+/* A library module is bound except for its functions, which typing binds in the module's scope when it reaches them.
+   The scope is kept for each file the module's statements come from, including the files it includes. */
+library_bound(library: Block, modules: list<Module>, types: list<Signature> = []) as Library := costed(Stage.Bind, () => {
+	known = identified_program(library, types, modules)
+	scopes: map<text, Scope> = {}
+	for statement in known.statements { scopes[file_of(statement) ?? ""] = known.scope }
+	Library(finished(known, statements_computed(known.statements).map(statement => if statement is Define then with_fact(statement, Fact.Unbound, True) else bound(statement, known.scope, PROGRAM_DEPTH))), scopes)
+})
+# A program's statements have their defining names identified and a scope to bind in.
+class Identified { code: Node; statements: list<Node>; scope: Scope; ids: Definers }
+identified_program(program: Block, types: list<Signature>, modules: list<Module>, standard: map<text, list<text>> = {}) as Identified := {
+	clashes_refused(modules)
+	ids = definers_of(program)
+	identified = definers_identified(program, ids)
+	statements = statements_in(identified)
+	Identified(identified, statements, block_scope(identified, statements, scope_around(types, modules, standard), PROGRAM_DEPTH), ids)
+}
+# The program contains these statements, with its late reads checked and its definers counted.
+finished(known: Identified, statements: list<Node>) as Node := with_definers(late_reads_checked(refitted(Block(statements), known.code)), known.ids)
+# Typing binds a library function in the library's scope when it reaches it; any other definition stays as it is.
+reached_bound(define: Node, scopes: map<text, Scope>) as Node := if fact_of(define, Fact.Unbound) == True then bound(with_fact(define, Fact.Unbound, False), (scopes.get(file_of(define)!) ?? raise "no scope for ${file_of(define)!} among ${scopes.keys.join(', ')}"), PROGRAM_DEPTH) else define

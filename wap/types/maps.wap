@@ -1,0 +1,149 @@
+/* The types module's map words (AGENTS.md "Layers"): a map<K, V> holds keys and values in two lists, with each entry
+   the same place in both, in the order the keys were set; a map of more than a few keys also holds slots, a table of
+   their places by hash, so it can find a key without searching them all (core/emit/values.wap map_parts). */
+
+# A map with more keys than this finds them by hash. A smaller map searches them in order.
+INDEXED_FROM := 8
+# an odd multiplier (2³² over the golden ratio) and the shift folding its high bits down, so ids given out in order
+# spread over a map's slots instead of filling one run of them
+SLOT_SPREAD := 2654435769
+SLOT_FOLD := 16
+
+/* held_keys, held_values and held_slots of list_items.wap, the list file a build may swap, give a map's keys,
+   values and slots without copying them. Each entry has the same place in the keys and values.
+   key_place finds a key's place among a map's keys, counting from 1, or returns 0 when the map lacks it. It searches
+   slots from the key's hash up to an empty slot. A small map searches keys in order, as does a literal with many keys
+   until a key is set, so a read never writes into the map (wiki/effect.md State). */
+key_place(m: map<K, V>, key: K) as int := {
+	keys = held_keys(m)
+	slots = held_slots(m)
+	if slots is empty { return keys.index_of(key) }
+	at = slot_of(key, #slots)
+	place = slots[at]
+	while place != 0 {
+		if keys#place == key { return place }
+		at = (at + 1) & (#slots - 1)
+		place = slots[at]
+	}
+	0
+}
+/* a key's hash, a slot of a table of that size: a text's by its bytes, an int's by itself, a list of ints' by its items,
+   and any other key's by its text.
+   A power-of-two size, as in a map's slots, keeps the low bits to find the remainder without dividing. */
+hashed(t: text, size: int) as int := {
+	low = if size > 1 and (size & size - 1) == 0 then size - 1 else 0
+	hash = 0
+	for at in (0) .. byte_count(t) {
+		next = hash * 31 + byte_at(t, at)
+		hash = if low > 0 then next & low else next % size
+	}
+	hash
+}
+hashed(n: int, size: int) as int := (n % size + size) % size
+hashed(xs: list<int>, size: int) as int := xs.fold(0, (hash, x) => hashed(hash * 31 + x, size))
+hashed(key: T, size: int) as int := hashed(text(key), size)
+# a key's slot in a map's power-of-two table: an int's spread, any other key's hash
+slot_of(n: int, size: int) as int := word_and(high_folded(word_product(n, SLOT_SPREAD), SLOT_FOLD), size - 1)
+slot_of(key: T, size: int) as int := hashed(key, size)
+/* A map with this many keys holds no slots for a few keys, or a power of two at least twice the count, so that
+   the slots follow from the keys alone. */
+slots_wanted(count: int) as int := {
+	if count <= INDEXED_FROM { return 0 }
+	size = 2 * INDEXED_FROM
+	while size < 2 * count { size *= 2 }
+	size
+}
+/* The map's slots follow its keys after an addition or removal: the last key is placed if the table keeps
+   its size after an addition; otherwise every key is placed anew. */
+reslotted(m: map<K, V>, added: bool) := {
+	keys = held_keys(m)
+	slots = held_slots(m)
+	size = slots_wanted(#keys)
+	if added and size > 0 and size == #slots { key_slotted(slots, keys, #keys) } else {
+		while #slots > size { slots.pop() }
+		for at in (0) .. #slots { slots[at] = 0 }
+		while #slots < size { slots.add(0) }
+		if size > 0 { for place in 1 to #keys { key_slotted(slots, keys, place) } }
+	}
+}
+# Write a key's place in the first empty slot from its hash onward.
+key_slotted(slots: list<int>, keys: list<K>, place: int) := {
+	at = slot_of(keys#place, #slots)
+	while slots[at] != 0 { at = (at + 1) & (#slots - 1) }
+	slots[at] = place
+}
+# Show a map in wap notation, with entries in braces and each value shown by its own show: `show({a: "x"})` is {a: "x"}.
+show(m: map<K, V>) as text := "{" + keys(m).map(key => text(key) + ": " + show(m#key)).join(", ") + "}"
+# Two maps are equal when they hold the same keys, each with an equal value, in any order.
+==(a: map<K, V>, b: map<K, V>) as bool := #a == #b and held_keys(a).all(key => b.has(key) and a#key == b#key)
+# A map's count is its number of entries: `#{"a": 1, "b": 2}` is 2.
+#(m: map<K, V>) as int := #held_keys(m)
+/* A map's count of entries and first value are words: `m.count` and `m.first`. A key of either name
+   reads as `m#"count"` (wiki/map.md). */
+count(m: map<K, V>) as int := #m
+# A map is empty when it has no keys, as with a list: `{} is empty`, and `if {}` takes the else branch.
+empty(m: map<K, V>) as bool := empty(held_keys(m))
+first(m: map<K, V>) as V := held_values(m)#1
+# Read a map's value by its key: `m["a"]`, `m.a`. A missing key raises an error.
+#(m: map<K, V>, key: K) as V := {
+	at = key_place(m, key)
+	if at == 0 { raise "this map has no such key" }
+	held_values(m)#at
+}
+/* Set a key's value with `set v of: m key: k`, as `m#k = v` and `m["a"] = 1` do: change the value of an existing key,
+   or add the key and value at the end. */
+set(to: V, of: map<K, V>, key: K) := {
+	at = key_place(of, key)
+	values = held_values(of)
+	if at == 0 {
+		held_keys(of).add(key)
+		values.add(to)
+		reslotted(of, yes)
+	} else { values[at - 1] = to }
+}
+# Return a new list of the map's keys in the order they were set: `{a: 1, b: 2}.keys()` is ["a", "b"].
+keys(m: map<K, V>) as list<K> := copy(held_keys(m))
+# `for` walks a map's keys: `for key in {a: 1, b: 2}` walks "a" and "b" (wiki/inventions.md).
+walked(m: map<K, V>) as list<K> := held_keys(m)
+# `for key, value in` walks the map itself, whose walk is its keys: `for key, value in {a: 1}` walks "a" with 1.
+pairs(m: map<K, V>) as map<K, V> := m
+# Return a new list of the map's values in key insertion order: `{a: 1, b: 2}.values()` is [1, 2].
+values(m: map<K, V>) as list<V> := copy(held_values(m))
+# Check whether a map holds a key.
+has(m: map<K, V>, key: K) as bool := key_place(m, key) > 0
+# Check whether a map holds a key, as in `"a" in {a: 1}`.
+in(key: K, m: map<K, V>) as bool := m.has(key)
+# Return a key's value, or ø when the map holds none: `{a: 1}.get("b") ?? 0` is 0.
+get(m: map<K, V>, key: K) as V? := {
+	at = key_place(m, key)
+	if at > 0 then held_values(m)#at else ø
+}
+# Remove a key and its value from a map, keeping the others in order. A missing key leaves the map unchanged.
+remove(m: map<K, V>, key: K) := {
+	at = key_place(m, key)
+	if at > 0 {
+		held_keys(m).remove_at(at - 1)
+		held_values(m).remove_at(at - 1)
+		reslotted(m, no)
+	}
+}
+
+/* Python's dict words (wiki/list.md "Python's words"): `m.pop("a")` removes a key and returns its value, raising
+   an error if it is missing; `m.update(n)` sets each of n's keys to its value in m; `m.setdefault("a", 0)` returns
+   a key's value, first giving it the default when m lacks the key. */
+pop(m: map<K, V>, key: K) as V := {
+	value = m#key
+	m.remove(key)
+	value
+}
+update(m: map<K, V>, from: map<K, V>) := { for key in keys(from) { m#key = from#key } }
+# Return a new map with the same entries, which grows independently of the first, as a list's copy does.
+copy(m: map<K, V>) as map<K, V> := {
+	out: map<K, V> = {}
+	out.update(m)
+	out
+}
+setdefault(m: map<K, V>, key: K, default: V) as V := {
+	if not m.has(key) { m#key = default }
+	m#key
+}

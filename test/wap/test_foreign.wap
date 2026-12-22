@@ -1,0 +1,6 @@
+# lib/foreign.wap (wiki/c.md): the program's side of the C functions it calls
+use test.check
+use test.wap.scripted
+
+# a function of the program reads a value of the library before any C call gave it one (warp-interviewer 2026-11-22)
+check("a function reads the library's value of the C calls' out-pointers", ran("library_value", "use foreign\nf() := c_outs\nprint(text(f()))"), "0")

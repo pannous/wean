@@ -1,0 +1,7 @@
+# wiki/indexing.md "index or position?": what find does without a wanted type, a compile error that needs a program of
+# its own (test/test_indexing_wanted.wap holds the lines that run)
+use test.check
+use test.wap.scripted
+
+untyped := ran("find_untyped", "x = find \"b\" in: \"abc\"\nprint x")
+check("an untyped find is an ambiguity error naming both readings", [untyped.contains("index"), untyped.contains("position")], [yes, yes])

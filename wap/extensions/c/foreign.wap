@@ -1,0 +1,97 @@
+# A C function as lib writes it, the function as C has it, `strlen(s: text): i64 from 'c'` (lib/c.warp): a function
+# whose body calls the library's import (extensions/c/functions.wap describes it for the native warp), a text passed as
+# its C copy and a text given back copied from C (lib/foreign.wap). C's numbers are the program's: an int of any width, a
+# handle a C pointer held as the number of the run it crosses as (lib/foreign.wap c_handle_of), a double a float, and a float written f32 crosses as C's float, a bool as C's int;
+# an out-pointer (`out`, `sqlite3 **`) no argument but a slot C fills, the first one's pointer a handle result;
+# a list of texts (`texts`) C's NULL-ended `char *[]`; a u32 C's unsigned int; an `owned_text` result a `char *` the
+# caller owns, read back as a text, then freed; a list of bytes (`bytes`) a pointer to their copy, its count the
+# `length` parameter after it, and a `bytes` result a pointer to a length and the bytes, a text, freed; `40⋅byte` a
+# struct of 40 bytes at a handle, given by value (wgpu's callback infos); a typed list (`list<float32>`) a pointer to its
+# items packed at their width, as C reads an array of them, C's writes into them seen once the call returns, its byte
+# count the `length` after it; `void` is ø.
+rule ($name($parameters...): ø from $library) => ($name((c_parameter $parameters)...) := { c_outer = c_call_started(); prim foreign((c_library $library), (c_import_name $name [$parameters...] $library), (c_passed $parameters)...); (c_returned $parameters)...; c_call_ended(c_outer) })
+rule ($name($parameters...): $result from $library) => ($name((c_parameter $parameters)...): (c_type $result) := { c_outer = c_call_started(); c_value: (c_type $result) = c_back $result (prim foreign((c_library $library), (c_import_name $name [$parameters...] $library), (c_passed $parameters)...)); (c_returned $parameters)...; c_call_ended(c_outer); c_value })
+# The import's name is the C name followed by marks that the hosts read (extensions/native/host_words.wap, glue.awk): a
+# struct given by value last, `40⋅byte`, placed as C passes such a struct; Device for a function that opens a window or
+# a sound device, `@Device InitWindow(…): void from 'raylib'` (wiki/c.md), refused under --no-window.
+rule c_import_name $name [$before..., ($parameter: $size * byte)] $library => "$name $size*byte"
+rule c_import_name $name $parameters (device $library) => "$name Device"
+rule c_import_name $name $parameters $library => "$name"
+# (the annotation held with the library, where the import's name is written; void's line too, which a plain line of
+# void matches as closely)
+rule (@Device $name($parameters...): ø from $library) => ($name($parameters...): ø from (device $library))
+rule (@Device $name($parameters...): $result from $library) => ($name($parameters...): $result from (device $library))
+rule c_library (device $library) => $library
+rule c_library $library => $library
+# A parameter's type is read as a word: `$parameter: text` in a pattern is a hole for code of type text.
+rule c_parameter ($parameter: $type) => c_kept $type $parameter
+rule c_kept out $parameter => ()
+rule c_kept length $parameter => ()
+rule c_kept bytes $parameter => ($parameter: list<int>)
+rule c_kept ($size * byte) $parameter => ($parameter: int)
+rule c_kept list<$type> $parameter => ($parameter: list<$type>)
+rule c_kept $type $parameter => ($parameter: (c_type $type))
+rule c_passed ($parameter: $type) => c_argument $type $parameter
+# After the call, a typed list holds what C wrote into its items.
+rule c_returned ($parameter: $type) => c_given_back $type $parameter
+rule c_given_back list<$type> $parameter => items_returned($parameter)
+rule c_given_back $type: class $parameter => c_record_read $type $parameter
+rule c_record_read Record($name, [$fields...], $cases) $parameter => { c_record_returned(); (c_field_back (c_field $parameter $fields))... }
+rule c_field_back $place => ($place = item_found($place, c_field_next(value_bytes($place))))
+# Other C types need no readback: a shape-stage catch-all would take precedence over the class declaration rule.
+rule c_given_back out $parameter => ()
+rule c_given_back length $parameter => ()
+rule c_given_back bytes $parameter => ()
+rule c_given_back ($size * byte) $parameter => ()
+rule c_given_back texts $parameter => ()
+rule c_given_back text $parameter => ()
+rule c_given_back f32 $parameter => ()
+rule c_given_back f64 $parameter => ()
+rule c_given_back bool $parameter => ()
+rule c_given_back handle $parameter => ()
+rule c_given_back i32 $parameter => ()
+rule c_given_back i64 $parameter => ()
+rule c_given_back u32 $parameter => ()
+rule c_argument out $parameter => c_out()
+rule c_argument length $parameter => c_bytes_count
+rule c_argument bytes $parameter => c_bytes($parameter)
+rule c_argument ($size * byte) $parameter => c_struct(c_pointer_of($parameter), $size)
+rule c_argument list<$type> $parameter => c_items($parameter)
+rule c_argument texts $parameter => c_texts($parameter)
+rule c_argument text $parameter => c_text($parameter)
+rule c_argument f32 $parameter => float32($parameter)
+rule c_argument bool $parameter => c_flag($parameter)
+rule c_argument handle $parameter => c_pointer_of($parameter)
+# A record (a class's instance) crosses as a pointer to its fields laid out as a C struct. The program sees C's writes
+# to the fields once the call returns (lib/foreign.wap c_record_started).
+rule c_argument $type: class $parameter => c_record_laid $type $parameter
+rule c_record_laid Record($name, [$fields...], $cases) $parameter => { c_record_started([(value_bytes(c_field $parameter $fields))...]); (c_field_placed(c_field $parameter $fields))...; c_record_address() }
+rule c_field $parameter ($field: $type) => $parameter.$field
+rule c_field $parameter ($field = $default) => $parameter.$field
+rule c_argument i32 $parameter => $parameter
+rule c_argument i64 $parameter => $parameter
+rule c_argument u32 $parameter => $parameter
+rule c_argument f64 $parameter => $parameter
+rule c_type text => text
+rule c_type texts => list<text>
+rule c_type bytes => text
+rule c_type f64 => float
+rule c_type f32 => float
+rule c_type bool => bool
+rule c_type i32 => int
+rule c_type u32 => int
+rule c_type owned_text => text
+rule c_type i64 => int
+rule c_type handle => int
+# A class's instance is written as itself; a C type that no rule accepts is refused as an unknown name.
+rule c_type $type: class => c_record_name $type
+rule c_record_name Record($name, $fields, $cases) => $name
+rule c_back text $call => c_text_from($call)
+rule c_back i32 $call => c_number($call)
+rule c_back u32 $call => c_unsigned($call)
+rule c_back owned_text $call => c_owned_text($call)
+rule c_back f32 $call => c_double($call)
+rule c_back bool $call => c_bool($call)
+rule c_back bytes $call => c_counted_text($call)
+rule c_back handle $call => c_handle_of(c_handle($call))
+rule c_back $type $call => $call

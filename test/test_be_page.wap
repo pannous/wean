@@ -1,0 +1,5 @@
+# the examples of wiki/be.md, each as the page writes it
+use test.check
+
+squared be it * it
+check("be is another word for :=", squared 3, 9)

@@ -1,0 +1,43 @@
+# The standard module exact_reals: `use exact_reals`, every equality decided: exact reals as a field closed under
+# roots and powers of ℯ, the decided core of lib/reals.wap, which adds every function value pragmatically (Lean twin:
+# Hyper/RealClosure.lean; why == is right: notes/exact-reals-proof.md). A Real is a fraction of two sums of terms
+# c·√r·π^a·ℯ^x·α^k…: c a rational of lib/exact.wap, r a whole radicand without square factors, a a rational power of
+# π, x any Real, and α a root: a real root of a polynomial over the reals made before it, the one its polynomial has
+# between two rational bounds. exact_pi, exact_tau and exact_e are π, τ and ℯ, real(n) and real(x) make one of an int
+# or an Exact. + - * / and whole powers ^ stay exact: √3 * √3 is 3, π/2 stays π/2, (√2 + √3)² is 5 + 2√6,
+# 1 / (1 + π) stays 1/(1 + π). √x and root(x, k) take any root of any real: √(1 + √2) is a root of y² - (1 + √2), and
+# its square is 1 + √2 again; x ^ (p/k) is root(x, k) ^ p. exp(x) and exact_e ^ x are ℯ^x for every real x: ℯ^√2,
+# ℯ^π, ℯ^(ℯ^√2).
+# == is decided, never guessed: by Schanuel's theorem π and the ℯ^x of different x satisfy no equation, so
+# sums of different terms differ, and a root is zero in a sum exactly where the greatest common divisor of the sum and
+# the root's polynomial has the root (notes/exact-reals-proof.md). < and > compare by rational bounds, refined until
+# they tell. text(x) writes it as read: 2π, 3√2, √π, 3/π, 2 + 2π, ℯ², 3π/4, √(1 + √2), ℯ^√2. float(x) is the nearest
+# float, digits(x, count) its first count significant digits, exact. sin(x) and cos(x) of a whole number of π/2 are
+# exact. The number sets ℕ ℤ ℚ ℝ hold what they hold: √2 ∈ ℚ is no, 2/3 ∈ ℚ yes.
+use exact
+include "extra/real_field.wap"
+
+# a whole number over another is exact: 2/3 is the Real 2/3
+/(a: int, b: int): Real := real(a) / real(b)
+
+# --- powers of any real
+
+# refused for a power neither rational nor of ℯ^x, which needs a logarithm
+^(x: Real, y: Real): Real := {
+	power = rational_power(x, y)
+	if power == ø { raise "reals: ${text(x)} ^ (${text(y)}) needs a logarithm: take float(x) ^ float(y)" }
+	power!
+}
+^(x: int, y: Real): Real := real(x) ^ y
+
+# --- the circle's functions
+
+# sin and cos of a whole number of half π, exact: sin(π) is 0, cos(π) -1; refused for any other real
+sin(x: Real): Real := real(half_turn_sine(quarter_turns(x)))
+cos(x: Real): Real := real(half_turn_sine(quarter_turns(x) + 1))
+# x as a whole number of π/2
+quarter_turns(x: Real): int := {
+	turns = if has_roots(x) then ø else rational(x / exact_pi * 2)
+	if turns == ø or not is_whole(turns!) { raise "reals: sin and cos of ${text(x)} have no exact value: take sin(float(x))" }
+	int(turns!)
+}

@@ -1,0 +1,14 @@
+# a recursion that moves a number toward a bound its choice guards ends, through the elaborator's door: the choice
+# takes the number apart by the cases its condition waits on, so the call is on a value below the one matched.
+# Source: wiki/Footguns.md "Deciding termination and exact behaviour", notes/coc-plan.md 9.3 (E6)
+use test.check
+use test.wap.scripted
+
+FACT := "fact(n: nat): nat := if n == 0 then 1 else n * fact(n - 1)\n"
+FIB := "fib(n: nat): nat := if n <= 1 then n else fib(n - 1) + fib(n - 2)\n"
+
+check("a recursion moving a number down by one toward its guarded bound computes", elaborated("measures_fact", FACT + "law r: fact(4) == 24 := refl"), "")
+check("a recursion moving a number down by two toward its guarded bound computes", elaborated("measures_fib", FIB + "law r: fib(10) == 55 := refl"), "")
+check("a recursion moving a number away from its guarded bound may not end: Div", elaborated("measures_away", "f(n: nat): nat := if n == 0 then 1 else f(n + 1)\neffects of f"), "Div")
+check("an arm of a recursion's match reads the parameter as the value it took apart", elaborated("measures_arm_parameter", "fact(n: nat): nat := match n { zero => 1; successor(k) => n * fact(k) }\nlaw r: fact(3) == 6 := refl"), "")
+check("a recursion choosing by an operator's comparison toward its bound computes", elaborated("measures_fib_operator", "fib(n: nat): nat := if n <= 1 then n else fib(n - 1) + fib(n - 2)\nlaw r: fib(7) == 13 := refl"), "")

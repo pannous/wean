@@ -1,0 +1,174 @@
+# wap's emitter: functions, locals and globals (wap/kernel/forms.wap: Define, Set, Call, a name's value). A function's
+# value is its body's, as warp has it. Part two: function values of a signature, returns, raises and try (part one:
+# test_functions_calls.wap)
+# Source: wiki/function.md
+use test.check
+
+check("a bare function parameter takes any function value", twice(x => x + 1, 3), 5)
+twice(f: function, x: int) := f(f(x))
+inc(x: int): int := x + 1
+double(x: int): int := x * 2
+chosen: list<(int) -> int> = [inc, double, x => x * 3]
+chosen_results = []
+for g in chosen { chosen_results.add(g(5)) }
+check("functions of one signature in one list, called as chosen: chosen_results#1", chosen_results#1, 6)
+check("functions of one signature in one list, called as chosen: chosen_results#2", chosen_results#2, 10)
+check("functions of one signature in one list, called as chosen: chosen_results#3", chosen_results#3, 15)
+check("functions of one signature in one list, called as chosen: (chosen#2)(7)", (chosen#2)(7), 14)
+made(n: int): list<(int) -> int> := [x => x + n, x => x * n]
+captured = made(10)
+check("function values of a signature keep what they capture: (captured#1)(1)", (captured#1)(1), 11)
+check("function values of a signature keep what they capture: (captured#2)(2)", (captured#2)(2), 20)
+times_two(x: int): int := x * 2
+ops: map<text, (int) -> int> = {"inc": inc, "twice": times_two}
+check("a map of functions by name", (ops["twice"])(21), 42)
+first_big(xs: list<int>) as int? := {
+	for x in xs { if x > 1 { return x } }
+	ø
+}
+check("an early return of an int in a function giving int?", "${first_big([1, 5, 2])} ${first_big([1])}", "5 ø")
+items_of(n: Node) as list := match n {
+	List(items, bracket, separator) => items
+	Empty => []
+	_ => [n]
+}
+listed(n: Node) as list? := match n {
+	List(items, bracket, separator) => items
+	_ => ø
+}
+check("a result written bare list takes the body's own list type", "${#items_of(symbol("a"))} ${listed(symbol("a")) == ø}", "1 yes")
+named(n: text): text := n + "!"
+letters: list<text> = ["a", "b"]
+outer(n: text): text := shown(n, part => named(part))
+shown(n: text, f: (text) -> text): text := [n].map(f).join("")
+check("a function value given to map over a list is typed by the list's items: letters.map(item => named(item)).join(\" \")", letters.map(item => named(item)).join(" "), "a! b!")
+check("a function value given to map over a list is typed by the list's items: outer(\"c\")", outer("c"), "c!")
+class P { a: int }
+made_p(n: int) as P? := {
+	m = if n > 0 then n else ø
+	k = m ?? return ø
+	P(k)
+}
+check("an early return of ø in a function giving an optional", "${(made_p(3) ?? P(0)).a} ${made_p(-1) == ø}", "3 yes")
+H = {"a": late}
+X = 1
+late(n: int) as int := X + n
+taken = H["a"]
+check("a function taken as a value reads a global set after it when it is called", taken(2), 3)
+read_first() as int := read_global() + 1
+read_global() as int := set_later
+set_later = 3
+check("a function reading a global set before the program calls it", read_first(), 4)
+check("a λ of a signature called where it is written", ([x => x * 5]#1)(2), 10)
+nothing_taken: list<() -> int> = [() => 5]
+check("a λ of a signature taking nothing", (nothing_taken#1)(), 5)
+made_nested(n: int): list<(int) -> list<(int) -> int>> := [x => {
+	inner: list<(int) -> int> = [y => x + y + n]
+	inner
+}]
+check("a λ of a signature keeps what the λ around it captured", ((made_nested(1)#1)(2)#1)(3), 6)
+found(x: int) := {
+	if x > 2 { return ø }
+	Text("small")
+}
+class R { error: text = "" }
+fail(r: R, why: text) := {
+	if r.error != "" { return ø }
+	r.error = why
+}
+r = R()
+fail(r, "one")
+fail(r, "two")
+check("a function with no written result joins its returns as an if joins its arms: return ø beside a Node gives a Node?, in one giving nothing it just returns: if found(1) then \"some\" else \"none\"", if found(1) then "some" else "none", "some")
+check("a function with no written result joins its returns as an if joins its arms: return ø beside a Node gives a Node?, in one giving nothing it just returns: if found(5) then \"some\" else \"none\"", if found(5) then "some" else "none", "none")
+check("a function with no written result joins its returns as an if joins its arms: return ø beside a Node gives a Node?, in one giving nothing it just returns: r.error", r.error, "one")
+non_negative(x: int) as int := if x < 0 then raise("neg") else x
+check("try gives its body's value, or its else part's where the body raises: try raise(\"x\") else 7", try raise("x") else 7, 7)
+check("try gives its body's value, or its else part's where the body raises: try non_negative(-1) else 0", try non_negative(-1) else 0, 0)
+check("try gives its body's value, or its else part's where the body raises: try non_negative(5) else 0", try non_negative(5) else 0, 5)
+safe(t: text) as int := {
+	n = try { if t == "bad" { raise "no" }; 5 } catch e { return 0 }
+	n + 1
+}
+check("try's handler takes the caught Error, its message the raised text, and runs in the function around it: its return returns from that function", "${try { raise "boom" } catch e { e.message }} ${try { raise "y" } catch { 3 }} ${safe("ok")} ${safe("bad")}", "boom 3 6 0")
+raising(x: int) := if x < 0 then raise("neg") else x
+went_on(c: bool) := { if c { try raising(-1) catch e { } }; "went on" }
+went = went_on(yes)
+if no { }
+check("an empty catch inside a block drops the error and goes on, as an empty then part does", [went, "done"], ["went on", "done"])
+counted_down = []
+countdown(n: int) := {
+	if n > 0 {
+		counted_down.add(n)
+		countdown(n - 1)
+	}
+}
+countdown(3)
+check("a function that calls itself and gives no value needs no written result type", counted_down, [3, 2, 1])
+# a function that calls itself, nothing written, gives what its other arm gives, the call taking that result (wap-lead)
+common_divisor(a, b) := if b == 0 then a else common_divisor(b, a % b)
+check("a function that calls itself, its types unwritten, gives its other arm's value", common_divisor(48, 18), 6)
+pattern Pair = (Pair $left: Node $right: Node)
+first_name(items: list<T>, name_of: (T) -> text) as text := name_of(items#1)
+pair_name(pair: Pair) as text := "a pair"
+pairs: list<Node> = [Pair(Text("a"), Number(1))]
+check("a function taking a shape is a value where one taking the shape's type is wanted, the shape checked when called", first_name(pairs, pair_name), "a pair")
+refusing(n: int) := raise "no ${n}"
+doubled(n: int) as int := {
+	if n < 0 { return refusing(n) }
+	n * 2
+}
+check("a return of a call that never finishes gives nothing back, beside the function's own values", doubled(8), 16)
+applied(n: Node, rewrite: (Node) -> Node) as Node := rewrite(n)
+check("a function value giving a shape fits where one giving its type is wanted", text(applied(Text("a"), whole => Pair(whole, Number(1)))), '(Pair "a" 1)')
+once(f: function, x: int) := f(x)
+steps: map<text, (int) -> int> = {"inc": inc}
+check("a bare function parameter takes a function of a written type", once(steps["inc"], 3), 4)
+empty_arms(w: int) as int? := if w == 0 then ø else { if w > 1 { return w }; ø }
+check("an if giving only ø beside an early return of an int, in a function giving int?", "${empty_arms(2)} ${empty_arms(1)}", "2 ø")
+# a block's last lambda takes the function type the definition writes as its result
+memo2(n: int): (int) -> int := { x => x + n }
+check("a block's last lambda takes the written result type", memo2(1)(2), 3)
+# a primitive written as a statement gives no value, whatever its function gives: a function returning its list puts
+# items in with a primitive, in a loop and in an if's arms, and is itself called as a statement there
+appended(xs: list<int>, item: int): list<int> := { prim list_add(xs, item); xs }
+filled(xs: list<int>): list<int> := {
+	for i in 1 to 3 { prim list_add(xs, i) }
+	if #xs > 2 { prim list_add(xs, 4) } else { prim list_add(xs, 0) }
+	xs
+}
+collected = filled([])
+for i in 5 to 6 { appended(collected, i) }
+if #collected > 5 { appended(collected, 7) } else { appended(collected, 0) }
+check("a primitive as a statement in a function giving a value, in a loop and an if's arms", collected, [1, 2, 3, 4, 5, 6, 7])
+# a function calling itself whose body ends in a raise never returns, its result unwritten
+stopped_after(status: int) := {
+	if status == 0 { stopped_after(1) }
+	raise "stopped at ${status}"
+}
+check("a function calling itself that never returns compiles with no result written", try { stopped_after(0); "returned" } catch e { e.message }, "stopped at 1")
+# a function's last statement returning in each part of its if, or each arm of its match
+signed_part(n: int): int := {
+	if n <= 0 { return -1 } else { return n }
+}
+matched_part(n: int): int := {
+	match n {
+		0 => return 10
+		_ => return n
+	}
+}
+check("a function ends in an if or a match returning in each part", [signed_part(-3), signed_part(4), matched_part(0), matched_part(5)], [-1, 4, 10, 5])
+# functions that call each other in a round, no result written, give what their other arms give
+ping_left(n: int) := if n == 0 then 7 else pong_left(n - 1)
+pong_left(n: int) := if n == 0 then 8 else ping_left(n - 1)
+check("two functions calling each other, no result written, give their other arms' values", [ping_left(10), pong_left(10)], [7, 8])
+round_red(n: int) := if n == 0 then 1 else round_green(n - 1)
+round_green(n: int) := if n == 0 then 2 else round_blue(n - 1)
+round_blue(n: int) := if n == 0 then 3 else round_red(n - 1)
+check("three functions calling in a round, no result written, give their other arms' values", [round_red(10), round_green(10), round_blue(10)], [2, 3, 1])
+said(k: int) := { print "nothing given" }
+given_or_said(k: int): any := if k > 1 then 5 else said(k)
+matched_or_said(k: int): any := match k { 1 => 5; _ => said(k) }
+check("an if keeps the value of the arm that gives one", given_or_said(2), 5)
+check("a match keeps the value of the arm that gives one", matched_or_said(1), 5)
+check("an arm that gives nothing gives ø where a value is wanted", given_or_said(1) is ø, yes)

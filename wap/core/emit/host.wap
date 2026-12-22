@@ -1,0 +1,184 @@
+/* Host primitives (WASI) print, raise, read and write files, and access the command line. Each is a module helper
+   built here from WASI calls on the module's memory; primitives.wap names them. */
+
+use folder
+use kernel.opcodes
+use kernel.primitives
+use core.errors
+use core.stage
+use core.bindings
+use core.type_notation
+use kernel.forms
+
+/* WASI's fd_write(fd, iovecs, count, written) writes text; the native warp and the browser both provide it
+   (types/host.wap write). Memory holds the iovec [address, length] at 0, the count written at 8, and the text's bytes
+   from 16. */
+STDERR := 2
+# A program that raises exits with this status.
+RAISED_STATUS := 1
+/* The module's exception tag carries the text of a raise and, in a GC build, the value raised (the text itself
+   for a raise of a text). The first raise or catch adds the tag; a module raising
+   nothing has none (a native build's wasm2c takes no tag). A program reading a compiled library imports the library's
+   tag instead, which its exports name `raised`. */
+RAISED_TAG := 0
+raised_tag(p: Emission) as int := {
+	if #p.m.tags + #p.m.tag_imports == 0 {
+		tag_values = raised_values(p)
+		if p.m.tag_module is empty then added_tag(p.m, tag_values)
+		else imported_tag(p.m, p.m.tag_module, RAISED_EXPORT, tag_values)
+	}
+	RAISED_TAG
+}
+raised_values(p: Emission) as list<list<int>> := {
+	if p.m.memory != ø then [text_layout(p.m)]
+	else [text_layout(p.m), ANYREF]
+}
+NEWLINE := 10
+IOVEC_ADDRESS := 0
+WRITTEN_ADDRESS := 8
+BYTES_ADDRESS := 16
+# Every address taken is a multiple of the byte width of the widest value in memory, an int's or a float's.
+WIDEST_BYTES := 8
+
+/* A module imports host functions (WASI) before its own functions: fd_write and proc_exit, called by print
+   and every helper that raises, come first in every module. Other imports serve only the primitives that call them; a
+   primitive has the host function's own name (wap/types/host.wap) and the types in its row (kernel/primitives.wap). */
+RAISING_CALLS := ["fd_write", "proc_exit"]
+/* A function of another module is a wasm import, `strlen(s: int32): int := prim foreign("c", "strlen", s)`:
+   Prim(foreign, [module, name, arguments…]). The emitter reads its module and name as texts, never code; its types are
+   those of its arguments and value (core/stage.wap Primitive.Foreign). Imports precede the module's own functions, as
+   host functions do. */
+foreign_calls(n: Node) as list<Node> := if is_foreign_value(n) then [] else match n {
+	Prim(operation, arguments) => {
+		own = if Primitive.Foreign == text(operation) then [n] else []
+		own + arguments.flat_map(foreign_calls)
+	}
+	_ => direct_parts(n).flat_map(foreign_calls)
+}
+written_text(call: Node, at: int) as text := match foreign_parts(call)#at {
+	Text(value) => value
+	_ => refused(call, "this primitive takes its texts written in place")
+}
+foreign_parts(call: Node) as list<Node> := match call {
+	Prim(operation, arguments) => arguments
+	_ => refused(call, "a foreign call is a primitive")
+}
+foreign_arguments(call: Node) as list<Node> := foreign_parts(call).drop(2)
+# Each module and name has one import; a declaration with different types from the first is refused.
+foreign_imported(call: Node, calls: list<Node>, p: Emission) := {
+	shape = foreign_shape(call, p)
+	call_key = foreign_key(call)
+	for other in calls {
+		if foreign_key(other) == call_key and foreign_shape(other, p) != shape {
+			other_place = place_of_code(other)
+			refused(call, "this declares ${call_key} with other types than ${other_place} does: one import, one declaration")
+		}
+	}
+	if not p.host.has(call_key) {
+		p.host[call_key] = imported(p.m, written_text(call, 1), written_text(call, 2), shape#1, shape#2)
+	}
+}
+# A foreign call's parameter layouts and result layout; the result has none when the call gives nothing.
+foreign_shape(call: Node, p: Emission) as list<list<list<int>>> := {
+	parameters = foreign_arguments(call).map(argument => layout(argument, p))
+	result = typed_layout(call, p)
+	[parameters, if result is empty then [] else [result]]
+}
+foreign_code(call: Node, p: Emission, f: Frame) as Code := {
+	type = typed_layout(call, p)
+	arguments = foreign_arguments(call).flat_map(argument => code(argument, p, f).instructions)
+	Code(type, arguments + instruction(CALL, [p.host[foreign_key(call)]]))
+}
+/* A value of another module, `x: int = prim foreign("m.wasm", "x: int")`, is its global, imported mutable before the
+   module's own globals and shared. A global given by a foreign primitive belongs to that module. */
+is_foreign_value(statement: Node) as bool := match statement {
+	Set(place, value) => is_bound(declared_name(place), Global) and (match value {
+		Prim(operation, given) => Primitive.Foreign == text(operation)
+		_ => no
+	})
+	_ => no
+}
+/* Each value that code reads or sets is imported before any of the module's own globals, as wasm numbers imported
+   globals first. A module imports only the values it uses and runs alone when it uses none. */
+foreign_values_imported(statements: list<Node>, p: Emission) := {
+	p.foreign_values = statements.filter(is_foreign_value)
+	for name in globals_named(statements.filter(statement => not is_foreign_value(statement))) { imported_once(name, p) }
+}
+# The names of globals in the code, once per occurrence; this is the one walk of the module for its foreign values.
+globals_named(code: list<Node>) as list<Node> := code.flat_map(globals_in)
+# a node's globals: the node itself where it names one, else its parts'
+globals_in(n: Node) as list<Node> := if n is symbol then (if is_bound(n, Global) then [n] else []) else globals_named(direct_parts(n))
+# Import the foreign value a name refers to, unless it is already imported.
+imported_once(name: Node, p: Emission) := placed_for(p.globals, name) ?? foreign_placed(name, p)
+# The value of another module that a name refers to; ø when it names none.
+foreign_placed(name: Node, p: Emission) as Placed? := {
+	set = p.foreign_values.find(each => defining_key(declared_name(each)) == defining_key(name)) ?? return ø
+	value = match set { Set(place, given) => given; _ => refused(set, "a foreign value is a Set") }
+	type = layout(declared_name(set), p)
+	global_index = imported_global(p.m, written_text(value, 1), written_text(value, 2), type)
+	filed(p.globals, Placed(defining_key(name), global_index, type))
+}
+foreign_key(call: Node) as text := written_text(call, 1) + "." + written_text(call, 2)
+data_code(form: Node, p: Emission) as Code := {
+	address = data_placed(p.m, written_text(form, 1).bytes)
+	Code(typed_layout(form, p), if typed_layout(form, p) == I32 then i32_const(address) else i64_const(address))
+}
+# The index of a host function imported by the module.
+host(p: Emission, name: text) as int := {
+	p.host[name] ?? refused(Text(name), "the module did not import this host function")
+}
+
+/* A raise throws its text for the innermost Try around it to catch (kernel-try); in memory, where no Try catches it,
+   it writes its text and a line end to stderr and ends the program. */
+raising_function(p: Emission) as int := {
+	parameters = [text_layout(p.m)]
+	if p.m.memory == ø {
+		return added_function(p.m, parameters, [], [], local_get(0) + local_get(0) + instruction(THROW, [raised_tag(p)]))
+	}
+	writing = (p.m.memory!).raised
+	added_function(p.m, parameters, [], [], writing(host(p, "fd_write"), host(p, "proc_exit")))
+}
+# A raise of any value in a GC build throws both the value and its text.
+value_raising_function(p: Emission) as int := {
+	parameters = [ANYREF, text_layout(p.m)]
+	added_function(p.m, parameters, [], [], local_get(1) + local_get(0) + instruction(THROW, [raised_tag(p)]))
+}
+# An uncaught raise writes its text from the stack and a line end to stderr, then ends the program.
+uncaught(p: Emission) as list<int> := {
+	reported = i64_const(STDERR) + i32_const(1) + runtime_call(p, TEXT_WRITING)
+	reported + i32_const(RAISED_STATUS) + instruction(CALL, [host(p, "proc_exit")])
+}
+# A helper raises the text on the stack.
+raise_called(p: Emission) as list<int> := helper_call(p, "raise_text", raising_function) + UNREACHABLE
+# A helper raises a message.
+raised(message: text, p: Emission) as list<int> := text_literal(message, p.m).instructions + raise_called(p)
+# A raise joins a message and the text given by the code `ending`.
+raised_with(message: text, ending: list<int>, p: Emission) as list<int> := {
+	full_message = text_literal(message, p.m).instructions + ending + runtime_call(p, TEXT_JOINING)
+	full_message + raise_called(p)
+}
+/* The helper of memory_held grows memory to hold that many bytes from BYTES_ADDRESS. Its locals hold the count at 0 and
+   the pages short at 1. */
+memory_holding_function(p: Emission) as int := {
+	added_function(p.m, [I64], [], [I32], memory_grown(BYTES_ADDRESS + 1, int_local(0), 1))
+}
+/* The helper of memory_taken gives the address of new zero bytes past the module's starting memory, which grows;
+   the bytes are never freed. Each address is a multiple of the widest field's bytes, so C reads any struct there.
+   Its global holds the next address, 0 until used; its locals hold 0 the count, 1 the address, 2 the pages short. */
+memory_taking_function(p: Emission) as int := {
+	end = added_global(p.m, I32, MUTABLE, i32_const(0))
+	reached = instruction(GLOBAL_GET, [end])
+	memory_end = instruction(MEMORY_SIZE, [0]) + i32_const(PAGE_BYTES) + I32_MUL + instruction(GLOBAL_SET, [end])
+	started = reached + I32_EQZ + if_block(memory_end)
+	width = i32_const(WIDEST_BYTES)
+	rounded_up = i32_const(WIDEST_BYTES - 1) + I32_ADD + width + I32_DIV_U + width + I32_MUL
+	taken = reached + local_set(1) + reached + local_get(0) + I32_ADD + rounded_up + instruction(GLOBAL_SET, [end])
+	added_function(p.m, [I32], [I32], [I32, I32], started + taken + memory_grown(0, reached, 2) + local_get(1))
+}
+/* Grow memory to hold that many bytes from an address; the scratch local holds the pages short:
+   (address + length + a page - 1) ÷ page - memory.size. Grow memory when this is positive. */
+memory_grown(from: int, length: list<int>, scratch: int) as list<int> := {
+	pages_needed = i32_const(from + PAGE_BYTES - 1) + length + I32_ADD + i32_const(PAGE_BYTES) + I32_DIV_U
+	pages_short = pages_needed + instruction(MEMORY_SIZE, [0]) + I32_SUB + instruction(LOCAL_TEE, [scratch])
+	pages_short + i32_const(0) + I32_GT_S + if_block(local_get(scratch) + instruction(MEMORY_GROW, [0]) + DROP)
+}

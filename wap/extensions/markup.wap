@@ -1,0 +1,42 @@
+# Markup (wiki/html.md): a page written inside `html{…}` is code of the standard module markup (lib/markup.wap). Each
+# item in an element's block runs in order inside it: `tag{ … }` is an element, `name: value` its attribute (at the
+# page's top a fact of the page), any other item what the element says, its text; a loop or an if makes its items each
+# time it runs them, a handler, `on click { … }`, is code as written.
+# (loops, conditions and handlers are named patterns, so that `for`, `if` and `on` stay words leading their own lines)
+pattern Looping = for $each in $items { $body... }
+pattern Choosing = if $condition { $body... }
+pattern Handling = on $event { $body... }
+# a page's markup is its body's; an id in it names its element in the page's code, `who`, and `$who` its value
+rule html{ $items... } => html({}, { (markup_ids element_named $items)...; (markup_ids value_named $items)...; markup_item body{ $items... }; ø })
+rule element_named $id => (let Symbol($id) = Named($id))
+rule value_named $id => (let Symbol("$$id") = value_of($id))
+rule markup_ids $word ($tag{ $inner... }) => (markup_ids $word $inner)...
+rule markup_ids $word (id: $id) => $word $id
+rule markup_ids $word (id: $id $rest...) => $word $id
+rule markup_ids $word ($key : $value $item $rest...) => markup_ids $word ($item $rest...)
+rule markup_ids $word $other => ()
+# a function typed html makes markup, `bold() as html := b{"bold"}`: its element, in the element it is called in
+rule ($head as html := { $items... }) => ($head as Element := { (markup_item $items)... })
+rule ($head as html := $tag{ $items... }) => ($head as Element := markup_item $tag{ $items... })
+rule markup_item ($tag{ $items... }) => element("$tag", {}, { (markup_item $items)...; ø })
+rule markup_item Looping($each, $items, $body...) => for $each in $items { (markup_item $body)...; ø }
+rule markup_item Choosing($condition, $body...) => if $condition { (markup_item $body)...; ø }
+rule markup_item Handling($event, $body...) => on(PageEvent.$event, { $body... })
+# a loop, condition or handler leading an element's one row, `button{ on click { … } "Greet" }`: the reader reads the
+# row as one phrase, which a second row keeps whole
+rule markup_item ($tag{ for $each in $items $body: Braces $rest... }) => markup_item $tag{ for $each in $items $body; ø; $rest... }
+rule markup_item ($tag{ if $condition $body: Braces $rest... }) => markup_item $tag{ if $condition $body; ø; $rest... }
+rule markup_item ($tag{ on $event $body: Braces $rest... }) => markup_item $tag{ on $event $body; ø; $rest... }
+# `class: "intro" id: "first" "hello"`: a key takes the rest of its phrase as its value, whose first item is the key's
+# value and the rest more items
+rule markup_item ($key : $value $item $rest...) => { markup_item ($key : $value); markup_item $item; (markup_item $rest)... }
+rule markup_item ($name : $value) => attribute("$name", $value)
+# a kebab key, `aria-label: "fruit"`, and with the rest of its phrase
+rule markup_item ($first - $second : $value $item $rest...) => markup_item (Symbol("$first-$second") : $value $item $rest...)
+rule markup_item ($first - $second : $value) => attribute("$first-$second", $value)
+# a computed tag, `("h" + level): title`: the element of the tag its value names
+pattern Computed = ($tag)
+rule markup_item (Computed($tag) : $value) => element(text($tag), {}, { markup_item $value; ø })
+# an assignment in markup is code, `count = start`
+rule markup_item ($name = $value) => $name = $value
+rule markup_item $said => said($said)

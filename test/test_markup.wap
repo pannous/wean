@@ -1,0 +1,44 @@
+# Markup written inside html{…} (wiki/html.md): elements, attributes, the page's facts, loops, conditions, handlers
+use markup
+use test.check
+
+PAGE_START := "<!doctype html><html><head></head><body>"
+PAGE_END := "</body></html>"
+fruits = ["apple", "pear"]
+n = 1
+check("elements nest and say their texts", to_html(html{ div{ h1{"Fruit"} p{ "Fresh " b{"pears"} " today" } } }), PAGE_START + "<div><h1>Fruit</h1><p>Fresh <b>pears</b> today</p></div>" + PAGE_END)
+check("a key at the page's top is a fact of the page, inside an element its attribute", to_html(html{ lang: "en" title: "Shop" p{ class: "intro" id: "first" "hi" } }), "<!doctype html><html lang=\"en\"><head><title>Shop</title></head><body><p class=\"intro\" id=\"first\">hi</p>" + PAGE_END)
+check("a loop makes its items each round", to_html(html{ ul{ for f in fruits { li{ f } } } }), PAGE_START + "<ul><li>apple</li><li>pear</li></ul>" + PAGE_END)
+check("a condition makes its items when it holds", to_html(html{
+	p{ "n" }
+	if n > 0 { i{ n } }
+	if n > 5 { i{ "many" } }
+}), PAGE_START + "<p>n</p><i>1</i>" + PAGE_END)
+counter = html{ button{ "+1", on click { n += 1 } } }
+check("a handler is code, not content", to_html(counter), PAGE_START + "<button>+1</button>" + PAGE_END)
+press(counter, "+1")
+check("a handler runs when its event comes", n, 2)
+check("a page's one row may be a loop", to_html(html{ for f in fruits { p{ f } } }), PAGE_START + "<p>apple</p><p>pear</p>" + PAGE_END)
+check("a handler may lead its element's items", to_html(html{ button{ on click { n += 1 } "Greet" class: "big" } }), PAGE_START + "<button class=\"big\">Greet</button>" + PAGE_END)
+outline = [{level: 1, title: "Fruit"}, {level: 2, title: "Pears"}]
+check("a computed tag is the element its value names", to_html(html{ for section in outline { ("h" + section.level): section.title } }), PAGE_START + "<h1>Fruit</h1><h2>Pears</h2>" + PAGE_END)
+check("a tag's name as a key is an element, any other key an attribute", to_html(html{ article{ h2: "Hello" a{ title: "tip" href: "/" "home" } } }), PAGE_START + "<article><h2>Hello</h2><a title=\"tip\" href=\"/\">home</a></article>" + PAGE_END)
+check("a style's keys are its rules", to_html(html{ style{ ".card": { padding: "8px" } "@keyframes pop": { from: { opacity: 0 } } } }), PAGE_START + "<style>.card{padding:8px;}@keyframes pop{from{opacity:0;}}</style>" + PAGE_END)
+bold(word: text) as html := b{ word }
+greeting(name: text) as html := {
+	shown = "Hello " + name
+	p{ shown }
+}
+check("a function typed html makes its element where it is called", to_html(html{ div{ bold("fresh") greeting("Ann") } }), PAGE_START + "<div><b>fresh</b><p>Hello Ann</p></div>" + PAGE_END)
+check("a kebab key is an attribute", to_html(html{ input{ id: "who" aria-label: "name" } }), PAGE_START + "<input id=\"who\" aria-label=\"name\">" + PAGE_END)
+guests = []
+signup = html{ form{ on submit { guests += [event.fields.name] } input{ name: "name" } } }
+fill(signup, "name", "Ann")
+submit(signup)
+check("a submit handler gets the form's named fields as event.fields", guests, ["Ann"])
+said_hello = ""
+greeter = html{ input{ id: "who" } button{ on click { said_hello = "Hello " + $who } "Greet" } }
+fill(greeter, "who", "Ann")
+press(greeter, "Greet")
+check("an id of the markup names its element in the page's code, $ its value", said_hello, "Hello Ann")
+check("a kebab key takes one value of its row, as any key", to_html(html{ button{ aria-label: "add" class: "big" "Add" } }), PAGE_START + "<button aria-label=\"add\" class=\"big\">Add</button>" + PAGE_END)

@@ -1,0 +1,129 @@
+/* Where the native wap finds a module another one imports by name (wap/extensions/native, run.wap links it), the name
+   the compiler resolved when it compiled the importer (extensions/wasm/library.wap, the library by the path the compiler
+   wrote it to): a path, beside the importing module unless it starts at the root. Nothing else is searched: a module
+   not there is said, never guessed. */
+use foreign
+use extensions.native.c
+use extensions.wasm.sections
+use core.emit.wasm
+use types.host
+use extensions.native.run
+use extensions.options
+
+/* wap's parts, in the seed folder beside this executable: the compiler, its library folder, the tools it runs
+   (scripts/lib/wap-beside.sh WAP_TOOLS) */
+SEED_FOLDER := "wap-seed/"
+COMPILER_PART := "wap.wasm"
+LIBRARY_PART := "lib"
+/* where a seed built into this executable (build.sh --standalone) is unpacked, under the user's home: a folder by its
+   name, each unpacking through a part of its own; the archive written there for tar */
+CACHE_FOLDER := "/Library/Caches/wap/"
+PART_SUFFIX := ".XXXXXX"
+SEED_ARCHIVE := "/seed.tar"
+# dyld writes this executable's path into a buffer as long as macOS's longest path.
+PATH_BYTES := 1024
+
+/* `wap build --wasm app.wap` (wiki/cli.md): app.mod.wasm the program as compiled, app.full.wasm it and every module it
+   imports by a .wasm name linked into one by Binaryen's wasm-merge, which needs no loader, app.wasm that one trimmed */
+MOD_ENDING := ".mod.wasm"
+FULL_ENDING := ".full.wasm"
+/* Binaryen's features; its compact import section and custom descriptors left out, which wasmtime does not read yet
+   (drop each once it does) */
+BINARYEN_FEATURES := "--all-features --disable-compact-imports --disable-custom-descriptors"
+/* app.wasm's trim, wasm-opt's passes: all of them by default, `--trim=unused` only drops what nothing reaches,
+   `--trim=none` keeps the module as linked */
+TRIMMED := "-O2"
+TRIM_PASSES := { "unused": "--remove-unused-module-elements", "none": "" }
+# The program itself is merged under this name, which nothing imports.
+PROGRAM_NAME := "program"
+BINARYEN_MISSING := "wap build --wasm: linking or trimming failed; it runs Binaryen's wasm-merge and wasm-opt (brew install binaryen)"
+
+/* the path of the module a name names, beside the importing module unless it starts at the root, else the file of
+   its name beside the importer (a seed's tools and its modules move together), else in the folder of the library a
+   compiled importer records, else in the seed folder, whose compiler compiled a program run from its source; "" where
+   no module is there, said */
+module_path(name: text, importer: text) as text := {
+	recorded = if importer.ends_with(MODULE_SUFFIX) then section_text(importer, LIBRARY_SECTION) else ""
+	found = [beside(importer, name), beside(importer, name.split("/").last), recorded + "/" + name, seed_part(name)].find(path => access(path, EXISTS) == 0)
+	if found == ø { eprint("wap: no module ${name} at ${beside(importer, name)}, as ${importer} names it") }
+	found ?? ""
+}
+
+# The named custom section's text, or "" if the module or section does not exist.
+section_text(path: text, name: text) as text := custom_text(file_text(path), name)
+# Rewrite the module at the path without the named custom section.
+section_dropped(path: text, name: text) := {
+	bytes = file_text(path)
+	place = custom_place(bytes, name) ?? return
+	file_written(path, "wb", bytes_between(bytes, 0, place.start) + bytes_between(bytes, place.end, byte_count(bytes)))
+}
+# Add a custom section with the given name and text to the end of the module at the path.
+section_added(path: text, name: text, content: text) := file_written(path, "ab", bytes_text(custom_section(name, content.bytes)))
+# Write the text to the file at the path, opened in fopen's mode.
+file_written(path: text, mode: text, t: text) := {
+	file = fopen(path, mode)
+	fwrite(host_of(c_text(t)), 1, byte_count(t), file)
+	fclose(file)
+}
+/* this executable's path (Linux's link, else macOS's dyld), its links followed (a link to it finds the wap-seed/ beside
+   the file itself, and WASI reads no path through a link to a place outside) */
+executable_found() as text := {
+	own = realpath("/proc/self/exe", 0)
+	if own == "" {
+		written = text_made(PATH_BYTES)
+		size_at = out_cell(OutCell.Size)
+		set_memory_word(size_at, PATH_BYTES)
+		_NSGetExecutablePath(written, host_of(c_address(size_at)))
+		own = realpath(written, 0)
+	}
+	own
+}
+# The seed built into this executable (main.c): its name, or "" if there is none, and its bytes.
+wap_seed_name(): text from "c"
+wap_seed(): i64 from "c"
+wap_seed_size(): i64 from "c"
+/* the folder of wap's parts: the seed folder beside this executable, or the cache's folder the seed built into it is
+   unpacked into, at its first run */
+seed_folder_found() as text := {
+	name = wap_seed_name()
+	if name == "" { return folder_part(executable_path) + SEED_FOLDER }
+	cache = getenv("HOME") + CACHE_FOLDER
+	folder = cache + name
+	if access(folder, EXISTS) != 0 { seed_unpacked(cache, folder) }
+	folder + "/"
+}
+/* the seed built into this executable unpacked into the folder, through a part renamed to it, so a run never reads
+   half of it (another run's, renamed first, is the one kept); a seed not unpacked is said and ends the run */
+seed_unpacked(cache: text, folder: text) := {
+	system("mkdir -p '${cache}'")
+	part = mkdtemp(cache + PART_SUFFIX)
+	archive = part + SEED_ARCHIVE
+	file = mkstemps(archive, 0)
+	c_write(file, wap_seed(), wap_seed_size())
+	close(file)
+	if system("tar -xf '${archive}' -C '${part}'") != 0 {
+		eprint("wap: the seed built into wap was not unpacked into ${part}")
+		exit(1)
+	}
+	unlink(archive)
+	if rename(part, folder) == 0 then 0 else system("rm -rf '${part}'")
+}
+# A part of wap is looked up only by its name in the seed folder; this is its path.
+seed_part(name: text) as text := seed_folder + name
+executable_path = executable_found()
+seed_folder = seed_folder_found()
+compiler_path = seed_part(COMPILER_PART)
+
+# A linked module and the name its importer uses for it.
+class Linked { path: text, name: text }
+# the modules a module imports by a .wasm name, found as the loader finds them, then theirs, each once after those held
+linked_modules(importer: text, held: list<Linked>) as list<Linked> := {
+	for imported in module_items(module_compiled(importer), wasmtime_module_imports) {
+		name = vector_text(wasm_importtype_module(imported))
+		path = if name.ends_with(MODULE_SUFFIX) then module_path(name, importer) else ""
+		if path != "" and not held.any(linked => linked.path == path) {
+			held = linked_modules(path, held + [Linked(path, name)])
+		}
+	}
+	held
+}

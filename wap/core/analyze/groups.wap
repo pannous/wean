@@ -1,0 +1,41 @@
+/* Tarjan's walk finds a graph's strongly connected components, whose members reach each other: enums that
+   name each other form one block (core/analyze/inductives.wap), and functions that call each other share their effects.
+   Each group appears once, after every group it reaches, so the walk finds those groups first. */
+
+/* The walk records each key's place in the order visited, the lowest place it reaches back to, the keys visited on the
+   way that are not yet grouped, and the groups found. */
+class Walk {
+	order: map<text, int> = {}
+	low: map<text, int> = {}
+	way: list<text> = []
+	on_way: map<text, bool> = {}
+	groups: list<list<text>> = []
+}
+# The groups contain the keys; next gives the keys each key reaches in one step.
+groups_of(keys: list<text>, next: (text) -> list<text>) as list<list<text>> := {
+	walk = Walk()
+	for key in keys { if not walk.order.has(key) { walked(key, next, walk) } }
+	walk.groups
+}
+/* The walk visits the keys this key reaches first. If none reaches back past it, this key and the keys on the way
+   after it form one group. */
+walked(key: text, next: (text) -> list<text>, w: Walk) := {
+	w.order[key] = #w.order
+	w.low[key] = w.order[key]
+	w.way += [key]
+	w.on_way[key] = yes
+	for other in next(key) {
+		if not w.order.has(other) {
+			walked(other, next, w)
+			w.low[key] = min(w.low[key], w.low[other])
+		}
+		else if w.on_way.has(other) { w.low[key] = min(w.low[key], w.order[other]) }
+	}
+	if w.low[key] == w.order[key] {
+		start = w.way.index_of(key) - 1
+		group = w.way.drop(start)
+		w.way = w.way.take(start)
+		for member in group { w.on_way.remove(member) }
+		w.groups += [group]
+	}
+}

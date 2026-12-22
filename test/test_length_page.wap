@@ -1,0 +1,6 @@
+# the examples of wiki/length.md: length, size and count are one word
+use test.check
+
+check("a list's length is its count", [1, 2].length, 2)
+check("a text's length is its count", "ab".length, 2)
+check("a text's size is its count", "ab".size, 2)

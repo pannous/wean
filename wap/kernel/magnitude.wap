@@ -1,0 +1,132 @@
+/* The kernel's module magnitude (wap/kernel/magnitude.wap). A Magnitude is a whole number at least 0 without bounds, its
+   limbs the lowest first, none zero on top, so a number has one spelling. magnitude(n) and magnitude_of_digits("123")
+   make one; sum, difference (of a ≥ b), product, divided (quotient and rest) and compared (-1, 0 or 1) work on two,
+   raised on one and an int power; digits(m) is its decimal text. Trusted by the theory's kernel (wap/kernel/numbers.wap): a change passes
+   the kernel's second reader, and the file holds only what the kernel needs. */
+
+# A limb holds nine decimal digits, so the product of two limbs plus a carry fits in 64 bits.
+LIMB := 1000000000
+LIMB_DIGITS := 9
+# An int smaller than this in size runs as its own i64, a larger one as a big int (types/big.wap): 2^62.
+SMALL_BITS := 62
+SMALL_LIMIT := 1 << SMALL_BITS
+
+# A magnitude stores its lowest limb first and has no leading zero limb; zero has no limbs.
+class Magnitude { limbs: list<int> }
+
+ZERO: Magnitude = Magnitude([])
+ONE: Magnitude = Magnitude([1])
+is_zero(m: Magnitude) as bool := m.limbs is empty
+trimmed(limbs: list<int>) as Magnitude := {
+	count = #limbs
+	while count > 0 and limbs[count - 1] == 0 { count -= 1 }
+	Magnitude(limbs.take(count))
+}
+# magnitude returns the magnitude of |n|, including the smallest int, using remainders toward zero with n's sign.
+magnitude(n: int) as Magnitude := {
+	limbs: list<int> = []
+	rest = n
+	while rest != 0 {
+		floored = rest % LIMB
+		toward_zero = if rest < 0 and floored != 0 then floored - LIMB else floored
+		limbs.add(abs(toward_zero))
+		rest = (rest - toward_zero) ÷ LIMB
+	}
+	Magnitude(limbs)
+}
+# whole returns the int represented by a magnitude no greater than the largest int, reversing magnitude(n) for n ≥ 0.
+whole(m: Magnitude) as int := m.limbs.reverse().fold(0, (value, limb) => value * LIMB + limb)
+limb(m: Magnitude, i: int) as int := if i < #m.limbs then m.limbs[i] else 0
+# -1, 0 or 1
+compared(a: Magnitude, b: Magnitude) as int := {
+	if #a.limbs != #b.limbs { return if #a.limbs < #b.limbs then -1 else 1 }
+	i = #a.limbs - 1
+	while i >= 0 {
+		if a.limbs[i] != b.limbs[i] { return if a.limbs[i] < b.limbs[i] then -1 else 1 }
+		i -= 1
+	}
+	0
+}
+sum(a: Magnitude, b: Magnitude) as Magnitude := {
+	limbs: list<int> = []
+	carry = 0
+	for i in (0) .. max(#a.limbs, #b.limbs) {
+		total = limb(a, i) + limb(b, i) + carry
+		limbs.add(total % LIMB)
+		carry = total ÷ LIMB
+	}
+	trimmed(limbs + [carry])
+}
+# difference returns a - b, where a ≥ b.
+difference(a: Magnitude, b: Magnitude) as Magnitude := {
+	limbs: list<int> = []
+	borrow = 0
+	for i in (0) .. #a.limbs {
+		total = a.limbs[i] - limb(b, i) - borrow
+		borrow = if total < 0 then 1 else 0
+		limbs.add(total + borrow * LIMB)
+	}
+	trimmed(limbs)
+}
+product(a: Magnitude, b: Magnitude) as Magnitude := {
+	limbs = ((0) .. #a.limbs + #b.limbs).map(i => 0)
+	for i in (0) .. #a.limbs {
+		carry = 0
+		for j in (0) .. #b.limbs {
+			total = a.limbs[i] * b.limbs[j] + limbs[i + j] + carry
+			limbs[i + j] = total % LIMB
+			carry = total ÷ LIMB
+		}
+		limbs[i + #b.limbs] = carry
+	}
+	trimmed(limbs)
+}
+# raised calculates the power of a to k ≥ 0 by squaring.
+raised(a: Magnitude, k: int) as Magnitude := {
+	if k == 0 { return ONE }
+	half = raised(a, k ÷ 2)
+	if k % 2 == 0 then product(half, half) else product(product(half, half), a)
+}
+# Division holds the whole quotient of a divided by b and its remainder.
+class Division { quotient: Magnitude, rest: Magnitude }
+# Long division finds one limb of the quotient at a time by halving its range.
+divided(a: Magnitude, b: Magnitude) as Division := {
+	if is_zero(b) { raise "division by zero" }
+	quotient = ((0) .. #a.limbs).map(i => 0)
+	rest = ZERO
+	i = #a.limbs - 1
+	while i >= 0 {
+		rest = trimmed([a.limbs[i]] + rest.limbs)
+		low = 0
+		high = LIMB - 1
+		while low < high {
+			middle = (low + high + 1) ÷ 2
+			if compared(product(b, magnitude(middle)), rest) <= 0 { low = middle } else { high = middle - 1 }
+		}
+		quotient[i] = low
+		rest = difference(rest, product(b, magnitude(low)))
+		i -= 1
+	}
+	Division(trimmed(quotient), rest)
+}
+digits(m: Magnitude) as text := {
+	if is_zero(m) { return "0" }
+	top = m.limbs.last
+	lower_limbs = m.limbs.take(#m.limbs - 1).reverse().map(padded_limb)
+	"${top}" + lower_limbs.join("")
+}
+padded_limb(part: int) as text := {
+	written = "${part}"
+	"0" * (LIMB_DIGITS - #written) + written
+}
+# magnitude_of_digits returns the magnitude spelled by decimal digits, with nine digits per limb from the right.
+magnitude_of_digits(written: text) as Magnitude := {
+	limbs: list<int> = []
+	stop = #written
+	while stop > 0 {
+		start = max(0, stop - LIMB_DIGITS)
+		limbs.add(int(written[start: stop]))
+		stop = start
+	}
+	trimmed(limbs)
+}

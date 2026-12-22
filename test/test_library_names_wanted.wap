@@ -1,0 +1,8 @@
+# a program's own names leave a library's meaning alone (wiki/type.md, wiki/enum.md): a case named as a library's
+# type, number, is the program's, and the library's nodes.wap still reads number as its type, Node(n: number); red
+# today with "no Node takes (number)" at nodes.wap where a generic class makes the library show a Node
+use test.check
+
+enum Token { number(n: int), word(t: text) }
+class Holder<A> { held: A }
+check("a case named number leaves the library's number its type", Holder(3).held, 3)

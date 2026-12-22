@@ -1,0 +1,408 @@
+/* The wasm binary format: the lower half of wap's emitter.
+
+   Input: what the emitter asks for (types, functions, data, instructions); output: a module's bytes. It knows
+   modules, sections, types and instructions, and nothing of warp: no Node, no kernel form, no value layout (that is
+   the emitter's). A module is built up by adding its parts (`imported`, `added_type`, `added_function`, `added_global`,
+   `added_text`, `exported`) and turned into bytes once, by `module_bytes`.
+   Format reference: https://webassembly.github.io/spec/core/binary/ */
+
+use kernel.opcodes
+use core.emit.memory
+
+# the bits of an i64 below its sign bit, the ints an i64 tells apart (0 where ints wrap: a shift by 64 shifts by none),
+# and the mask of an int's low 64 bits
+SIGN_BIT := 63
+WORD_SPAN := (1 << 32) * (1 << 32)
+WORD_MASK := WORD_SPAN - 1
+
+/* A module in the making. Imports come first among the functions, so a function's index is counted after them. Each
+   entry is in bytes, as its section writes it, except a function and a recursion group, whose parts
+   the module reads again. */
+class WasmModule {
+	types: list<list<int>> = []
+	# The index of each type added by added_type.
+	type_places: map<list<int>, int> = {}
+	# The types declared together in one recursion group.
+	groups: list<RecursionGroup> = []
+	imports: list<list<int>> = []
+	functions: list<DefinedFunction> = []
+	globals: list<DefinedGlobal> = []
+	# Globals from other modules are numbered before this module's globals.
+	global_imports: list<list<int>> = []
+	exports: list<list<int>> = []
+	# Passive segments for `array.new_data` hold bytes and come first, so each index is final when added.
+	texts: list<list<int>> = []
+	# The index of each segment added by added_text.
+	text_places: map<list<int>, int> = {}
+	# Memory data begins at DATA_ADDRESS and holds each text as a C string (data_placed).
+	memory_data: list<int> = []
+	# Each exception tag is stored as bytes.
+	tags: list<list<int>> = []
+	/* The raise tag comes from the named module, or this module when the name is "". A program reading a compiled
+	   library shares its tag, so it catches a raise in the library (library.wap raise_module). */
+	tag_module: text = ""
+	tag_imports: list<list<int>> = []
+	/* the functions values refer to, once each, in their order in the module's slots; the global holding the first
+	   slot, -1 until one is referred to; the instructions building the module's constants at start; the function running
+	   both at start, -1 when there is none */
+	referenced: list<int> = []
+	slots_from: int = -1
+	constants_built: list<int> = []
+	start: int = -1
+	/* types known by a name, each its index; the names whose type is being built; the indices reserved for names
+	   that referred back to themselves while the recursion group holding them is still open */
+	named: map<text, int> = {}
+	# Each struct of a class that extends another maps to the struct it extends.
+	supertypes: map<int, int> = {}
+	naming: list<text> = []
+	reserved: list<int> = []
+	# Imported functions come before this module's functions; an extension uses their descriptions (extensions/c).
+	imported_functions: list<ImportedFunction> = []
+	/* how texts, lists and enums lie in the memory where they are no GC values: a native build's, whose wasm2c takes no GC
+	   type (its files read in the library's, memory.wap files) */
+	memory: MemoryLayout? = ø
+	# a `wap fast` build's: every int a wrapping i64, int's rows their machine instructions (wiki/fast.md)
+	fast: bool = no
+	# The wap section holds source that wasm erases and that travels as wap (wiki/wasm-representation.md).
+	header: text = ""
+	# a debug build's source places (extensions/debug): a statement's code is led by its place's mark, -1 for the first
+	places: list<SourcePlace>? = ø
+}
+class SourcePlace { file: text, line: int }
+/* a recursion group: the index of its first type, how many it holds, and whether its types are distinct from the
+   same shapes elsewhere; those of records that refer to each other are not, so they are found again by shape */
+class RecursionGroup { first: int, count: int, distinct: bool }
+# A module function has a type index and code, which is empty while only its place is reserved.
+class DefinedFunction {
+	type_index: int
+	code: list<int>
+	name: text = ""
+	marked: list<int> = []
+	variables: list<SourceVariable> = []
+}
+# A debug build's function variable has a name, a local index and type, and a flag for whether it is a parameter.
+class SourceVariable { name: text, index: int, type: list<int>, parameter: bool }
+/* a global of the module: its type, whether it changes, the constant instructions it starts with
+   a function of another module: its module's and its own name, its parameters' and its results' value types */
+class ImportedFunction { module: text, name: text, parameters: list<list<int>>, results: list<list<int>> }
+class DefinedGlobal { type: list<int>, mutability: int, initial: list<int> }
+
+/* An unsigned number as LEB128, 7 bits a byte, the low bits first, each byte but the last with its high bit set:
+   624485 → [0xE5, 0x8E, 0x26] */
+unsigned(n: int) as list<int> := {
+	bytes = []
+	rest = n
+	while rest >= 0x80 {
+		bytes += [rest % 0x80 + 0x80]
+		rest = rest ÷ 0x80
+	}
+	bytes + [rest]
+}
+# A signed number as LEB128, as `i64.const` takes it: -1 → [0x7F]
+signed(n: int) as list<int> := {
+	bytes = []
+	rest = n
+	while rest < -0x40 or rest >= 0x40 {
+		bytes += [rest % 0x80 + 0x80]
+		rest = (rest - rest % 0x80) ÷ 0x80
+	}
+	bytes + [rest % 0x80]
+}
+# A number is written as `width` bytes, lowest first, using shifts, whether it holds a float's bits or a count.
+little_endian(n: int, width: int) as list<int> := ((0) .. width).map(at => n >> (8 * at) & 0xFF)
+
+# An instruction takes unsigned immediates: instruction(CALL, [3]).
+instruction(opcode: list<int>, indices: list<int>) as list<int> := opcode + indices.flat_map(unsigned)
+/* An instruction on a heap type uses a signed encoding, including for a declared type's index: ref.test 64 is
+   [0xFB, 0x14, 0xC0, 0x00]. */
+heap_instruction(opcode: list<int>, type_index: int) as list<int> := opcode + signed(type_index)
+# A block runs when the stack value is not zero; a loop body branches to 0 to repeat or 1 to leave.
+if_block(body: list<int>) as list<int> := IF + VOID_BLOCK + body + END
+looped(body: list<int>) as list<int> := BLOCK + VOID_BLOCK + LOOP + VOID_BLOCK + body + END + END
+i32_const(n: int) as list<int> := I32_CONST + signed(n)
+i64_const(n: int) as list<int> := I64_CONST + signed(machine_word(n))
+/* the 64-bit word an i64 holds of an int: its two's complement where it lies past the i64s, a hex constant at or above
+   2^63 as its negative bits; a compiler whose ints wrap holds every int as such a word already (its mask is -1, its
+   span 0) */
+machine_word(n: int) as int := {
+	low = n & WORD_MASK
+	if low >> SIGN_BIT != 0 then low - WORD_SPAN else low
+}
+f64_const(x: float) as list<int> := F64_CONST + little_endian(float_bits(x), 8)
+local_get(local: int) as list<int> := instruction(LOCAL_GET, [local])
+local_set(local: int) as list<int> := instruction(LOCAL_SET, [local])
+# A null reference of a heap type, `ref.null any`.
+null_of(heap_type: list<int>) as list<int> := REF_NULL + heap_type
+
+# A variable starts with zero or the null reference for its type.
+default_of(value_type: list<int>) as list<int> := {
+	if number_layout(value_type) != ø then (number_layout(value_type)!).zero
+	else REF_NULL + heap_of(value_type)
+}
+
+# Check whether a value type is a nullable reference and find the heap type it refers to.
+is_reference(type: list<int>) as bool := type == ANYREF or #type > 1 and type#1 == NULLABLE_REFERENCE
+heap_of(reference: list<int>) as list<int> := if reference#1 == NULLABLE_REFERENCE then reference[1 ..] else reference
+# A nullable reference to the declared type at that index.
+nullable(type_index: int) as list<int> := [NULLABLE_REFERENCE] + signed(type_index)
+/* A nullable reference to a declared type holds its index, nullable(3) → 3; an abstract one, as arrayref, gives ø.
+   Every reference wap makes is nullable, so this does not read a non-null one (0x64). */
+referenced(reference: list<int>) as int? := {
+	if #reference < 2 or reference#1 != NULLABLE_REFERENCE then ø
+	else (2 to #reference).map(at => reference#at % 0x80 * 0x80 ^ (at - 2)).sum()
+}
+
+# The format's lists: their length, then the items. `counted` takes items already in bytes, `bytes_vector` raw bytes.
+counted(items: list<list<int>>) as list<int> := unsigned(#items) + items.flat_map(item => item)
+bytes_vector(bytes: list<int>) as list<int> := unsigned(#bytes) + bytes
+named(name: text) as list<int> := bytes_vector(name.bytes)
+# wasm allows an empty section to be omitted.
+section(id: int, items: list<list<int>>) as list<int> := {
+	if items is empty { return [] }
+	[id] + bytes_vector(counted(items))
+}
+
+# Types: a function's, a struct's, an array's. A field is its storage type and whether it is mutable.
+function_type(parameters: list<list<int>>, results: list<list<int>>) as list<int> := {
+	[FUNCTION_TYPE] + counted(parameters) + counted(results)
+}
+field_type(storage: list<int>, mutability: int) as list<int> := storage + [mutability]
+struct_type(fields: list<list<int>>) as list<int> := [STRUCT_TYPE] + counted(fields)
+array_type(item: list<int>) as list<int> := [ARRAY_TYPE] + item
+# A type open to subtypes extends the types at these indices.
+open_type(supertypes: list<int>, type: list<int>) as list<int> := [SUBTYPE] + counted(supertypes.map(unsigned)) + type
+
+/* an index a table keeps by its key, made the first time it is asked for: a type, by its bytes or by a name no
+   record's place key is, a text's segment, a helper function, a constant's global */
+made_once(table: map<K, int>, key: K, made: () -> int) as int := {
+	if not table.has(key) { table[key] = made() }
+	table[key]
+}
+# The index of a type, added once. Each type is its own recursion group, so a struct may hold references to itself.
+added_type(m: WasmModule, type: list<int>) as int := made_once(m.type_places, type, () => {
+	m.types += [type]
+	#m.types - 1
+})
+/* Types declared together in one recursion group: types of one group are distinct by their place in it, even when
+   their shapes match, so a reference tells at run time which of them it is. The index of the first. */
+added_group(m: WasmModule, types: list<list<int>>) as int := {
+	for group in m.groups { if m.types[(group.first) .. group.first + group.count] == types { return group.first } }
+	m.groups += [RecursionGroup(#m.types, #types, yes)]
+	m.types += types
+	m.groups.last.first
+}
+/* A type known by a name, a record's by its declaration: its index, or ø while it is not built yet, which starts
+   building it. A name asked for again while its type is being built refers back to itself: its index is reserved. */
+named_index(m: WasmModule, name: text) as int? := {
+	if m.named.has(name) { return m.named[name] }
+	if not m.naming.contains(name) {
+		m.naming += [name]
+		return ø
+	}
+	m.named[name] = #m.types
+	m.reserved += [#m.types]
+	m.types += [[]]
+	m.named[name]
+}
+/* The index of a named type built at last. One whose index was reserved takes its place; once every reserved one is
+   built, the types made since the first are one recursion group, so they may refer to each other. */
+named_added(m: WasmModule, name: text, type: list<int>) as int := {
+	m.naming = m.naming[(0) .. #m.naming - 1]
+	if not m.named.has(name) {
+		m.named[name] = added_type(m, type)
+		return m.named[name]
+	}
+	at = m.named[name]
+	m.types = m.types[(0) .. at] + [type] + m.types[at + 1 ..]
+	if m.reserved.all(slot => m.types#(slot + 1) != []) {
+		m.groups += [RecursionGroup(m.reserved#1, #m.types - m.reserved#1, no)]
+		m.reserved = []
+	}
+	at
+}
+# A type's index belongs to a group; the format treats a type declared alone as a group of one.
+grouped(m: WasmModule, index: int) as RecursionGroup := {
+	m.groups.find(group => index >= group.first and index < group.first + group.count) ?? RecursionGroup(index, 1, no)
+}
+# The type section writes a group of one as its type and a larger group as one entry containing its types.
+type_entries(m: WasmModule) as list<list<int>> := {
+	entries = []
+	for at in 0 to #m.types - 1 {
+		group = grouped(m, at)
+		if group.count == 1 {
+			entries += [m.types#(at + 1)]
+		} else if group.first == at {
+			entries += [[REC_GROUP] + counted(m.types[(at) .. at + group.count])]
+		}
+	}
+	entries
+}
+
+# An imported function, `wasi_snapshot_preview1.fd_write`: its index among the functions.
+imported(m: WasmModule, module: text, name: text, parameters: list<list<int>>, results: list<list<int>>) as int := {
+	type_index = added_type(m, function_type(parameters, results))
+	m.imports += [named(module) + named(name) + [FUNCTION_KIND] + unsigned(type_index)]
+	m.imported_functions += [ImportedFunction(module, name, parameters, results)]
+	#m.imports - 1
+}
+
+/* A function of the module, its locals after its parameters, its body without the final `end`: its index among
+   the functions. */
+added_function(m: WasmModule, parameters: list<list<int>>, results: list<list<int>>, locals: list<list<int>>, body: list<int>) as int := {
+	index = reserved_function(m, parameters, results)
+	bodied(m, index, locals, body)
+	index
+}
+# A function's place in the module, taken before its code is known, so its own body can call it: its index
+reserved_function(m: WasmModule, parameters: list<list<int>>, results: list<list<int>>) as int := {
+	m.functions += [DefinedFunction(added_type(m, function_type(parameters, results)), [])]
+	#m.imports + #m.functions - 1
+}
+/* the code of a function whose place was reserved
+   Its code, the debug build's place marks taken out of the body before anything measures it: they travel in the bytes
+   as numbers no byte is, so no decoder finds them and a plain build carries none; the marked body is kept beside it */
+bodied(m: WasmModule, index: int, locals: list<list<int>>, body: list<int>) := {
+	function = m.functions[index - #m.imports]
+	function.code = code_entry(locals, if m.places == ø then body else body.filter(byte => byte >= 0))
+	if m.places != ø { function.marked = body }
+}
+# A function's code contains its size, one entry per local, its instructions and `end`.
+code_entry(locals: list<list<int>>, body: list<int>) as list<int> := {
+	bytes_vector(counted(locals.map(local => unsigned(1) + local)) + body + END)
+}
+
+# A global of that type, mutable or not, set at start by the constant instructions `initial`: its index.
+added_global(m: WasmModule, type: list<int>, mutability: int, initial: list<int>) as int := {
+	m.globals += [DefinedGlobal(type, mutability, initial)]
+	#m.global_imports + #m.globals - 1
+}
+/* A module global starts with these constant instructions, given once its value is known; an imported global
+   starts with its own module's value. */
+initial_given(m: WasmModule, index: int, initial: list<int>) := {
+	if index >= #m.global_imports { m.globals[index - #m.global_imports].initial = initial }
+}
+# An imported global, mutable, the one the module exporting it holds: its index among the globals.
+imported_global(m: WasmModule, module: text, name: text, type: list<int>) as int := {
+	m.global_imports += [named(module) + named(name) + [GLOBAL_KIND] + type + [MUTABLE]]
+	#m.global_imports - 1
+}
+
+exported(m: WasmModule, name: text, kind: int, index: int) := {
+	m.exports += [named(name) + [kind] + unsigned(index)]
+	if kind == FUNCTION_KIND and index >= #m.imports { named_function(m, index, name) }
+}
+# The name section keeps the first name given to a defined function.
+named_function(m: WasmModule, index: int, name: text) := {
+	function = m.functions[index - #m.imports]
+	if function.name is empty { function.name = name }
+}
+
+# An exception tag whose exceptions carry values of these types: its index
+added_tag(m: WasmModule, parameters: list<list<int>>) as int := {
+	m.tags += [[EXCEPTION_TAG] + unsigned(added_type(m, function_type(parameters, [])))]
+	#m.tags - 1
+}
+# An imported exception tag has these types and is numbered before the module's own tags.
+imported_tag(m: WasmModule, module: text, name: text, parameters: list<list<int>>) as int := {
+	tag_type = added_type(m, function_type(parameters, []))
+	m.tag_imports += [named(module) + named(name) + [TAG_KIND, EXCEPTION_TAG] + unsigned(tag_type)]
+	#m.tag_imports - 1
+}
+# a block of a type running `body`, an exception of the tag thrown in it caught: its values taken to the label that far out
+try_table(type: list<int>, tag: int, label: int, body: list<int>) as list<int> := {
+	TRY_TABLE + type + unsigned(1) + [CATCH] + unsigned(tag) + unsigned(label) + body + END
+}
+/* A text's bytes in the memory, a zero after them (a C string): their address. The data lies past the first page, whose
+   bytes from 16 on the host's words borrow (core/emit/host.wap BYTES_ADDRESS) */
+data_placed(m: WasmModule, bytes: list<int>) as int := {
+	address = DATA_ADDRESS + #m.memory_data
+	m.memory_data += bytes + [0]
+	address
+}
+# Bytes kept passive, for `array.new_data`: their segment index, one segment for equal bytes.
+added_text(m: WasmModule, bytes: list<int>) as int := made_once(m.text_places, bytes, () => {
+	m.texts += [bytes]
+	#m.texts - 1
+})
+
+/* A reference to a function of the module: its slot in the table every module shares, which `call_indirect` calls,
+   past the slots the modules started before it took (WasmModule.slots_from) */
+function_reference(m: WasmModule, index: int) as list<int> := {
+	if not index in m.referenced { m.referenced += [index] }
+	if m.slots_from < 0 { m.slots_from = added_global(m, I32, MUTABLE, i32_const(0)) }
+	instruction(GLOBAL_GET, [m.slots_from]) + i32_const(index_where(m.referenced, each => each == index) - 1) + I32_ADD
+}
+/* A global of that type holding a constant: built once at start by the instructions, which a constant expression could
+   not hold (a text copied from its segment), so it is mutable to wasm alone: its index */
+constant_built(m: WasmModule, type: list<int>, instructions: list<int>) as int := {
+	index = added_global(m, type, MUTABLE, default_of(type))
+	m.constants_built += instructions + instruction(GLOBAL_SET, [index])
+	index
+}
+/* the start of a module: for the functions it refers to, the shared table grown by their count, its old size the
+   first slot of theirs, set from the one passive segment naming them; then its constants built */
+started(m: WasmModule) := {
+	slots: list<int> = []
+	if m.referenced {
+		slots = REF_NULL + FUNCREF + i32_const(#m.referenced) + TABLE_GROW + [0] + instruction(GLOBAL_SET, [m.slots_from])
+		slots += instruction(GLOBAL_GET, [m.slots_from]) + i32_const(0) + i32_const(#m.referenced) + TABLE_INIT + [0, 0]
+	}
+	if slots or m.constants_built { m.start = added_function(m, [], [], [], slots + m.constants_built) }
+}
+# Check whether the module uses the memory and table of the compiled library it reads.
+shares_library(m: WasmModule) as bool := m.imported_functions.any(function => function.module == m.tag_module)
+# The whole module, its sections in the order the format requires.
+module_bytes(m: WasmModule) as list<int> := {
+	declarations = m.functions.map(function => unsigned(function.type_index))
+	codes = m.functions.map(function => function.code)
+	passive = m.texts.map(bytes => [PASSIVE_SEGMENT] + bytes_vector(bytes))
+	if #m.memory_data != 0 { passive += [[ACTIVE_SEGMENT] + i32_const(DATA_ADDRESS) + END + bytes_vector(m.memory_data)] }
+	memory_pages = [[0x00] + unsigned(1 + (#m.memory_data + PAGE_BYTES - 1) ÷ PAGE_BYTES)]
+	# A program calling the compiled library uses the library's memory and table.
+	library_imports: list<list<int>> = []
+	if shares_library(m) {
+		library_imports = [
+			named(m.tag_module) + named(MEMORY_EXPORT) + [MEMORY_KIND] + memory_pages#1,
+			named(m.tag_module) + named(TABLE_EXPORT) + [TABLE_KIND] + FUNCREF + [0x00, 0x00]
+		]
+	}
+	segment_count = [DATA_COUNT_SECTION] + bytes_vector(unsigned(#passive))
+	table = if library_imports is empty then [FUNCREF + [0x00, 0x00]] else []
+	memory = if library_imports is empty then memory_pages else []
+	globals = m.globals.map(global => global.type + [global.mutability] + global.initial + END)
+	start = if m.start < 0 then [] else [START_SECTION] + bytes_vector(unsigned(m.start))
+	elements = if m.referenced is empty then [] else [[PASSIVE_SEGMENT, 0x00] + counted(m.referenced.map(unsigned))]
+	header = if m.header is empty then [] else custom_section(WAP_SECTION, m.header.bytes)
+	sections = [
+		section(TYPE_SECTION, type_entries(m)),
+		section(IMPORT_SECTION, m.imports + library_imports + m.global_imports + m.tag_imports),
+		section(FUNCTION_SECTION, declarations),
+		section(TABLE_SECTION, table),
+		section(MEMORY_SECTION, memory),
+		section(TAG_SECTION, m.tags),
+		section(GLOBAL_SECTION, globals),
+		section(EXPORT_SECTION, m.exports),
+		start,
+		section(ELEMENT_SECTION, elements),
+		segment_count,
+		section(CODE_SECTION, codes),
+		section(DATA_SECTION, passive),
+		names_section(m),
+		header
+	]
+	MAGIC + VERSION + sections.flat_map(part => part)
+}
+/* The custom section `name` has a subsection of function names, with each of the module's own function indices and
+   names in order; an imported function is named by its import. */
+NAME_SECTION := "name"
+FUNCTION_NAMES := 1
+WAP_SECTION := "wap"
+# A compiled module's file ending forms part of the name known to a module importing it.
+MODULE_ENDING := ".wasm"
+names_section(m: WasmModule) as list<int> := {
+	known = m.functions.map(function => function.name)
+	named_indices = (0 to #known - 1).filter(index => known[index] is not empty)
+	names = counted(named_indices.map(index => unsigned(#m.imported_functions + index) + named(known[index])))
+	custom_section(NAME_SECTION, [FUNCTION_NAMES] + bytes_vector(names))
+}
+custom_section(name: text, bytes: list<int>) as list<int> := [CUSTOM_SECTION] + bytes_vector(named(name) + bytes)

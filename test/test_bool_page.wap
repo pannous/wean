@@ -1,0 +1,13 @@
+# the examples of wiki/bool.md: yes and no
+use test.check
+
+check("true and false are yes and no", [true == yes, false == no], [yes, yes])
+check("bool of a value is its truthiness", [bool(0), bool([0])], [no, yes])
+check("as bool reads the word", ["no" as bool, "hello" as bool], [no, yes])
+check("a condition does not convert a text", if "0" {1} else {2}, 1)
+check("in is a predicate", 2 in [1, 2], yes)
+kept_mark = no
+check("a branch keeps its value's own kind", if kept_mark then 2 else true, yes)
+check("is_even is a predicate", [is_even 4, is_even 3], [yes, no])
+check("has asks a list for an item, as in does", [1, 2].has(2), yes)
+check("even and odd", [even(4), odd(4)], [yes, no])

@@ -1,0 +1,14 @@
+# wap's shown values (wap/types numbers, texts, lists): a value in warp notation, as old warp shows a program's
+# result: texts in quotes with their quote and backslash escaped, characters as one-character texts, lists of shown items
+# Source: wiki/text.md
+use test.check
+
+check("numbers and bools shown: show(3)", show(3), "3")
+check("numbers and bools shown: show(3.5)", show(3.5), "3.5")
+check("numbers and bools shown: show(yes)", show(yes), "yes")
+check("a text shown in quotes, escaped", show("a\"b\\c"), "\"a\\\"b\\\\c\"")
+check("a character is a one-character text, shown in double quotes", show('c'), "\"c\"")
+check("a list shown item by item: show([\"ab\", \"c d\"])", show(["ab", "c d"]), '["ab", "c d"]')
+check("a list shown item by item: show([1, 2])", show([1, 2]), "[1, 2]")
+missing: any = ø
+check("a missing value an any holds shown as ø", show(missing), "ø")

@@ -1,0 +1,209 @@
+/* Pass 1 of the reader (core/parse/reader.wap) turns text into tokens for brackets (including type lists `<…>`),
+   separators and indentation. It reads an indented block as `{…}` glued to the line before it. */
+
+use folder
+use core.stage
+use core.type_notation
+
+# Separators go from tightest to loosest; glue (no blank) is tighter than all of them.
+SEPARATOR_ORDER := [Separator.None, Separator.Space, Comma, Semicolon, Tab, Newline]
+# These characters separate items, and these are their separators.
+SEPARATOR_CHARS := ",;"
+SEPARATORS_WRITTEN := [Comma, Semicolon]
+BRACKETS := [Bracket.Round, Square, Bracket.Curly]
+/* a type list glued to a word, `list<int>`, `map<text, (int) -> int>`, `list<int?>`: its type arrow and its optional mark,
+   and a rule's rest hole among the types, `$name<$parts...>` (REST_MARK) */
+ANGLE_OPEN := "<"
+ANGLE_CLOSE := ">"
+UNION_GAP := " or "
+
+# ── brackets, separators, indentation ──
+
+bracket_opened(r: Reader, c: text, width: int) := {
+	token(r, LexemeKind.Open, Empty, width)
+	t = r.tokens.last
+	t.bracket = bracket_of(c)
+	r.opened.add(t)
+}
+
+bracket_closed(r: Reader, c: text) := {
+	if r.opened.length == 0 or r.opened.last.indented or r.opened.last.bracket != bracket_of(c) {
+		return failed(r, "this bracket closes no open bracket")
+	}
+	r.opened.pop()
+	# a comment after a closer that starts its line belongs to the bracket closed, `} # done`
+	token(r, Close, Text(""), 1)
+	r.tokens.last.bracket = bracket_of(c)
+	if r.line_atom == ø { r.line_atom = r.tokens.last }
+}
+
+bracket_of(c: text) as Bracket := {
+	if c == ANGLE_OPEN or c == ANGLE_CLOSE then Less
+	else BRACKETS[(if OPENERS.contains(c) then OPENERS else CLOSERS).find(c) - 1]
+}
+
+/* Whether the `<` here opens a type list: glued to a word, it holds only types, words, glued type lists and
+   `(…) -> type`, apart by `, ` or a union's ` or `, and closes with a `>`. Its `>` is then remembered as a closer. Followed by an operand,
+   `a<b>c` also reads as two comparisons, and is refused naming both. */
+type_list_follows(r: Reader) as bool := {
+	if r.blank or r.at == 0 or not is_name_char(r.code[r.at - 1]) { return no }
+	close = type_list_end(r, r.at + 1)
+	if close < 0 or peek_at(r, close) != ANGLE_CLOSE { return no }
+	after = peek_at(r, close + 1)
+	if is_name_char(after) or QUOTES.contains(after) or OPENERS.contains(after) {
+		failed(r, "this reads as a type list glued to what follows, or as comparisons: write blanks around `<` and `>` for the comparisons")
+	}
+	r.angle_closers.add(close)
+	yes
+}
+# A list of types starting at `at` ends here, or -1 if it holds something else.
+type_list_end(r: Reader, at: int) as int := {
+	at = type_end(r, at)
+	while at >= 0 and type_gap(r, at) > 0 { at = type_end(r, past_blank(r, at + type_gap(r, at))) }
+	at
+}
+# the width of what parts two types of a list here: a comma, or the ` or ` of a union; 0 for anything else
+type_gap(r: Reader, at: int) as int := if peek_at(r, at) == "," then 1 else if spelled_at(r, at, UNION_GAP) then #UNION_GAP else 0
+# A blank at `at` ends here; otherwise the position is `at`.
+past_blank(r: Reader, at: int) as int := if peek_at(r, at) == " " then at + 1 else at
+# the place of the first character from `at` on that is no blank
+past_blanks(r: Reader, at: int) as int := {
+	while at < r.n and BLANKS.contains(r.code[at]) { at += 1 }
+	at
+}
+# whether this word is written at `at`
+spelled_at(r: Reader, at: int, word: text) as bool := slice_of(r, at, min(at + #word, r.n)) == word
+/* A type starting at `at` ends here: a word with its glued type list, or `(types) -> type`, either with an
+   optional mark or a rest mark. The result is -1 if there is no type. */
+type_end(r: Reader, at: int) as int := {
+	end = bare_type_end(r, at)
+	if end >= 0 and spelled_at(r, end, REST_MARK) { return end + #REST_MARK }
+	if end >= 0 and peek_at(r, end) == OPTIONAL_MARK#1 then end + 1 else end
+}
+bare_type_end(r: Reader, at: int) as int := {
+	if peek_at(r, at) == "(" {
+		inside = if peek_at(r, at + 1) == ")" then at + 1 else type_list_end(r, at + 1)
+		if inside < 0 or peek_at(r, inside) != ")" { return -1 }
+		arrow = past_blank(r, inside + 1)
+		if not spelled_at(r, arrow, FUNCTION_ARROW) { return -1 }
+		return type_end(r, past_blank(r, arrow + 2))
+	}
+	end = name_end(r, at)
+	if end == at { return -1 }
+	if peek_at(r, end) != ANGLE_OPEN { return end }
+	inside = type_list_end(r, end + 1)
+	if inside < 0 or peek_at(r, inside) != ANGLE_CLOSE then (-1) else inside + 1
+}
+
+# Two separators in a row become one: the looser of the two.
+separated(r: Reader, separator: Separator, width: int) := {
+	last = last_token(r)
+	if last != ø and last.kind == LexemeKind.Separator {
+		if looseness(separator) > looseness(last.separator) { last.separator = separator }
+		r.at += width
+	} else {
+		token(r, LexemeKind.Separator, Empty, width)
+		r.tokens.last.separator = separator
+	}
+	r.blank = yes
+}
+
+looseness(separator: Separator) as int := SEPARATOR_ORDER.index_of(separator)
+
+# a tab between two items of a line separates columns; elsewhere it is a blank
+tab(r: Reader) := {
+	last = last_token(r)
+	if last != ø and last.kind != LexemeKind.Open and last.line == r.line { separated(r, Tab, 1) }
+	else { r.at += 1; r.blank = yes }
+}
+
+# A new line separates, unless it opens or closes an indented block. Inside a bracket indentation means nothing.
+new_line(r: Reader) := {
+	r.at += 1
+	r.line += 1
+	r.line_start = r.at
+	r.line_atom = ø
+	r.blank = yes
+	line_told(r)
+	# A run of empty lines counts as one empty line.
+	if peek(r, 0) == "\n" and (r.comments is empty or r.comments.last != "") { pending(r, "") }
+	# Inside a bracket, a trailing operator continues the row like a comma: `f(a, (k) =>⏎\tk)` is one function.
+	if r.opened.length > 0 and not r.opened.last.indented { return if ends_in_operator(r) then ø else separated_line(r) }
+	indentation(r)
+}
+
+separated_line(r: Reader) := {
+	last = last_token(r)
+	if last != ø and last.kind != LexemeKind.Open and not ends_in_comma(last) { separated(r, Newline, 0) }
+}
+# A comma at a line's end continues its row: `[⏎\t1, 2,⏎\t3, 4,⏎]` is one list of four, `[1, 2⏎3, 4]` two rows.
+ends_in_comma(last: Lexeme) as bool := last.kind == LexemeKind.Separator and last.separator == Comma
+
+/* The next line that holds code sets the indentation (empty lines and comment lines change nothing): a deeper line
+   opens a block `{` glued to the line before it; a shallower line closes blocks down to its level. */
+indentation(r: Reader) := {
+	start = r.at
+	r.at = past_blanks(r, r.at)
+	if r.at >= r.n { return ø }
+	c = r.code[r.at]
+	next = peek(r, 1)
+	line_ends = c == "\n" or c == "\r"
+	if line_ends or c == "/" and next == "/" or c == "#" and HASH_COMMENT_FOLLOWERS.contains(next) { return ø }
+	written = slice_of(r, start, r.at)
+	if not indent_consistent(r, written) { return ø }
+	# The first line's indentation sets the text's margin, so pasted, indented text reads as if it had none.
+	if r.margin < 0 { r.margin = written.length }
+	depth = written.length - r.margin
+	if depth < 0 { return failed(r, "this line is indented less than the first line") }
+	outer = indent_level(r)
+	/* An operator ending its line continues its phrase onto a line indented deeper: `total = 1 +⏎\t2` (as warp's
+	   trailing-operator-indent). */
+	if depth > outer and ends_in_operator(r) {
+		r.blank = yes
+		return ø
+	}
+	if depth > outer {
+		r.indents.add(depth)
+		# The block glues to the prior line; after `:=`, `:` or `=` there, it is a key's value after a blank.
+		last = last_token(r)
+		r.blank = last != ø and last.kind == LexemeKind.Key
+		bracket_opened(r, "{", 0)
+		r.tokens.last.indented = yes
+		return ø
+	}
+	while depth < outer {
+		dedent(r)
+		outer = indent_level(r)
+	}
+	if depth != outer { return failed(r, "this line's indentation matches no line above it") }
+	separated_line(r)
+}
+
+# The last token is an operator glyph, `+` or `->`, unless it is glued after its operand, `x!`.
+ends_in_operator(r: Reader) as bool := {
+	last = last_token(r) ?? return no
+	operator_token(last) and not (last.glued and not operator_token(r.tokens[r.tokens.length - 2]))
+}
+operator_token(t: Lexeme) as bool := t.kind == LexemeKind.Atom and is_operator(t.node)
+
+# The innermost indented block has this depth; outside all blocks, the depth is 0.
+indent_level(r: Reader) as int := if r.indents.length > 0 then r.indents.last else 0
+
+# Indentation uses either tabs or spaces throughout the text.
+indent_consistent(r: Reader, written: text) as bool := {
+	if written == "" { return yes }
+	if r.indent_char == "" { r.indent_char = written[0] }
+	for c in written { if c != r.indent_char { failed(r, "indentation mixes tabs and spaces"); return no } }
+	yes
+}
+
+dedent(r: Reader) := {
+	r.indents.pop()
+	r.opened.pop()
+	if r.tokens.last.kind == LexemeKind.Separator { r.tokens.pop() }
+	r.blank = no
+	token(r, Close, Empty, 0)
+	r.tokens.last.bracket = Bracket.Curly
+	r.tokens.last.indented = yes
+}
+

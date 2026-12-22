@@ -1,0 +1,25 @@
+# how many items a list holds, a list of any items: a bare `list` fits every list<T>
+@kernel(list.count) #(xs: list) as int := prim list_count(xs)
+# A list grows in place when an item is added to its end: every name holding it sees the item.
+add(xs: list<T>, item: T) := prim list_add(xs, item)
+# The last item is removed from the list and returned; an empty list raises an error.
+pop(xs: list<T>) as T := prim list_pop(xs)
+# A list's item is returned at a place counting from 1, `xs#2`; a place past the end raises an error.
+#(xs: list<T>, at: int) as T := prim list_item(xs, at - 1)
+# A list's item at a place counting from 1 is set to a given value, `xs#2 = 5`.
+set(to: T, of: list<T>, at: int) := prim list_set(of, at - 1, to)
+# A list's items are returned at the places of a range, counting from 0, up to its end: `[1, 2, 3][1 .. 9]` is [2, 3].
+slice(xs: list<T>, r: Range) as list<T> := prim list_slice(xs, r.from, slice_end(xs, r) - r.from)
+/* Each list item takes its type's width in bytes (as in memory_lists.wap, which a native build takes in place
+   of this file). */
+item_bytes(xs: list<T>) as int := prim item.bytes(xs)
+/* The address of a list's items for C to read (lib/foreign.wap items_handed) is 0, as a GC array has no
+   address. */
+items_address(xs: list<T>) as int := 0
+
+/* A map's keys and values are held without copies, with each entry in the same place in both lists. A map with more
+   than INDEXED_FROM keys (maps.wap) also has slots: a table of each key's place (from 1, 0 an empty slot), starting
+   at its hash's slot. These are the three lists of a map's GC struct. */
+held_keys(m: map<K, V>) as list<K> := prim map_keys_held(m)
+held_values(m: map<K, V>) as list<V> := prim map_values_held(m)
+held_slots(m: map<K, V>) as list<int> := prim map_slots_held(m)

@@ -1,0 +1,6 @@
+# the examples of wiki/pipe.md, each as the page writes it
+use test.check
+
+sq(x) := x * x
+inc(x) := x + 1
+check("x|f|g is g(f(x))", 3|sq|inc, 10)

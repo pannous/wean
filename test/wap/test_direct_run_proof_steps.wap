@@ -1,0 +1,75 @@
+# A program stating laws, theorems and lemmas with paper-style proof steps runs as a program (wap <file>): its proofs
+# are checked by typing and erased, its other statements run.
+use test.check
+use test.wap.scripted
+
+LAW_SRC := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+axiom q_absurd(x: int, h: Q(x)): False
+law not(P(1)) :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by q_absurd
+    contradiction of assumption P(1)
+    ☑
+print \"ran\"
+"
+check("a law with assume, by, contradiction of assumption and ☑ runs directly", ran("direct_law", LAW_SRC), "ran")
+
+THEOREM_SRC := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+axiom q_absurd(x: int, h: Q(x)): False
+theorem t1: not(P(1)) :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by q_absurd
+    contradiction of assumption P(1)
+    ☑
+print \"ran\"
+"
+check("a theorem with proof steps runs directly", ran("direct_theorem", THEOREM_SRC), "ran")
+
+LEMMA_SRC := "use logic
+axiom P(x: int): Prop
+axiom Q(x: int): Prop
+axiom p_to_q(x: int, h: P(x)): Q(x)
+axiom q_absurd(x: int, h: Q(x)): False
+lemma l1: not(P(1)) :=
+    assume P(1)
+    Q(1) by p_to_q
+    false by q_absurd
+    contradiction of assumption P(1)
+    ☑
+print \"ran\"
+"
+check("a lemma with proof steps runs directly", ran("direct_lemma", LEMMA_SRC), "ran")
+
+EXISTS_SRC := "use logic
+axiom p(a: int, b: int): Prop
+axiom q(a: int, b: int): Prop
+axiom make_pair(): Exists(int, (a: int) => Exists(int, (b: int) => And(p(a, b), q(a, b))))
+axiom use_both(a: int, b: int, hp: p(a, b), hq: q(a, b)): False
+law no_pair: False :=
+    ∃a,b:int p(a, b) ∧ q(a, b) by make_pair
+    false by use_both
+print \"ran\"
+"
+check("∃a,b:int ... ∧ ... proof steps run directly", ran("direct_exists", EXISTS_SRC), "ran")
+
+# a number glued to a squared name multiplies it: 2b² is 2 * b², not (2b)²
+check("2b² is 2 * b²", ran("glued_square", "b = 3\n2b²"), "18")
+
+# the √2 proof file runs directly from the tree, beside its helpers: the proof erased, its axioms over Real unused
+SQRT2_FILE := path_join(script.tree, "wap/proofs/sqrt2/√2_irrational.wap")
+sqrt2_built = run([script.wap, script.compiler, SQRT2_FILE, module_of("sqrt2_direct")], merged: yes)
+check("wap/proofs/sqrt2/√2_irrational.wap compiles directly", sqrt2_built.status, 0)
+check("wap/proofs/sqrt2/√2_irrational.wap runs directly", run(run_words("sqrt2_direct")).status, 0)
+
+# the same proof written with 2b², 4k² and 2k², numbers glued to squares, verifies
+GLUED_SRC := file_text(SQRT2_FILE).replace("2 * b²", "2b²").replace("4 * k²", "4k²").replace("2 * k²", "2k²")
+written("helpers", file_text(path_join(script.tree, "wap/proofs/sqrt2/helpers.wap")))
+check("the √2 proof with 2b² and 4k² verifies", lines_with(said([script.wap, "verify", "--again", written("sqrt2_glued", GLUED_SRC)]), "√2 ∉ ℚ: Proved"), 1)

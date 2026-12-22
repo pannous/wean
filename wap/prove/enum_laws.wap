@@ -1,0 +1,118 @@
+/* An enum's == is equality (wiki/proposition.md): the laws of the bridge its derived test makes are proved by the
+   enum's recursor, each field by its own type's bridge and each field of the enum itself by the recursor's
+   hypothesis. Every value's test of itself is yes, as each field's is; a yes test gives equal values, since another
+   case's test is no and the same case's test is yes for each field; and equal values test yes, by the first law. */
+use kernel.terms
+use kernel.environment
+use kernel.typing
+use kernel.compute
+use kernel.recursors
+use kernel.equality
+use kernel.counting
+use prove.integers.proofs
+use prove.goals
+
+# The laws of an enum's bridge are named after its test.
+ITSELF := "·itself"
+SOUND := "·sound"
+COMPLETE := "·complete"
+
+# A case taken apart by the recursor: its place, its value of its fields and the hypotheses on its fields of the enum.
+class Taken { at: int; value: Term; fields: list<Local>; hypotheses: list<Term> }
+
+# The bridge of an enum's derived test gets its laws once, after its fields' bridges.
+enum_bridge_proved(e: Environment, bridge: Bridge) := if bridge.sound == ø and fields_bridged(e, bridge) {
+	b = building(e)
+	type = bridge.type
+	name = constant_name(head(bridge.equality))
+	tested = (x: Term, y: Term) => truth_stated(e, apply_all(bridge.equality, [x, y]))
+	a = entered(b.c, "a", type)
+	theorem(b, name + ITSELF, [a], tested(a.variable, a.variable), () => by_cases(b, type, x => tested(x, x), mine => {
+		fields = fields_tested(e, bridge, mine, mine)
+		all_hold(b, fields.map(field => field.test), fields.map(field => field.mine ?? apply_all(field.bridge.complete!, [field.left, field.left, reflexive(e, TYPE_LEVEL, field.bridge.type, field.left)])))
+	}, a.variable))
+	r = entered(b.c, "r", type)
+	sound_at = (x: Term, y: Term) => pis([entered(b.c, "h", tested(x, y))], equated(e, TYPE_LEVEL, type, x, y))
+	every = by_cases(b, type, x => for_every(b, type, y => sound_at(x, y)), mine => function_of(b, "r", type, right => by_cases(b, type, y => sound_at(mine.value, y), theirs => assuming(b, tested(mine.value, theirs.value), told => {
+		if theirs.at != mine.at { return refuted(b, equated(e, TYPE_LEVEL, type, mine.value, theirs.value), told) }
+		fields = fields_tested(e, bridge, mine, theirs)
+		holds = each_holds(b, fields.map(field => field.test), told)
+		equal = (1 to #fields).list().map(k => if fields#k.mine is ø then apply_all(fields#k.bridge.sound!, [fields#k.left, fields#k.right, holds#k]) else apply_all(fields#k.mine!, [fields#k.right, holds#k]))
+		case_equal(b, type, mine, theirs, equal)
+	}), right)), a.variable)
+	told = entered(b.c, "h", tested(a.variable, r.variable))
+	theorem(b, name + SOUND, [a, r, told], equated(e, TYPE_LEVEL, type, a.variable, r.variable), () => apply_all(every, [r.variable, told.variable]))
+	same_values = entered(b.c, "h", equated(e, TYPE_LEVEL, type, a.variable, r.variable))
+	theorem(b, name + COMPLETE, [a, r, same_values], tested(a.variable, r.variable), () => rewritten(b.c, same_values.domain, same_values.variable, called(b, name + ITSELF, [a.variable]), y => tested(a.variable, y)))
+	bridge.sound = named(b, name + SOUND)
+	bridge.complete = named(b, name + COMPLETE)
+}
+
+/* A proof by an enum's recursor of a proposition about each of its values: each case's proof made from the case taken
+   apart. */
+by_cases(b: Building, type: Term, motive: (Term) -> Term, arm: (Taken) -> Term, value: Term) as Term := {
+	recursor = type_recursor(b.e, type)
+	facts = recursor_facts(b.e, recursor)!
+	start = apply(constant_of(b.e, recursor, [Zero]), function_of(b, "t", type, motive))
+	cases = (1 to #facts.cases).list().fold(start, (applied, at) => {
+		minor = opened(b.c, computed(b.c, type_of(b.c, applied)), 1).binders#1.domain
+		parts = opened(b.c, minor, binders_counted(minor)).binders
+		fields = parts.take(facts.fields#at)
+		apply(applied, lambdas(parts, arm(Taken(at, apply_all(facts.cases#at, variables(fields)), fields, variables(parts.drop(facts.fields#at))))))
+	})
+	apply(cases, value)
+}
+# whether a bridge has its laws, proved where they can be
+bridge_proved(e: Environment, bridge: Bridge) as bool := {
+	enum_bridge_proved(e, bridge)
+	bridge.sound != ø
+}
+/* whether an enum's laws can be proved: each field of its cases is of the enum itself or of a type whose bridge has
+   its laws; a text's test is the host's, which no law reads as Equal */
+fields_bridged(e: Environment, own: Bridge) as bool := {
+	c = checker(e, [])
+	facts = recursor_facts(e, type_recursor(e, own.type))!
+	(1 to #facts.cases).list().all(at => opened(c, type_of(c, facts.cases#at), facts.fields#at).binders.all(field => same(field.domain, own.type) or bridge_proved(e, bridge_at(e, field.domain) ?? return no)))
+}
+# A field's type's bridge, its laws proved.
+field_bridge(e: Environment, type: Term) as Bridge := {
+	bridge = bridge_at(e, type)!
+	enum_bridge_proved(e, bridge)
+	bridge
+}
+
+/* A field of two values of one case: the test of its two values by its type's bridge and, for a field of the enum
+   itself, the hypothesis on the first value's field. */
+class FieldTested { left: Term; right: Term; test: Term; bridge: Bridge; mine: Term? }
+fields_tested(e: Environment, own: Bridge, mine: Taken, theirs: Taken) as list<FieldTested> := {
+	is_own = (field: Local) => same(field.domain, own.type)
+	(1 to #mine.fields).list().map(k => {
+		field = mine.fields#k
+		bridge = if is_own(field) then own else field_bridge(e, field.domain)
+		hypothesis = if is_own(field) then mine.hypotheses#(#mine.fields.take(k).filter(is_own)) else ø
+		FieldTested(field.variable, theirs.fields#k.variable, apply_all(bridge.equality, [field.variable, theirs.fields#k.variable]), bridge, hypothesis)
+	})
+}
+
+# The tests joined by `and`, ending in yes, as the derived test joins its fields'.
+joined(b: Building, tests: list<Term>) as Term := tests.reverse.fold((b.e.literals!).yes_case, (rest, test) => both(b, test, rest))
+# Each test is yes, so their join is: each step rewrites yes to its test.
+all_hold(b: Building, tests: list<Term>, holds: list<Term>) as Term := {
+	if tests is empty { return yes_holds(b) }
+	truth = (b.e.literals!).truth
+	rest = joined(b, tests.drop(1))
+	turned = flipped(b.c, Identity(truth, tests#1, (b.e.literals!).yes_case, holds#1))
+	rewritten(b.c, turned, all_hold(b, tests.drop(1), holds.drop(1)), t => truth_stated(b.e, both(b, t, rest)))
+}
+# The join of the tests is yes, so each test is.
+each_holds(b: Building, tests: list<Term>, told: Term) as list<Term> := {
+	if tests is empty { return [] }
+	rest = joined(b, tests.drop(1))
+	[called(b, BOTH_FIRST, [tests#1, rest, told])] + each_holds(b, tests.drop(1), called(b, BOTH_SECOND, [tests#1, rest, told]))
+}
+# Two values of one case are equal when their fields are: each field replaced in turn.
+case_equal(b: Building, type: Term, mine: Taken, theirs: Taken, equal: list<Term>) as Term := {
+	if mine.fields is empty { return reflexive(b.e, TYPE_LEVEL, type, mine.value) }
+	steps = (1 to #mine.fields).list().map(k => mapped(b.c, type, z => apply_all(head(mine.value), variables(theirs.fields.take(k - 1)) + [z] + variables(mine.fields.drop(k))), Identity(mine.fields#k.domain, mine.fields#k.variable, theirs.fields#k.variable, equal#k)))
+	followed(b.c, steps).proof
+}

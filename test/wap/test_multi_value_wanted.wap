@@ -1,0 +1,5 @@
+# the forms of wiki/multi-value.md a program of checks cannot hold, wanted: a call's values counted while compiling
+use test.check
+use test.wap.scripted
+
+check("names taking a call's values apart are as many as it gives, or the build refuses", compiled("call_arity_built", "divmod(a, b) := return a /! b, a % b\nx, y, z = divmod(17, 5)\nprint z").status != 0, yes)

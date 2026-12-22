@@ -1,0 +1,9 @@
+# the world's feeds (wiki/world.md): live public sources, read over the network
+use test.check
+use feeds
+use wikipedia
+use earthquakes
+use polymarket
+
+# an event of a feed is data whose fields read with a dot (wiki/world.md: edit.title)
+check("an edit is a map with a title", changes("enwiki").next().title is text, yes)

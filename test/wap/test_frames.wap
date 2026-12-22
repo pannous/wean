@@ -1,0 +1,22 @@
+# lib/frames.wap (wiki/graphics.md "Input and frames"): `on frame {…}` runs each frame of the window once the program is
+# done
+use test.check
+use test.wap.scripted
+
+check("the frames start after the program", ran("frames_after_main", "use frames\nframes = []\non frame { frames.add(1) }\nprint \"main\""), "main")
+check("without a window one frame runs, then the exit", ran("one_frame", "use frames\non exit { print \"bye\" }\non frame { print \"frame\" }\nprint \"main\""), "main\nframe\nbye")
+check("on click hears the click event", ran("click", "use frames\nuse events\non click { print \"click\" }\nemitted(\"click\", ø)\nprint \"main\""), "click\nmain")
+# what a program naming the library's words without their `use` prints, the hints left out
+said_without_use(name: text, program: text): text := kept_lines(ran(name, program), line => not line.starts_with("hint: "))
+check("on frame needs no use", said_without_use("no_use", "on frame { print \"frame\" }\nprint \"main\""), "main\nframe")
+check("on frame stands beside the keys", said_without_use("beside_keys", "use keys\non frame { print \"frame\" }\non key { print key }\nprint \"main\""), "main\nframe")
+check("a program's own frame and click win", ran("own_names", "frame = 3\nclick(x) := x * 2\nprint frame + click(4)"), "11")
+check("the timers run beside the frames, until one ends the run", ran("timers_exit", "use timers\nuse units\nuse frames\non every(20ms) { print \"tick\"; exit(0) }\nprint \"main\""), "main\ntick")
+check("a program ending in a listener prints nothing for it", ran("ends_in_listener", "use frames\nprint \"main\"\non exit { print \"bye\" }"), "main\nbye")
+check("without a window the pointer rests at 0, its button up", ran("pointer", "use mouse\nprint \"\${mouse_x} \${mouse_y} \${mouse_down} \${mouse_wheel}\""), "0 0 no 0")
+check("exit still ends a run beside on exit", ran_status("exit_status", "use frames\non exit { print \"bye\" }\nexit(3)"), 3)
+check("on every needs no use", said_without_use("every", "on every(20ms) { print \"tick\"; exit(0) }\nprint \"main\""), "main\ntick")
+check("a handler of one if runs", ran("one_if", "use frames\non frame { if yes { print \"frame\" } }\nprint \"main\""), "main\nframe")
+check("an error in on exit is said", ran("exit_raises", "use frames\non exit { raise \"late\" }\nprint \"main\"").contains("late"), yes)
+check("and ends the run as a failure", ran_status("exit_fails", "use frames\non exit { raise \"late\" }\nprint \"main\""), 1)
+check("the window's size is read and written as a field", ran("window_size", "use window\nwindow.width = 640\nwindow.height += 1\nprint \"\${window.width} \${window.height > 1}\""), "640 yes")

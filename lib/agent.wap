@@ -1,0 +1,28 @@
+/* The standard module agent: `use agent`. `agent("summarize this text")` sends the prompt as given to Claude (the
+   Anthropic Messages API) and gives its answer as text; `agent(prompt, model: "claude-opus-5-5")` names another model;
+   `agent("33/3", int)` asks for a value of that type, written as JSON, and gives it: `x: int = agent("33/3", int) as int`.
+   The key is the run option or the variable ANTHROPIC_API_KEY (console.anthropic.com). */
+use net
+use json
+use os
+
+MESSAGES_URL := "https://api.anthropic.com/v1/messages"
+DEFAULT_MODEL := "claude-sonnet-5-5"
+ANSWER_TOKENS := 4096
+KEY_NAME := "ANTHROPIC_API_KEY"
+
+agent(prompt: text, model: text = DEFAULT_MODEL) as text := {
+	key = env(KEY_NAME)
+	if key == ø { raise "agent needs an Anthropic API key (console.anthropic.com): set ${KEY_NAME} before the run" }
+	request = { model: model, max_tokens: ANSWER_TOKENS, messages: [{ role: "user", content: prompt }] }
+	headers = { "x-api-key": key!, "content-type": "application/json" }
+	answer = parse_json(post(MESSAGES_URL, to_json(request), headers))
+	# the text blocks of the answer: a model may think first, in a block of its own type
+	answer["content"].filter(part => part["type"] == "text").map(part => text(part["text"])).join("")
+}
+# the answer as a value of the type asked for
+agent(prompt: text, kind: Type) as any := {
+	if kind == text { return agent(prompt) }
+	parse_json(agent("${prompt}\n\nAnswer with only the value, of type ${kind}, written as JSON: no words, no code fence.").trim())
+}
+
