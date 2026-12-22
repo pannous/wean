@@ -13,7 +13,16 @@ One line a command, the header first; a tree is written
 
 White space and comments are left out, positions too. A file read whole ends with `parsed <n> commands`; an error is `error <line>:<column>: <message>`, the column counted in characters from 0, and exit status 1.  
 
+- `parsed <n>` counts the commands between header and end, `#exit` among them; the answer ends at the first error  
+- characters stand raw in atoms and identifiers; several readings of the same length are `(choice …)`  
+- a kind declared in the file itself is named as Lean names it, private ones `_private._stdin.0.…`; a second kind of the same name gets `_1`  
+- `open … in` and its like are one command with the one after it  
+- "unexpected token" is placed right after the last token read  
+
 ## How  
 
 - **Grammar is data**: a node for each of Lean's combinators, interpreted by one engine with `Basic.lean`'s meaning (longest match, precedences, positions, tokens). The builtin grammar is taken from Lean's own sources (`@[builtin_…_parser]`), not written again by hand; `syntax`, `notation`, `infix`, `macro` and `declare_syntax_cat` in the file read, and in what it imports, add to it.  
 - **What Lean's elaborator would have to decide** (a parser alias defined by a Lean program, a `run_cmd` that adds a token) is refused aloud, with its name.  
+- **Macros run**: `parser/expand.wap` expands the macros whose text can change the grammar (they add syntax, notation, tokens or a scope); one of these it cannot evaluate is refused, with its place. The others are left as they are read.  
+- **Quotations** `` `(kind| …) `` are read by the named parser, whose own tokens hold while it runs.  
+- **Kept modules**: what a module adds to the grammar is kept in `data/grammar/<sum of the parser's sources>/`, so an import is read once for each version of the parser.  
