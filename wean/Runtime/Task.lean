@@ -214,13 +214,15 @@ partial def runUse (use : Address) : BaseIO Unit := do
     drop target
     return
   store (isWaitingAt target) 0
-  if kind == Use.same.code then giveValue target value else
+  if kind == Use.same.code then finish target value else
   let result ← withOwnState target do
     if kind == Use.run.code then runAction function
     else if isPure kind then applyOne function value
     else applyAndRun function value
-  if givesTask kind then follow result (← newUse .same nothing target true) else
-    giveValue target result
+  if givesTask kind then follow result (← newUse .same nothing target true) else finish target result
+where
+  finish (target value : Address) : BaseIO Unit := do
+    giveValue target value
     drop target
 
 /-- Lets a use have the value of a task, now or once it is there; takes both. -/
