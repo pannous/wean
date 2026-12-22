@@ -62,7 +62,7 @@ unsafe def termOf (expression : Expr) : ReadingM Term := do
         (← termOf type) (← termOf value) (← termOf body))
     | .lit (.natVal value) => natural value
     | .lit (.strVal value) => make (.text value)
-    | .mdata _ inner => make (.marked (← termOf inner))
+    | .mdata said inner => make (.marked { said } (← termOf inner))
     | .proj family field value => make (.projection family field (← termOf value))
   modify fun reading => { reading with terms := reading.terms.insert expression made }
   return made
@@ -156,7 +156,6 @@ partial def placesIn (term : Term) (found : Std.TreeSet Nat) : StateT (Std.HashS
   let parts := term.form.fold #[] fun parts part _ => parts.push part
   parts.foldlM (fun found part => placesIn part found) found
 
-/-- What metadata said is lost, so a marked term is written without any. -/
 partial def written (term : Term) : WritingM Expr := do
   if let some known := (← get).expressions[term.dress]? then return known
   let made ← match term.form with
@@ -175,7 +174,7 @@ partial def written (term : Term) : WritingM Expr := do
     | .letIn label type value body =>
       pure (.letE label.name (← written type) (← written value) (← written body) (label.manner == .opaquely))
     | .projection family field value => pure (.proj family field (← written value))
-    | .marked inner => written inner
+    | .marked mark inner => return .mdata mark.said (← written inner)
   modify fun writing => { writing with expressions := writing.expressions.insert term.dress made }
   return made
 where

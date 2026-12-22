@@ -117,7 +117,7 @@ def statedForm (key : String) (json : Json) : ReadM (Form Term) := do
     let some value := digits.toNat? | refuse s!"a decimal number expected, not {digits}"
     return .natural value
   | "strVal" => return .text (← json.text! key)
-  | "mdata" => return .marked (← json.termAt "expr")
+  | "mdata" => return .marked {} (← json.termAt "expr")
   | _ => refuse s!"no term is written {key}"
 
 /-! ### Verdicts -/

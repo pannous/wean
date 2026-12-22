@@ -2,7 +2,8 @@
 # test/backend/compare.sh: Lean's own tests, run as WebAssembly by wean, against the output they expect.
 #   compare.sh [--every <n>] [--results <rows>] [<file.lean>|<folder>…]   without files: lean/tests/compile and compile_bench
 #   compare.sh --summary <rows   what the rows of earlier runs say together
-# A file of lean/tests/elab or elab_fail is read by the command wean (scripts/wasm.sh wean); one of lean/src is a module of
+# A file of lean/tests/elab, elab_fail or elab_bench is read by the command wean (scripts/wasm.sh wean); one of
+# server_interactive is opened in wean's language server, which answers what the file asks; one of lean/src is a module of
 # Lean's library, which wean compiles, and its files are compared with those of Lean's release; any other is made a program.
 # A line for each program that is not alike, by its cause, then the counts. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
@@ -22,6 +23,8 @@ SHIPPED=$(dirname "$(dirname "$(readlink -f "$TREE/data/lean/wean/bin/cadical" 2
 COMPILING=(-Dlinter.coreInternal=true -Dinterpreter.prefer_native=false -Dinternal.parseQuotWithCurrentStage=true -Dpp.rawOnError=true)
 # what lean/tests/elab/run_test.sh gives lean
 READING=(--root=.. -DprintMessageEndPos=true -Dlinter.all=false -DElab.inServer=true)
+# what lean/tests/server_interactive/run_test.sh gives lean before the file
+SERVING=(-Dlinter.all=false --run run_test.lean)
 reader=$TREE/data/lean/wean/bin/lean
 # for the scripts of the tests, which call lean by its name
 export PATH=${reader%/*}:$PATH
@@ -29,10 +32,11 @@ made=$TREE/data/lean/programs
 
 isModule() { [[ $1 == "$LIBRARY"/* ]]; }
 isRead() { [[ $(basename "$(dirname "$1")") == elab* ]]; }
+isServed() { [[ $(basename "$(dirname "$1")") == server_interactive ]]; }
 # what differs from one build to the next, as lean/tests/util.sh takes it out
 normalize() {
 	perl -pi -e 's/^measurement: (\S+) \S+( \S+)?$/measurement: $1 .../' "$1"
-	! isRead "$2" || perl -pi -e 's/(\?(\w|_\w+))\.[0-9]+/$1/g; s#https://lean-lang\.org/doc/reference/(v?[0-9.]+(-rc[0-9]+)?|latest)#REFERENCE#g' "$1"
+	! { isRead "$2" || isServed "$2"; } || perl -pi -e 's/(\?(\w|_\w+))\.[0-9]+/$1/g; s#https://lean-lang\.org/doc/reference/(v?[0-9.]+(-rc[0-9]+)?|latest)#REFERENCE#g' "$1"
 }
 row() { printf '%s\t%s\t%s\n' "$1" "${file#"$TREE"/}" "$(tr '\t\n' '  ' <<<"$2" | cut -c1-200)"; } # of $file
 module() { # <file.lean>: the row of a module of Lean's library
@@ -69,6 +73,8 @@ one() { # <file.lean>: its row: result, file, detail
 	if isRead "$file"; then
 		start=("$reader" "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
 		[[ $file == */elab_fail/* ]] || start=("${start[@]:0:1}" -Dcompiler.postponeCompile=false "${start[@]:1}")
+	elif isServed "$file"; then
+		start=("$reader" "${SERVING[@]}" "$(basename "$file")")
 	else
 		timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1 || status=$?
 		# 124: it took too long, 137: the system had no memory left
@@ -109,10 +115,10 @@ done
 # a test may write programs of its own beside itself: _tmp_<name>.lean
 files=$(for file in "$@"; do realpath "$file"; done | while IFS= read -r file; do
 	if [ -d "$file" ] && isModule "$file/"; then find "$file" -name '*.lean' | sort
-	elif [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' | sort; else echo "$file"; fi
+	elif [ -d "$file" ]; then find "$file" -maxdepth 1 -name '*.lean' ! -name '_tmp_*' ! -name 'run_test.lean' | sort; else echo "$file"; fi
 done | awk -v every="$every" 'NR % every == 0')
 # else the next lean of PATH would answer, and Lean be compared with itself
-if grep -q "/elab[^/]*/[^/]*\$\|^$LIBRARY/" <<<"$files" && ! { [ -x "$reader" ] && [ -s "${reader%/*}/wean.cwasm" ]; }; then
+if grep -q "/elab[^/]*/[^/]*\$\|/server_interactive/\|^$LIBRARY/" <<<"$files" && ! { [ -x "$reader" ] && [ -s "${reader%/*}/wean.cwasm" ]; }; then
 	echo "compare.sh: there is no $reader: scripts/wasm.sh wean makes it" >&2
 	exit 2
 fi

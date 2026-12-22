@@ -3,7 +3,7 @@
 #   part.sh kernel <number>/<parts> [<Init|Std|Lean>…]             every module, alone (test/kernel/alone.sh)
 #   part.sh twins  <number>/<parts> [<Init|Std|Lean>…]             the same with mutants beside each declaration (mutate.py)
 #   part.sh parser <number>/<parts> [<Init|Std|Lean|tests/elab>…]  every file of these folders
-#   part.sh read   <number>/<parts> [<tests/elab|tests/elab_fail|tests/compile|tests/compile_bench>…]  Lean's tests, run by wean
+#   part.sh read   <number>/<parts> [<tests/elab|tests/elab_fail|tests/elab_bench|tests/server_interactive|…>…]  Lean's tests, run by wean
 #   part.sh library <number>/<parts> [<Init|Std|Lean>…]            Lean's library, compiled by wean, against the files Lean ships
 # The files are dealt out in turn, so the parts take alike. The counts, causes and shortest examples so far are written
 # to notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md after each batch; all rows, and the kernel's
@@ -15,7 +15,7 @@ SECONDS_A_TEST=120
 CAUSES_SHOWN=40
 LIBRARY_AREAS=(Init Std Lean)
 PARSER_AREAS=(Init Std Lean tests/elab)
-READ_AREAS=(tests/elab tests/elab_fail tests/compile tests/compile_bench)
+READ_AREAS=(tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench)
 
 usage() { sed -n '3,7p' "$0" | cut -c3- >&2; exit 2; }
 tree=$(cd -P "$(dirname "$0")/.." && pwd -P); cd "$tree" || exit 2
@@ -39,7 +39,7 @@ everything() {
 	local area
 	if [ "$subject" = kernel ]; then bash test/kernel/alone.sh modules "${areas[@]}"; return; fi
 	for area in "${areas[@]}"; do
-		case $area in tests/*) find "lean/$area" -maxdepth 1 -name '*.lean' -type f ;; *) find "lean/src/$area" -name '*.lean' -type f ;; esac
+		case $area in tests/*) find "lean/$area" -maxdepth 1 -name '*.lean' ! -name run_test.lean -type f ;; *) find "lean/src/$area" -name '*.lean' -type f ;; esac
 	done | LC_ALL=C sort
 }
 report() {

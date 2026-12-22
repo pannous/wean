@@ -1,4 +1,5 @@
 import Kernel.Levels
+import Lean.Data.KVMap
 
 /-!
 Terms, each distinct one once and numbered (State.lean `make`), so two are the same exactly when their numbers are, and
@@ -23,6 +24,12 @@ def implicitly (name : Name) : Label := { name, manner := .implicit }
 instance : BEq Label := ⟨fun _ _ => true⟩
 instance : Hashable Label := ⟨fun _ => 0⟩
 
+/-- What metadata says around a term, for the elaborator only and no part of the term, so all are equal. -/
+structure Mark where
+  said : Lean.KVMap := {}
+instance : BEq Mark := ⟨fun _ _ => true⟩
+instance : Hashable Mark := ⟨fun _ => 0⟩
+
 inductive Binder where
   | lambda | pi
   deriving BEq, Hashable
@@ -42,11 +49,11 @@ inductive Form (τ : Type) where
   | letIn (label : Label) (type value body : τ)
   /-- The field is counted from 0. -/
   | projection (family : Name) (field : Nat) (value : τ)
-  /-- The term that metadata stands around: what it says is left out, as Lean's reader of export files does. -/
-  | marked (term : τ)
+  /-- The term that metadata stands around. -/
+  | marked (mark : Mark) (term : τ)
   deriving BEq, Hashable
 
-/-- `loose`: how many binders around it its loose variables reach. Terms that differ in their labels have the same number,
+/-- `loose`: how many binders around it its loose variables reach. Terms that differ in their labels and marks have the same number,
 each its own `dress`. -/
 structure Term where
   number : Nat
@@ -70,7 +77,7 @@ namespace Form
   | binder _ _ domain body => step (step start domain 0) body 1
   | letIn _ type value body => step (step (step start type 0) value 0) body 1
   | projection _ _ value => step start value 0
-  | marked term => step start term 0
+  | marked _ term => step start term 0
   | bound _ | free _ | sort _ | constant .. | natural _ | text _ => start
 
 /-- The form with every term held changed. -/
@@ -80,12 +87,12 @@ namespace Form
   | binder kind label domain body => return binder kind label (← change domain 0) (← change body 1)
   | letIn label type value body => return letIn label (← change type 0) (← change value 0) (← change body 1)
   | projection family field value => return projection family field (← change value 0)
-  | marked term => return marked (← change term 0)
+  | marked mark term => return marked mark (← change term 0)
   | bound _ | free _ | sort _ | constant .. | natural _ | text _ => return form
 
 def isLeaf (form : Form τ) : Bool := form.fold true fun _ _ _ => false
 
-/-- Whether two equal forms have the same labels too, down to their leaves. -/
+/-- Whether two equal forms have the same labels and marks too, down to their leaves. -/
 def isDressedAs (form other : Form Term) : Bool :=
   let same (one other : Term) := one.dress == other.dress
   let named (one other : Label) := one.name == other.name && one.manner == other.manner
@@ -94,7 +101,8 @@ def isDressedAs (form other : Form Term) : Bool :=
   | binder _ label one two, binder _ label' one' two' => named label label' && same one one' && same two two'
   | letIn label one two three, letIn label' one' two' three' =>
     named label label' && same one one' && same two two' && same three three'
-  | projection _ _ one, projection _ _ one' | marked one, marked one' => same one one'
+  | projection _ _ one, projection _ _ one' => same one one'
+  | marked mark one, marked mark' one' => mark.said == mark'.said && same one one'
   | _, _ => true
 
 /-- The term of this form and number, the first of them. -/

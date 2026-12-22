@@ -307,13 +307,15 @@ where
     if stack != self && (← load (← load (awaitedPlace stack))) != (← load (awaitedValue stack)) then return stack
     readyFrom self (← load (stackBefore stack))
 
+/-- Finds out what has come from outside so far. -/
+def lookOutside : BaseIO Unit := look false enqueueAction
+
 /-- Leaves the turn to another stack that can go on; if there is none, waits for something from outside. Gives whether
-there was either. -/
+there was either. What has come so far has been looked at, and is not what this stack waits for. -/
 def leaveTurn (place value : Address) : BaseIO Bool := do
   let stack ← stackNow
   store (awaitedPlace stack) place
   store (awaitedValue stack) value
-  look false enqueueAction
   let next ← another
   if next != 0 then
     goOnWith next
@@ -324,6 +326,7 @@ def leaveTurn (place value : Address) : BaseIO Bool := do
 
 /-- Leaves the turn once to each who can go on. -/
 def letOthers : BaseIO Bool := do
+  lookOutside
   -- its own number and one more is a word that never has the value
   let stack ← stackNow
   leaveTurn stack ((← load stack) + 1)
@@ -343,6 +346,8 @@ def giveUpAbandoned : BaseIO Bool := do
 
 /-- Waits until the word at `place` is no longer `value`. -/
 partial def waitWhile (place value : Address) : BaseIO Unit := do
+  if (← load place) != value then return
+  lookOutside
   if (← load place) != value then return
   unless ← giveUpAbandoned <||> leaveTurn place value do deadlock
   waitWhile place value

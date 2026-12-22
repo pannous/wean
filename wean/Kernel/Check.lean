@@ -156,7 +156,7 @@ partial def typeByForm (term : Term) (checking : Bool) : KernelM Term := do
     if checking then checkLevel level
     make (.sort (.successor level))
   | .projection family field value => projectionType term family field value checking
-  | .marked inner => typeOf inner checking
+  | .marked _ inner => typeOf inner checking
   | .natural value =>
     refuseLarge (sizeInBytes value)
     plain `Nat
@@ -268,7 +268,7 @@ partial def projectionType (term : Term) (name : Name) (field : Nat) (value : Te
 /-- The head reduced without unfolding definitions; what a `cheap` projection projects is not unfolded either. -/
 partial def whnfCore (term : Term) (cheap := false) : KernelM Term := do
   match term.form with
-  | .marked inner => whnfCore inner cheap
+  | .marked _ inner => whnfCore inner cheap
   | .free _ => if (← localOf term).value.isSome then remembered else return term
   | .apply .. | .letIn .. | .projection .. => remembered
   | _ => return term
@@ -456,7 +456,7 @@ partial def quicklySame? (left right : Term) : KernelM (Option Bool) := do
   if left == right || (← get).findings.samePairs.contains (pairOf left right) then return some true
   match left.form, right.form with
   | .binder kind .., .binder otherKind .. => if kind == otherKind then sameBinders left right kind else return none
-  | .marked one, .marked other => isSame one other
+  | .marked _ one, .marked _ other => isSame one other
   | .sort one, .sort other => return some (one.same other)
   | .natural _, .natural _ | .text _, .text _ => return some false
   | _, _ => return none
