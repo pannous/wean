@@ -7,7 +7,7 @@
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
 #   wasm.sh lake                         Lean's lake, beside it, with leanchecker and the tools that it calls
 #   wasm.sh kernel                       wean's checker of exported declarations (wean/Kernel/Main.lean), data/lean/programs/kernel
-#   wasm.sh backend-seed                 the backend made by itself until its bytes stay the same, published as the seed of others
+#   wasm.sh seed                         lean and the backend made by themselves until their bytes stay the same, published
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; there is no C
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 set -euo pipefail
@@ -15,11 +15,11 @@ tree=$(cd "$(dirname "$0")/.." && pwd)
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
 made=$tree/data/lean/programs
 host=$tree/data/host/host
-# the backend is a program that it made itself. A tree starts with the one that the lock names: its release, the hash of
-# its bytes, and the hash of the sources it was made of
-backend=$tree/data/lean/backend
-LOCK=$tree/wean-backend.lock
-SEED_NAME=wean-backend
+# wean's lean and backend are programs that they made themselves. A tree starts with those that the lock names, a line
+# each: the program, its release, the hash of its bytes, and the hash of the sources it was made of
+seed=$tree/data/lean/seed
+LOCK=$tree/wean-programs.lock
+SEED_NAME=wean-programs
 RELEASES=pannous/wean
 # what no published file may hold
 PRIVATE='/Users/|/home/[a-z]|gh[pousr]_[A-Za-z0-9]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|PRIVATE KEY-----'
@@ -51,50 +51,63 @@ makeHost() {
 	cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-cast-function-type -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -o "$host"
 }
 hashOf() { cat "$@" | shasum -a 256 | cut -d' ' -f1; }
-backendSources() { hashOf "$tree"/wean/Backend/*.lean; }
-# the seed in place of whatever backend there is
-fetchBackend() {
-	local name hash sources
-	read -r name hash sources <"$LOCK"
-	mkdir -p "$backend"
-	curl -fsSL --retry 3 "https://github.com/$RELEASES/releases/download/$name/backend.wasm.gz" | gunzip >"$backend/new.wasm" || { echo "wasm.sh: $name was not fetched" >&2; return 1; }
-	[ "$(hashOf "$backend/new.wasm")" = "$hash" ] || { echo "wasm.sh: $name is not what $LOCK says" >&2; return 1; }
-	placeBackend "$sources"
+sourcesOf() { # <program>
+	case $1 in
+	backend) hashOf "$tree"/wean/Backend/*.lean ;;
+	lean) find "$tree/wean" -name '*.lean' | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -d' ' -f1 ;;
+	esac
 }
-placeBackend() { # <hash of its sources>: new.wasm becomes the backend
-	"$host" compile "$backend/new.wasm" "$backend/new.cwasm"
-	mv "$backend/new.wasm" "$backend/backend.wasm"
-	mv "$backend/new.cwasm" "$backend/backend.cwasm"
-	launcher "$backend/backend.cwasm" "$backend/backend"
-	echo "$1" >"$backend/sources"
+fetchSeed() {
+	local program release hash sources
+	mkdir -p "$seed/bin"
+	ln -sfn "$(dirname "$bin")/lib" "$seed/lib"
+	while read -r program release hash sources; do
+		curl -fsSL --retry 3 "https://github.com/$RELEASES/releases/download/$release/$program.wasm.gz" | gunzip >"$seed/$program.wasm" || { echo "wasm.sh: $program of $release was not fetched" >&2; return 1; }
+		[ "$(hashOf "$seed/$program.wasm")" = "$hash" ] || { echo "wasm.sh: $program of $release is not what $LOCK says" >&2; return 1; }
+		seedWith "$seed/$program.wasm" "$program" "$sources"
+	done <"$LOCK"
 }
-# the backend made by the one there is
-backendByItself() { "$backend/backend" Backend.Main "$backend/new.wasm"; }
+seedWith() { # <file.wasm> <program> <hash of its sources>
+	"$host" compile "$1" "$seed/new.cwasm"
+	[ "$1" -ef "$seed/$2.wasm" ] || cp "$1" "$seed/$2.wasm"
+	mv "$seed/new.cwasm" "$seed/bin/$2.cwasm"
+	launcher "$seed/bin/$2.cwasm" "$seed/bin/$2"
+	echo "$3" >"$seed/$2.sources"
+}
+backendByItself() { "$seed/bin/backend" Backend.Main "$seed/new.wasm"; }
 build() {
 	mkdir -p "$made"
 	makeHost
-	[ -f "$backend/sources" ] || fetchBackend
+	[ -f "$seed/lean.sources" ] && [ -f "$seed/backend.sources" ] || fetchSeed
 	bash "$tree/scripts/runtime.sh"
-	local sources; sources=$(backendSources)
-	[ "$(cat "$backend/sources")" = "$sources" ] || { backendByItself; placeBackend "$sources"; }
+	local sources; sources=$(sourcesOf backend)
+	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself; seedWith "$seed/new.wasm" backend "$sources"; }
 }
-MOST_ROUNDS=3
-seedBackend() {
-	local round name hash
+MOST_ROUNDS=4
+# each round makes both programs with those of the round before
+makeSeed() {
+	local round changed program release
 	for ((round = 1; ; round++)); do
+		changed=
+		build
 		backendByItself
-		! cmp -s "$backend/new.wasm" "$backend/backend.wasm" || break
-		[ "$round" -lt "$MOST_ROUNDS" ] || { echo "wasm.sh: after $round rounds the backend still makes another one of itself" >&2; return 1; }
-		placeBackend "$(backendSources)"
+		cmp -s "$seed/new.wasm" "$seed/backend.wasm" || { changed=backend; seedWith "$seed/new.wasm" backend "$(sourcesOf backend)"; }
+		make "$tree/wean/Command.lean"
+		cmp -s "$made/program_Command.wasm" "$seed/lean.wasm" || { changed+=" lean"; seedWith "$made/program_Command.wasm" lean "$(sourcesOf lean)"; }
+		[ -n "$changed" ] || break
+		echo "round $round: other bytes of $changed" >&2
+		[ "$round" -lt "$MOST_ROUNDS" ] || { echo "wasm.sh: the programs still make other ones of themselves" >&2; return 1; }
 	done
-	! LC_ALL=C grep -aqE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" "$backend/new.wasm" || { echo "wasm.sh: not published, something private is in it" >&2; return 1; }
-	hash=$(hashOf "$backend/new.wasm")
-	name=$SEED_NAME-$(date +%Y-%m-%d)-${hash:0:8}
-	gzip -9 -n -c "$backend/new.wasm" >"$backend/backend.wasm.gz"
-	gh release create "$name" "$backend/backend.wasm.gz" -R "$RELEASES" --target "$(git -C "$tree" rev-parse origin/main)" --title "$name" \
-		--notes "The backend that makes wean's programs, made by itself. \`scripts/wasm.sh build\` takes the one that wean-backend.lock names."
-	rm "$backend/new.wasm" "$backend/backend.wasm.gz"
-	echo "$name $hash $(backendSources)" >"$LOCK"
+	! LC_ALL=C grep -aqE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" "$seed"/{lean,backend}.wasm || { echo "wasm.sh: not published, something private is in it" >&2; return 1; }
+	release=$SEED_NAME-$(date +%Y-%m-%d)-$(hashOf "$seed"/{lean,backend}.wasm | cut -c1-8)
+	for program in lean backend; do
+		gzip -9 -n -c "$seed/$program.wasm" >"$seed/$program.wasm.gz"
+		echo "$program $release $(hashOf "$seed/$program.wasm") $(sourcesOf "$program")"
+	done >"$seed/lock"
+	gh release create "$release" "$seed"/{lean,backend}.wasm.gz -R "$RELEASES" --target "$(git -C "$tree" rev-parse origin/main)" --title "$release" \
+		--notes "wean's lean and the backend that makes its programs, made by themselves. \`scripts/wasm.sh build\` takes those that wean-programs.lock names."
+	mv "$seed/lock" "$LOCK"
+	rm "$seed/new.wasm" "$seed"/{lean,backend}.wasm.gz
 	cat "$LOCK"
 }
 # a program that can be called: the host with the program's code, and the program's own place as its name
@@ -110,12 +123,12 @@ pack() { # <program>
 	rm "$1.cwasm"
 }
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
-	"$backend/backend" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
+	"$seed/bin/backend" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
 	"$host" compile "$2.wasm" "$2.cwasm"
 	launcher "$2.cwasm" "$2"
 }
 elaborate() { # <file.lean> <module>: into the folder of the programs
-	"$bin/lean" -R "$(dirname "$1")" -o "$made/$2.olean" -Dlinter.all=false "$1" >"$made/$2.messages" || { cat "$made/$2.messages" >&2; return 1; }
+	"$seed/bin/lean" -R "$(dirname "$1")" -o "$made/$2.olean" -Dlinter.all=false "$1" >"$made/$2.messages" || { cat "$made/$2.messages" >&2; return 1; }
 }
 make() { # <file.lean> [<function>]
 	local name; name=$(nameOf "$1")
@@ -207,7 +220,7 @@ make) make "$1" ;;
 start) start "$@" ;;
 wean) build; wean ;;
 kernel) build; translate Kernel.Main "$made/kernel" ;;
-backend-seed) build; seedBackend ;;
+seed) makeSeed ;;
 lake)
 	build
 	translate LakeMain "$made/lake"

@@ -4,12 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=$PWD/${1:-data/lean/runtime}
-lean=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' wean/lean-toolchain)/bin/lean
+# wean's own, which scripts/wasm.sh puts there
+lean=$PWD/data/lean/seed/bin/lean
 export LEAN_PATH=$OUT
 declare -A done=()
-build() { # a module after those it imports, if it or one of them is newer than what was made of it
+build() { # a module after those it imports, if it, one of them or lean is newer than what was made of it
 	local module=$1 file=wean/${1//.//}.lean made=$OUT/${1//.//}.olean needed newest=no
 	[ -n "${done[$module]:-}" ] && return
+	[ "$lean.cwasm" -nt "$made" ] && newest=yes
 	for needed in $(sed -nE 's/^import ((Runtime|Backend|Kernel)[A-Za-z.]*)$/\1/p' "$file"); do
 		build "$needed"
 		[ "$OUT/${needed//.//}.olean" -nt "$made" ] && newest=yes
