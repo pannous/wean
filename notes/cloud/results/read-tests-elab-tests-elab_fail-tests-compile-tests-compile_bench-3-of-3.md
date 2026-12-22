@@ -1,116 +1,92 @@
-# read: tests/elab tests/elab_fail tests/compile tests/compile_bench, part 3 of 3
+# read: tests/elab tests/elab_fail tests/compile tests/compile_bench, part 3 of 3  
 
-Commit a64bc5d, Linux x86_64, 1183 of 1183 files, 2026-12-22 15:08:42.
+Commit 479cc7f, Linux x86_64, 1183 of 1183 files, 2026-12-22 16:19:38.  
 
 ```
-differs	lean/tests/elab/async_tcp_fname_errors.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.TCP.Socket.new' 
-differs	lean/tests/elab/async_udp_sockets.lean	exit 1: 0a1 > Could not find native implementation of external declaration 'Std.Internal.UV.UDP.Socket.new' 
+differs	lean/tests/elab/async_udp_sockets.lean	exit 1: 0a1 > async_udp_sockets.lean:42:0-42:5: error: unsupported operation (error code: 97, address family not supported) 
 differs	lean/tests/elab/bv_uint.lean	exit 1: 0a1,10 > bv_uint.lean:74:2-74:11: error: The prover found a counterexample, consider the following assignment: > a = 4294967295 > b = 4294967295 
 differs	lean/tests/elab/sint_div_overflow.lean	exit 0: 5c5 < -9223372036854775808 --- > -2147483648 
-lacking	lean/tests/compile_bench/http_server.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/async_cancellation_reasons.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/async_http_body_framing.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/async_http_expect.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/async_http_fuzz_random.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/async_http_keepalive.lean	nobody provides Std.Internal.UV.Timer.mk 
-lacking	lean/tests/elab/async_http_request_headers.lean	nobody provides Std.Internal.UV.Timer.mk 
 not-made	lean/tests/compile/module.lean	 
 not-made	lean/tests/compile_bench/ilean_roundtrip.lean	 
 not-made	lean/tests/compile_bench/server_startup.lean	 
-stopped	lean/tests/elab/bv_counterexample.lean	Error: error while executing at wasm backtrace:     0: 0x266a59 - <unknown>!Runtime.gatherParts     1: 0x1c3b42 - <unknown>!Runtime.shareWaiting 
-   1167 alike
-      4 differs
-      7 lacking
+   1176 alike
+      3 differs
       1 left-out
       3 not-made
-      1 stopped
 ```
 
-`main` at a93946a, seed wean-seed-2026-12-22-6a13426f, Lean 4.34.1, wasmtime 51.0.2. The checks of section 2 gave the answers it asks for.
+`main` at e28ffd9, seed wean-seed-2026-12-22-6a13426f, Lean 4.34.1, wasmtime 51.0.2. The checks of section 2 gave the answers it asks for.  
 
-## By cause
+## By cause  
 
-All 15 files that are not alike, 6 causes. No row shows a false theorem accepted.
+Of the 6 files that are not alike, 2 are wean's, by one cause; 4 are the box's.  
 
-| | cause | files |
-|---|---|---|
-| 1 | `Std.Internal.UV.Timer.mk` is missing | 7: `http_server`, six `async_*` |
-| 2 | three programs that hold all of Lean are translated at once, each over the 120 s for making one | 3: `module`, `ilean_roundtrip`, `server_startup` |
-| 3 | `ISize` and `USize` have 32 bits | 2: `sint_div_overflow`, `bv_uint` |
-| 4 | `ShareCommon.shareCommon` reads the tag of a small number as if it were an object | 1: `bv_counterexample` |
-| 5 | `Std.Internal.UV.TCP.Socket.new` is missing | 1: `async_tcp_fname_errors` |
-| 6 | `Std.Internal.UV.UDP.Socket.new` is missing | 1: `async_udp_sockets` |
+| | cause | files |  
+|---|---|---|  
+| 1 | `System.Platform.numBits` is 32, so `USize` and `ISize` are | 2: `bv_uint`, `sint_div_overflow` |  
+| 2 | a program that holds all of Lean takes longer to make than the 120 s of `compare.sh`, when four are made at once | 3: `module`, `ilean_roundtrip`, `server_startup` |  
+| 3 | the box has no IPv6 | 1: `async_udp_sockets` |  
 
-Cause 2 is the box, not wean's answer: one after the other, by `AT_ONCE=1 test/backend/compare.sh`, all three are alike. They stay `not-made` in the counts above.
+**wean accepts what Lean refuses, by cause 1**: `numBits = 32`, by compiled code. The theorem rests on an axiom of `native_decide` or on `Lean.trustCompiler`, and is listed so.  
 
-Of the 15 reproducers in the report on 6317861, 13 now answer as Lean does; the timer and the width of `ISize` still differ.
+## The smallest reproducers  
 
-## The smallest reproducers
+Each was run by both commands, as `lean <file>`.  
 
-Each was run by both commands, as `lean <file>`. No fix was tried.
+### 1. The width of the machine  
 
-### 1, 5, 6. libuv
+Accepted by wean, refused by Lean:  
 
 ```lean
-import Std.Internal.UV.Timer
-#eval show IO Unit from do let _ ← Std.Internal.UV.Timer.mk 1 false; IO.println "made"
+theorem narrow : System.Platform.numBits = 32 := by native_decide
+#print axioms narrow
 ```
 
-Lean: `made`. wean: `Could not find native implementation of external declaration 'Std.Internal.UV.Timer.mk'`, exit 1. The same with `Std.Internal.UV.TCP` and `TCP.Socket.new`, and with `Std.Internal.UV.UDP` and `UDP.Socket.new`.
+Lean: ``Tactic `native_decide` evaluated that the proposition System.Platform.numBits = 32 is false``, exit 1. wean: `'narrow' depends on axioms: [narrow._native.native_decide.ax_1_1]`, exit 0. With `= 64` it is the other way round: Lean accepts and wean refuses.  
 
-### 2. Programs that hold all of Lean
-
-`module.lean` alone on the box is made in 68 s, with 2 min 38 s of processor time, and prints `Hello, world!` as expected. Its module has 109 MB and the host's translation 324 MB. All three one after the other take 3 min 48 s.
-
-### 3. The width of `USize` and `ISize`
+The same without a tactic:  
 
 ```lean
-#eval System.Platform.numBits
-#eval ISize.minValue
-#eval USize.size
+set_option linter.deprecated false
+def narrow : Bool := System.Platform.numBits == 32
+theorem t : Lean.reduceBool narrow = true := rfl
+#print axioms t
 ```
 
-Lean: `64`, `-9223372036854775808`, `18446744073709551616`. wean: `32`, `-2147483648`, `4294967296`.
+Lean: `Not a definitional equality`, exit 1. wean: `'t' depends on axioms: [Lean.trustCompiler]`, exit 0.  
+
+Without compiled code both refuse alike: `theorem t : System.Platform.numBits = 32 := by decide`.  
+
+`bv_uint`:  
 
 ```lean
 import Std.Tactic.BVDecide
 example (a b : USize) (h : System.Platform.numBits = 64) : a + b > a := by bv_decide
 ```
 
-Both refuse with a counterexample. Lean: `a` and `b` are `18446744073709551615`. wean: `4294967295`.
+Both refuse with a counterexample. Lean: `a = 18446744073709551615`, `b = 18446744073709551615`. wean: `a = 4294967295`, `b = 4294967295`, though the hypothesis says 64.  
 
-### 4. `ShareCommon.shareCommon` of a small number
-
-```lean
-import Lean
-#eval Lean.ShareCommon.shareCommon [0x3fffffff]
-```
-
-Lean: `[1073741823]`. wean stops: `memory fault at wasm address 0x80000006`, in `Runtime.gatherParts`. Through a tactic, where Lean accepts:
+`sint_div_overflow`:  
 
 ```lean
-import Std.Tactic.BVDecide
-example (x : BitVec 32) : x &&& 0x33333333 = 0x33333333 &&& x := by bv_decide
+#eval System.Platform.numBits
+#eval ISize.minValue
 ```
 
-The place is `wean/Runtime/Sharing.lean:262`:
+Lean: `64`, `-9223372036854775808`. wean: `32`, `-2147483648`.  
 
-```lean
-let one ← if isSmall x then pure x else if !isShareable (← tagOf x) then pure x else madeOf factory state x
-```
+### 2. The time to make a program  
 
-Lean lifts the inner `←` out of both `if`, so `tagOf x` is read before `isSmall x` is asked. The address is the boxed number and 7: `2 * 0x3fffffff + 1 + 7`. A number whose address lies in the memory is read without harm, as the tag is then not used; one beyond the memory stops the program. That Lean lifts so, by the toolchain's `lean`:
+No difference from Lean. `bash test/backend/compare.sh <file>`, unchanged, says `alike` for each of the three when it runs alone: `module` in 72 s, `ilean_roundtrip` in 69 s, `server_startup` in 81 s, the program's run included. While the part ran, `wasm.sh make` of the first two took 177 s and 175 s. The limit is the `timeout 120` in `one` of `test/backend/compare.sh`; `SECONDS_EACH` does not change it.  
 
-```lean
-def tag (n : Nat) : IO Nat := do IO.println s!"read {n}"; return n
-def viaLet (small : Bool) : IO Nat := do
-  let one ← if small then pure 0 else if (← tag 1) == 2 then pure 1 else pure 2
-  return one
-#eval viaLet true
-```
+### 3. IPv6  
 
-It prints `read 1`, then `0`. A search of `wean/` for a second `if` with a `←` in such a line found no other.
+No difference from Lean. Lean itself gives the same error at the same place on this box, `42:0: unsupported operation (error code: 97, address family not supported)`. The IPv4 half of the test passes, but the IPv6 half was not compared.  
 
-## The box
+## Against the report of 6317861  
 
-4 cores, 16 GB of memory, 35 minutes: 7 for the setup and the checks, 21 for the part, the rest for the reproducers. Reproducers were tried on the same box while the part ran, also in the minutes in which cause 2 arose, so they took some of its time. Every step of the note worked as written; the only fault is that 120 s for making a program (`test/backend/compare.sh`) is too short for several that hold all of Lean at once.
+The reproducers of that report were run again: of its 16 causes only the 32 bits remain. The two programs for causes 13 and 14, TCP and UDP sockets, were not written out there and not run again; `async_tcp_fname_errors` is alike now.  
+
+## The box  
+
+4 cores, 16 GB of memory, 35 minutes: 5 for the setup and the checks, 23 for the part, 4 for the three programs alone. Every step of the note worked as written. During the first five minutes of the part, while programs were made, the old reproducers and two more `make` ran beside it, which may have pushed the three over their limit.  
