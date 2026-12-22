@@ -1,0 +1,185 @@
+/* What the kernel computes with, each distinct thing once and named by a number, so two things are the same exactly
+   when their numbers are, and every cache is keyed by an int (notes/plan.md "Designed in from the first day").
+
+   A table holds records of four ints in columns, found again by a hash index. Names, levels, level lists and terms are
+   tables. A record's number is its place, counted from 1; 0 is each table's own nothing: the anonymous name, level
+   zero, the empty list, and no term. */
+
+COLUMNS := 4
+FIRST_SLOTS := 1024
+# a table's slots stay at least this many times its records
+SLOTS_PER_RECORD := 2
+HASH_FACTOR := 16777619
+HASH_BITS := 30
+HASH_MASK := (1 << HASH_BITS) - 1
+
+class Table { kinds: list<int>; firsts: list<int>; seconds: list<int>; thirds: list<int>; slots: list<int> }
+table() as Table := Table([], [], [], [], zeros(FIRST_SLOTS))
+zeros(count: int) as list<int> := {
+	made: list<int> = []
+	for at in 0 .. count { made.add(0) }
+	made
+}
+mixed(hash: int, more: int) as int := {
+	turned = ((hash xor (more & HASH_MASK)) * HASH_FACTOR) & HASH_MASK
+	turned xor (turned >> 15)
+}
+record_hash(kind: int, first: int, second: int, third: int) as int := mixed(mixed(mixed(mixed(17, kind), first), second), third)
+# the slot that holds the record, or the empty one where it belongs
+record_slot(of: Table, kind: int, first: int, second: int, third: int) as int := {
+	last = #of.slots - 1
+	at = record_hash(kind, first, second, third) & last
+	place = of.slots[at]
+	while place != 0 {
+		if of.firsts[place - 1] == first and of.seconds[place - 1] == second and of.kinds[place - 1] == kind and of.thirds[place - 1] == third { return at }
+		at = (at + 1) & last
+		place = of.slots[at]
+	}
+	at
+}
+# the record's number, the record added if it is new: then it is the table's last
+interned(of: Table, kind: int, first: int, second: int, third: int) as int := {
+	at = record_slot(of, kind, first, second, third)
+	found = of.slots[at]
+	if found != 0 { return found }
+	of.kinds.add(kind)
+	of.firsts.add(first)
+	of.seconds.add(second)
+	of.thirds.add(third)
+	of.slots[at] = #of.kinds
+	if #of.kinds * SLOTS_PER_RECORD > #of.slots { widened(of) }
+	#of.kinds
+}
+widened(of: Table) := {
+	of.slots = zeros(#of.slots * 2)
+	for at in 0 .. #of.kinds {
+		of.slots[record_slot(of, of.kinds[at], of.firsts[at], of.seconds[at], of.thirds[at])] = at + 1
+	}
+}
+
+# --- names: a name is its prefix and one part, a text or a number
+
+NAME_TEXT := 1
+NAME_NUMBER := 2
+ANONYMOUS := 0
+names: Table = table()
+words: list<text> = []
+word_places: map<text, int> = {}
+
+word_number(word: text) as int := {
+	known = word_places.get(word)
+	if known != ø { return known }
+	words.add(word)
+	word_places[word] = #words
+	#words
+}
+name_of_text(prefix: int, word: text) as int := interned(names, NAME_TEXT, prefix, word_number(word), 0)
+name_of_number(prefix: int, number: int) as int := interned(names, NAME_NUMBER, prefix, number, 0)
+name_prefix(name: int) as int := names.firsts[name - 1]
+name_part(name: int) as text := if names.kinds[name - 1] == NAME_TEXT then words[names.seconds[name - 1] - 1] else text(names.seconds[name - 1])
+# `Nat.add` of a dotted text, each part a text
+named(dotted: text) as int := dotted.split(".").fold(ANONYMOUS, name_of_text)
+name_text(name: int) as text := {
+	if name == ANONYMOUS { return "[anonymous]" }
+	if name_prefix(name) == ANONYMOUS then name_part(name) else name_text(name_prefix(name)) + "." + name_part(name)
+}
+
+# --- universe levels
+
+LEVEL_ZERO := 0
+SUCCESSOR := 1
+MAX := 2
+IMAX := 3
+PARAMETER := 4
+levels: Table = table()
+level_kind(level: int) as int := if level == LEVEL_ZERO then LEVEL_ZERO else levels.kinds[level - 1]
+level_left(level: int) as int := levels.firsts[level - 1]
+level_right(level: int) as int := levels.seconds[level - 1]
+# whether a level names a parameter
+level_open(level: int) as bool := level != LEVEL_ZERO and levels.thirds[level - 1] == 1
+open_bit(open: bool) as int := if open then 1 else 0
+successor(of: int) as int := interned(levels, SUCCESSOR, of, 0, open_bit(level_open(of)))
+raw_max(left: int, right: int) as int := interned(levels, MAX, left, right, open_bit(level_open(left) or level_open(right)))
+raw_imax(left: int, right: int) as int := interned(levels, IMAX, left, right, open_bit(level_open(left) or level_open(right)))
+parameter(name: int) as int := interned(levels, PARAMETER, name, 0, 1)
+
+# --- lists of numbers, a constant's levels: a first one and the rest
+
+EMPTY := 0
+lists: Table = table()
+listed(first: int, rest: int) as int := interned(lists, 0, first, rest, 0)
+list_number(items: list<int>) as int := {
+	made = EMPTY
+	at = #items
+	while at > 0 { made = listed(items#at, made); at -= 1 }
+	made
+}
+list_items(number: int) as list<int> := {
+	items: list<int> = []
+	rest = number
+	while rest != EMPTY { items.add(lists.firsts[rest - 1]); rest = lists.seconds[rest - 1] }
+	items
+}
+
+# --- terms
+
+NO_TERM := 0
+BOUND := 1       # the count of binders between it and its own
+FREE := 2        # a binder the kernel is inside, by its number
+SORT := 3        # its level
+CONSTANT := 4    # its name, its levels
+APPLY := 5       # the function, the argument
+LAMBDA := 6      # the domain, the body
+PI := 7          # the domain, the body
+LET := 8         # the type, the value, the body
+NATURAL := 9     # its place in naturals
+STRING := 10     # its place in words
+PROJECTION := 11 # the structure's name, the field counted from 0, the value
+terms: Table = table()
+# of each term: how many binders around it its loose variables reach, twice doubled, + 2 with a free variable, + 1 with a level parameter
+reaches: list<int> = []
+HOLDS_PARAMETER := 1
+HOLDS_FREE := 2
+LOOSE_SHIFT := 2
+# a binder's name, for showing only and no part of the term: of two terms alike but for it, the first one's stays
+binder_names: map<int, int> = {}
+naturals: list<int> = []
+natural_places: map<int, int> = {}
+
+term_kind(term: int) as int := terms.kinds[term - 1]
+term_first(term: int) as int := terms.firsts[term - 1]
+term_second(term: int) as int := terms.seconds[term - 1]
+term_third(term: int) as int := terms.thirds[term - 1]
+loose(term: int) as int := reaches[term - 1] >> LOOSE_SHIFT
+holds_free(term: int) as bool := (reaches[term - 1] & HOLDS_FREE) != 0
+holds_parameter(term: int) as bool := (reaches[term - 1] & HOLDS_PARAMETER) != 0
+
+made_term(kind: int, first: int, second: int, third: int, loose: int, holds: int) as int := {
+	term = interned(terms, kind, first, second, third)
+	if term > #reaches { reaches.add((loose << LOOSE_SHIFT) | holds) }
+	term
+}
+holding(term: int) as int := reaches[term - 1] & (HOLDS_FREE | HOLDS_PARAMETER)
+under_binder(term: int) as int := max(loose(term) - 1, 0)
+
+bound(index: int) as int := made_term(BOUND, index, 0, 0, index + 1, 0)
+free(number: int) as int := made_term(FREE, number, 0, 0, 0, HOLDS_FREE)
+sort(level: int) as int := made_term(SORT, level, 0, 0, 0, open_bit(level_open(level)))
+constant(name: int, level_list: int) as int := made_term(CONSTANT, name, level_list, 0, 0, open_bit(list_items(level_list).any(level_open)))
+apply(function: int, argument: int) as int := made_term(APPLY, function, argument, 0, max(loose(function), loose(argument)), holding(function) | holding(argument))
+lambda(domain: int, body: int) as int := made_term(LAMBDA, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
+pi(domain: int, body: int) as int := made_term(PI, domain, body, 0, max(loose(domain), under_binder(body)), holding(domain) | holding(body))
+let_in(type: int, value: int, body: int) as int := made_term(LET, type, value, body, max(max(loose(type), loose(value)), under_binder(body)), holding(type) | holding(value) | holding(body))
+natural(value: int) as int := {
+	place = natural_places.get(value)
+	if place == ø {
+		naturals.add(value)
+		natural_places[value] = #naturals
+		place = #naturals
+	}
+	made_term(NATURAL, place, 0, 0, 0, 0)
+}
+natural_value(term: int) as int := naturals[term_first(term) - 1]
+string(value: text) as int := made_term(STRING, word_number(value), 0, 0, 0, 0)
+string_value(term: int) as text := words[term_first(term) - 1]
+projection(structure: int, field: int, of: int) as int := made_term(PROJECTION, structure, field, of, loose(of), holding(of))
