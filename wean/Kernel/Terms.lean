@@ -51,7 +51,6 @@ inductive Form (τ : Type) where
   | projection (family : Name) (field : Nat) (value : τ)
   /-- The term that metadata stands around. -/
   | marked (mark : Mark) (term : τ)
-  deriving BEq, Hashable
 
 /-- `loose`: how many binders around it its loose variables reach. Terms that differ in their labels and marks have the same number,
 each its own `dress`. -/
@@ -69,6 +68,41 @@ instance : Hashable Term := ⟨fun term => hash term.number⟩
 instance : Keyed Term (Form Term) := ⟨Term.form⟩
 
 namespace Form
+
+/-- Asked for every term that is made: the parts are the same exactly when their numbers are. -/
+def isSameAs (form other : Form Term) : Bool :=
+  match form, other with
+  | apply one two, apply one' two' => one == one' && two == two'
+  | bound index, bound index' => index == index'
+  | constant name levels, constant name' levels' => name == name' && levels == levels'
+  | binder kind _ one two, binder kind' _ one' two' => one == one' && two == two' && kind == kind'
+  | free place, free place' => place == place'
+  | projection family field value, projection family' field' value' => value == value' && field == field' && family == family'
+  | sort level, sort level' => level == level'
+  | letIn _ one two three, letIn _ one' two' three' => one == one' && two == two' && three == three'
+  | natural value, natural value' => value == value'
+  | text value, text value' => value == value'
+  | marked _ term, marked _ term' => term == term'
+  | _, _ => false
+
+/-- Forms of different kinds may have the same: what tells most of them apart are the numbers. These are mixed, as a sum of
+multiples would give forms whose numbers differ in step (f 1, g 2, h 3) slots in a row (Table.lean `firstSlot`). -/
+def code (form : Form Term) : UInt64 :=
+  match form with
+  | apply function argument => mixHash (hash function) (hash argument)
+  | bound index => mixHash 1 (hash index)
+  | constant name levels => mixHash (hash levels) (hash name)
+  | binder _ _ domain body => mixHash (hash body) (hash domain)
+  | free place => mixHash 2 (hash place)
+  | projection _ field value => mixHash (hash value) (hash field)
+  | sort level => hash level
+  | letIn _ type value body => mixHash (hash body ^^^ hash type) (hash value)
+  | natural value => mixHash 3 (hash value)
+  | text value => hash value
+  | marked _ term => mixHash 4 (hash term)
+
+instance : BEq (Form Term) := ⟨isSameAs⟩
+instance : Hashable (Form Term) := ⟨code⟩
 
 /-- Every term held, in order, each with the count of binders the form puts above it. -/
 @[inline] def fold (form : Form τ) (start : σ) (step : σ → τ → Nat → σ) : σ :=

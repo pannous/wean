@@ -232,13 +232,15 @@ def giveUp (why : Limit) : KernelM α := throw (.gaveUp why)
 /-! ### Terms made -/
 
 def make (form : Form Term) : KernelM Term := modifyGet fun state =>
-  match state.terms.find? form with
+  let state := { state with terms := state.terms.withRoom }
+  let slot := state.terms.slotOf form
+  match state.terms.recordAt? slot with
   | some term =>
     if form.isDressedAs term.form then (term, state) else
     ({ term with form, dress := state.made }, { state with made := state.made + 1 })
   | none =>
     let term := form.numbered state.made
-    (term, { state with terms := state.terms.add term, made := state.made + 1 })
+    (term, { state with terms := state.terms.addAt slot term, made := state.made + 1 })
 
 def hold (term : Term) : KernelM Unit := modify fun state => { state with held := Nat.max state.held (term.number + 1) }
 

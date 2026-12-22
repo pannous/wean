@@ -46,11 +46,14 @@ fill rows of slots, through which every search goes to the end: so the hash is s
       else search (if slot + 1 < table.slots.size then slot + 1 else 0)
   search (firstSlot table.slots key)
 
-@[specialize] def find? (table : Table α) (key : κ) : Option α :=
-  if table.records.isEmpty then none else
-  match table.slots[table.slotOf key]! with
+/-- The record of a slot that a search has given. -/
+@[inline] def recordAt? (table : Table α) (slot : Nat) : Option α :=
+  match table.slots[slot]! with
   | 0 => none
   | place + 1 => table.records[place]?
+
+@[specialize] def find? (table : Table α) (key : κ) : Option α :=
+  if table.records.isEmpty then none else table.recordAt? (table.slotOf key)
 
 @[inline] def contains (table : Table α) (key : κ) : Bool := (table.find? key).isSome
 
@@ -63,15 +66,22 @@ fill rows of slots, through which every search goes to the end: so the hash is s
       table := { table with slots := table.slots.set! slot (place + 1) }
   return table
 
-/-- The record added, whose key is new to the table. -/
-@[specialize] def add (table : Table α) (record : α) : Table α :=
-  let table := if (table.records.size + 1) * slotsPerRecord ≤ table.slots.size then table
-    else table.widened (Nat.max firstSlots (table.slots.size * 2))
-  let slot := table.slotOf (Keyed.key record)
+/-- The table with a slot for one record more. -/
+@[inline] def withRoom (table : Table α) : Table α :=
+  if (table.records.size + 1) * slotsPerRecord ≤ table.slots.size then table
+  else table.widened (Nat.max firstSlots (table.slots.size * 2))
+
+/-- The record added, in the slot that the search for its key has given. -/
+@[inline] def addAt (table : Table α) (slot : Nat) (record : α) : Table α :=
   let { records, slots } := table
   -- the size is read after the push: read of the old array, it would keep that one, and the push would copy it
   let records := records.push record
   { records, slots := slots.set! slot records.size }
+
+/-- The record added, whose key is new to the table. -/
+@[specialize] def add (table : Table α) (record : α) : Table α :=
+  let table := table.withRoom
+  table.addAt (table.slotOf (Keyed.key record)) record
 
 /-- The table without the latest records, as long as they are unwanted. -/
 @[specialize] partial def withdrawn (table : Table α) (unwanted : α → Bool) : Table α :=

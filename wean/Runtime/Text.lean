@@ -346,7 +346,7 @@ def sliceLess (a b : Address) : BaseIO Bool := do
   let (a, b) := (← rowOfSlice a textBytes, ← rowOfSlice b textBytes)
   return (← compareRows a.place a.size b.place b.size) == 0
 
-@[export lean_uint64_mix_hash]
+@[export lean_uint64_mix_hash, inline]
 def mixHash (hash other : UInt64) : UInt64 :=
   let k := other * hashFactor
   let k := (k ^^^ k >>> hashShift) ^^^ hashFactor
