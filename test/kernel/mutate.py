@@ -2,6 +2,8 @@
 """Small export files with one mutation each, cut from a real export, for compare.sh to find where two kernels part.
 
 mutate.py [--source <export.ndjson>] [--seed <n>] [--each <n>]   writes data/mutants anew, the same for the same seed
+mutate.py --twins <file> [--source …] [--seed <n>] [--each <n>]   one file of the whole export, every declaration followed by
+                                                           mutants of it under names of their own, listed in <file>.tsv
 compare.sh --lean data/mutants/*.ndjson | mutate.py --mix        what Lean says of the mutated declarations, by kind
 """
 
@@ -19,6 +21,8 @@ MUTANTS = DATA / "mutants"
 MANIFEST = "manifest.tsv"
 SEED = 1
 MUTANTS_EACH = 12  # of every kind of mutation
+TWINS_EACH = 1  # of every declaration
+TWIN_TRIES = 20  # kinds of mutation tried for one twin
 TRIES = 400  # declarations tried for one mutant
 MAX_LINES = 2500
 MAX_DECLARATIONS = 120
@@ -265,6 +269,10 @@ class Library:
         return [copy.deepcopy(self.declarations[place]) for place in places], places.index(at)
 
 
+def constants_of(kind, data):
+    return [(item["name"], (kind, item)) for item in ([data] if kind != "inductive" else data["types"] + data["ctors"] + data["recs"])]
+
+
 class Mutant:
     """The declarations of a file to be, one of them, the site, to be changed."""
 
@@ -281,11 +289,7 @@ class Mutant:
 
     def constants(self):
         """What stands before the site: name -> (kind, JSON) of all but the site's own."""
-        return {
-            item["name"]: (kind, item)
-            for kind, data in self.declarations[: self.site]
-            for item in ([data] if kind != "inductive" else data["types"] + data["ctors"] + data["recs"])
-        }
+        return dict(stated for each in self.declarations[: self.site] for stated in constants_of(*each))
 
 
 # --- terms ---
@@ -803,6 +807,10 @@ MUTATIONS = {
 }
 
 
+# what changes the other declarations or their order, so it says nothing about a twin
+ON_FILES = ("taken-name", "moved-last", "left-out")
+
+
 def made(library, mutation, chance, seen):
     """One mutant of a kind: its text, the mutated declaration's place and name, what was done; None if none is found."""
     kinds, mutate = MUTATIONS[mutation]
@@ -842,6 +850,66 @@ def generate(source, seed, each):
     print(f"{len(rows)} mutants of {len(MUTATIONS)} kinds in {MUTANTS}")
 
 
+class Twin(Mutant):
+    """A declaration alone, under names of its own, to be changed; `known` is what stands before it, as constants() gives it."""
+
+    def __init__(self, chance, declaration, prefix, known):
+        kind, data = declaration
+        own = {name: prefixed(name, prefix) for name in declared(kind, data)}
+        renamed = mapped(data, lambda name: own.get(name, name), lambda term: term_renamed(term, own))
+        super().__init__(chance, [(kind, renamed)], 0)
+        self.known = known
+
+    def constants(self):
+        return self.known
+
+
+def prefixed(number, prefix):
+    if not number:
+        return name_of(prefix)
+    kind, before, part = names[number]
+    return names.add((kind, prefixed(before, prefix), part))
+
+
+def term_renamed(root, own):
+    made = {}
+    for number in reachable([root]):
+        term = list(terms[number])
+        if term[0] in ("const", "proj"):
+            term[1] = own.get(term[1], term[1])
+        for place in TERMS_IN.get(term[0], ()):
+            term[place] = made[term[place]]
+        made[number] = terms.add(tuple(term))
+    return made[root]
+
+
+def twin_of(declaration, chance, prefix, known):
+    """The twin's declaration and what was done to it; None if nothing could be."""
+    fitting = [mutation for mutation, (kinds, _) in MUTATIONS.items() if declaration[0] in kinds and mutation not in ON_FILES]
+    for mutation in chance.choices(fitting, k=TWIN_TRIES if fitting else 0):
+        twin = Twin(chance, declaration, prefix, known)
+        if done := MUTATIONS[mutation][1](twin):
+            return twin.declarations[0], mutation, done
+    return None
+
+
+def generate_twins(source, seed, each, file):
+    head, declarations = read_export(source)
+    known, everything, rows = {}, [], []
+    for declaration in declarations:
+        everything.append(declaration)
+        for count in range(1, each + 1):
+            name = name_text(declared(*declaration)[0])
+            if made := twin_of(declaration, random.Random(f"{seed} {name} {count}"), f"mutant{count}", known):
+                twin, mutation, done = made
+                everything.append(twin)
+                rows.append(f"{name_text(declared(*twin)[0])}\t{mutation}\t{done}\n")
+        known.update(constants_of(*declaration))
+    file.write_text(export_text(head, everything)[0], encoding="utf-8")
+    file.with_suffix(".tsv").write_text("".join(rows), encoding="utf-8")
+    print(f"{len(rows)} mutants beside {len(declarations)} declarations in {file}")
+
+
 def mix():
     verdicts = defaultdict(list)
     for line in sys.stdin:
@@ -862,13 +930,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, default=SOURCE)
     parser.add_argument("--seed", type=int, default=SEED)
-    parser.add_argument("--each", type=int, default=MUTANTS_EACH)
+    parser.add_argument("--each", type=int)
+    parser.add_argument("--twins", type=Path)
     parser.add_argument("--mix", action="store_true")
     arguments = parser.parse_args()
     if arguments.mix:
         mix()
+    elif arguments.twins:
+        generate_twins(arguments.source, arguments.seed, arguments.each or TWINS_EACH, arguments.twins)
     else:
-        generate(arguments.source, arguments.seed, arguments.each)
+        generate(arguments.source, arguments.seed, arguments.each or MUTANTS_EACH)
 
 
 if __name__ == "__main__":
