@@ -17,6 +17,8 @@ MAKING_SECONDS=600
 MODULE_SECONDS=1200
 LIBRARY=$TREE/lean/src
 SHIPPED=$(dirname "$(dirname "$(readlink -f "$TREE/data/lean/wean/bin/cadical" 2>/dev/null)")")/lib/lean
+# what the build of Lean's release gives lean (lean/src/{lakefile.toml.in,CMakeLists.txt}, lean/stage0/src/stdlib_flags.h)
+COMPILING=(-Dlinter.coreInternal=true -Dinterpreter.prefer_native=false -Dinternal.parseQuotWithCurrentStage=true -Dpp.rawOnError=true)
 # what lean/tests/elab/run_test.sh gives lean
 READING=(--root=.. -DprintMessageEndPos=true -Dlinter.all=false -DElab.inServer=true)
 reader=$TREE/data/lean/wean/bin/lean
@@ -38,7 +40,7 @@ module() { # <file.lean>: the row of a module of Lean's library
 	at=$made/library/${path//\//.}
 	mkdir -p "$made/library"
 	ulimit -s $STACK_KB
-	timeout "$MODULE_SECONDS" "$reader" -R "$LIBRARY" -o "$at.olean" -i "$at.ilean" "$file" >"$at.out" 2>&1 || status=$?
+	timeout "$MODULE_SECONDS" "$reader" "${COMPILING[@]}" -R "$LIBRARY" -o "$at.olean" -i "$at.ilean" "$file" >"$at.out" 2>&1 || status=$?
 	for part in olean olean.server olean.private ilean; do
 		[ ! -f "$SHIPPED/$path.$part" ] && [ ! -f "$at.$part" ] || cmp -s "$SHIPPED/$path.$part" "$at.$part" || unlike+=" $part"
 	done

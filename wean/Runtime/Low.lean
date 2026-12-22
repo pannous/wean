@@ -32,6 +32,10 @@ would hold the address, and each call of it take the one owner. -/
   keepValue x
   return valueAt x
 
+private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := unsafeBaseIO act
+/-- The answer of an action that only reads values and makes new ones. -/
+@[implemented_by runNow] def answerOf {α : Type} [Nonempty α] (_ : BaseIO α) : α := Classical.ofNonempty
+
 /-! ## Bytes -/
 
 /-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/

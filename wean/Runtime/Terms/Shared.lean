@@ -25,10 +25,6 @@ where the answer is used. -/
 
 @[noinline] def uncounted {α : Type} (answer : Unit → BaseIO α) : BaseIO α := uncountedCall (answer ())
 
-private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := unsafeBaseIO act
-/-- The answer of an action that only reads values and makes new ones. -/
-@[implemented_by runNow] def answerOf {α : Type} [Nonempty α] (_ : BaseIO α) : α := Classical.ofNonempty
-
 /-- Whether an object has more than one owner, or lasts. -/
 @[extern wasm inline "#1 i32.load i32.const 1 i32.ne"] opaque isShared {α : Type} (value : @& α) : Bool
 

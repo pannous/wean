@@ -210,6 +210,7 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   let base ← load64 (file.past fileBaseAt)
   let maps ← mapsStillOf regions
   let holder ← newReference maps
+  let regions ← regionsBy .here regions
   let room := mostBytes size
   let own ← newMap base size 0 0
   let start ← extend room
@@ -222,6 +223,7 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   if start + room == (← extend 0) then store topAt.toUSize end_
   let maps ← loadKept (held holder)
   drop holder
+  drop regions
   lastMaps.set (valueAt (← withMap maps own))
   release block
   let region ← newConstructor 0 2 (word 3 + 1)

@@ -196,12 +196,19 @@ def mapOf (side : MapSide) (region : Region) : BaseIO Address := do
     eachObject (fun x offset => store (mapPlace map (x - region.start)) offset) region.start stop first
     return map
 
-/-- How many of the maps from `low` to `high` begin at `place` or before it. -/
-partial def mapsBefore (maps low high : Address) (place : UInt64) : BaseIO Address := do
+/-- How many of the items from `low` to `high` begin at `place` or before it, where they stand by what `begin?` says. -/
+@[specialize] partial def beginsBefore (begin? : Address → BaseIO UInt64) (items low high : Address) (place : UInt64) :
+    BaseIO Address := do
   if low == high then return low
   let middle := (low + high) >>> 1
-  if (← load64 ((← load (arrayPlace maps middle)).past mapKeyAt)) <= place then mapsBefore maps (middle + 1) high place
-  else mapsBefore maps low middle place
+  if (← begin? (← load (arrayPlace items middle))) <= place then beginsBefore begin? items (middle + 1) high place
+  else beginsBefore begin? items low middle place
+
+/-- The last item that begins at `place` or before it; zero for none. -/
+@[specialize] def lastBefore (begin? : Address → BaseIO UInt64) (items : Address) (place : UInt64) : BaseIO Address := do
+  let count ← beginsBefore begin? items 0 (← arraySize items) place
+  if count == 0 then return 0
+  load (arrayPlace items (count - 1))
 
 @[inline] def mappedBy (map : Address) (place : UInt64) : BaseIO UInt64 := do
   let offset := place - (← load64 (map.past mapKeyAt))
@@ -212,9 +219,9 @@ partial def mapsBefore (maps low high : Address) (place : UInt64) : BaseIO Addre
 
 /-- What the maps have for a place; zero for nothing. -/
 def lookedUp (maps : Address) (place : UInt64) : BaseIO UInt64 := do
-  let count ← mapsBefore maps 0 (← arraySize maps) place
-  if count == 0 then return 0
-  mappedBy (← load (arrayPlace maps (count - 1))) place
+  let map ← lastBefore (fun map => load64 (map.past mapKeyAt)) maps place
+  if map == 0 then return 0
+  mappedBy map place
 
 /-- Moves the map at `index` before those that begin after it. -/
 partial def settleMap (maps index : Address) : BaseIO Unit := do
@@ -232,16 +239,16 @@ def withMap (maps map : Address) : BaseIO Address := do
   settleMap maps ((← arraySize maps) - 1)
   return maps
 
-/-- The region among these in which a place lies, if any does: the last that begins there or before. `begin?` says where a
-region's places begin. -/
-@[specialize] partial def regionWith (begin? : Address → BaseIO UInt64) (regions index best : Address)
-    (from_ place : UInt64) : BaseIO Address := do
-  if index == 0 then return best
-  let index := index - 1
-  let region ← regionAt regions index
-  let key ← begin? region
-  if key <= place && (best == 0 || key > from_) then regionWith begin? regions index region key place
-  else regionWith begin? regions index best from_ place
+/-- Where a region's places begin. -/
+def regionBegin (side : MapSide) (region : Address) : BaseIO UInt64 :=
+  match side with
+  | .here => regionBase region
+  | .there => return lowerHalf (← regionStart region)
+
+/-- The regions by where their places begin; the array given stays as it is. -/
+def regionsBy (side : MapSide) (regions : Address) : BaseIO Address := do
+  let begin? (region : NonScalar) : UInt64 := answerOf (placed region (regionBegin side))
+  return addressOf ((← borrowed (α := Array NonScalar) regions).qsort fun one other => begin? one < begin? other)
 
 partial def isMapped (maps index start : Address) : BaseIO Bool := do
   if index == 0 then return false
@@ -250,19 +257,16 @@ partial def isMapped (maps index start : Address) : BaseIO Bool := do
   isMapped maps index start
 
 /-- What a place in one of the regions means on the other side. `holder` keeps the maps made so far, and gets that of the
-place's region if it lacks it. -/
+place's region if it lacks it. The regions stand as `regionsBy` that side has them. -/
 def acrossRegions (side : MapSide) (holder regions : Address) (place : UInt64) : BaseIO UInt64 := do
   let maps ← load (held holder)
   let known ← lookedUp maps place
   if known != 0 then return known
-  let count ← arraySize regions
-  let region ← match side with
-    | .here => regionWith regionBase regions count 0 0 place
-    | .there => regionWith (fun region => return lowerHalf (← regionStart region)) regions count 0 0 place
+  let region ← lastBefore (regionBegin side) regions place
   if region == 0 then return 0
   let region ← regionOf region
-  if ← isMapped maps (← arraySize maps) region.start then return 0
   if side matches .there && place >= lowerHalf (region.start + region.size) then return 0
+  if ← isMapped maps (← arraySize maps) region.start then return 0
   let map ← mapOf side region
   store (held holder) nothing
   store (held holder) (← withMap maps map)

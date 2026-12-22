@@ -74,8 +74,7 @@ def newCompactor (base : UInt64) (regions : Address) (form : Form) : BaseIO Addr
   store (fieldPlace compactor rowField) (← newRoom firstRow)
   store (fieldPlace compactor valuesField) (← newArray 0 1)
   store (fieldPlace compactor mapsField) (← newReference (← newArray 0 1))
-  keep regions
-  store (fieldPlace compactor regionsField) regions
+  store (fieldPlace compactor regionsField) (← regionsBy .there regions)
   store (fieldPlace compactor functionsField) (← newArray 0 1)
   store (fieldPlace compactor rowEndField) 0
   store (fieldPlace compactor formField) form.version
