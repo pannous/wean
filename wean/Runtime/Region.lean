@@ -12,10 +12,28 @@ open Backend.Layout
 
 def damaged : BaseIO Unit := stopWith "a module file is damaged: it holds what no such file can"
 
+/-- The file that is read: its base and how far it goes, then for each word of 8 bytes the place here of the object that
+begins there. Every object takes at least so much. -/
+@[inline] def ownBaseAt : Nat := 8
+@[inline] def ownExtentAt : Nat := 16
+@[inline] def ownPlacesAt : Nat := 24
+
+@[inline] def placeRow (own offset : Address) : Address := (own + offset >>> 1).past ownPlacesAt
+
+def newOwn (base : UInt64) (extent : Address) : BaseIO Address := do
+  let bytes := aligned (extent >>> 1)
+  let own ← newRoom (bytes.past ownPlacesAt)
+  store64 (own.past ownBaseAt) base
+  store (own.past ownExtentAt) extent
+  fill (placeRow own 0) 0 bytes
+  return own
+
 /-- Where the object went that a pointer of a file means: one of the file's own, or of a region it may point into. -/
 def placeOf (own holder regions : Address) (pointer : UInt64) : BaseIO Address := do
-  let place ← mappedBy own pointer
-  if place != 0 then return place.toUSize
+  let offset := pointer - (← load64 (own.past ownBaseAt))
+  if offset < lowerHalf (← load (own.past ownExtentAt)) then
+    let place ← load (placeRow own offset.toUSize)
+    if place != 0 then return place
   let place ← acrossRegions .here holder regions pointer
   if place == 0 then damaged
   return place.toUSize
@@ -131,10 +149,13 @@ def takeObject (own holder regions source : Address) : BaseIO Address := do
   ends ((longWord count).past fieldsAt)
   return x
 
-partial def takeObjects (own holder regions file offset stop : Address) : BaseIO Unit := do
+/-- `map` is to lead to them from their places in the file. -/
+partial def takeObjects (own map holder regions file offset stop : Address) : BaseIO Unit := do
   if offset >= stop then return
-  store (mapPlace own offset) (← takeObject own holder regions (file + offset))
-  takeObjects own holder regions file (offset + (← load rowAt)) stop
+  let x ← takeObject own holder regions (file + offset)
+  store (placeRow own offset) x
+  noteObject .here map 0 x offset
+  takeObjects own map holder regions file (offset + (← load rowAt)) stop
 
 /-! ## Reading -/
 
@@ -212,19 +233,21 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   let holder ← newReference maps
   let regions ← regionsBy .here regions
   let room := mostBytes size
-  let own ← newMap base size 0 0
+  let own ← newOwn base size
+  let map ← newMap .here 0 size base
   let start ← extend room
-  store (own.past mapStartAt) start
+  store (map.past mapStartAt) start
   store regionEndAt start
-  takeObjects own holder regions file form.objectsAt.toUSize stop
+  takeObjects own map holder regions file form.objectsAt.toUSize stop
   let root ← valueOf own holder regions (← load64 (file.past form.rootAt))
   let end_ ← load regionEndAt
-  -- maps that had to be made meanwhile lie behind the room, which then stays as it is
-  if start + room == (← extend 0) then store topAt.toUSize end_
+  store (map.past mapStopAt) end_
+  giveBack end_ (start + room)
+  release own
   let maps ← loadKept (held holder)
   drop holder
   drop regions
-  lastMaps.set (valueAt (← withMap maps own))
+  lastMaps.set (valueAt (← withMap maps map))
   release block
   let region ← newConstructor 0 2 (word 3 + 1)
   keep path
@@ -236,12 +259,12 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   store8 (fieldPlace region regionMappedField) 0
   return (← valueNow root, ← valueNow region)
 
-/-- Gives a region's memory back if nothing was made after it; else that stays taken. -/
+/-- Gives a region's memory back. -/
 @[export lean_compacted_region_free]
 def freeRegion (region : Address) : IO Unit := do
   let start ← regionStart region
   lastMaps.set (← (← lastMaps.swap #[]).filterM fun map => placed map fun map => return (← load (map.past mapStartAt)) != start)
-  if start + (← fieldOf region regionSizeField) == (← extend 0) then store topAt.toUSize start
+  giveBack start (start + (← fieldOf region regionSizeField))
   drop region
 
 end Runtime

@@ -147,54 +147,89 @@ def regionOf (region : Address) : BaseIO Region := return {
 
 @[inline] def regionAt (regions index : Address) : BaseIO Address := load (arrayPlace regions index)
 
-/-- Goes through the objects of a region with the place of each here and in the file. -/
-@[specialize] partial def eachObject (use : Address → Address → BaseIO Unit) (x stop offset : Address) : BaseIO Unit := do
-  if x >= stop then return
-  let bytes ← longBytesOf x
-  if bytes != 0 then use x offset
-  eachObject use (x + (← lastingBytesOf x)) stop (offset + bytes)
-
 /-! ## Maps
 
-A map has for each object of a region, by its place here or in the file, the other one: by half the way from where
-these places begin, for every object takes at least 8 bytes. Maps stand in an array by where their places begin. -/
+A map tells for each object of a region from its place here the place in the file, or the other way round. It has a row for
+each block of places, with both places of the first object that begins there; from that one the way goes from object to
+object. Maps stand in an array by where their places begin. -/
 
 inductive MapSide where
   | here | there
 
-/-- Where its places begin, how far they go, where its region begins, what is added to what is found, and that. -/
+/-- Where its places begin, how far they go, where its region begins and ends, the base of the file, and the rows. -/
 @[inline] def mapKeyAt : Nat := 8
 @[inline] def mapExtentAt : Nat := 16
 @[inline] def mapStartAt : Nat := 20
-@[inline] def mapBaseAt : Nat := 24
-@[inline] def mapValuesAt : Nat := 32
+@[inline] def mapStopAt : Nat := 24
+@[inline] def mapBaseAt : Nat := 32
+@[inline] def mapRowsAt : Nat := 40
 
-@[inline] def mapPlace (map offset : Address) : Address := (map + offset >>> 1).past mapValuesAt
+@[inline] def blockShift : Address := 7
 
-def newMap (key : UInt64) (extent start : Address) (base : UInt64) : BaseIO Address := do
-  let bytes := aligned (extent >>> 1)
-  let map ← newRoom (bytes.past mapValuesAt)
+/-- In a row: the place here, zero where no object begins, and the place in the file. -/
+@[inline] def mapRow (map offset : Address) : Address := (map + (offset >>> blockShift) <<< 3).past mapRowsAt
+
+/-- In a file an object takes at most twice the bytes. -/
+@[inline] def mostFileBytes (size : Address) : Address := 2 * size + Form.extended.objectsAt.toUSize
+
+/-- A map without rows; `size` is the most that the region has here. -/
+def newMap (side : MapSide) (start size : Address) (base : UInt64) : BaseIO Address := do
+  let (key, extent) := match side with
+    | .here => (base, mostFileBytes size)
+    | .there => (lowerHalf start, size)
+  let bytes := (extent >>> blockShift + 1) <<< 3
+  let map ← newRoom (bytes.past mapRowsAt)
   store64 (map.past mapKeyAt) key
   store (map.past mapExtentAt) extent
   store (map.past mapStartAt) start
+  store (map.past mapStopAt) (start + size)
   store64 (map.past mapBaseAt) base
-  fill (mapPlace map 0) 0 bytes
+  fill (map.past mapRowsAt) 0 bytes
   return map
 
-/-- The map that leads from a region's places in the file to those here, or back. -/
-def mapOf (side : MapSide) (region : Region) : BaseIO Address := do
-  let first := region.form.objectsAt.toUSize
-  let stop := region.start + region.size
+/-- The place of an object by which the map finds it. -/
+@[inline] def keyPlace (side : MapSide) (start x offset : Address) : Address :=
   match side with
-  | .here =>
-    -- in a file an object takes at most twice the bytes
-    let map ← newMap region.base (first + 2 * region.size) region.start 0
-    eachObject (fun x offset => store (mapPlace map offset) x) region.start stop first
-    return map
-  | .there =>
-    let map ← newMap (lowerHalf region.start) region.size region.start region.base
-    eachObject (fun x offset => store (mapPlace map (x - region.start)) offset) region.start stop first
-    return map
+  | .here => offset
+  | .there => x - start
+
+/-- Tells a map of the next object. -/
+@[inline] def noteObject (side : MapSide) (map start x offset : Address) : BaseIO Unit := do
+  let row := mapRow map (keyPlace side start x offset)
+  if (← load row) == 0 then
+    store row x
+    store (row.past wordBytes) offset
+
+partial def noteObjects (side : MapSide) (map start x stop offset : Address) : BaseIO Unit := do
+  if x >= stop then return
+  let bytes ← longBytesOf x
+  if bytes != 0 then noteObject side map start x offset
+  noteObjects side map start (x + (← lastingBytesOf x)) stop (offset + bytes)
+
+def mapOf (side : MapSide) (region : Region) : BaseIO Address := do
+  let map ← newMap side region.start region.size region.base
+  noteObjects side map region.start region.start (region.start + region.size) region.form.objectsAt.toUSize
+  return map
+
+/-- From the object `x`, which lies at `offset` in the file, on to the one with this key: its other place, or zero. -/
+partial def soughtFrom (side : MapSide) (map key x offset : Address) : BaseIO UInt64 := do
+  if x >= (← load (map.past mapStopAt)) then return 0
+  let place := keyPlace side (← load (map.past mapStartAt)) x offset
+  if place > key then return 0
+  let bytes ← longBytesOf x
+  if place == key && bytes != 0 then
+    match side with
+    | .here => return lowerHalf x
+    | .there => return (← load64 (map.past mapBaseAt)) + lowerHalf offset
+  soughtFrom side map key (x + (← lastingBytesOf x)) (offset + bytes)
+
+def mappedBy (side : MapSide) (map : Address) (place : UInt64) : BaseIO UInt64 := do
+  let key := place - (← load64 (map.past mapKeyAt))
+  if key >= lowerHalf (← load (map.past mapExtentAt)) then return 0
+  let row := mapRow map key.toUSize
+  let x ← load row
+  if x == 0 then return 0
+  soughtFrom side map key.toUSize x (← load (row.past wordBytes))
 
 /-- How many of the items from `low` to `high` begin at `place` or before it, where they stand by what `begin?` says. -/
 @[specialize] partial def beginsBefore (begin? : Address → BaseIO UInt64) (items low high : Address) (place : UInt64) :
@@ -210,18 +245,11 @@ def mapOf (side : MapSide) (region : Region) : BaseIO Address := do
   if count == 0 then return 0
   load (arrayPlace items (count - 1))
 
-@[inline] def mappedBy (map : Address) (place : UInt64) : BaseIO UInt64 := do
-  let offset := place - (← load64 (map.past mapKeyAt))
-  if offset >= lowerHalf (← load (map.past mapExtentAt)) then return 0
-  let value ← load (mapPlace map offset.toUSize)
-  if value == 0 then return 0
-  return (← load64 (map.past mapBaseAt)) + lowerHalf value
-
 /-- What the maps have for a place; zero for nothing. -/
-def lookedUp (maps : Address) (place : UInt64) : BaseIO UInt64 := do
+def lookedUp (side : MapSide) (maps : Address) (place : UInt64) : BaseIO UInt64 := do
   let map ← lastBefore (fun map => load64 (map.past mapKeyAt)) maps place
   if map == 0 then return 0
-  mappedBy map place
+  mappedBy side map place
 
 /-- Moves the map at `index` before those that begin after it. -/
 partial def settleMap (maps index : Address) : BaseIO Unit := do
@@ -260,7 +288,7 @@ partial def isMapped (maps index start : Address) : BaseIO Bool := do
 place's region if it lacks it. The regions stand as `regionsBy` that side has them. -/
 def acrossRegions (side : MapSide) (holder regions : Address) (place : UInt64) : BaseIO UInt64 := do
   let maps ← load (held holder)
-  let known ← lookedUp maps place
+  let known ← lookedUp side maps place
   if known != 0 then return known
   let region ← lastBefore (regionBegin side) regions place
   if region == 0 then return 0
@@ -270,6 +298,6 @@ def acrossRegions (side : MapSide) (holder regions : Address) (place : UInt64) :
   let map ← mapOf side region
   store (held holder) nothing
   store (held holder) (← withMap maps map)
-  mappedBy map place
+  mappedBy side map place
 
 end Runtime

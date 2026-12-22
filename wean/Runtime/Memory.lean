@@ -70,6 +70,17 @@ def extend (bytes : Address) : BaseIO Address := do
 @[inline] def smallList (bytes : Address) : Address := (bytes >>> 1).past smallListsAt
 @[inline] def largeList (power : Address) : Address := (word power).past largeListsAt
 
+partial def giveBlocks (start stop : Address) : BaseIO Unit := do
+  let rest := stop - start
+  if rest <= mostSmall.toUSize then return
+  let power := 31 - leadingZeros rest
+  putInto (largeList power) start
+  giveBlocks (start + 1 <<< power) stop
+
+/-- Gives memory back that `extend` took: the end of what is in use, or else in blocks. -/
+def giveBack (start stop : Address) : BaseIO Unit := do
+  if stop == (← extend 0) then store topAt.toUSize start else giveBlocks start stop
+
 /-- What an object's header says of its bytes: zero for more than it can say. -/
 @[inline] def headerBytes (bytes : Address) : Address := if bytes < 0x10000 then bytes else 0
 
