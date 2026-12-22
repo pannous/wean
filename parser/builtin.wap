@@ -222,8 +222,18 @@ EVERYWHERE := 1 << 30
 # Lean/Parser.lean registers this one by a program
 aliases["notFollowedBy"] = Alias("notFollowedBy", "Lean.Parser.notFollowedBy", "-", "1", yes, [""])
 
+# what `Lean` gives a name that is private to the file read, which has no module name
+LOCAL_PREFIX := "_private._stdin.0."
 # between a name and the definition it was opened for alone
 RENAMED := "="
+# the definition of this full name among the earlier ones, a private one first
+defined(full: text, before: int) as Definition? := {
+	for name in [LOCAL_PREFIX + full, full] {
+		found = definitions.get(name)
+		if found != ø { if found.order < before { return found } }
+	}
+	ø
+}
 # the definition a name means in another one: its namespaces from the inside out, then what is open; only earlier ones count
 definition_of(name: text, spaces: list<text>, before: int) as Definition? := {
 	for space in spaces { if space.starts_with(name + RENAMED) { return definitions.get(space.split(RENAMED)[1]) } }
@@ -234,8 +244,8 @@ definition_of(name: text, spaces: list<text>, before: int) as Definition? := {
 	prefixes.add("")
 	for space in [""] + spaces.slice(1 .. #spaces).map(space => space + ".") {
 		for prefix in prefixes {
-			found = definitions.get(prefix + space + name)
-			if found != ø { if found.order < before { return found } }
+			found = defined(prefix + space + name, before)
+			if found != ø { return found }
 		}
 	}
 	ø
@@ -442,8 +452,41 @@ run_check_top(of: Parser) as bool := {
 	refuse_unexpected(of.word)
 }
 # the namespace a name is looked up in, then the open ones; what is read changes them (grammar.wap)
-class Naming { spaces: list<text> }
+class Naming {
+	spaces: list<text>
+	# how many definitions come first that are Lean's builtin ones, and which of these the file imports or defines
+	builtin: int = 0
+	imported: map<text, bool> = {}
+}
 naming = Naming([""])
+is_visible(of: Definition) as bool := of.order > naming.builtin or of.name in naming.imported
+# whether its type is a parser, not a function that makes one
+is_parser(of: Definition) as bool := {
+	if #of.parameters > 0 or not is_visible(of) { return no }
+	value = called(of, [])
+	value.parser != ø or value.lacking == ø
+}
+/* The parsers a name means (resolveParserNameCore): the one of the nearest namespace around, else those at the root and
+   in every open namespace. */
+parsers_declared(name: text) as list<Definition> := {
+	around = naming.spaces[0]
+	while around != "" {
+		nearest = defined(around + "." + name, EVERYWHERE)
+		if nearest != ø { if is_visible(nearest) { return [nearest].filter(is_parser) } }
+		around = space_around(around)
+	}
+	found: list<Definition> = []
+	for space in [""] + naming.spaces.slice(1 .. #naming.spaces) {
+		full = if space.starts_with(name + RENAMED) then space.split(RENAMED)[1] else if space == "" then name else space + "." + name
+		one = defined(full, EVERYWHERE)
+		if one != ø { if not found.any(other => other.name == one!.name) and is_parser(one) { found.add(one) } }
+	}
+	found
+}
+space_around(name: text) as text := {
+	parts = name.split(".")
+	parts.slice(0 .. #parts - 1).join(".")
+}
 # its words are tokens only while it runs: it may stand in no category
 run_with_own_tokens(of: Parser) as bool := {
 	mark = #journal
@@ -461,15 +504,19 @@ run_named_on_stack(of: Parser) as bool := {
 	name = if at > engine.bottom then reader.stack#at else missing
 	if name.form != Form.Identifier { return refuse_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier") }
 	count = #reader.stack
-	good = run_with_own_tokens(quoted_parser(bare(name.word)))
+	quotable = quotable_parsers(bare(name.word))
+	if #quotable > 1 { return refuse_unexpected("ambiguous parser name `${name.word}") }
+	if #quotable == 0 { return refuse_unexpected(if bare(name.word) in aliases then "parser alias `${name.word}, must not take parameters" else "unknown parser `${name.word}") }
+	good = run_with_own_tokens(quotable[0])
 	if good and #reader.stack != count + 1 { return refuse_unexpected("expected parser to return exactly one syntax object") }
 	good
 }
-quoted_parser(name: text) as Parser := {
-	if name in categories { return category_parser(name, 0) }
-	found = definition_of(name, naming.spaces, EVERYWHERE)
-	if found != ø { return parser_of(called(found, [])) }
-	parser_of(by_alias(name, []))
+quotable_parsers(name: text) as list<Parser> := {
+	if name in categories { return [category_parser(name, 0)] }
+	meant = parsers_declared(name)
+	alias = aliases.get(name)
+	if #meant == 0 and alias != ø { meant = [definition_of(alias.definition, alias.spaces, EVERYWHERE)!].filter(of => not lacks(of, [])) }
+	meant.map(of => parser_of(called(of, [])))
 }
 
 constant("Parser.skip", skip)
@@ -578,7 +625,7 @@ method_of(name: text, spaces: list<text>, before: int) as Value? := {
 in_file_order: list<Definition> = []
 attribute_categories: map<text, text> = {}
 # what a line of the table or of a module adds
-enum Line { Category = "category", Alias = "alias", Definition = "def", Addition = "add", Rule = "rule" }
+enum Line { Category = "category", Alias = "alias", Definition = "def", Addition = "add", Rule = "rule", Space = "space", Imported = "imported" }
 read_line(line: text) := {
 	fields = line.split("\t")
 	if fields[0] == Line.Category {

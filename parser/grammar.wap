@@ -8,8 +8,6 @@ use builtin
 use expand
 
 SYNTAX := "Lean.Parser.Syntax."
-# what `Lean` gives a name that is local to the file read, which has no module name
-LOCAL_PREFIX := "_private._stdin.0."
 DEFAULT_PRIORITY := 1000
 # whose macros can change the grammar
 MACRO_CATEGORIES := ["stx", "prec", "prio", "command"]
@@ -27,6 +25,8 @@ class Grammar {
 	scopes: list<Scope>
 	made: list<Made> = []
 	scoped: map<text, list<Addition>> = {}
+	# the namespaces there are, and whether this file has a part in one
+	spaces: map<text, bool> = {}
 	# the lines a module hands on to those that import it
 	exports: list<text> = []
 }
@@ -90,13 +90,22 @@ add_scoped(of: Addition) := {
 	active = #grammar.scopes.filter(scope => of.space in scope.active)
 	if active > 0 { add_now(of, active - 1) }
 }
-/* The namespaces a name may mean: in those around, and in the open ones. One that does not exist opens nothing. */
+add_space(space: text) := {
+	if space == "" or grammar.spaces.get(space) == yes { return }
+	grammar.spaces[space] = yes
+	grammar.exports.add("${Line.Space as text}\t${space}")
+	add_space(space_around(space))
+}
+/* The namespaces a name means: the first there is in those around, from the inside out, and all in the open ones. */
 namespaces_of(name: text) as list<text> := {
 	now = here_scope()
-	parts = now.space.split(".")
-	found = [name]
-	if now.space != "" { for count in 1 .. #parts + 1 { found.add(joined_name(parts.slice(0 .. count).join("."), name)) } }
-	for space in now.opens { found.add(joined_name(space, name)) }
+	found: list<text> = []
+	around = now.space
+	while around != "" and joined_name(around, name) not in grammar.spaces { around = space_around(around) }
+	nearest = if around == "" then placed_name("", name) else joined_name(around, name)
+	if nearest in grammar.spaces { found.add(nearest) }
+	for space in now.opens { if joined_name(space, name) in grammar.spaces { found.add(joined_name(space, name)) } }
+	if #found == 0 { eprint("note: unknown namespace ${name}") }
 	found
 }
 open_names(names: list<Syntax>, simple: bool) := {
@@ -124,7 +133,7 @@ open_declaration(of: Syntax, reading: bool) := {
 	if of.word == COMMAND + "openScoped" { open_names(child(of, 1).children, no) }
 	if not reading and of.word == COMMAND + "openOnly" { for name in child(of, 2).children { open_one(child(of, 0), name, name) } }
 	if not reading and of.word == COMMAND + "openRenaming" { for item in child(of, 2).children { if item.form == Form.Node { open_one(child(of, 0), item.children[0], item.children[2]) } } }
-	if not reading and (of.word == COMMAND + "openHiding" or of.word == COMMAND + "openRenaming") { open_names([child(of, 0)], of.word == COMMAND + "openHiding") }
+	if not reading and of.word == COMMAND + "openHiding" { open_names([child(of, 0)], yes) }
 }
 run_opened(of: Parser) as bool := {
 	above = top()
@@ -258,9 +267,10 @@ name_described(item: Syntax, place: Place) as Described := {
 		if place.first and name == place.category { raise "invalid atomic left recursive syntax" }
 		return Described("(Lean.Parser.categoryParser ${quoted(name)} ${precedence_or(item.children[1], 0)})", 1)
 	}
-	found = definition_of(name, naming.spaces, EVERYWHERE)
+	found = parsers_declared(name)
+	if #found > 1 { raise "ambiguous parser declaration `${name}`" }
 	alias = aliases.get(name)
-	if found != ø { if #found.parameters == 0 { if alias == ø or alias_name(alias) != found.name { return Described(found.name, 1) } } }
+	if #found == 1 { if alias == ø or alias_name(alias) != found[0].name { return Described(found[0].name, 1) } }
 	alias_described(name, [])
 }
 separated_described(item: Syntax, head: text) as Described := {
@@ -330,7 +340,9 @@ define(name: text, parameters: text, body: text, exported: bool) := {
 	line = [Line.Definition as text, name, "-", "0", parameters, naming.spaces.map(space => if space == "" then "." else space).join(" "), body].join("\t")
 	read_line(line)
 	if exported { grammar.exports.add(line) }
+	add_space(space_around(public_name(name)))
 }
+public_name(name: text) as text := name.replace(LOCAL_PREFIX, "")
 hand_addition(of: Addition, reach: Reach) := {
 	if reach == Reach.Local { return add_now(of, local_lives()) }
 	grammar.exports.add([Line.Addition as text, of.category, of.name, "${of.priority}", if of.trails then "yes" else "no", of.space].join("\t"))
@@ -452,19 +464,50 @@ binder_parameters(binders: Syntax) as text := {
 	}
 	listed.join(";")
 }
-# a value without a type that is a parser by its name, `Term.binder`, or by its head, `x.binary …`
-is_described(value: Syntax) as bool := value.form == Form.Identifier and definition_of(bare(value.word), naming.spaces, EVERYWHERE) != ø or is_kind(value, TERM + "app") and value.children[0].form == Form.Identifier and method_of(bare(value.children[0].word), naming.spaces, EVERYWHERE) != ø
+PARSER_MACROS := [TERM + "leading_parser", TERM + "trailing_parser"]
+PARSER_OPERATORS := ["«term_>>_»", "«term_<|>_»"]
+# a value without a type that is a parser: `leading_parser …`, or by its head, `Term.binder`, `Term.binder (x := …)`, `x.binary …`
+is_described(value: Syntax) as bool := {
+	if value.word in PARSER_MACROS { return yes }
+	if value.word in PARSER_OPERATORS { return is_described(value.children[0]) or is_described(value.children[2]) }
+	if is_kind(value, TERM + "paren") { return is_described(value.children[1]) }
+	if is_kind(value, "«term_<|_»") { return is_described(value.children[0]) }
+	head = if is_kind(value, TERM + "app") then value.children[0] else value
+	if head.form != Form.Identifier { return no }
+	name = bare(head.word)
+	definition_of(name, naming.spaces, EVERYWHERE) != ø or method_of(name, naming.spaces, EVERYWHERE) != ø
+}
+is_private(command: Syntax) as bool := is_kind(child(child(command.children[0], 2), 0), COMMAND + "private")
 declare_parser(command: Syntax) := {
 	definition = command.children[1]
 	if not is_kind(definition, COMMAND + "definition") and not is_kind(definition, COMMAND + "abbrev") { return }
+	name = placed_name(here_scope().space, bare(identifier_in(definition.children[1])))
+	is_builtin = name in definitions and definitions[name].order <= naming.builtin
+	if is_builtin {
+		naming.imported[name] = yes
+		grammar.exports.add("${Line.Imported as text}\t${name}")
+	}
 	type = words_of(child(child(definition.children[2], 1), 0)).replace(": ", "")
 	type_text = if type.starts_with(":") then bytes_between(type, 1, byte_count(type)).trim() else type
 	value = definition.children[3]
 	if not is_kind(value, COMMAND + "declValSimple") { return }
 	if type_text not in PARSER_TYPES and (type_text != "" or not is_described(value.children[1])) { return }
-	name = joined_name(here_scope().space, bare(identifier_in(definition.children[1])))
-	if name not in definitions { define(name, binder_parameters(definition.children[2].children[0]), words_of(value.children[1]), yes) }
-	add_attributes(parser_attributes(child(command.children[0], 1)), name, type_text.contains("Trailing"))
+	full = (if is_private(command) then LOCAL_PREFIX else "") + name
+	if full not in definitions { define(full, binder_parameters(definition.children[2].children[0]), words_of(value.children[1]), yes) }
+	add_attributes(parser_attributes(child(command.children[0], 1)), full, type_text.contains("Trailing"))
+}
+# declarations whose own name is a namespace too, that of their constructors and recursors
+TYPE_DECLARATIONS := ["inductive", "coinductive", "classInductive", "structure"]
+# a declaration's name makes the namespaces before its last part
+declare_spaces(command: Syntax) := {
+	definition = command.children[1]
+	for part in definition.children {
+		named = if is_kind(part, NULL_KIND) then child(part, 0) else part
+		if is_kind(named, COMMAND + "declId") {
+			name = placed_name(here_scope().space, bare(named.children[0].word))
+			return add_space(if command_word(definition) in TYPE_DECLARATIONS then name else space_around(name))
+		}
+	}
 }
 add_by_attribute(command: Syntax) := {
 	instances = child(command, 2).children.filter(item => is_kind(item, TERM + "attrInstance") and identifier_in(child(item, 1)) in attribute_categories)
@@ -480,6 +523,7 @@ add_by_attribute(command: Syntax) := {
 begin_namespace(name: text) := {
 	for part in name_parts(name) {
 		push_scope(part, joined_name(here_scope().space, part))
+		add_space(bare(here_scope().space))
 		activate(here_scope().space)
 	}
 }
@@ -539,7 +583,11 @@ elaborate_known(command: Syntax) := {
 	if kind == "elab" { declare_macro(command) }
 	if kind == "binderPredicate" { declare_predicate(command) }
 	if kind == "macro_rules" { read_rules(command) }
-	if kind == "declaration" { declare_parser(command) }
+	if kind == "mutual" { for part in command.children[1].children { elaborate_known(part) } }
+	if kind == "declaration" {
+		declare_spaces(command)
+		declare_parser(command)
+	}
 	if kind == "attribute" { add_by_attribute(command) }
 }
 
@@ -582,13 +630,15 @@ read_printed_word(from: Printed) as text := {
 	bytes_between(from.source, start, from.at)
 }
 /* What a line of a module adds. It is kept built, as many modules import the same one. */
-class Item { definition: Definition? = ø; addition: Addition? = ø; rule: Rule? = ø; category: text = "" }
+class Item { definition: Definition? = ø; addition: Addition? = ø; rule: Rule? = ø; category: text = ""; space: text = ""; imported: text = "" }
 item_of(line: text) as Item := {
 	fields = line.split("\t")
 	if fields[0] == Line.Definition { return Item(definition: definition_in(fields)) }
 	if fields[0] == Line.Addition { return Item(addition: Addition(fields[1], fields[2], int(fields[3]), fields[4] == "yes", fields[5])) }
 	if fields[0] == Line.Rule { return Item(rule: Rule(read_printed(Printed(fields[1])), read_printed(Printed(fields[2])))) }
 	if fields[0] == Line.Category { return Item(category: line) }
+	if fields[0] == Line.Space { return Item(space: fields[1]) }
+	if fields[0] == Line.Imported { return Item(imported: fields[1]) }
 	raise "no line of a module: ${line}"
 }
 take_item(item: Item) := {
@@ -598,6 +648,8 @@ take_item(item: Item) := {
 	if addition != ø { if addition.space == "" then add_now(addition, FOREVER) else add_scoped(addition) }
 	rule = item.rule
 	if rule != ø { add_rule(rule) }
+	if item.space != "" and item.space not in grammar.spaces { grammar.spaces[item.space] = no }
+	if item.imported != "" { naming.imported[item.imported] = yes }
 	if item.category != "" and item.category.split("\t")[2] not in categories { read_line(item.category) }
 }
 # the grammar as it was before any file: Lean's builtin one
@@ -605,6 +657,7 @@ class Base { definitions: int; categories: list<text>; attributes: list<text> }
 builtin_base() as Base := {
 	add_builtin_grammar()
 	journal.clear()
+	naming.builtin = #in_file_order
 	Base(#in_file_order, categories.keys, attribute_categories.keys)
 }
 back_to(base: Base) := {
@@ -616,6 +669,8 @@ back_to(base: Base) := {
 	grammar.scopes = [Scope("", "", [], [], 0, [])]
 	grammar.made = []
 	grammar.scoped = {}
+	grammar.spaces = {}
+	naming.imported = {}
 	grammar.exports = []
 	name_scope()
 }
