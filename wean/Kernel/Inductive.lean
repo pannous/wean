@@ -84,7 +84,7 @@ partial def withoutAnnotations (type : Term) : Term :=
     if typeAnnotations.contains (name, type.argumentCount) then withoutAnnotations type.arguments[0]! else type
   | _ => type
 
-def plainLocal (type : Term) (name : Name) : KernelM Term := newLocal (withoutAnnotations type) name
+def plainLocal (type : Term) (label : Label) : KernelM Term := newLocal (withoutAnnotations type) label
 
 /-- The locals of all binders, the domain each binder states, and what the function gives. -/
 structure Opened where
@@ -104,7 +104,7 @@ def opened (type : Term) (given : Array Term := #[]) : KernelM Opened := do
     domains := domains.push domain
     locals := locals.push (← match given[locals.size]? with
       | some known => pure known
-      | none => plainLocal domain label.name)
+      | none => plainLocal domain label)
     body := inner
   return { locals, domains, result := ← filled body locals }
 
@@ -115,7 +115,7 @@ where
   go (shape : Opened) : KernelM Opened := do
     let .binder .pi label domain body := shape.result.form | return shape
     let field ← match given[shape.locals.size]? with
-      | none => plainLocal domain label.name
+      | none => plainLocal domain label
       | some known =>
         if compared then
           unless ← isSame domain (← localOf known).type do refuse "parameters of all inductive datatypes must match"
@@ -153,7 +153,7 @@ def checkedTypes (declaration : Declaration) : KernelM Block := do
     let shape ← openedReduced type.type block.parameters (compared := !isFirst)
     if shape.locals.size < declaration.count then
       refuse "number of parameters mismatch in inductive datatype declaration"
-    let level ← ensureSort shape.result
+    let level ← ensureSort shape.result shape.result
     if isFirst then
       block := { block with parameters := shape.locals.extract 0 declaration.count, resultLevel := level }
     unless level.same block.resultLevel do refuse "mutually inductive types must live in the same universe"
@@ -193,7 +193,7 @@ partial def Block.refuseNegative (block : Block) (domain : Term) (constructor : 
       refuse s!"arg #{place} of '{constructor}' contains a non valid occurrence of the datatypes being declared"
   if domain.names block.names then
     refuse s!"arg #{place} of '{constructor}' has a non positive occurrence of the datatypes being declared"
-  block.refuseNegative (← filledWith body (← plainLocal domain label.name)) constructor place
+  block.refuseNegative (← filledWith body (← plainLocal domain label)) constructor place
 
 def Block.checkConstructor (block : Block) (constructor : StatedConstructor) (typePlace : Nat) : KernelM Unit := do
   let name := constructor.name
@@ -315,7 +315,7 @@ def motiveFor (recursors : Recursors) (occurrence : Occurrence) (value : Term) :
 def hypothesis (recursors : Recursors) (recursive : RecursiveField) : KernelM Term := do
   let { field, arguments, occurrence } := recursive
   let type ← functionOver arguments (← recursors.motiveFor occurrence (← applied field arguments))
-  plainLocal type (suffixed (← localOf field).name "_ih")
+  plainLocal type (suffixed (← localOf field).label.name "_ih")
 
 def constructed (recursors : Recursors) (constructor : Name) (fields : Array Term) : KernelM Term := do
   applied (← applied (← make (.constant constructor recursors.levels)) recursors.parameters) fields
@@ -333,6 +333,13 @@ def caseOf (recursors : Recursors) (type : StatedType) (constructor : StatedCons
   return { constructor := constructor.name, fields, recursiveFields, result, minor }
 
 /-! ### The recursors -/
+
+/-- The function type with each argument given implicitly that a later explicit one's type tells. -/
+partial def _root_.Kernel.withImplicit (type : Term) : KernelM Term := do
+  let .binder .pi label domain body := type.form | return type
+  let body ← withImplicit body
+  let isTold := label.manner == .explicit && body.tells 0
+  make (.binder .pi (if isTold then { label with manner := .implicit } else label) domain body)
 
 /-- What all recursors of the declaration take first. -/
 def shared (recursors : Recursors) : Array Term :=
@@ -352,15 +359,18 @@ def ruleOf (recursors : Recursors) (case : Case) : KernelM Rule := do
 
 end Recursors
 
-/-- The recursor added, once its type tells which type it takes apart. -/
-def addRecursor (name : Name) (parameters : List Name) (type : Term) (safety : Safety) (facts : Recursor) :
-    KernelM Unit := do
+/-- What is said of a recursor of this type, with the family that the type says it takes apart. -/
+def Recursor.ofType (facts : Recursor) (type : Term) : KernelM ConstantForm := do
   let mut rest := type
   for _ in [0:facts.majorPlace] do
     if let .binder _ _ _ body := rest.form then rest := body
   let .binder _ _ domain _ := rest.form | refuse "a recursor takes nothing apart"
   let .constant family _ := domain.head.form | refuse "a recursor takes nothing apart"
-  addNew { name, parameters, type, safety, form := .recursor { facts with family } }
+  return .recursor { facts with family }
+
+def addRecursor (name : Name) (parameters : List Name) (type : Term) (safety : Safety) (facts : Recursor) :
+    KernelM Unit := do
+  addNew { name, parameters, type, safety, form := ← facts.ofType type }
 
 namespace Recursors
 
@@ -369,7 +379,7 @@ def declare (recursors : Recursors) : KernelM Unit := do
     let { indices, major, .. } := elimination
     let name := recursorName recursors.declared[place]!.name
     let result ← recursors.motiveFor { place, indices } major
-    let type ← functionOver (recursors.shared ++ indices.push major) result
+    let type ← withImplicit (← functionOver (recursors.shared ++ indices.push major) result)
     addRecursor name recursors.allLevelParameters type recursors.safety
       { family := .anonymous, parameters := recursors.count, indices := indices.size,
         motives := recursors.eliminations.size, minors := recursors.cases.flatten.size,

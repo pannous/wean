@@ -82,19 +82,19 @@ def Constant.typeWithLevels (constant : Constant) (levels : List Level) : Kernel
 /-- The body with the locals bound again, each by a binder of this kind, or by a let that is left out if nothing uses it. -/
 def bindingLocals (kind : Binder) (locals : Array Term) (body : Term) : KernelM Term := do
   locals.size.foldRevM (init := ← closedOver body locals) fun place _ made => do
-    let { type, value, name } ← localOf locals[place]
+    let { type, value, label } ← localOf locals[place]
     let type ← closedOver type locals place
-    let some value := value | make (.binder kind ⟨name⟩ type made)
+    let some value := value | make (.binder kind label type made)
     -- filled with one thing and with another it is the same exactly if it has no place to fill
     let without ← filledWith made (← plain `Nat)
     if without == (← filledWith made (← plain `String)) then return without
-    make (.letIn ⟨name⟩ type (← closedOver value locals place) made)
+    make (.letIn label type (← closedOver value locals place) made)
 
 /-- The function type over these locals. -/
 def functionOver (locals : Array Term) (result : Term) : KernelM Term := bindingLocals .pi locals result
 
-/-- The type of the functions from a type to another. -/
+/-- The type of the functions from a type to another; the argument has the name that Lean gives it. -/
 def arrow (domain result : Term) : KernelM Term := do
-  make (.binder .pi {} domain (← lifted result 1))
+  make (.binder .pi `a domain (← lifted result 1))
 
 end Kernel

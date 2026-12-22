@@ -8,11 +8,18 @@ every cache is keyed by a number (notes/plan.md "Designed in from the first day"
 namespace Kernel
 open Lean (Name)
 
-/-- A binder's name, for showing only and no part of the term, so all are equal: of two terms alike but for it, the
-first one's stays. -/
+/-- How a function's argument is given. -/
+inductive Manner where
+  | explicit | implicit | strictImplicit | byInstance
+  deriving BEq, Inhabited
+
+/-- A binder's name and manner, for showing and for the elaborator only and no part of the term, so all are equal. -/
 structure Label where
   name : Name := .anonymous
+  manner : Manner := .explicit
 
+instance : Coe Name Label := ⟨({ name := · })⟩
+def implicitly (name : Name) : Label := { name, manner := .implicit }
 instance : BEq Label := ⟨fun _ _ => true⟩
 instance : Hashable Label := ⟨fun _ => 0⟩
 
@@ -39,15 +46,17 @@ inductive Form (τ : Type) where
   | marked (term : τ)
   deriving BEq, Hashable
 
-/-- `loose`: how many binders around it its loose variables reach. -/
+/-- `loose`: how many binders around it its loose variables reach. Terms that differ in their labels have the same number,
+each its own `dress`. -/
 structure Term where
   number : Nat
+  dress : Nat
   loose : Nat
   holdsFree : Bool
   holdsParameter : Bool
   form : Form Term
 
-instance : Inhabited Term := ⟨{ number := 0, loose := 0, holdsFree := false, holdsParameter := false, form := .sort .zero }⟩
+instance : Inhabited Term := ⟨{ number := 0, dress := 0, loose := 0, holdsFree := false, holdsParameter := false, form := .sort .zero }⟩
 instance : BEq Term := ⟨fun left right => left.number == right.number⟩
 instance : Hashable Term := ⟨fun term => hash term.number⟩
 instance : Keyed Term (Form Term) := ⟨Term.form⟩
@@ -76,9 +85,22 @@ namespace Form
 
 def isLeaf (form : Form τ) : Bool := form.fold true fun _ _ _ => false
 
-/-- The term of this form and number. -/
+/-- Whether two equal forms have the same labels too, down to their leaves. -/
+def isDressedAs (form other : Form Term) : Bool :=
+  let same (one other : Term) := one.dress == other.dress
+  let named (one other : Label) := one.name == other.name && one.manner == other.manner
+  match form, other with
+  | apply one two, apply one' two' => same one one' && same two two'
+  | binder _ label one two, binder _ label' one' two' => named label label' && same one one' && same two two'
+  | letIn label one two three, letIn label' one' two' three' =>
+    named label label' && same one one' && same two two' && same three three'
+  | projection _ _ one, projection _ _ one' | marked one, marked one' => same one one'
+  | _, _ => true
+
+/-- The term of this form and number, the first of them. -/
 def numbered (form : Form Term) (number : Nat) : Term where
   number
+  dress := number
   loose := match form with
     | bound index => index + 1
     | _ => form.fold 0 fun reach part under => Nat.max reach (part.loose - under)
@@ -131,6 +153,24 @@ partial def writtenDomains (type : Term) : List Term :=
   match type.form with
   | .binder .pi _ domain body => domain :: body.writtenDomains
   | _ => []
+
+/-- Whether the variable bound `index` binders further out occurs. -/
+partial def mentions (term : Term) (index : Nat) : Bool :=
+  (search term index).run' {}
+where
+  search (term : Term) (index : Nat) : StateM (Set (Term × Nat)) Bool := do
+    if term.loose ≤ index then return false
+    if let .bound other := term.form then return other == index
+    if (← get).contains (term, index) then return false
+    modify (·.including (term, index))
+    term.form.fold (pure false) fun found part under => found <||> search part (index + under)
+
+/-- Whether the type of a later argument that is given explicitly tells the one bound `index` binders further out. -/
+partial def tells (body : Term) (index : Nat) : Bool :=
+  match body.form with
+  | .binder .pi label domain rest =>
+    (label.manner == .explicit && domain.mentions index) || rest.tells (index + 1)
+  | _ => false
 
 /-- Whether a part of the term meets the condition. -/
 partial def holds (term : Term) (meets : Term → Bool) : Bool :=

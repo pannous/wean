@@ -101,7 +101,7 @@ def statedLevel (key : String) (line : Json) : ReadM Level := do
 /-- What the kernel doesn't see is left out: a binder's kind, a let's `nondep`. -/
 def statedForm (key : String) (json : Json) : ReadM (Form Term) := do
   let binder (kind : Binder) : ReadM (Form Term) :=
-    return .binder kind ⟨← json.nameAt "name"⟩ (← json.termAt "type") (← json.termAt "body")
+    return .binder kind { name := ← json.nameAt "name" } (← json.termAt "type") (← json.termAt "body")
   match key with
   | "app" => return .apply (← json.termAt "fn") (← json.termAt "arg")
   | "bvar" => return .bound (← json.number! key)
@@ -110,7 +110,7 @@ def statedForm (key : String) (json : Json) : ReadM (Form Term) := do
   | "forallE" => binder .pi
   | "sort" => return .sort (← (← get).levels.at (← json.number! key))
   | "letE" =>
-    return .letIn ⟨← json.nameAt "name"⟩ (← json.termAt "type") (← json.termAt "value") (← json.termAt "body")
+    return .letIn { name := ← json.nameAt "name" } (← json.termAt "type") (← json.termAt "value") (← json.termAt "body")
   | "proj" => return .projection (← json.nameAt "typeName") (← json.numberAt "idx") (← json.termAt "struct")
   | "natVal" =>
     let digits ← json.text! key

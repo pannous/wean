@@ -26,8 +26,8 @@ inductive Step where
 /-- A call the checker makes of itself, counted. -/
 @[inline] def deeper (call : KernelM α) : KernelM α := do
   let { checker, findings, .. } ← get
-  if checker.depth ≥ deepest then giveUp "deep recursion"
-  if findings.steps ≥ mostSteps then giveUp s!"more than {mostSteps} steps"
+  if checker.depth ≥ deepest then giveUp .depth
+  if findings.steps ≥ mostSteps then giveUp .steps
   modify fun state => { state with
     checker := { state.checker with depth := state.checker.depth + 1 }
     findings := { state.findings with steps := state.findings.steps + 1 } }
@@ -50,18 +50,18 @@ def checkLevel (level : Level) : KernelM Unit := do
 def refuseNative (term : Term) : KernelM Unit := do
   if let .apply function argument := term.form then
     if argument.form matches .constant .. && (function.isPlain `Lean.reduceBool || function.isPlain `Lean.reduceNat) then
-      giveUp "compiled code is not run: Lean.reduceBool, Lean.reduceNat"
+      giveUp (.other "compiled code is not run: Lean.reduceBool, Lean.reduceNat")
 
 def isEagerReduction (term : Term) : Bool := term.head.isConstantNamed `eagerReduce && term.argumentCount == 2
 
 def isConstructorApplied (term : Term) : KernelM Bool := do
   let .constant name _ := term.head.form | return false
-  return ((← get).constants.find? name).any (·.form matches .constructor _)
+  return (← constant? name).any (·.form matches .constructor _)
 
 /-- The unfoldable constant a term is or applies, with as many levels as it declares, and its value and hint. -/
 def unfoldable? (term : Term) : KernelM (Option (Constant × Term × Hint)) := do
   let .constant name levels := term.head.form | return none
-  let some constant := (← get).constants.find? name | return none
+  let some constant := ← constant? name | return none
   if constant.parameters.length != levels.length then return none
   return constant.unfoldable?.map (constant, ·)
 
@@ -96,19 +96,20 @@ mutual
 
 -- --- Types ---
 
-partial def ensureSort (term : Term) : KernelM Level := do
+/-- The level of the sort that `term` is, the type of `typed`. -/
+partial def ensureSort (term typed : Term) : KernelM Level := do
   if let .sort level := term.form then return level
-  let .sort level := (← whnf term).form | refuse "type expected"
+  let .sort level := (← whnf term).form | refuseFor (.noType typed)
   return level
 
 /-- The domain and the body of a function type. -/
-partial def ensurePi (term : Term) (why := "function expected") : KernelM (Term × Term) := do
+partial def ensurePi (term : Term) (why : Refusal) : KernelM (Term × Term) := do
   if let .binder .pi _ domain body := term.form then return (domain, body)
-  let .binder .pi _ domain body := (← whnf term).form | refuse why
+  let .binder .pi _ domain body := (← whnf term).form | refuseFor why
   return (domain, body)
 
 /-- The level of the sort a type belongs to. -/
-partial def sortOf (type : Term) : KernelM Level := do ensureSort (← infer type)
+partial def sortOf (type : Term) : KernelM Level := do ensureSort (← infer type) type
 partial def isProposition (type : Term) : KernelM Bool := return (← sortOf type).isZero
 
 /-- The term's type, the term taken to be well typed. -/
@@ -127,7 +128,7 @@ partial def typeOf (term : Term) (checking : Bool) : KernelM Term := do
 
 partial def typeByForm (term : Term) (checking : Bool) : KernelM Term := do
   match term.form with
-  | .apply function argument => if checking then checkedApplication function argument else inferredApplication term
+  | .apply function argument => if checking then checkedApplication term function argument else inferredApplication term
   | .constant name levels => constantType name levels checking
   | .free _ => return (← localOf term).type
   | .binder .lambda .. => lambdaType term checking
@@ -136,7 +137,7 @@ partial def typeByForm (term : Term) (checking : Bool) : KernelM Term := do
   | .sort level =>
     if checking then checkLevel level
     make (.sort (.successor level))
-  | .projection family field value => projectionType family field value checking
+  | .projection family field value => projectionType term family field value checking
   | .marked inner => typeOf inner checking
   | .natural value =>
     refuseLarge (sizeInBytes value)
@@ -162,8 +163,8 @@ partial def lambdaType (term : Term) (checking : Bool) : KernelM Term := do
   repeat
     let .binder .lambda label domain inner := body.form | break
     let domain ← filled domain locals
-    if checking then discard <| ensureSort (← typeOf domain true)
-    locals := locals.push (← newLocal domain label.name)
+    if checking then discard <| ensureSort (← typeOf domain true) domain
+    locals := locals.push (← newLocal domain label)
     body := inner
   functionOver locals (← betaIfCheap (← typeOf (← filled body locals) checking))
 
@@ -174,10 +175,11 @@ partial def piType (term : Term) (checking : Bool) : KernelM Term := do
   repeat
     let .binder .pi label domain inner := body.form | break
     let domain ← filled domain locals
-    domainLevels := (← ensureSort (← typeOf domain checking)) :: domainLevels
-    locals := locals.push (← newLocal domain label.name)
+    domainLevels := (← ensureSort (← typeOf domain checking) domain) :: domainLevels
+    locals := locals.push (← newLocal domain label)
     body := inner
-  let level ← ensureSort (← typeOf (← filled body locals) checking)
+  let result ← filled body locals
+  let level ← ensureSort (← typeOf result checking) result
   make (.sort (domainLevels.foldl (fun level domain => domain.ofFunction level) level))
 
 partial def letType (term : Term) (checking : Bool) : KernelM Term := do
@@ -188,20 +190,22 @@ partial def letType (term : Term) (checking : Bool) : KernelM Term := do
     let type ← filled type locals
     let value ← filled value locals
     if checking then
-      discard <| ensureSort (← typeOf type true)
-      unless ← isSame (← typeOf value true) type do refuse "let type mismatch"
-    locals := locals.push (← newLocal type label.name value)
+      discard <| ensureSort (← typeOf type true) type
+      let given ← typeOf value true
+      unless ← isSame given type do refuseFor (.letType label.name given type)
+    locals := locals.push (← newLocal type label value)
     body := inner
   functionOver locals (← betaIfCheap (← typeOf (← filled body locals) checking))
 
-partial def checkedApplication (function argument : Term) : KernelM Term := do
-  let (domain, body) ← ensurePi (← typeOf function true)
+partial def checkedApplication (term function argument : Term) : KernelM Term := do
+  let functionType ← typeOf function true
+  let (domain, body) ← ensurePi functionType (.noFunction term)
   let argumentType ← typeOf argument true
   let before := (← get).checker.eager
   if isEagerReduction argument then modifyChecker ({ · with eager := true })
   let fits ← isSame argumentType domain
   modifyChecker ({ · with eager := before })
-  unless fits do refuse "application type mismatch"
+  unless fits do refuseFor (.argumentType term functionType argumentType)
   filledWith body argument
 
 partial def inferredApplication (term : Term) : KernelM Term := do
@@ -213,19 +217,19 @@ partial def inferredApplication (term : Term) : KernelM Term := do
     if let .binder .pi _ _ body := type.form then
       type := body
     else
-      type := (← ensurePi (← filled type items start place)).2
+      type := (← ensurePi (← filled type items start place) (.noFunction term)).2
       start := place
   filled type items start
 
-partial def projectionType (name : Name) (field : Nat) (value : Term) (checking : Bool) : KernelM Term := do
-  let invalid := "invalid projection"
+partial def projectionType (term : Term) (name : Name) (field : Nat) (value : Term) (checking : Bool) : KernelM Term := do
+  let invalid := .projection term
   let type ← whnf (← typeOf value checking)
   let items := type.arguments
-  let .constant family levels := type.head.form | refuse invalid
-  if field > mostCount || family != name then refuse invalid
-  let some facts ← familyNamed? family | refuse invalid
-  let [constructor] := facts.constructors | refuse invalid
-  if items.size != facts.parameters + facts.indices then refuse invalid
+  let .constant family levels := type.head.form | refuseFor invalid
+  if field > mostCount || family != name then refuseFor invalid
+  let some facts ← familyNamed? family | refuseFor invalid
+  let [constructor] := facts.constructors | refuseFor invalid
+  if items.size != facts.parameters + facts.indices then refuseFor invalid
   let mut rest ← (← constantNamed constructor).typeWithLevels levels
   for item in items.extract 0 facts.parameters do
     rest ← filledWith (← ensurePi rest invalid).2 item
@@ -233,12 +237,12 @@ partial def projectionType (name : Name) (field : Nat) (value : Term) (checking 
   for place in [0:field] do
     let (domain, body) ← ensurePi rest invalid
     if body.loose > 0 then
-      if inProposition && !(← isProposition domain) then refuse invalid
+      if inProposition && !(← isProposition domain) then refuseFor invalid
       rest ← filledWith body (← make (.projection name place value))
     else
       rest := body
   let (fieldType, _) ← ensurePi rest invalid
-  if inProposition && !(← isProposition fieldType) then refuse invalid
+  if inProposition && !(← isProposition fieldType) then refuseFor invalid
   return fieldType
 
 -- --- Weak head normal form ---
@@ -292,10 +296,10 @@ partial def fieldOf? (term : Term) (family : Name) (field : Nat) : KernelM (Opti
 /-- A quotient's or an inductive type's recursor one step on. -/
 partial def recursionStep (head : Term) (items : Array Term) : KernelM (Option Term) := do
   let .constant name levels := head.form | return none
-  let { hasQuotients, constants, .. } ← get
+  let { hasQuotients, .. } ← get
   if hasQuotients && name == `Quot.lift then return ← quotientStep items 5
   if hasQuotients && name == `Quot.ind then return ← quotientStep items 4
-  let some constant := constants.find? name | return none
+  let some constant := ← constant? name | return none
   let .recursor recursor := constant.form | return none
   recursorStep constant levels recursor items
 
@@ -445,7 +449,7 @@ partial def sameBinders (left right : Term) (kind : Binder) : KernelM Bool := do
     let domain ← filled otherDomain locals
     if oneDomain != otherDomain then
       unless ← isSame (← filled oneDomain locals) domain do return false
-    locals := locals.push (← newLocal domain label.name)
+    locals := locals.push (← newLocal domain label)
     one := oneBody
     other := otherBody
   isSame (← filled one locals) (← filled other locals)

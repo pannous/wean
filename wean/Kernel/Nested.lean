@@ -78,7 +78,7 @@ def bindersOpened (term : Term) (count : Nat) (missing : String) : KernelM Opene
   let mut body := term
   for _ in [0:count] do
     let .binder _ label domain inner := body.form | refuse missing
-    locals := locals.push (← newLocal (← filled domain locals) label.name)
+    locals := locals.push (← newLocal (← filled domain locals) label)
     body := inner
   return { locals, result := ← filled body locals }
 
@@ -120,7 +120,7 @@ def nestingFamily? (declared : List Name) (term : Term) : KernelM (Option Family
 partial def newAuxiliaryName (name : Name) : UnnestM Name := do
   let number ← modifyGet fun unnested => (unnested.nextNumber, { unnested with nextNumber := unnested.nextNumber + 1 })
   let made := numberedName (withOtherStart name .anonymous auxiliaryPrefix) number
-  if (← getThe State).constants.contains made then newAuxiliaryName name else return made
+  if (← constant? made).isSome then newAuxiliaryName name else return made
 
 /-- Copies the family and those declared with it, their parameters filled. -/
 def addAuxiliaryTypes (locals : Array Term) (family : Family) (levels : List Level) (values : Array Term) :

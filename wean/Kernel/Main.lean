@@ -16,12 +16,12 @@ partial def judgeLines (input : IO.FS.Handle) (file : ExportFile) (state : State
     return state
   let text := line.trimAsciiEnd.toString
   if text.isEmpty && file.described then return ← judgeLines input file state
-  match (readLine text).run file |>.run state with
+  match (readLine text).run file |>.run {} |>.run state with
   | .ok (verdicts, file) state =>
     verdicts.forM fun verdict => IO.println ((verdict.splitOn "\n").headD "")
     judgeLines input file state
-  | .error (.refused why) state | .error (.gaveUp why) state =>
-    IO.println s!"unreadable: {why}"
+  | .error stop state =>
+    IO.println s!"unreadable: {match stop with | .refused why => toString why | .gaveUp why => toString why}"
     return state
 
 end Kernel

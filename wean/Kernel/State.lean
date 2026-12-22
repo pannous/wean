@@ -99,15 +99,52 @@ def Constant.terms (constant : Constant) : List Term :=
 
 /-! ### The state -/
 
-/-- Why there is no more to say of a declaration: `gaveUp` is no verdict, the kernel stopped short of one. -/
+/-- What is wrong with a declaration, in the kinds of Lean's `Kernel.Exception`. -/
+inductive Refusal where
+  | unknownConstant (name : Name)
+  | declaredAlready (name : Name)
+  | valueType (given : Term)
+  | noFunction (term : Term)
+  | noType (term : Term)
+  | letType (name : Name) (given expected : Term)
+  | argumentType (application function argument : Term)
+  | projection (term : Term)
+  | noProposition (type : Term)
+  | other (why : String)
+
+/-- Where the kernel stops short of a verdict. -/
+inductive Limit where
+  | depth
+  | steps
+  | other (why : String)
+
 inductive Stop where
-  | refused (why : String)
-  | gaveUp (why : String)
+  | refused (why : Refusal)
+  | gaveUp (why : Limit)
+
+instance : ToString Refusal where
+  toString
+    | .unknownConstant name => s!"unknown constant {name}"
+    | .declaredAlready name => s!"already declared {name}"
+    | .valueType _ => "declaration type mismatch"
+    | .noFunction _ => "function expected"
+    | .noType _ => "type expected"
+    | .letType .. => "let type mismatch"
+    | .argumentType .. => "application type mismatch"
+    | .projection _ => "invalid projection"
+    | .noProposition _ => "theorem type is no proposition"
+    | .other why => why
+
+instance : ToString Limit where
+  toString
+    | .depth => "deep recursion"
+    | .steps => "too many steps"
+    | .other why => why
 
 structure Local where
   type : Term
   value : Option Term
-  name : Name
+  label : Label
 
 /-- What one declaration's check stands on. `eager`: numerals are computed though locals are about. `computes`: off
 while a function on numerals is compared with its own definition. `declaredLevels`: none while they are not asked for. -/
@@ -142,6 +179,8 @@ structure State where
   /-- What the walk under way made of each part at each depth (Substitute.lean). -/
   replacements : Map (Term × Nat) Term := {}
   constants : Table Constant := {}
+  /-- The constants found outside. -/
+  found : Table Constant := {}
   /-- What the inductive declaration under way has added, so that a refusal can take it back. -/
   additions : Table Constant := {}
   unsettled : Set Name := {}
@@ -149,16 +188,23 @@ structure State where
   checker : Checker := {}
   findings : Findings := {}
 
-abbrev KernelM := EStateM Stop State
+/-- Where the constants are that were declared before the kernel was asked. -/
+structure Outside where
+  constant? : Name → EStateM Stop State (Option Constant) := fun _ => pure none
 
-def refuse (why : String) : KernelM α := throw (.refused why)
-def giveUp (why : String) : KernelM α := throw (.gaveUp why)
+abbrev KernelM := ReaderT Outside (EStateM Stop State)
+
+def refuseFor (why : Refusal) : KernelM α := throw (.refused why)
+def refuse (why : String) : KernelM α := refuseFor (.other why)
+def giveUp (why : Limit) : KernelM α := throw (.gaveUp why)
 
 /-! ### Terms made -/
 
 def make (form : Form Term) : KernelM Term := modifyGet fun state =>
   match state.terms.find? form with
-  | some term => (term, state)
+  | some term =>
+    if form.isDressedAs term.form then (term, state) else
+    ({ term with form, dress := state.made }, { state with made := state.made + 1 })
   | none =>
     let term := form.numbered state.made
     (term, { state with terms := state.terms.add term, made := state.made + 1 })
@@ -185,15 +231,22 @@ def applied (function : Term) (items : Array Term) (start := 0) (stop := items.s
 
 /-! ### Constants found and added -/
 
+def constant? (name : Name) : KernelM (Option Constant) := do
+  let { constants, found, .. } ← get
+  if let some known := constants.find? name <|> found.find? name then return known
+  let some known ← (← read).constant? name | return none
+  modify fun state => { state with found := state.found.add known }
+  known.terms.forM hold
+  return known
+
 /-- The constant, if there is one; no verdict where it was declared without one. -/
 def known? (name : Name) : KernelM (Option Constant) := do
-  let state ← get
-  let found := state.constants.find? name
-  if found.isNone && state.unsettled.contains name then giveUp s!"uses {name}, which has no verdict"
-  return found
+  let known ← constant? name
+  if known.isNone && (← get).unsettled.contains name then giveUp (.other s!"uses {name}, which has no verdict")
+  return known
 
 def constantNamed (name : Name) : KernelM Constant := do
-  let some found ← known? name | refuse s!"unknown constant {name}"
+  let some found ← known? name | refuseFor (.unknownConstant name)
   return found
 
 def familyNamed? (name : Name) : KernelM (Option Family) := do
@@ -226,7 +279,7 @@ def withdrawConstants (names : Name → Bool) : KernelM Unit := modify fun state
   { state with constants := state.constants.withdrawn (names ·.name) }
 
 def refuseTwice (name : Name) : KernelM Unit := do
-  if (← get).constants.contains name then refuse s!"already declared {name}"
+  if (← constant? name).isSome then refuseFor (.declaredAlready name)
 
 /-! ### The checker -/
 
@@ -243,8 +296,8 @@ def newChecker (safety : Safety := .safe) : KernelM Unit := do
 /-- The constants whose parameters are of the kernel's own making from here on. -/
 def renew (renewed : Name → Bool) : KernelM Unit := modifyChecker ({ · with renewed })
 
-def newLocal (type : Term) (name : Name := .anonymous) (value : Option Term := none) : KernelM Term := do
-  modifyChecker fun checker => { checker with locals := checker.locals.push { type, value, name } }
+def newLocal (type : Term) (label : Label := {}) (value : Option Term := none) : KernelM Term := do
+  modifyChecker fun checker => { checker with locals := checker.locals.push { type, value, label } }
   make (.free ((← get).checker.locals.size - 1))
 
 def localOf (term : Term) : KernelM Local := do
