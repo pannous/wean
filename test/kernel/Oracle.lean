@@ -115,6 +115,8 @@ def statedConstant (info : ConstantInfo) : M Stated := do
 def statedBy (line : String) : M (Option Stated) := do
   if let some (.obj data) := (← parseJsonObj line)["inductive"]? then return some (← statedInductive data)
   let before := (← get).constOrder.size
+  -- a name declared again is for the kernel to refuse, not for the reader
+  modify fun state => { state with constMap := {} }
   parseItem line
   let state ← get
   match state.constOrder[before]? with
