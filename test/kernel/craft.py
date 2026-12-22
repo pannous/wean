@@ -4,6 +4,7 @@ universes, positivity, parameters; then random universe levels and definitions h
 
 import ast
 import json
+import math
 import random
 import shutil
 import subprocess
@@ -28,6 +29,8 @@ def Pi(*parts):
     return body
 def Lam(domain, body): return ("lam", domain, body)
 def Let(type, value, body): return ("letE", type, value, body)
+def Num(value): return ("natVal", value)
+def Str(value): return ("strVal", value)
 def Proj(name, i, of): return ("proj", name, i, of)
 def Marked(of): return ("mdata", of)
 def succ(l): return ("succ", l)
@@ -64,6 +67,8 @@ class File:
     def term(self, term):
         def stated():
             kind, *of = term
+            if kind == "natVal": return {kind: str(of[0])}
+            if kind == "strVal": return {kind: of[0]}
             if kind == "bvar": return {kind: of[0]}
             if kind == "sort": return {kind: self.level(of[0])}
             if kind == "const": return {kind: {"name": self.name(of[0]), "us": [self.level(l) for l in of[1]]}}
@@ -592,6 +597,67 @@ def cast_by_equality(f):
     same(f, "by_proof_of_another", Nat, cast(m, m), m, equal(n, m))
     same(f, "to_another_value", Nat, cast(n, m), n, equal(n, n))
     same(f, "after_computing", Nat, cast(A(Lam(Nat, V(0)), n), m), m, equal(n, A(Lam(Nat, V(0)), n)))
+OPERATIONS = {
+    "add": lambda a, b: a + b, "sub": lambda a, b: max(a - b, 0), "mul": lambda a, b: a * b, "pow": lambda a, b: a**b if b < 1 << 10 else 0,
+    "gcd": math.gcd, "mod": lambda a, b: a % b if b else a, "div": lambda a, b: a // b if b else 0, "beq": lambda a, b: a == b, "ble": lambda a, b: a <= b,
+    "land": lambda a, b: a & b, "lor": lambda a, b: a | b, "xor": lambda a, b: a ^ b, "shiftLeft": lambda a, b: a << b if b < 1 << 10 else 0, "shiftRight": lambda a, b: a >> b if b < 1 << 10 else 0}
+OPERANDS = [0, 1, 2, 3, 63, 64, (1 << 32) - 1, 1 << 32, (1 << 63) - 1, 1 << 64, (1 << 100) + 7]
+def computed(f):
+    """what the kernel computes by name: here only stated, so that nothing else can give the value"""
+    f.inductive(0, ("Bool", Type, [("Bool.false", C("Bool")), ("Bool.true", C("Bool"))]))
+    for name in OPERATIONS: f.axiom(f"Nat.{name}", Pi(Nat, Nat, C("Bool") if name in ("beq", "ble") else Nat))
+def value_term(value): return C(f"Bool.{str(value).lower()}") if isinstance(value, bool) else Num(value)
+@case
+def numerals_computed(f):
+    computed(f)
+    for name, operation in OPERATIONS.items():
+        for at, one in enumerate(OPERANDS):
+            for by, other in enumerate(OPERANDS):
+                value = operation(one, other)
+                type = C("Bool") if isinstance(value, bool) else Nat
+                wrong = not value if isinstance(value, bool) else value + 1
+                term = A(C(f"Nat.{name}"), Num(one), Num(other))
+                same(f, f"{name}_{at}_{by}", type, term, value_term(value))
+                same(f, f"{name}_{at}_{by}_wrong", type, term, value_term(wrong))
+@case
+def numerals_and_constructors(f):
+    computed(f)
+    succ_of, add = lambda of: A(C("Nat.succ"), of), lambda one, other: A(C("Nat.add"), one, other)
+    same(f, "zero", Nat, Num(0), ZERO)
+    same(f, "zero_back", Nat, ZERO, Num(0))
+    same(f, "three", Nat, Num(3), succ_of(succ_of(succ_of(ZERO))))
+    same(f, "three_mixed", Nat, succ_of(Num(2)), Num(3))
+    same(f, "three_is_two", Nat, succ_of(Num(2)), Num(2))
+    same(f, "huge", Nat, succ_of(Num((1 << 200) - 1)), Num(1 << 200))
+    same(f, "variable_successor", Nat, succ_of(V(0)), Num(1), Nat)
+    same(f, "variable_sum", Nat, add(V(0), Num(0)), V(0), Nat)
+    same(f, "sum_with_zero_constant", Nat, add(ZERO, succ_of(ZERO)), Num(1))
+    same(f, "sum_of_successor", Nat, add(succ_of(Num(4)), Num(1)), Num(6))
+    motive = Lam(Nat, Nat)
+    same(f, "recursor", Nat, A(C("Nat.rec", succ(0)), motive, Num(7), Lam(Nat, Lam(Nat, V(1))), Num(5)), Num(4))
+    same(f, "recursor_on_zero", Nat, A(C("Nat.rec", succ(0)), motive, Num(7), Lam(Nat, Lam(Nat, V(1))), Num(0)), Num(7))
+    same(f, "of_no_number", C("Unit"), Num(0), C("Unit.unit"))
+@case
+def texts(f):
+    computed(f)
+    f.definition("Char.ofNat", Pi(Nat, C("Char")), Num(0))
+    f.inductive(0, ("Char", Type, [("Char.mk", Pi(Nat, C("Char")))]))
+    f.axiom("Char.ofNat", Pi(Nat, C("Char")))
+    characters = A(C("List", 0), C("Char"))
+    f.inductive(0, ("String", Type, [("String.ofList", Pi(characters, C("String")))]))
+    string = C("String")
+    def text(*points):
+        made = A(C("List.nil", 0), C("Char"))
+        for point in reversed(points): made = A(C("List.cons", 0), C("Char"), A(C("Char.ofNat"), Num(point)), made)
+        return A(C("String.ofList"), made)
+    for name, word in {"empty": "", "word": "ab", "wide": "aß→😀", "line": 'a\n"\\\t', "null": "\0x"}.items():
+        points = [ord(letter) for letter in word]
+        same(f, name, string, Str(word), text(*points))
+        same(f, f"{name}_back", string, text(*points), Str(word))
+        same(f, f"{name}_wrong", string, Str(word), text(*points, 97))
+        same(f, f"{name}_field", characters, Proj("String", 0, Str(word)), A(C("String.rec", succ(0)), Lam(string, characters), Lam(characters, V(0)), Str(word)))
+    same(f, "composed_or_not", string, Str("é"), Str("e\u0301"))
+    same(f, "two_words", string, Str("ab"), Str("ba"))
 @case
 def lets(f):
     structures(f)
