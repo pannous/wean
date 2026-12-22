@@ -446,13 +446,24 @@ run_check_top(of: Parser) as bool := {
 # the namespace a name is looked up in, then the open ones; what is read changes them (grammar.wap)
 class Naming { spaces: list<text> }
 naming = Naming([""])
+# its words are tokens only while it runs: it may stand in no category
+run_with_own_tokens(of: Parser) as bool := {
+	mark = #journal
+	add_tokens_of(of)
+	if #journal == mark { return run(of) }
+	reader.kept_start = -1
+	good = run_cache_reset(Parser(run_nothing, [of]))
+	while #journal > mark { take_back(journal.pop()) }
+	reader.kept_start = -1
+	good
+}
 /* `(name| …)` reads what the name says: a category, or a definition */
 run_named_on_stack(of: Parser) as bool := {
 	at = #reader.stack - of.number
 	name = if at > engine.bottom then reader.stack#at else missing
 	if name.form != Form.Identifier { return refuse_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier") }
 	count = #reader.stack
-	good = run(quoted_parser(bare(name.word)))
+	good = run_with_own_tokens(quoted_parser(bare(name.word)))
 	if good and #reader.stack != count + 1 { return refuse_unexpected("expected parser to return exactly one syntax object") }
 	good
 }
