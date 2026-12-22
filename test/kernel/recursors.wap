@@ -1,0 +1,53 @@
+/* The recursors wean makes for a file's types, each a Python tuple, for craft.py to state them in the file: then Lean
+   says whether it makes the same ones. */
+use "../../kernel/export.wap"
+use "../../kernel/store.wap"
+use "../../kernel/environment.wap"
+
+tuple(items: list<text>) as text := "(" + items.map(item => item + ",").join("") + ")"
+name_tuple(name: int) as text := {
+	parts: list<text> = []
+	rest = name
+	while rest != ANONYMOUS {
+		parts = [if name_is_text(rest) then "'${name_part(rest)}'" else name_part(rest)].concat(parts)
+		rest = name_prefix(rest)
+	}
+	tuple(parts)
+}
+level_tuple(level: int) as text := {
+	kind = level_kind(level)
+	if kind == LEVEL_ZERO { return "0" }
+	if kind == PARAMETER { return "'${name_text(level_left(level))}'" }
+	left = level_tuple(level_left(level))
+	if kind == SUCCESSOR { return "('succ',${left})" }
+	"(${if kind == MAX then "'max'" else "'imax'"},${left},${level_tuple(level_right(level))})"
+}
+term_tuple(term: int) as text := {
+	kind = term_kind(term)
+	first = term_first(term)
+	second = term_second(term)
+	if kind == BOUND { return "('bvar',${first})" }
+	if kind == SORT { return "('sort',${level_tuple(first)})" }
+	if kind == CONSTANT { return "('const',${name_tuple(first)},${tuple(list_items(second).map(level_tuple))})" }
+	if kind == MARKED { return "('mdata',${term_tuple(first)})" }
+	if kind == PROJECTION { return "('proj',${name_tuple(first)},${second},${term_tuple(term_third(term))})" }
+	if kind == LET { return "('letE',${term_tuple(first)},${term_tuple(second)},${term_tuple(term_third(term))})" }
+	word = if kind == APPLY then "app" else if kind == PI then "forallE" else "lam"
+	"('${word}',${term_tuple(first)},${term_tuple(second)})"
+}
+bit(holds: bool) as text := if holds then "1" else "0"
+for path in args {
+	read_export(path)
+	for name in constants.keys {
+		of = constant_named(name)
+		recursor = of.recursor
+		if recursor != ø {
+			rules = tuple(recursor.rules.map(rule => tuple([name_tuple(rule.constructor), "${rule.fields}", term_tuple(rule.value)])))
+			family = recursor.all[0]
+			facts = (constant_named(family).family)!
+			print "RECURSOR " + tuple([name_tuple(name), tuple(of.parameters.map(name_tuple)), term_tuple(of.type), tuple(recursor.all.map(name_tuple)),
+				"${recursor.parameters}", "${recursor.indices}", "${recursor.motives}", "${recursor.minors}", bit(recursor.by_type_alone), rules,
+				"${facts.nested}", bit(facts.recursive), bit(facts.reflexive)])
+		}
+	}
+}

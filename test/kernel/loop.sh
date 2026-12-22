@@ -48,7 +48,7 @@ module_file() {
 # twins_file <module>: its export with mutants beside each declaration, made once
 twins_file() {
 	local file=$TWINS/$1.ndjson source
-	[ -s "$file.tsv" ] || { source=$(module_file "$1") && python3 -I "$HERE/mutate.py" --twins "$file" --source "$source" >&2; } || return 1
+	[ -s "$TWINS/$1.tsv" ] || { source=$(module_file "$1") && python3 -I "$HERE/mutate.py" --twins "$file" --source "$source" >&2; } || return 1
 	echo "$file"
 }
 # group_files <group>: one path a line
