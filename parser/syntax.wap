@@ -1,0 +1,89 @@
+/* Lean's concrete syntax (Init/Prelude.lean Syntax) and how it is printed (notes/parser.md). Places are bytes of the
+   file from 0. */
+MISSING := 0
+NODE := 1
+ATOM := 2
+IDENTIFIER := 3
+
+NULL_KIND := "null"
+IDENTIFIER_KIND := "ident"
+CHOICE_KIND := "choice"
+
+/* `word` is a node's kind, an atom's text or an identifier as it is written. A token goes from `start` to `stop`, and the
+   blanks and comments after it to `trail`; a node has its places from its tokens. */
+class Syntax { form: int; word: text = ""; children: list<Syntax> = []; start: int = 0; stop: int = 0; trail: int = 0 }
+
+missing = Syntax(MISSING)
+node(kind: text, children: list<Syntax>) as Syntax := Syntax(NODE, kind, children)
+is_kind(of: Syntax, kind: text) as bool := of.form == NODE and of.word == kind
+# an optional part that is absent
+is_none(of: Syntax) as bool := of.form == MISSING or is_kind(of, NULL_KIND) and #of.children == 0
+kind_of(of: Syntax) as text := if of.form == NODE then of.word else if of.form == IDENTIFIER then IDENTIFIER_KIND else if of.form == ATOM then of.word else "missing"
+
+# the first and the last token within, ø where there is none
+first_token(of: Syntax) as Syntax? := {
+	if of.form == MISSING { return ø }
+	if of.form != NODE { return of }
+	for child in of.children {
+		found = first_token(child)
+		if found != ø { return found }
+	}
+	ø
+}
+last_token(of: Syntax) as Syntax? := {
+	if of.form == MISSING { return ø }
+	if of.form != NODE { return of }
+	at = #of.children
+	while at > 0 {
+		found = last_token(of.children#at)
+		if found != ø { return found }
+		at -= 1
+	}
+	ø
+}
+
+# --- printed
+
+LAST_CONTROL := 31
+DELETE := 127
+PLAIN_ESCAPES: map<int, text> = {}
+PLAIN_ESCAPES[34] = "\\\""
+PLAIN_ESCAPES[92] = "\\\\"
+PLAIN_ESCAPES[10] = "\\n"
+PLAIN_ESCAPES[13] = "\\r"
+PLAIN_ESCAPES[9] = "\\t"
+HEX := "0123456789abcdef"
+
+is_escaped(byte: int) as bool := byte <= LAST_CONTROL or byte == DELETE or byte == 34 or byte == 92
+quoted(word: text) as text := {
+	made = "\""
+	begun = 0
+	for at in 0 .. byte_count(word) {
+		byte = byte_at(word, at)
+		if is_escaped(byte) {
+			plain = PLAIN_ESCAPES.get(byte)
+			made += bytes_between(word, begun, at)
+			made += plain ?? "\\u00" + bytes_between(HEX, byte ÷ 16, byte ÷ 16 + 1) + bytes_between(HEX, byte % 16, byte % 16 + 1)
+			begun = at + 1
+		}
+	}
+	made + bytes_between(word, begun, byte_count(word)) + "\""
+}
+add_shown(of: Syntax, parts: list<text>) := {
+	if of.form == MISSING { parts.add("-") }
+	if of.form == ATOM { parts.add(quoted(of.word)) }
+	if of.form == IDENTIFIER { parts.add("`" + of.word) }
+	if of.form == NODE {
+		parts.add("(" + of.word)
+		for child in of.children {
+			parts.add(" ")
+			add_shown(child, parts)
+		}
+		parts.add(")")
+	}
+}
+syntax_text(of: Syntax) as text := {
+	parts: list<text> = []
+	add_shown(of, parts)
+	parts.join("")
+}

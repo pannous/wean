@@ -1,0 +1,12 @@
+/* prints a file's tokens: wap probes/parser/tokens.wap <file> [<token>…] */
+use "../../parser/syntax.wap"
+use "../../parser/tokens.wap"
+reader.source = read(args[0])
+for at in 1 .. #args { add_token(args[at]) }
+skip_blanks()
+while not at_end(reader.place) and not failed() {
+	read_token([])
+	print(syntax_text(reader.stack.pop()))
+}
+fault = reader.error
+if fault != ø { print("error at ${reader.place}: ${fault.unexpected} ${fault.expected.join(", ")}") }

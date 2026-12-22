@@ -1,0 +1,424 @@
+/* The reader's state and its tokens, as Lean's (lean/src/Lean/Parser/Types.lean ParserState, Basic.lean tokenFn). Every
+   function here goes on from reader.place; what fails sets reader.error, and pushes `missing` where Lean does. */
+use syntax
+
+# what a character read past the end is
+PAST_END := 65
+FIRST_WIDE := 0x80
+MINUS := 45
+SLASH := 47
+BANG := 33
+LINE_END := 10
+RETURN := 13
+TAB := 9
+SPACE := 32
+DOT := 46
+QUOTE := 34
+SINGLE_QUOTE := 39
+BACKQUOTE := 96
+BACKSLASH := 92
+HASH := 35
+UNDERSCORE := 95
+QUESTION := 63
+PLUS := 43
+ZERO := 48
+BEGIN_ESCAPE := 0xAB
+END_ESCAPE := 0xBB
+LETTER_R := 114
+LETTER_X := 120
+LETTER_U := 117
+# what may follow a backslash by itself: \ " ' r n t
+QUOTABLE := [92, 34, 39, 114, 110, 116]
+# letters beside a-z and A-Z (Init/Meta/Defs.lean isLetterLike): first and last of each range, and what is left out of them
+LETTER_FIRSTS := [0x3b1, 0x391, 0x3ca, 0x1f00, 0x2100, 0x1d49c, 0xc0, 0x100]
+LETTER_LASTS := [0x3c9, 0x3a9, 0x3fb, 0x1ffe, 0x214f, 0x1d59f, 0xff, 0x17f]
+NO_LETTERS := [0x3bb, 0x3a0, 0x3a3, 0xd7, 0xf7]
+SUBSCRIPT_FIRSTS := [0x2080, 0x2090, 0x1d62, 0x2c7c]
+SUBSCRIPT_LASTS := [0x2089, 0x209c, 0x1d6a, 0x2c7c]
+
+NUMBER_KIND := "num"
+SCIENTIFIC_KIND := "scientific"
+TEXT_KIND := "str"
+CHARACTER_KIND := "char"
+NAME_KIND := "name"
+
+class ParseError { token: Syntax?; unexpected: text = ""; expected: list<text> = [] }
+# the tokens as a tree of their bytes
+class Branch { token: text = ""; next: map<int, Branch> = {} }
+
+class Reader {
+	source: text = ""
+	place: int = 0
+	stack: list<Syntax> = []
+	error: ParseError? = ø
+	tokens: Branch
+	forbidden: list<text> = []
+	# the token read last, kept as most are asked for more than once; none at -1
+	kept_start: int = -1
+	kept_stop: int = 0
+	kept: Syntax
+}
+reader = Reader(tokens: Branch(), kept: missing)
+
+add_token(token: text) := {
+	if token == "" { raise "invalid empty symbol" }
+	branch = reader.tokens
+	for byte in token.bytes {
+		next = branch.next.get(byte)
+		if next == ø {
+			made = Branch()
+			branch.next[byte] = made
+			branch = made
+		} else { branch = next }
+	}
+	branch.token = token
+}
+# the longest token that the source goes on with, "" if none
+token_at(start: int) as text := {
+	found = ""
+	branch = reader.tokens
+	at = start
+	while at < byte_count(reader.source) {
+		next = branch.next.get(byte_at(reader.source, at))
+		if next == ø { return found }
+		branch = next
+		at += 1
+		if branch.token != "" { found = branch.token }
+	}
+	found
+}
+
+# --- characters
+
+at_end(at: int) as bool := at >= byte_count(reader.source)
+width_of(byte: int) as int := if byte < FIRST_WIDE then 1 else if byte >= 0xF0 then 4 else if byte >= 0xE0 then 3 else 2
+after(at: int) as int := if at_end(at) then at + 1 else at + width_of(byte_at(reader.source, at))
+character(at: int) as int := {
+	if at_end(at) { return PAST_END }
+	first = byte_at(reader.source, at)
+	if first < FIRST_WIDE { return first }
+	width = width_of(first)
+	point = first & (0x7F >> width)
+	for more in 1 .. width { point = (point << 6) | (byte_at(reader.source, at + more) & 0x3F) }
+	point
+}
+here() as int := character(reader.place)
+step() := { reader.place = after(reader.place) }
+
+in_ranges(point: int, firsts: list<int>, lasts: list<int>) as bool := {
+	for at in 0 .. #firsts { if point >= firsts[at] and point <= lasts[at] { return yes } }
+	no
+}
+is_digit(point: int) as bool := point >= ZERO and point <= 57
+is_letter(point: int) as bool := point >= 97 and point <= 122 or point >= 65 and point <= 90
+is_letter_like(point: int) as bool := point >= FIRST_WIDE and in_ranges(point, LETTER_FIRSTS, LETTER_LASTS) and point not in NO_LETTERS
+is_first(point: int) as bool := is_letter(point) or point == UNDERSCORE or is_letter_like(point)
+is_rest(point: int) as bool := is_first(point) or is_digit(point) or point == SINGLE_QUOTE or point == BANG or point == QUESTION or point >= FIRST_WIDE and in_ranges(point, SUBSCRIPT_FIRSTS, SUBSCRIPT_LASTS)
+begins_part(point: int) as bool := is_first(point) or point == BEGIN_ESCAPE
+is_blank(point: int) as bool := point == SPACE or point == LINE_END or point == TAB or point == RETURN
+is_hex(point: int) as bool := is_digit(point) or point >= 97 and point <= 102 or point >= 65 and point <= 70
+is_binary(point: int) as bool := point == ZERO or point == 49
+is_octal(point: int) as bool := point >= ZERO and point <= 55
+skip_until(stops: (int) -> bool) := { while not at_end(reader.place) and not stops(here()) { step() } }
+
+# --- errors
+
+push(of: Syntax) := { reader.stack.add(of) }
+failed() as bool := reader.error != ø
+fail_quietly(message: text) := { reader.error = ParseError(ø, message) }
+fail_unexpected(message: text, expected: list<text>) := {
+	reader.error = ParseError(ø, message, expected)
+	push(missing)
+}
+fail(message: text) := fail_unexpected(message, [])
+fail_at(message: text, at: int) := {
+	reader.place = at
+	fail(message)
+}
+fail_at_end(expected: list<text>) := fail_unexpected("unexpected end of input", expected)
+fail_expected(expected: list<text>, at: int) := {
+	reader.place = at
+	fail_unexpected("", expected)
+}
+# the token on top of the stack is not what was expected: `missing` takes its place
+fail_token(expected: list<text>, at: int) := {
+	token = reader.stack.pop()
+	reader.place = at
+	reader.error = ParseError(token, "", expected)
+	push(missing)
+}
+
+# --- blanks and comments
+
+skip_blanks() := {
+	while not at_end(reader.place) {
+		start = reader.place
+		byte = byte_at(reader.source, start)
+		if byte == TAB { return fail_quietly("tabs are not allowed; please configure your editor to expand them") }
+		if byte == RETURN { return fail_quietly("isolated carriage returns are not allowed") }
+		if byte == SPACE or byte == LINE_END { reader.place += 1 } else {
+			second = character(start + 1)
+			if byte == MINUS and second == MINUS { skip_until(point => point == LINE_END) } else {
+				if byte != SLASH or second != MINUS { return }
+				third = character(start + 2)
+				# these begin the tokens of documentation
+				if third == MINUS or third == BANG { return }
+				# the character after the opening is passed over unseen, as Lean does
+				reader.place = after(start + 2)
+				skip_comment(no)
+				if failed() { return }
+			}
+		}
+	}
+}
+# up to the end of a comment that is open, others may stand in it
+skip_comment(pushes: bool) := {
+	depth = 1
+	while not at_end(reader.place) {
+		point = here()
+		step()
+		if point == MINUS and not at_end(reader.place) and here() == SLASH {
+			reader.place += 1
+			depth -= 1
+			if depth == 0 { return }
+		} else if point == SLASH and not at_end(reader.place) and here() == MINUS {
+			reader.place += 1
+			depth += 1
+		}
+	}
+	fail_quietly("unterminated comment")
+	if pushes { push(missing) }
+}
+
+# --- tokens
+
+written(start: int, stop: int) as text := bytes_between(reader.source, start, stop)
+# a token from `start` to here, the blanks after it passed over if `trails`
+push_token(form: int, word: text, start: int, trails: bool) := {
+	stop = reader.place
+	if trails { skip_blanks() }
+	push(Syntax(form, word, [], start, stop, reader.place))
+}
+push_literal(kind: text, start: int, trails: bool) := {
+	if failed() { return }
+	push_token(ATOM, written(start, reader.place), start, trails)
+	push(node(kind, [reader.stack.pop()]))
+}
+push_symbol(token: text, start: int) := {
+	if token == "" { return fail_expected(["token"], start) }
+	if token in reader.forbidden { return fail_expected(["forbidden token"], start) }
+	reader.place = start + byte_count(token)
+	push_token(ATOM, token, start, yes)
+}
+
+read_hex_digits(count: int) := {
+	for turn in 0 .. count {
+		if at_end(reader.place) { return fail_at_end([]) }
+		if not is_hex(here()) { return fail("invalid hexadecimal numeral") }
+		reader.place += 1
+	}
+}
+# a text goes on in the next line after a backslash at a line's end
+skip_gap() := {
+	seen = no
+	while not at_end(reader.place) {
+		point = here()
+		if point == LINE_END {
+			if seen { return fail("unexpected additional newline in string gap") }
+			seen = yes
+		} else if not is_blank(point) {
+			if not seen { fail("expecting newline in string gap") }
+			return
+		}
+		step()
+	}
+}
+read_escape(in_text: bool, quotable: list<int>) := {
+	if at_end(reader.place) { return fail_at_end([]) }
+	point = here()
+	if in_text and point == LINE_END and point not in quotable { return skip_gap() }
+	if point not in quotable and point != LETTER_X and point != LETTER_U { return fail("invalid escape sequence") }
+	reader.place += 1
+	if point in quotable { return }
+	read_hex_digits(if point == LETTER_X then 2 else 4)
+}
+read_character(start: int) := {
+	if at_end(reader.place) { return fail_at_end([]) }
+	point = here()
+	step()
+	if point == BACKSLASH { read_escape(no, QUOTABLE) }
+	if failed() { return }
+	closing = here()
+	step()
+	if closing != SINGLE_QUOTE { return fail("missing end of character literal") }
+	push_literal(CHARACTER_KIND, start, yes)
+}
+read_text(start: int, trails: bool) := {
+	while not at_end(reader.place) {
+		point = here()
+		step()
+		if point == QUOTE { return push_literal(TEXT_KIND, start, trails) }
+		if point == BACKSLASH { read_escape(yes, QUOTABLE) }
+		if failed() { return }
+	}
+	fail_at("unterminated string literal", start)
+}
+begins_raw_text(start: int) as bool := {
+	at = start
+	while character(at) == HASH { at += 1 }
+	not at_end(at) and character(at) == QUOTE
+}
+# r"…" and r#"…"#, as many # behind as before
+read_raw_text(start: int) := {
+	marks = 0
+	while here() == HASH {
+		marks += 1
+		reader.place += 1
+	}
+	reader.place += 1
+	# how many # came since a quote, -1 where none is open
+	closing = -1
+	while not at_end(reader.place) {
+		point = here()
+		step()
+		closing = if point == QUOTE then 0 else if point == HASH and closing >= 0 then closing + 1 else -1
+		if closing == marks { return push_literal(TEXT_KIND, start, yes) }
+	}
+	fail_at("unterminated raw string literal", start)
+}
+
+read_digits(is_one: (int) -> bool, expecting: text, needed: bool) := {
+	needs = needed
+	while not at_end(reader.place) {
+		point = here()
+		if point == UNDERSCORE { needs = yes } else if is_one(point) { needs = no } else {
+			if needs { fail_unexpected("unexpected character", [expecting]) }
+			return
+		}
+		reader.place += 1
+	}
+	if needs { fail_at_end([expecting]) }
+}
+read_decimal(start: int, trails: bool) := {
+	read_digits(is_digit, "decimal number", no)
+	point = here()
+	ends = at_end(reader.place)
+	is_range = point == DOT and character(reader.place + 1) == DOT
+	if ends or is_range or point != DOT and point != 101 and point != 69 { return push_literal(NUMBER_KIND, start, trails or ends) }
+	bare_dot = no
+	if point == DOT {
+		reader.place += 1
+		bare_dot = not is_digit(here())
+		if not bare_dot { read_digits(is_digit, "decimal number", no) }
+	}
+	if not at_end(reader.place) { read_exponent(start, bare_dot) }
+	push_literal(SCIENTIFIC_KIND, start, trails)
+}
+read_exponent(start: int, bare_dot: bool) := {
+	point = here()
+	if point == 101 or point == 69 {
+		at = reader.place + 1
+		if character(at) == MINUS or character(at) == PLUS { at += 1 }
+		if not is_digit(character(at)) { return fail("missing exponent digits in scientific literal") }
+		reader.place = at
+		return read_digits(is_digit, "decimal number", no)
+	}
+	if bare_dot and begins_part(point) { fail_at("unexpected identifier after decimal point; consider parenthesizing the number", start) }
+}
+read_based(is_one: (int) -> bool, expecting: text, start: int, trails: bool) := {
+	reader.place = start + 2
+	read_digits(is_one, expecting, yes)
+	push_literal(NUMBER_KIND, start, trails)
+}
+read_number(trails: bool) := {
+	start = reader.place
+	if at_end(start) { return fail_at_end([]) }
+	if not is_digit(here()) { return fail_expected(["numeral"], start) }
+	base = if here() == ZERO then character(start + 1) else 0
+	if base == 98 or base == 66 { return read_based(is_binary, "binary number", start, trails) }
+	if base == 111 or base == 79 { return read_based(is_octal, "octal number", start, trails) }
+	if base == LETTER_X or base == 88 { return read_based(is_hex, "hexadecimal number", start, trails) }
+	reader.place += 1
+	read_decimal(start, trails)
+}
+
+# whether a dot and another part of the name follow
+name_goes_on() as bool := here() == DOT and not at_end(reader.place) and not at_end(reader.place + 1) and begins_part(character(reader.place + 1))
+# an identifier, unless a token at `start` is as long
+read_name(start: int, token: text, trails: bool) := {
+	more = yes
+	while more {
+		if at_end(reader.place) { return fail_at_end([]) }
+		point = here()
+		if not begins_part(point) { return push_symbol(token, start) }
+		step()
+		part = reader.place
+		if point == BEGIN_ESCAPE {
+			skip_until(inner => inner == END_ESCAPE)
+			if at_end(reader.place) { return fail_at("unterminated identifier escape", part) }
+			step()
+		} else { skip_until(inner => not is_rest(inner)) }
+		more = name_goes_on()
+		if more { reader.place += 1 }
+	}
+	if token != "" and byte_count(token) >= reader.place - start { return push_symbol(token, start) }
+	push_token(IDENTIFIER, written(start, reader.place), start, trails)
+}
+read_quoted_name(start: int) := {
+	reader.place += 1
+	read_name(start, "", yes)
+	if failed() { return }
+	name = reader.stack.pop()
+	push(node(NAME_KIND, [Syntax(ATOM, name.word, [], name.start, name.stop, name.trail)]))
+}
+read_new_token() := {
+	start = reader.place
+	point = here()
+	next = character(after(start))
+	if point == QUOTE {
+		reader.place += 1
+		return read_text(start, yes)
+	}
+	if point == SINGLE_QUOTE and next != SINGLE_QUOTE {
+		reader.place += 1
+		return read_character(start)
+	}
+	if is_digit(point) { return read_number(yes) }
+	if point == BACKQUOTE and begins_part(next) { return read_quoted_name(start) }
+	if point == LETTER_R and begins_raw_text(start + 1) {
+		reader.place += 1
+		return read_raw_text(start)
+	}
+	read_name(start, token_at(start), yes)
+}
+# the next token on the stack; `expected` is for the message at the end of the file
+read_token(expected: list<text>) := {
+	start = reader.place
+	if at_end(start) { return fail_at_end(expected) }
+	if reader.kept_start == start {
+		push(reader.kept)
+		reader.place = reader.kept_stop
+		return
+	}
+	read_new_token()
+	if failed() or #reader.stack == 0 { return }
+	reader.kept_start = start
+	reader.kept_stop = reader.place
+	reader.kept = reader.stack#(#reader.stack)
+}
+# back to a stack of `count` and a place, no error
+restore(count: int, place: int) := {
+	while #reader.stack > count { reader.stack.pop() }
+	reader.error = ø
+	reader.place = place
+}
+# the next token, nothing consumed; ø where none can be read
+peeked() as Syntax? := {
+	if reader.kept_start == reader.place { return reader.kept }
+	count = #reader.stack
+	start = reader.place
+	read_token([])
+	found: Syntax? = if failed() then ø else reader.stack#(#reader.stack)
+	restore(count, start)
+	found
+}
