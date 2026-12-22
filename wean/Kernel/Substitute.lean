@@ -8,13 +8,13 @@ levels for parameters (lean/src/kernel/instantiate.cpp, abstract.cpp).
 namespace Kernel
 open Lean (Name)
 
-/-- What the walk under way made of each part at each depth, given for something else. -/
-def exchangeReplacements (other : Map (Term × Nat) Term) : KernelM (Map (Term × Nat) Term) := modifyGet fun state =>
+/-- What the walk under way made of each part, by its dress, at each depth, given for something else. -/
+def exchangeReplacements (other : Map (Nat × Nat) Term) : KernelM (Map (Nat × Nat) Term) := modifyGet fun state =>
   (state.replacements, { state with replacements := other })
 def replacement? (term : Term) (depth : Nat) : KernelM (Option Term) :=
-  return (← get).replacements.value? (term, depth)
+  return (← get).replacements.value? (term.dress, depth)
 def addReplacement (term : Term) (depth : Nat) (made : Term) : KernelM Unit := modify fun state =>
-  { state with replacements := state.replacements.add ((term, depth), made) }
+  { state with replacements := state.replacements.add ((term.dress, depth), made) }
 
 /-- The term with each part for which `change` gives a term replaced by it; `change` gets the count of binders above the
 part. A shared part is met once. -/

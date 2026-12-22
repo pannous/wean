@@ -193,7 +193,7 @@ structure State where
   made : Nat := 0
   held : Nat := 0
   /-- What the walk under way made of each part at each depth (Substitute.lean). -/
-  replacements : Map (Term × Nat) Term := {}
+  replacements : Map (Nat × Nat) Term := {}
   constants : Table Constant := {}
   /-- The constants found outside. -/
   found : Table Constant := {}
