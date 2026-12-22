@@ -14,6 +14,8 @@ inductive Safety where
   | safe | partial_ | unsafe_
   deriving BEq
 
+def Safety.of (isUnsafe : Bool) : Safety := if isUnsafe then .unsafe_ else .safe
+
 /-- How willingly a definition is unfolded, the least willing first: of two different ones the more willing goes first. -/
 inductive Hint where
   | last
@@ -112,6 +114,13 @@ inductive Refusal where
   | noProposition (type : Term)
   | other (why : String)
 
+/-- The terms it shows. -/
+def Refusal.terms : Refusal → List Term
+  | .valueType term | .noFunction term | .noType term | .projection term | .noProposition term => [term]
+  | .letType _ given expected => [given, expected]
+  | .argumentType application function argument => [application, function, argument]
+  | .unknownConstant _ | .declaredAlready _ | .other _ => []
+
 /-- Where the kernel stops short of a verdict. -/
 inductive Limit where
   | depth
@@ -151,6 +160,8 @@ while a function on numerals is compared with its own definition. `declaredLevel
 structure Checker where
   safety : Safety := .safe
   locals : Array Local := #[]
+  /-- The places of the locals the checker is inside at the moment, the inner ones first. -/
+  scope : List Nat := []
   depth : Nat := 0
   eager : Bool := false
   computes : Bool := true
@@ -297,7 +308,9 @@ def newChecker (safety : Safety := .safe) : KernelM Unit := do
 def renew (renewed : Name → Bool) : KernelM Unit := modifyChecker ({ · with renewed })
 
 def newLocal (type : Term) (label : Label := {}) (value : Option Term := none) : KernelM Term := do
-  modifyChecker fun checker => { checker with locals := checker.locals.push { type, value, label } }
+  modifyChecker fun checker => { checker with
+    locals := checker.locals.push { type, value, label }
+    scope := checker.locals.size :: checker.scope }
   make (.free ((← get).checker.locals.size - 1))
 
 def localOf (term : Term) : KernelM Local := do

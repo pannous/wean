@@ -57,13 +57,6 @@ def withdrawAdditions : KernelM (Table Constant) := do
 
 def recursorName (type : Name) : Name := .str type "rec"
 
-/-- The name with this at the end of its last part. -/
-def suffixed (name : Name) (suffix : String) : Name :=
-  match name with
-  | .str rest word => .str rest (word ++ suffix)
-  | _ => .str name suffix
-def numberedName (name : Name) (number : Nat) : Name := suffixed name s!"_{number}"
-
 /-- The name with `start` at its start replaced; a name that doesn't start with it stays. -/
 def withOtherStart (name start other : Name) : Name :=
   if name == start then other else
@@ -255,7 +248,7 @@ def Block.isKnownByType (block : Block) : Bool :=
 
 partial def newLevelName (taken : List Name) : Name :=
   let rec free (name : Name) (number : Nat) : Name :=
-    if taken.contains name then free (numberedName `u number) (number + 1) else name
+    if taken.contains name then free (Name.appendIndexAfter `u number) (number + 1) else name
   free `u 1
 
 /-! ### The recursors' parts -/
@@ -298,7 +291,7 @@ def addElimination (recursors : Recursors) (type : Declared) : KernelM Recursors
   let indices := shape.locals.extract recursors.count
   let major ← plainLocal (← applied (← applied type.constant recursors.parameters) indices) `t
   let result ← make (.sort (recursors.level.elim .zero .parameter))
-  let name := if recursors.types.length > 1 then numberedName `motive (recursors.eliminations.size + 1) else `motive
+  let name := if recursors.types.length > 1 then Name.appendIndexAfter `motive (recursors.eliminations.size + 1) else `motive
   let motive ← plainLocal (← functionOver (indices.push major) result) name
   return { recursors with eliminations := recursors.eliminations.push { motive, indices, major } }
 
@@ -315,7 +308,7 @@ def motiveFor (recursors : Recursors) (occurrence : Occurrence) (value : Term) :
 def hypothesis (recursors : Recursors) (recursive : RecursiveField) : KernelM Term := do
   let { field, arguments, occurrence } := recursive
   let type ← functionOver arguments (← recursors.motiveFor occurrence (← applied field arguments))
-  plainLocal type (suffixed (← localOf field).label.name "_ih")
+  plainLocal type ((← localOf field).label.name.appendAfter "_ih")
 
 def constructed (recursors : Recursors) (constructor : Name) (fields : Array Term) : KernelM Term := do
   applied (← applied (← make (.constant constructor recursors.levels)) recursors.parameters) fields

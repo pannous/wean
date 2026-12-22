@@ -169,7 +169,7 @@ def judgeQuotient (constant : Constant) : ReadM (List String) := do
 /-! ### Declarations -/
 
 def safetyOf (json : Json) : ReadM Safety := do
-  if (json.field? "safety").isNone then return if ← json.flagAt "isUnsafe" then .unsafe_ else .safe
+  if (json.field? "safety").isNone then return .of (← json.flagAt "isUnsafe")
   match ← json.textAt "safety" with
   | "safe" => return .safe
   | "partial" => return .partial_

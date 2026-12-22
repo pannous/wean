@@ -26,13 +26,14 @@ inductive Step where
 /-- A call the checker makes of itself, counted. -/
 @[inline] def deeper (call : KernelM α) : KernelM α := do
   let { checker, findings, .. } ← get
-  if checker.depth ≥ deepest then giveUp .depth
+  let { depth, scope, .. } := checker
+  if depth ≥ deepest then giveUp .depth
   if findings.steps ≥ mostSteps then giveUp .steps
   modify fun state => { state with
-    checker := { state.checker with depth := state.checker.depth + 1 }
+    checker := { state.checker with depth := depth + 1 }
     findings := { state.findings with steps := state.findings.steps + 1 } }
   let made ← call
-  modifyChecker fun checker => { checker with depth := checker.depth - 1 }
+  modifyChecker ({ · with depth, scope })
   return made
 
 def modifyFindings (change : Findings → Findings) : KernelM Unit := modify fun state =>
@@ -102,10 +103,11 @@ partial def ensureSort (term typed : Term) : KernelM Level := do
   let .sort level := (← whnf term).form | refuseFor (.noType typed)
   return level
 
+partial def asFunctionType (type : Term) : KernelM Term := if type.form matches .binder .pi .. then return type else whnf type
+
 /-- The domain and the body of a function type. -/
 partial def ensurePi (term : Term) (why : Refusal) : KernelM (Term × Term) := do
-  if let .binder .pi _ domain body := term.form then return (domain, body)
-  let .binder .pi _ domain body := (← whnf term).form | refuseFor why
+  let .binder .pi _ domain body := (← asFunctionType term).form | refuseFor why
   return (domain, body)
 
 /-- The level of the sort a type belongs to. -/
@@ -205,7 +207,7 @@ partial def checkedApplication (term function argument : Term) : KernelM Term :=
   if isEagerReduction argument then modifyChecker ({ · with eager := true })
   let fits ← isSame argumentType domain
   modifyChecker ({ · with eager := before })
-  unless fits do refuseFor (.argumentType term functionType argumentType)
+  unless fits do refuseFor (.argumentType term (← asFunctionType functionType) argumentType)
   filledWith body argument
 
 partial def inferredApplication (term : Term) : KernelM Term := do

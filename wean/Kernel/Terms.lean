@@ -8,9 +8,9 @@ every cache is keyed by a number (notes/plan.md "Designed in from the first day"
 namespace Kernel
 open Lean (Name)
 
-/-- How a function's argument is given. -/
+/-- How a function's argument is given; `opaquely`: how a `have` gives its value. -/
 inductive Manner where
-  | explicit | implicit | strictImplicit | byInstance
+  | explicit | implicit | strictImplicit | byInstance | opaquely
   deriving BEq, Inhabited
 
 /-- A binder's name and manner, for showing and for the elaborator only and no part of the term, so all are equal. -/

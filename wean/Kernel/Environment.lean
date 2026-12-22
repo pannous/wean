@@ -50,7 +50,9 @@ unsafe def termOf (expression : Expr) : ReadingM Term := do
     | .app function argument => apply (← termOf function) (← termOf argument)
     | .lam name domain body manner => binder .lambda name domain body manner
     | .forallE name domain body manner => binder .pi name domain body manner
-    | .letE name type value body _ => make (.letIn name (← termOf type) (← termOf value) (← termOf body))
+    | .letE name type value body isHave =>
+      make (.letIn { name, manner := if isHave then .opaquely else .explicit }
+        (← termOf type) (← termOf value) (← termOf body))
     | .lit (.natVal value) => natural value
     | .lit (.strVal value) => make (.text value)
     | .mdata _ inner => make (.marked (← termOf inner))
@@ -74,12 +76,10 @@ end
 /-- A term without free variables. -/
 unsafe def closedTermOf (expression : Expr) : KernelM Term := do ((termOf expression).run {}).run' {}
 
-def safetyOf (isUnsafe : Bool) : Safety := if isUnsafe then .unsafe_ else .safe
-
 unsafe def constantOf (information : ConstantInfo) : KernelM Constant := do
   let type ← closedTermOf information.type
   let (form, safety) ← match information with
-    | .axiomInfo facts => pure (.assumption, safetyOf facts.isUnsafe)
+    | .axiomInfo facts => pure (.assumption, .of facts.isUnsafe)
     | .defnInfo facts =>
       let hint := match facts.hints with
         | .opaque => .last
@@ -91,28 +91,28 @@ unsafe def constantOf (information : ConstantInfo) : KernelM Constant := do
         | .unsafe => .unsafe_
       pure (.definition (← closedTermOf facts.value) hint, safety)
     | .thmInfo facts => pure (.proof (← closedTermOf facts.value), .safe)
-    | .opaqueInfo facts => pure (.sealed (← closedTermOf facts.value), safetyOf facts.isUnsafe)
+    | .opaqueInfo facts => pure (.sealed (← closedTermOf facts.value), .of facts.isUnsafe)
     | .quotInfo _ => pure (.quotient, .safe)
     | .inductInfo facts =>
       pure (.family { parameters := facts.numParams, indices := facts.numIndices, constructors := facts.ctors,
                       recursive := facts.isRec, reflexive := facts.isReflexive, nested := facts.numNested,
-                      all := facts.all }, safetyOf facts.isUnsafe)
+                      all := facts.all }, .of facts.isUnsafe)
     | .ctorInfo facts =>
       pure (.constructor { family := facts.induct, place := facts.cidx, parameters := facts.numParams,
-                           fields := facts.numFields }, safetyOf facts.isUnsafe)
+                           fields := facts.numFields }, .of facts.isUnsafe)
     | .recInfo facts =>
       let rules ← facts.rules.mapM fun rule =>
         return { constructor := rule.ctor, fields := rule.nfields, value := ← closedTermOf rule.rhs }
       let recursor := { family := .anonymous, parameters := facts.numParams, indices := facts.numIndices,
                         motives := facts.numMotives, minors := facts.numMinors, rules, byTypeAlone := facts.k,
                         all := facts.all : Recursor }
-      pure (← recursor.ofType type, safetyOf facts.isUnsafe)
+      pure (← recursor.ofType type, .of facts.isUnsafe)
   return { name := information.name, parameters := information.levelParams, type, form, safety }
 
 /-! ### The kernel's terms written -/
 
 /-- `expressions`: by the term's dress. `known`: which of Lean's free variables the first locals are; the others are
-added to the context when a term names them. -/
+added to the context, in their order, when a term names them. -/
 structure Writing where
   known : Array FVarId := #[]
   context : LocalContext := {}
@@ -130,10 +130,21 @@ def writtenLevel : Level → Lean.Level
   | .parameter name => .param name
 
 def writtenManner : Manner → BinderInfo
-  | .explicit => .default
+  | .explicit | .opaquely => .default
   | .implicit => .implicit
   | .strictImplicit => .strictImplicit
   | .byInstance => .instImplicit
+
+/-- The places of the locals a term holds, and of those their types and values hold. -/
+partial def placesIn (term : Term) (found : Std.TreeSet Nat) : StateT (Std.HashSet Nat) KernelM (Std.TreeSet Nat) := do
+  if !term.holdsFree || (← get).contains term.number then return found
+  modify (·.insert term.number)
+  if let .free place := term.form then
+    let { type, value, .. } ← localOf term
+    let found ← placesIn type (found.insert place)
+    return ← (value.map (placesIn · found)).getD (return found)
+  let parts := term.form.fold #[] fun parts part _ => parts.push part
+  parts.foldlM (fun found part => placesIn part found) found
 
 /-- What metadata said is lost, so a marked term is written without any. -/
 partial def written (term : Term) : WritingM Expr := do
@@ -152,7 +163,7 @@ partial def written (term : Term) : WritingM Expr := do
         | .pi => Expr.forallE
       return make label.name (← written domain) (← written body) (writtenManner label.manner)
     | .letIn label type value body =>
-      pure (.letE label.name (← written type) (← written value) (← written body) false)
+      pure (.letE label.name (← written type) (← written value) (← written body) (label.manner == .opaquely))
     | .projection family field value => pure (.proj family field (← written value))
     | .marked inner => written inner
   modify fun writing => { writing with expressions := writing.expressions.insert term.dress made }
@@ -168,6 +179,12 @@ where
       | none => writing.context.mkLocalDecl id label.name type (writtenManner label.manner)
       | some value => writing.context.mkLetDecl id label.name type value }
     return .fvar id
+
+/-- The locals these terms hold, and those the checker is inside, in the context, the outer ones first. -/
+def writtenLocals (terms : List Term) : WritingM Unit := do
+  let around ← (← getThe State).checker.scope.mapM fun place => make (.free place)
+  let places ← ((around ++ terms).foldlM (fun found term => placesIn term found) {}).run' {}
+  for place in places do discard <| written (← make (.free place))
 
 /-- What the kernel has made; a type that was `stated` is taken as it stood there. -/
 def writtenConstant (constant : Constant) (stated : List (Name × Expr)) : WritingM ConstantInfo := do
@@ -214,6 +231,7 @@ unsafe def outsideOf (env : Environment) : Outside where
 /-- What is wrong, as Lean says it. -/
 def writtenRefusal (env : Environment) (declaration : Lean.Declaration) (name : Name) (why : Refusal) :
     WritingM Exception := do
+  writtenLocals why.terms
   match why with
   | .unknownConstant name => return .unknownConstant env name
   | .declaredAlready name => return .alreadyDeclared env name
@@ -308,7 +326,7 @@ unsafe def inductiveOf (parameters : List Name) (count : Nat) (types : List Lean
     let constructors ← type.ctors.mapM fun constructor =>
       return { name := constructor.name, type := ← closedTermOf constructor.type : StatedConstructor }
     return { name := type.name, type := ← closedTermOf type.type, constructors : StatedType }
-  return { levelParameters := parameters, count, types, safety := safetyOf isUnsafe }
+  return { levelParameters := parameters, count, types, safety := .of isUnsafe }
 
 /-- The environment with the declaration, `checked` or taken as it is; what an inductive type brings is always made. -/
 unsafe def added (env : Environment) (declaration : Lean.Declaration) (checked := true) : Except Exception Environment := do

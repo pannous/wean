@@ -119,7 +119,7 @@ def nestingFamily? (declared : List Name) (term : Term) : KernelM (Option Family
 
 partial def newAuxiliaryName (name : Name) : UnnestM Name := do
   let number ← modifyGet fun unnested => (unnested.nextNumber, { unnested with nextNumber := unnested.nextNumber + 1 })
-  let made := numberedName (withOtherStart name .anonymous auxiliaryPrefix) number
+  let made := (withOtherStart name .anonymous auxiliaryPrefix).appendIndexAfter number
   if (← constant? made).isSome then newAuxiliaryName name else return made
 
 /-- Copies the family and those declared with it, their parameters filled. -/
@@ -259,7 +259,7 @@ def restoreNesting (unnested : Unnested) (declaration : Declaration) : KernelM U
   forgetFindings
   let firstRecursor := recursorName (declaration.names.headD .anonymous)
   let auxiliaryRecursors := unnested.auxiliary.toList.map (recursorName ·.name)
-  let recursorNames := auxiliaryRecursors.mapIdx fun place name => (name, numberedName firstRecursor (place + 1))
+  let recursorNames := auxiliaryRecursors.mapIdx fun place name => (name, firstRecursor.appendIndexAfter (place + 1))
   let restoration := { unnested with made, recursorNames : Restoration }
   let all := declaration.names
   let mut recursors := []
