@@ -17,22 +17,38 @@ The **fingerprint** of a closed statement is a sha256 over the statement and, th
 - Names of axioms, opaque constants and inductive types have to be in it: with `axiom a : Nat` and `axiom b : Nat`, `a = a` is proven and `a = b` is not, and without the names both would be the same statement.  
 - Left out is what the kernel does not read: names of binders, how arguments are given, hints for unfolding, metadata, positions. Universe parameters stand by their place.  
 - Each form of term and of constant begins with a tag of its own, and every text and list with its length, so that no two different statements are written as the same bytes. The format's version is the first thing in it.  
+- A name is written part by part, each with its length and whether it is a text or a number: `«a.b»` and `a.b` are two names. A constant stands with the count of its universe parameters, a use of it with its levels.  
+- Inside an inductive block its own types and constructors stand by their place in it, the constructors in their order.  
+- What the kernel reads into a term without a name there is written too: a text literal brings the fingerprints of `String`, `String.ofList`, `List`, `List.nil`, `List.cons`, `Char`, `Char.ofNat` and `Nat`, a number literal that of `Nat`, a projection that of its structure, with the place of the field.  
 - A constant that is `unsafe` or `partial`, a free variable, a hole: no fingerprint, refused aloud.  
 
 So a certificate does not grow old. Where a definition below the statement changes, the fingerprint is another one, and the old certificate stays true of the old statement. The proof's own lemmas are not in it: a statement stays proven whatever becomes of the lemma it was proven with.  
+
+## What must be Lean's own  
+
+The kernel computes some constants by their names: `Nat` and its operations, `Bool`, `String`, `Char`, `Eq`, `Quot`. In an environment with another `Nat` or `Nat.add` it proves `False` from no axiom, and `False` has its usual fingerprint. So before anything is certified, each constant that the kernel knows by name is compared with a fixed table of fingerprints, made from Lean's own library; one that differs or is missing though used: nothing of that environment is certified.  
+
+The fingerprint's encoding is fixed byte by byte by test vectors: small statements with their bytes and their sha256, among them every pair above that must not be the same.  
 
 ## The record  
 
 `{"format": 1, "statement": <fingerprint>, "axioms": [{"name", "fingerprint"}…], "checkers": [{"name": "wean <commit>", "lean": "4.34.1"}…]}`, one line each; the axioms are all that the proof rests on, directly or not. For wap also `question`, the digest wap itself gave the statement, `export`, the sha256 of its file, and `constants`, the names it reaches.  
 
-- Never certified: a proof that rests on `sorryAx`, `Lean.ofReduceBool`, `Lean.ofReduceNat` or `Lean.trustCompiler`, and a proof that was itself taken from a certificate, unless that certificate's axioms and checkers are taken over.  
+- A proof may rest on `propext`, `Quot.sound` and `Classical.choice`, known by their fingerprints. Any other axiom is named in the record, and the certificate serves only where that axiom, by its fingerprint, stands already and the reader allows it. Never allowed: `sorryAx`, `Lean.ofReduceBool`, `Lean.ofReduceNat`, `Lean.trustCompiler` and the axioms that `native_decide` and `bv_decide` make for themselves.  
+- The axioms are those reached from the proof and from the statement, through types, values, proofs and constructors.  
+- `uses` names the fingerprints of the certificates a proof itself was built on; their axioms are taken over.  
+- Of two records for one statement each stands for itself: either may be used, their axioms are never mixed. A format that is not known is refused aloud.  
+- A record is believed only from a place the reader chose: the folder given on the command line, or a file with a signature of a key the reader trusts. Never from the source that is being checked.  
 - Each checker writes only its own entry, after it has checked the proof in an environment that holds nothing but what it checked.  
-- A checker found wrong is withdrawn by its name, with all it alone vouched for.  
+- A checker found wrong is withdrawn by its name, with all it alone vouched for and all that was built on that by `uses`.  
 
 ## What a certificate does in Lean  
 
 The kernel is not changed and is told no lie. A theorem taken from a certificate enters as an axiom of a reserved name that holds the fingerprint, and the theorem is defined as that axiom. The kernel checks that its type is the statement.  
 
+- The axiom's name holds the fingerprint, the module and the theorem, for two modules may name the definitions of one statement differently, and Lean joins only equal axioms. The prefix is refused in source text; on import the fingerprint is computed again from the type and the record looked up.  
+- A proof that is an axiom does not compute: where a later declaration fails since the kernel has to look into the proof (`Acc.rec`, `And.rec`), the theorem is proven after all, with a line that says so.  
+- What the skipped proof would have added besides, helper declarations and messages, is missing; a theorem whose helpers are used later is proven.  
 - `#print axioms` names each certificate used, with the axioms below it. Nothing taken from a certificate looks like a proof that was checked here.  
 - It is an option of the command line, off unless given: without it wean answers as Lean does, certificates or none.  
 - Only what is a proposition can come from a certificate; a definition is computed with and has to be there.  
