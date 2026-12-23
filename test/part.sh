@@ -7,6 +7,7 @@
 #   part.sh lake   <number>/<parts> [<tests/pkg|tests/lake/tests|tests/lake/examples>…]  packages, built and run by wean's lake
 #   part.sh script <number>/<parts> [<tests/docparse|tests/misc|tests/server|doc/examples|…>…]  files judged by the script of their folder
 #   part.sh library <number>/<parts> [<Init|Std|Lean|lake/Lake>…]  Lean's library, compiled by wean, against the files Lean ships
+#   part.sh package <number>/<parts> [<package>…]  packages of others (test/backend/packages.txt), built by wean's lake and by Lean's
 # The files are dealt out in turn, so the parts take alike. The counts, causes and shortest examples so far are written
 # to notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md after each batch; all rows, and the kernel's
 # files that are not alike, stay in data/part/<the same name>. Run again it goes on where it stopped.
@@ -22,14 +23,16 @@ READ_AREAS=(tests/elab tests/elab_fail tests/elab_bench tests/server_interactive
 LAKE_AREAS=(tests/pkg tests/lake/tests tests/lake/examples tests/misc_dir)
 SCRIPT_AREAS=(tests/docparse tests/misc tests/server doc/examples doc/examples/compiler)
 
+mapfile -t PACKAGE_AREAS < <(bash "$(dirname "$0")/backend/packages.sh" --list)
+
 usage() { sed -n '3,10p' "$0" | cut -c3- >&2; exit 2; }
 tree=$(cd -P "$(dirname "$0")/.." && pwd -P); cd "$tree" || exit 2
 [ $# -ge 2 ] || usage
 job=$1 number=${2%/*} parts=${2#*/}
 shift 2
 # what is compared, and the folder of its source
-subject=kernel
-case $job in kernel | twins) areas=("${KERNEL_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; lake) subject=backend areas=("${LAKE_AREAS[@]}") ;; script) subject=backend areas=("${SCRIPT_AREAS[@]}") ;; *) usage ;; esac
+subject=kernel comparison=compare.sh
+case $job in kernel | twins) areas=("${KERNEL_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; lake) subject=backend areas=("${LAKE_AREAS[@]}") ;; script) subject=backend areas=("${SCRIPT_AREAS[@]}") ;; package) subject=backend comparison=packages.sh areas=("${PACKAGE_AREAS[@]}") ;; *) usage ;; esac
 [[ $number =~ ^[1-9][0-9]*$ && $parts =~ ^[1-9][0-9]*$ && $number -le $parts ]] || usage
 [ $# -eq 0 ] || areas=("$@")
 name=$job-$(IFS=-; echo "${areas[*]//\//-}")-$number-of-$parts
@@ -44,15 +47,19 @@ everything() {
 	local area
 	if [ "$subject" = kernel ]; then bash test/kernel/alone.sh modules "${areas[@]}"; return; fi
 	if [ "$job" = lake ] || [ "$job" = script ]; then bash test/backend/compare.sh --list "${areas[@]/#/lean/}"; return; fi
+	if [ "$job" = package ]; then printf '%s\n' "${areas[@]}"; return; fi
 	for area in "${areas[@]}"; do
 		case $area in tests/*) find "lean/$area" -maxdepth 1 -name '*.lean' ! -name run_test.lean -type f ;; *) find "lean/src/$area" -name '*.lean' -type f ;; esac
 	done | LC_ALL=C sort
 }
-report() {
+report() { # <how many of $mine are done>
+	local compared=$1
+	# a package gives a row for each of its modules
+	[ "$job" != package ] || compared=$(find "$work" -maxdepth 1 -name '*.tsv' -exec cat {} + | wc -l)
 	{
 		echo "# $job: ${areas[*]}, part $number of $parts"
 		echo
-		echo "Commit $commit, $(uname -sm), $1 of ${#mine[@]} files, $(date '+%F %T')."
+		echo "Commit $commit, $(uname -sm), $compared of $((compared + ${#mine[@]} - $1)) files, $(date '+%F %T')."
 		echo
 		echo '```'
 		find "$work" -maxdepth 1 -name '*.tsv' -exec cat {} + | NAMES_SHOWN=$CAUSES_SHOWN bash "test/$subject/compare.sh" --summary
@@ -70,8 +77,9 @@ echo "$commit" >"$work/commit"
 warmed=("${areas[@]}")
 [[ " ${areas[*]}" != *" tests/"* ]] || warmed=()
 [ "$subject" != backend ] || bash scripts/wasm.sh wean || exit 2
-{ [ "$job" != lake ] && [ "$job" != script ]; } || bash scripts/wasm.sh lake || exit 2
+[[ $job != @(lake|script|package) ]] || bash scripts/wasm.sh lake || exit 2
 [ "$subject" != parser ] || bash test/parser/compare.sh --warm ${warmed[@]+"${warmed[@]}"} || exit 2
+[ "$job" != package ] || BATCH=1
 for ((at = 0; at < ${#mine[@]}; at += BATCH)); do
 	rows=$work/$(printf %05d "$at").tsv
 	[ ! -s "$rows" ] || continue
@@ -85,7 +93,7 @@ for ((at = 0; at < ${#mine[@]}; at += BATCH)); do
 		done
 		files=("${files[@]/#/$work/files/}"); files=("${files[@]/%/.ndjson}")
 	fi
-	bash "test/$subject/compare.sh" --results "$rows.part" "${files[@]}" >/dev/null
+	bash "test/$subject/$comparison" --results "$rows.part" "${files[@]}" >/dev/null
 	[ -s "$rows.part" ] || { echo "part: the comparison gave no rows" >&2; exit 2; }
 	if [ "$subject" = kernel ]; then
 		mkdir -p "$work/differing"
