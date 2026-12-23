@@ -106,3 +106,5 @@ Lean does not compile them either: `compile/compactor_chain`, `elab_bench/cbv_ar
 `nproc` 4, 16 GB, 22 minutes for the part, 17 for the setup and the checks, all of them as expected. Every step worked as written. `RUNNERS` was 3 but has no effect on `read`: `test/backend/compare.sh` reads `AT_ONCE`, which was `nproc`.  
 
 A second box ran `read` 3 of 3, `lake` 3 of 3 and `script` 1 of 1 at the same commit: the same counts and the same files.  
+
+Tried again with wean built at 038737e: `3554`, `acLt_timeout`, `grind_lint_std_hashmap`, `kernel_is_prop_issue` and `uintCtors` are all alike; only the file that needs IPv6 is left. The rest of the part was not run again.  
