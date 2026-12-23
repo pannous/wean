@@ -67,8 +67,10 @@ def main (arguments : List String) : IO UInt32 := do
   let imported ← if holdsAll then withImports asked allBuiltins else pure asked
   let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1)
   let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
-  let env ← importModules (modules.map ({ module := · })).toArray {}
-  let (module, missing) ← moduleOf env (imported.erase target) main whole
+  let names ← importedNames modules.toArray do
+    return #[target] ++ ((← parts.foldlM withImports imported).erase target).toArray
+  let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
+  let (module, missing) ← moduleOf names (imported.erase target) main whole
   IO.FS.writeBinFile output module.bytes
   for name in missing do IO.eprintln s!"nobody provides {name}"
   return 0

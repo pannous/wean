@@ -1,4 +1,5 @@
 import Backend.Layout
+import Backend.Names
 import Backend.Pattern
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ExportAttr
@@ -65,8 +66,7 @@ structure Data where
   address : Nat
   bytes : ByteArray
 
-structure Program where
-  env : Environment
+structure Program extends Names where
   /-- The declarations by the name they are exported under. -/
   exports : Std.HashMap String Name
   /-- What initializes a constant; the anonymous name marks an action to run. -/
@@ -123,11 +123,8 @@ def zeroOf : ValueType → Instruction
   | .f32 => .constF32 0
   | .f64 => .constF64 0
 
-@[extern "lean_ir_find_env_decl"]
-opaque findDeclaration (env : Environment) (name : Name) : Option Decl
-
 def declarationOf (name : Name) : Emitter Decl := do
-  match findDeclaration (← read).env name with
+  match (← read).declaration? name with
   | some declaration => return declaration
   | none => refuse s!"no compiled form of {name}"
 
@@ -784,7 +781,7 @@ def startOf : Emitter Function := do
   let result ← callOf (← calleeOf main) main given
   -- the tasks still in the queue run before the result, which lies on the stack, is looked at
   code := code ++ result ++ (← action "wean_finish_tasks" #[])
-  code := code ++ (← action "wean_finish" (#[].push (constant (givesCode (← read).env main).toNat)))
+  code := code ++ (← action "wean_finish" (#[].push (constant (givesCode (← read).env ((← read).written main)).toNat)))
   functionWith ⟨#[], #[]⟩ { name := `start, params := #[] } do
     discard <| newLocal .i32
     return code
@@ -800,7 +797,7 @@ def isAsked (name : Name) : Emitter Bool := do
 def makeKnown (name : Name) : Emitter Unit := do
   unless ← isAsked name do return
   let boxed := Compiler.LCNF.mkBoxedName name
-  let entry := if (findDeclaration (← read).env boxed).isSome then boxed else name
+  let entry := if ((← read).declaration? boxed).isSome then boxed else name
   let place ← elementOf (.entry entry)
   modify fun state => { state with known := state.known.insert name place }
 
@@ -816,7 +813,7 @@ def makeExternalsKnown (externals : Array Name) : Emitter Unit := do
   let mut faults := #[]
   for name in externals do
     if ← isAsked name then
-      if let some declaration := findDeclaration (← read).env name then
+      if let some declaration := (← read).declaration? name then
         if ← isProvided declaration then
           try
             discard <| calleeOf name
@@ -827,12 +824,14 @@ def makeExternalsKnown (externals : Array Name) : Emitter Unit := do
 /-- All functions that the program can ask for by name become part of it, as Lean's own programs hold its whole library:
 what a program does not hold it interprets. -/
 def takeAllAsked : Emitter Unit := do
-  let { env, asked, .. } ← read
+  let { toNames := names, asked, .. } ← read
+  let env := names.env
   for isAsked in asked, index in 0...asked.size do
     unless isAsked do continue
     for declaration in IR.declMapExt.getModuleIREntries env index do
       let .fdecl (f := name) .. := declaration | continue
       if Compiler.LCNF.isBoxedName name then continue
+      let name := names.meant index name
       if let .constant ← calleeOf name then discard <| partIndexOf (.constant name)
 
 /-- A row of the static data for each key: the key, and what belongs to it. Their number stands before them, and they are
@@ -870,33 +869,36 @@ def partCode : Part → Emitter Function
 /-! ## The program -/
 
 /-- All entries of an attribute, module by module, the imports first. -/
-def entriesOf [Inhabited α] (env : Environment) (marks : ParametricAttribute α) : Array (Name × α) :=
-  env.header.modules.mapIdx (fun index _ => marks.ext.getModuleEntries env index) |>.flatten
+def entriesOf [Inhabited α] (names : Names) (marks : ParametricAttribute α) : Array (Name × α) :=
+  names.env.header.modules.mapIdx (fun index _ =>
+    (marks.ext.getModuleEntries names.env index).map fun (name, value) => (names.meant index name, value)) |>.flatten
 
 /-- What the start runs: of each module the builtin initializers, then the others, in their own order. -/
-def initializersOf (env : Environment) : Array (Name × Name) := Id.run do
+def initializersOf (names : Names) : Array (Name × Name) := Id.run do
+  let env := names.env
   let mut found := #[]
   for module in env.header.modules, index in 0...env.header.modules.size do
     if module.irPhases == .comptime then continue
     let regular := regularInitAttr.ext.getModuleEntries env index
     let others := (regularInitAttr.ext.getModuleIREntries env index).filter (!regular.contains ·)
-    found := found ++ builtinInitAttr.ext.getModuleEntries env index ++ regular ++ others
+    let own := builtinInitAttr.ext.getModuleEntries env index ++ regular ++ others
+    found := found ++ own.map fun (name, initializer) => (names.meant index name, names.meant index initializer)
   return found
 
 /-- What the interpreter of the runtime is exported under. -/
 def interpreterSymbol : String := "wean_interpret"
 
-def programOf (env : Environment) (provided : NameSet) (main : Name) : Program :=
-  let initializers := initializersOf env
-  let exports := .ofList <| (entriesOf env exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
-  { env, exports, main
-    asked := if exports.contains interpreterSymbol then env.header.moduleNames.map provided.contains else #[]
+def programOf (names : Names) (provided : NameSet) (main : Name) : Program :=
+  let initializers := initializersOf names
+  let exports := .ofList <| (entriesOf names exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
+  { toNames := names, exports, main
+    asked := if exports.contains interpreterSymbol then names.env.header.moduleNames.map provided.contains else #[]
     initializers := .ofList initializers.toList
     atStart := initializers.map (·.1) }
 
 /-- The functions of the host that the runtime declares. -/
 def takeImports : Emitter Unit := do
-  for (name, data) in entriesOf (← read).env externAttr do
+  for (name, data) in entriesOf (← read).toNames externAttr do
     if let some (.standard backend symbol) := externalForm data then
       if backend.eraseMacroScopes == wasmBackend then importOf symbol (← declarationOf name)
 
@@ -917,7 +919,7 @@ def dataFrom (data : Array Data) : ByteArray :=
 
 /-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
 name; a `whole` program holds all of it. -/
-def moduleOf (env : Environment) (provided : NameSet) (main : Name) (whole : Bool) : IO (Wasm.Module × Array String) := do
+def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) : IO (Wasm.Module × Array String) := do
   let write : Emitter Wasm.Module := do
     -- the landmarks, known at the end
     let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
@@ -929,7 +931,7 @@ def moduleOf (env : Environment) (provided : NameSet) (main : Name) (whole : Boo
     let worker ← match (← read).exports[workerSymbol]? with
       | some name => pure #[⟨"worker", .function, ← partIndexOf (.body name)⟩]
       | none => pure #[]
-    makeExternalsKnown ((entriesOf env externAttr).map (·.1))
+    makeExternalsKnown ((entriesOf names externAttr).map (·.1))
     if whole then takeAllAsked
     let functions ← writeParts #[]
     let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place))
@@ -949,7 +951,7 @@ def moduleOf (env : Environment) (provided : NameSet) (main : Name) (whole : Boo
       exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.size⟩] ++ worker
       data
       names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.size, "first") }
-  let (module, state) ← (write.run (programOf env provided main)).run {}
+  let (module, state) ← (write.run (programOf names provided main)).run {}
   return (module, state.missing)
 
 end Backend
