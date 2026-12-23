@@ -54,16 +54,20 @@ def compiledPlace (name : Name) : BaseIO Address := do
 
 /-! ## Frames -/
 
-@[inline] def frameRoom : Address := 0x4000000
+/-- The room of the program's own stack, and that of each other one: as much as a thread of Lean has for all it does. -/
+@[inline] def firstFrameRoom : Address := 0x4000000
+@[inline] def workerFrameRoom : Address := 0x800000
 @[inline] def slotBytes : Address := 8
 
 /-- Where the next frame begins. -/
 def nextFrame : BaseIO Address := do
   let known ← load framesAt
   if known != 0 then return known
-  let first ← extend frameRoom
+  let isFirst := (← load (← stackNow)) == 0
+  let room := if isFirst then firstFrameRoom else workerFrameRoom
+  let first ← extend room
   store framesAt first
-  store framesEndAt (first + frameRoom)
+  store framesEndAt (first + room)
   return first
 
 /-- Numbers of variables and fields are small. -/
