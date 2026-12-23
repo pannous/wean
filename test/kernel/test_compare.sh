@@ -46,4 +46,7 @@ check "a line that is no verdict" "$(compared "$right"$'\n'"$odd"$'\nat main.wap
 check "a warning beside the verdict" "$(compared "$right"$'\n'"$odd"$'\nwarning Nat.add: odd')" "0 4 exit 0"
 echo 'fail "broken"' >"$work/main.wap"
 check "a kernel that does not run" "$(compared '')" "0 1 4 0 exit 3"
+printf 'eprint("the cause")\neprint("")\nfail "broken"\n' >"$work/main.wap"
+compared '' >/dev/null
+check "what it said before its last line is kept" "$(grep -c 'the cause' "$work/summary")" "1"
 exit $((failures > 0))

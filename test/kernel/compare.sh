@@ -9,6 +9,7 @@
 set -uo pipefail
 NAMES_SHOWN=${NAMES_SHOWN:-10}
 VERDICT_WIDTH=100
+SAID_BYTES=2000
 LEAN_SECONDS=${LEAN_SECONDS:-1200}
 COMPARE_SECONDS=${COMPARE_SECONDS:-60}
 source "$(dirname "$0")/../beside_lean.sh"
@@ -39,6 +40,9 @@ lean_verdicts() {
 	echo "$kept"
 }
 
+# one_line <file>: all that a run said before it failed, for the cause may stand before the last line
+one_line() { tail -c "$SAID_BYTES" "$1" | tr -s '\t\n\\' ' '; }
+
 # one <file> <part>: the file's rows, tab separated: class, file, name, Lean's line, wean's line. The class alike has
 # a count for its name
 one() {
@@ -46,7 +50,7 @@ one() {
 	lean=$(lean_verdicts "$file" 2>"$part.err") || { printf 'no-oracle\t%s\t\t%s\t\n' "$file" "$(cat "$part.err")" >"$part.rows"; return; }
 	if [ "$MODE" = lean ]; then awk -v file="$file" '{ print file "\t" $0 }' "$lean" >"$part.rows"; return; fi
 	timeout --foreground "$COMPARE_SECONDS" nice -n 19 "${kernel[@]}" "$file" >"$part.wean" 2>"$part.err" || status=$?
-	LC_ALL=C awk -v file="$file" -v status="$status" -v seconds="$COMPARE_SECONDS" -v said="$(tail -n 1 "$part.err" | tr '\t' ' ')" '
+	LC_ALL=C awk -v file="$file" -v status="$status" -v seconds="$COMPARE_SECONDS" -v said="$(one_line "$part.err")" '
 		# how much a verdict grants: what differs from the file is still a declaration the kernel took
 		BEGIN { rank["refused"] = rank["unreadable"] = rank["missing"] = 0; rank["differs"] = 1; rank["accepted"] = 2 }
 		# the name up to the first ": " outside «…», which quotes the parts of a name that need it
@@ -137,7 +141,7 @@ summary() {
 					best = 0
 					for (other = 1; other <= kinds[class]; other++) if ((class, other) in reasons && (!best || times[class, reasons[class, other]] > times[class, reasons[class, best]])) best = other
 					reason = reasons[class, best]; delete reasons[class, best]
-					printf "    %5d  %s\n           %s\n", times[class, reason], substr(reason, 1, width), examples[class, reason]
+					printf "    %5d  %s\n           %s\n", times[class, reason], class == "failed" ? reason : substr(reason, 1, width), examples[class, reason]
 				}
 				if (kinds[class] > shown) printf "    … %d more reasons\n", kinds[class] - shown
 			}
