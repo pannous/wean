@@ -20,3 +20,4 @@
 - DONE (test/backend/elab/large_reads.lean) a read of 4294967295 or more bytes from a small file: Lean reads what is there, wean throws `not enough memory` (addresses have 32 bits)  
 - TODO within one task Lean's kernel counts its steps on from declaration to declaration, wean's anew for each: only at a small `maxHeartbeats` and many declarations in one task could wean add what Lean gives up on  
 - DONE (wasm.sh package, wasm.sh publish) the next working lean of wean as a download on the releases page of GitHub (`wasm.sh package`): one folder that runs without this tree and without an installed Lean, tried in a sandbox that denies both  
+- [ ] test/part.sh makes wean and lake again though the setup has just made them: 11 minutes of each cloud run; make them only where their sources changed  

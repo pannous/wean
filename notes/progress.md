@@ -9,6 +9,7 @@
 | Lean's scripts and examples | 219 | 219 |  
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | library modules compiled (`Init`, `Std`, `Lean`, `Lake`) to the content of Lean's | 2512 | 2511 |  
+| modules of eight packages (Batteries, Aesop, ProofWidgets …) built and tested | 674 | 671 |  
 | parse (`Init`, `Std`, `Lean`, `tests/elab`) by the parser in wap | 5486 | 5483 |  
 
 The tests are the measure; that a module file has Lean's very bytes is only a sharp and cheap check.  
@@ -21,6 +22,7 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
   - 150 crafted inductive declarations: all alike  
   - `Init.Prelude` (1824) and `Init.SizeOf` (2517): all alike  
   - Lean's whole library, in the cloud (`notes/cloud/results/kernel-*.md`): 4808929 declarations of all 2356 modules of `Init`, `Std` and `Lean`, every verdict as Lean's  
+  - the same library by the kernel written in Lean, run as WebAssembly: the same 4808929 declarations, every verdict as Lean's  
   - the kernel written in Lean, run as WebAssembly (`WEAN_KERNEL=wean`): 298490 declarations in 2057 files (Lean's modules, crafted and mutated ones), every verdict as Lean's  
 - Limits: numerals over 65536 bits and `Lean.reduceBool` give up; both are said aloud.  
 - **wean's parser** (`wap parser/main.wap <file.lean>`), its syntax trees beside Lean's, command by command (`test/parser/compare.sh`):  
@@ -38,4 +40,5 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
   - a single object holds at most 2 GB, all of a program 4 GB, for addresses have 32 bits; what needs more ends the program  
 - **Module files**: `lean -o`, `--incr-save` and `--incr-load` work; wean writes and reads Lean's files (`Runtime/Compact.lean`, `Region.lean`), byte for byte as Lean, given the options of its release (`COMPILING` in test/backend/compare.sh), but in one case: equal big numbers of a proof may lie in the file once where Lean has them twice, which `compare.sh` calls `same-content` (test/backend/same_content.py). Of the library's 2512 modules 2507 are byte for byte Lean's, 4 of the same content, and one (`Lean.Elab.App`) differs from the release's file as the file that the installed `lean` makes does.  
 - **Speed**: `import Lean` takes 0.85 s, as Lean does; interpreted code 1.1 times Lean's instructions (`probes/interpret/calls.lean`); elaborating with tactics 1.5 to 1.7 times (`grind_omega_tests`, `doLogicTests`, `cbv_aes`), of which the kernel alone 1.8 to 2.6 times.  
+- **Without an installed Lean**: wean builds itself, `lake` and the whole library from its seed and Lean's source; of the library's 15112 files 15105 are Lean's byte for byte. Its commands run on that library, and Lean's package and Lake tests there: 90 alike, none differs, 18 not compared (9 fail on the Mac with Lean's `lake` too, 7 are not run by Lean's suite, 2 need C on Lean's objects).  
 - Next: dynamic libraries; compiled code for a file's own functions.  
