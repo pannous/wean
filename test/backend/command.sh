@@ -4,7 +4,7 @@
 set -uo pipefail
 TREE=$(cd "$(dirname "$0")/../.." && pwd)
 bin=$TREE/data/lean/wean/bin
-shipped=$(dirname "$(readlink -f "$bin/cadical")")
+shipped=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$(dirname "$0")/../../wean/lean-toolchain")/bin
 COMMANDS=(-z --foo --version=3 --threads -j -vz --s --load-dynlib nofile.lean -c --stats=2 -o "a.lean b.lean")
 # help names these only where there is more than one thread
 OF_THREADS='^ +(-j, --threads|-s, --tstack|--server|--worker)'

@@ -23,7 +23,7 @@ MODULE_SECONDS=1200
 FOLDER_SECONDS=900
 MODULE_PARTS=(olean olean.server olean.private ir.sig ir ilean)
 LIBRARY=$TREE/lean/src
-SHIPPED=$(dirname "$(dirname "$(readlink -f "$TREE/data/lean/wean/bin/cadical" 2>/dev/null)")")/lib/lean
+SHIPPED=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$TREE/wean/lean-toolchain")/lib/lean
 # what the build of Lean's release gives lean (lean/src/{lakefile.toml.in,CMakeLists.txt}, lean/stage0/src/stdlib_flags.h)
 COMPILING=(-Dlinter.coreInternal=true -Dinterpreter.prefer_native=false -Dinternal.parseQuotWithCurrentStage=true -Dpp.rawOnError=true)
 # what lean/tests/elab/run_test.sh gives lean

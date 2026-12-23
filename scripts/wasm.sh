@@ -6,14 +6,19 @@
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
 #   wasm.sh lake                         Lean's lake, beside it, with leanchecker and the tools that it calls
+#   wasm.sh library [<target of lake>…]  Lean's library from its source by wean's lake and lean, in data/lean/library;
+#                                        wean takes it, once it is whole, instead of the installed one
 #   wasm.sh kernel                       wean's checker of exported declarations (wean/Kernel/Main.lean), data/lean/programs/kernel
 #   wasm.sh seed                         lean and the backend made by themselves until their bytes stay the same, published
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; it compiles no C,
 #                                        but what a package's build compiled of its own goes into a library beside the program
+#   wasm.sh ar <argument>…               what lake takes for the archiver
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 set -euo pipefail
 tree=$(cd "$(dirname "$0")/.." && pwd)
-bin=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$tree/wean/lean-toolchain")/bin
+version=$(sed 's/.*:v//' "$tree/wean/lean-toolchain")
+bin=$HOME/.elan/toolchains/leanprover--lean4---v$version/bin
+source=$tree/lean/src
 made=$tree/data/lean/programs
 host=$tree/data/host/host
 # wean's lean and backend are programs that they made themselves. A tree starts with those that the lock names, a line
@@ -25,8 +30,28 @@ RELEASES=pannous/wean
 # what no published file may hold
 PRIVATE='/Users/|/home/[a-z]|gh[pousr]_[A-Za-z0-9]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|PRIVATE KEY-----'
 export LEAN_PATH=$tree/data/lean/runtime:$made
-# what Lean brings and has not made itself: the solver, whose answers are proofs that wean checks, packers, and a script for make
-FOREIGN_TOOLS=(cadical leantar llvm-ar leanmake)
+# what Lean's build takes from elsewhere too, at its versions (lean/CMakeLists.txt): the solver, whose answers are proofs that wean
+# checks, and the packer of modules for lake's cache
+tools=$tree/data/lean/tools
+SOLVER_SOURCE=https://github.com/arminbiere/cadical
+SOLVER_RELEASE=rel-2.1.2
+SOLVER_COMMIT=3ff42f04384489916f017acd6d5e7cbfa7257be7
+PACKER_RELEASE=v0.1.20
+PACKER_RELEASES=https://github.com/digama0/leangz/releases/download/$PACKER_RELEASE
+PACKER_HASHES='aarch64-apple-darwin 8729d67038b3444b778609a13c26187f512bf89c76ebfd4a607370300cba3ddb
+aarch64-unknown-linux-musl aa84767faad11c42cdd2462321c7d3667a8e17e3f03fed54324261eb4cb5daff
+x86_64-apple-darwin c4fd3b4fcf15dee4744f4e2e4ae4d77826bd6814e609a9f9445eda3f3c6a6ff8
+x86_64-unknown-linux-musl 1789878731efbd6eb56515dbe511f7836547defde237cf5e4b29e78eaedaeb86'
+# Lean's library as wean makes it: its build's folder, and the module whose file is there last
+library=$tree/data/lean/library
+LIBRARY_DONE=$library/whole
+# what the build of Lean's release gives lean (lean/stage0/src/stdlib_flags.h, lean/src/CMakeLists.txt)
+LIBRARY_OPTIONS=(-Dinterpreter.prefer_native=false -Dinternal.parseQuotWithCurrentStage=true -Dpp.rawOnError=true)
+MAKE_OPTIONS='-DwarningAsError=true -Dinterpreter.prefer_native=false -Dpp.rawOnError=true -s40000'
+# how many modules at once: the Mac is shared
+case $(uname) in Darwin) BUILDERS=4 ;; *) BUILDERS=$(nproc) ;; esac
+# the libraries of C's Lean, whose modules and functions every program of wean has
+LEAN_LIBRARIES=' Init Init_shared Std Lean Lake Lake_shared LeanIR Leanc LeanChecker leancpp leanmanifest leanrt leanshared leanshared_1 leanshared_2 '
 # the first line of what stands for a module (wean/Runtime/Note.lean)
 NOTE='wean: a module of Lean'
 # whatever other lean is in PATH
@@ -159,25 +184,80 @@ makeCommand() {
 	local backendOptions=(--whole)
 	make "$tree/wean/Command.lean"
 }
+makeSolver() {
+	local folder=$tools/source/cadical
+	[ ! -x "$tools/cadical" ] || return 0
+	[ -d "$folder" ] || git -c advice.detachedHead=false clone -q --depth 1 -b "$SOLVER_RELEASE" "$SOLVER_SOURCE" "$folder"
+	[ "$(git -C "$folder" rev-parse HEAD)" = "$SOLVER_COMMIT" ] || { echo "wasm.sh: $folder is not $SOLVER_COMMIT" >&2; return 1; }
+	# its rules put the program two folders up
+	command make -C "$folder" -j "$BUILDERS" -f "$source/cadical.mk" CXXFLAGS=-DNCLOSEFROM >"$tools/cadical.log" 2>&1 || { tail "$tools/cadical.log" >&2; return 1; }
+}
+makePacker() {
+	local machine name hash
+	[ ! -x "$tools/leantar" ] || return 0
+	machine=$(uname -m | sed s/arm64/aarch64/)-$(case $(uname) in Darwin) echo apple-darwin ;; *) echo unknown-linux-musl ;; esac)
+	name=leantar-$PACKER_RELEASE-$machine
+	hash=$(awk -v machine="$machine" '$1 == machine { print $2 }' <<<"$PACKER_HASHES")
+	[ -n "$hash" ] || { echo "wasm.sh: no leantar for $machine" >&2; return 1; }
+	curl -fsSL --retry 3 "$PACKER_RELEASES/$name.tar.gz" -o "$tools/$name.tar.gz"
+	[ "$(hashOf "$tools/$name.tar.gz")" = "$hash" ] || { echo "wasm.sh: $name is not what it was" >&2; return 1; }
+	tar -xzf "$tools/$name.tar.gz" -C "$tools/source"
+	mv "$tools/source/$name/leantar" "$tools/leantar"
+}
+# the headers for a package's own C; without mimalloc, which only Lean's runtime needs
+makeHeaders() {
+	local headers=$home/include/lean major minor patch
+	[ ! -L "$home/include" ] || rm "$home/include"
+	mkdir -p "$headers"
+	IFS=. read -r major minor patch <<<"$version"
+	ln -sf "$source"/include/lean/* "$headers"
+	sed -e "s|@LEAN_VERSION_MAJOR@|$major|;s|@LEAN_VERSION_MINOR@|$minor|;s|@LEAN_VERSION_PATCH@|$patch|;s|@LEAN_VERSION_IS_RELEASE@|1|" \
+		-e "s|@LEAN_VERSION_STRING@|$version|;s|@LEAN_MANUAL_ROOT@|https://lean-lang.org/doc/reference/$version/|" \
+		-e "s|@LEAN_PLATFORM_TARGET@|wasm32-wean|;s|@[A-Z_]*@||" "$source/version.h.in" >"$headers/version.h"
+	sed 's|@LEAN_IS_STAGE0@|#define LEAN_IS_STAGE0 0|;s|@[A-Z_]*@||' "$source/config.h.in" >"$headers/config.h"
+}
+callsThis() { # <name in bin> <command of this script>
+	rm -f "$home/bin/$1"
+	printf '#!/bin/sh\nexec bash %q %s "$@"\n' "$tree/scripts/wasm.sh" "$2" >"$home/bin/$1"
+	chmod +x "$home/bin/$1"
+}
+# where Lean's modules are: wean's own once all are made
+moduleFolder() { if [ -f "$LIBRARY_DONE" ]; then echo "$library/lib"; else echo "$(dirname "$bin")/lib"; fi; }
+makeLibrary() { # [<target of lake>…]
+	local options
+	mkdir -p "$library/leanc"
+	rm -f "$LIBRARY_DONE"
+	sed 's|@[A-Z_]*@||g' "$source/Leanc.lean" >"$library/leanc/Leanc.lean"
+	options=$(printf ', "%s"' "${LIBRARY_OPTIONS[@]}")
+	sed -e 's|\${CMAKE_BUILD_TYPE_TOML}|release|;s|\${LAKE_ARTIFACT_CACHE_TOML}|false|' \
+		-e "s|\\\${CMAKE_BINARY_DIR}|$library|;s|\\\${LEAN_SOURCE_DIR}|$source|;s|\\\${LEAN_EXTRA_OPTS_TOML}|${options#, }|" \
+		-e "s|^srcDir = \"lake\"|srcDir = \"$source/lake\"|" \
+		-e 's|^defaultFacets = .*|defaultFacets = ["leanArts"]|;/^weakLeanArgs = .*--plugin/d;s|\${[A-Z_]*}||g' "$source/lakefile.toml.in" >"$library/lakefile.toml"
+	(unset LEAN_PATH LEAN_SYSROOT; cd "$library" && LEAN_NUM_THREADS=$BUILDERS nice "$home/bin/lake" build "$@")
+	[ $# -gt 0 ] || touch "$LIBRARY_DONE"
+}
 wean() {
-	mkdir -p "$home/bin"
+	mkdir -p "$home/bin" "$tools/source"
 	makeCommand
 	place "$(nameOf Command.lean)" wean
-	ln -sfn "$(dirname "$bin")/lib" "$home/lib"
+	ln -sfn "$(moduleFolder)" "$home/lib"
 	ln -sf wean "$home/bin/lean"
-	ln -sfn "$(dirname "$bin")/include" "$home/include"
+	makeHeaders
 	# where the language server finds the library's sources
 	mkdir -p "$home/src"
-	ln -sfn "$tree/lean/src" "$home/src/lean"
-	local tool
-	# the rules of leanmake, which name the archiver of the machine that Lean was released on; the Mac's drops what is no code of its own
+	ln -sfn "$source" "$home/src/lean"
 	mkdir -p "$home/share/lean"
-	sed "s|^LEAN_AR = .*|LEAN_AR = $home/bin/llvm-ar|" "$(dirname "$bin")/share/lean/lean.mk" >"$home/share/lean/lean.mk"
-	for tool in "${FOREIGN_TOOLS[@]}"; do [ ! -e "$bin/$tool" ] || ln -sf "$bin/$tool" "$home/bin/$tool"; done
+	sed -e "s|@CMAKE_AR@|$home/bin/llvm-ar|;s|@LEAN_EXTRA_MAKE_OPTS@|$MAKE_OPTIONS|;s|@LEAN_PATH_SEPARATOR@|:|;s|@CMAKE_SYSTEM_NAME@|$(uname)|" \
+		"$source/lean.mk.in" >"$home/share/lean/lean.mk"
+	ln -sf "$source/bin/leanmake" "$home/bin/leanmake"
+	makeSolver
+	makePacker
+	ln -sf "$tools"/{cadical,leantar} "$home/bin"
+	callsThis llvm-ar ar
 }
 # the library as wean's own objects, which its programs only map (wean/Runtime/Image.lean)
 makeImage() {
-	local sources; sources=$bin\ $(hashOf "$tree"/wean/{Image,Backend/Layout,Runtime/{Image,LongForm,Region}}.lean)
+	local sources; sources=$(moduleFolder)\ $(hashOf "$tree"/wean/{Image,Backend/Layout,Runtime/{Image,LongForm,Region}}.lean)
 	[ "$(cat "$home/library.image.sources" 2>/dev/null)" = "$sources" ] && [ -f "$home/library.image" ] && return
 	make "$tree/wean/Image.lean"
 	"$made/$(nameOf Image.lean)" "$home/lib/lean" "$home/library.image"
@@ -193,16 +273,14 @@ place() { # <program> <name>
 	launcher "$home/bin/$2.cwasm" "$home/bin/$2"
 }
 # what lake calls for a compiler and linker of C. A note (wean/Runtime/Note.lean) stands for the C of a module, and compiled it is
-# still that note, a library is the rows of all its notes; a program is made by the backend from the modules that the rows name, the
+# still that note, an archive or a library is the rows of all its notes; a program is made by the backend from the modules that the rows name, the
 # first of them its root. Whatever else is given is C that the packages have compiled themselves, or libraries that they ask for.
 firstLine() { LC_ALL=C head -n 1 "$1" | LC_ALL=C tr -d '\0'; }
 isNote() { [ "$(firstLine "$1")" = "$NOTE" ]; }
 isArchive() { case $(firstLine "$1") in '!<arch>' | '!<thin>') ;; *) return 1 ;; esac; }
-inArchive() { "$bin/llvm-ar" p "$1"; }
 # the rows of an input that is of modules, else it is C's; adds to $rows or $foreign
 takeInput() { # <file>
 	if isNote "$1"; then rows+=$(tail -n +2 "$1")$'\n'
-	elif isArchive "$1" && isNote <(inArchive "$1"); then rows+=$(inArchive "$1" | grep -vxF "$NOTE")$'\n'
 	elif isArchive "$1" && [ "$(uname)" = Darwin ]; then foreign+=("-Wl,-force_load,$1")
 	elif isArchive "$1"; then foreign+=(-Wl,--whole-archive "$1" -Wl,--no-whole-archive)
 	else foreign+=("$1"); fi
@@ -210,10 +288,11 @@ takeInput() { # <file>
 # a library by its name: Lean's own are part of every program that needs them, others are found in the folders or by the linker of C
 takeLibrary() { # <name> <folder>…
 	local folder file
-	for folder in "$home/lib/lean" "${@:2}"; do
+	[[ $LEAN_LIBRARIES != *" $1 "* ]] || return 0
+	for folder in "${@:2}"; do
 		for file in "$folder/lib$1".{so,dylib}; do
 			[ -f "$file" ] || continue
-			[ "$folder" = "$home/lib/lean" ] || takeInput "$file"
+			takeInput "$file"
 			return 0
 		done
 	done
@@ -229,14 +308,40 @@ makeForeign() { # <library> <folder>…
 	echo "wean: the package's own C, ${foreign[*]}, could not be linked; it may call what the system has, but nothing of Lean's runtime" >&2
 	return 1
 }
-link() {
-	local arguments=() inputs=() output= shared= only= argument folders=() libraries=() rows= foreign=() library=
+# all arguments, those too that stand in a file, one a line, in quotes; adds to $arguments
+takeArguments() {
+	local argument
 	for argument in "$@"; do
-		# a file of arguments, one a line, in quotes
 		if [[ $argument == @* ]]; then
 			while IFS= read -r argument; do arguments+=("$argument"); done < <(sed 's/^"\(.*\)"$/\1/;s/\\\(.\)/\1/g' "${argument#@}")
 		else arguments+=("$argument"); fi
 	done
+}
+# notes make an archive that is a note; what C is among them goes into one of its own beside it
+archive() { # <what to do> [--thin] <archive> <file>…
+	local arguments=() argument output objects=() rows= foreign=() asked=$1
+	takeArguments "${@:2}"
+	set -- "${arguments[@]}"
+	case $asked in
+	rcs | rcsT) ;;
+	*) ar "$asked" "$@"; return ;;
+	esac
+	# the Mac's makes no thin ones
+	[ "$1" != --thin ] || shift
+	output=$1; shift
+	for argument in "$@"; do if isNote "$argument"; then takeInput "$argument"; else objects+=("$argument"); fi; done
+	if [ -z "$rows" ]; then ar rcs "$output" "${objects[@]}"; return; fi
+	if [ ${#objects[@]} -gt 0 ]; then
+		argument=$(cd "$(dirname "$output")" && pwd)/$(basename "$output").foreign.a
+		rm -f "$argument"
+		ar rcs "$argument" "${objects[@]}"
+		rows+=$(printf 'foreign\t%s\t%s' "$argument" "$(hashOf "$argument")")$'\n'
+	fi
+	{ echo "$NOTE"; printf %s "$rows"; } >"$output"
+}
+link() {
+	local arguments=() inputs=() output= shared= only= argument folders=() libraries=() rows= foreign=() library=
+	takeArguments "$@"
 	set -- "${arguments[@]}"
 	while [ $# -gt 0 ]; do
 		case $1 in
@@ -264,7 +369,7 @@ link() {
 	for argument in "${libraries[@]}"; do takeLibrary "$argument" "${folders[@]}"; done
 	if [ -z "$rows" ] && [ -n "$shared" ]; then makeForeign "$output" "${folders[@]/#/-L}"; return; fi
 	[ -n "$(fieldOf module 2)" ] || { echo "wean: no module of Lean among ${inputs[*]}, and wean has no part in C" >&2; return 1; }
-	while IFS= read -r argument; do [ -z "$argument" ] || foreign+=("$argument"); done < <(fieldOf foreign 2)
+	while IFS= read -r argument; do [ -z "$argument" ] || takeInput "$argument"; done < <(fieldOf foreign 2)
 	if [ ${#foreign[@]} -gt 0 ]; then
 		library=$(cd "$(dirname "$output")" && pwd)/$(basename "$output").foreign
 		makeForeign "$library" "${folders[@]/#/-L}"
@@ -298,14 +403,12 @@ lake)
 	translate LeanChecker "$made/leanchecker"
 	place leanchecker leanchecker
 	ownCommand CompileModule leanir CompileModule.main
-	for tool in clang leanc; do
-		rm -f "$home/bin/$tool"
-		printf '#!/bin/sh\nexec bash %q link "$@"\n' "$tree/scripts/wasm.sh" >"$home/bin/$tool"
-		chmod +x "$home/bin/$tool"
-	done
+	for tool in clang leanc; do callsThis "$tool" link; done
 	;;
+library) makeLibrary "$@" ;;
 link) link "$@" ;;
+ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; make "$1"; start "$@" ;;
-*) sed -n '2,14p' "$0" >&2; exit 2 ;;
+*) sed -n '2,17p' "$0" >&2; exit 2 ;;
 esac

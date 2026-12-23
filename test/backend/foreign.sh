@@ -5,7 +5,7 @@
 set -uo pipefail
 TREE=$(cd "$(dirname "$0")/../.." && pwd)
 bin=$TREE/data/lean/wean/bin
-shipped=$(dirname "$(readlink -f "$bin/cadical")")
+shipped=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$(dirname "$0")/../../wean/lean-toolchain")/bin
 made=$TREE/data/lean/programs/foreign
 OBJECTS='a function of C on objects of Lean, which wean has only for its own'
 MANY='a function of C with more than 8 numbers of a kind'
