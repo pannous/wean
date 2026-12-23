@@ -5,7 +5,7 @@
 | | files | alike |  
 |---|---|---|  
 | Lean's tests elaborated or run | 3749 | 3733 |  
-| Lean's tests of Lake and packages | 108 | 97 |  
+| Lean's tests of Lake and packages | 111 | 100 |  
 | Lean's scripts and examples | 219 | 218 |  
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | library modules compiled (`Init`, `Std`, `Lean`, `Lake`) to the content of Lean's | 2512 | 2511 |  
