@@ -42,7 +42,7 @@ def shortVersion : String :=
 @[export lean_system_platform_linux] def isLinux (_ : Address) : BaseIO Bool := return !((← system) matches .macArm)
 @[export lean_system_platform_emscripten] def isEmscripten (_ : Unit) : Bool := false
 @[export lean_system_platform_target] def target (_ : Unit) : String := "wasm32-unknown-wasi"
-@[export lean_internal_get_hardware_concurrency] def processors (_ : Unit) : UInt32 := 1
+@[export lean_internal_get_hardware_concurrency] def processorsFor (_ : Address) : BaseIO UInt32 := processors
 
 /-! ## Time and chance -/
 

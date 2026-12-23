@@ -57,6 +57,8 @@ namespace C
 @[extern wasm "c.readdir"] opaque readdir (folder : Wide) : BaseIO Wide
 @[extern wasm "c.closedir"] opaque closedir (folder : Wide) : BaseIO Address
 
+@[extern wasm "c.sysconf"] opaque sysconf (name : Wide) : BaseIO Wide
+@[extern wasm "c.atoi"] opaque atoi (text : Wide) : BaseIO Address
 @[extern wasm "c.getenv"] opaque getenv (name : Address) : BaseIO Wide
 @[extern wasm "c.setenv"] opaque setenv (name value : Address) (replace : Wide) : BaseIO Address
 @[extern wasm "c.unsetenv"] opaque unsetenv (name : Address) : BaseIO Address
@@ -135,6 +137,8 @@ structure Numbers where
   /-- The error of what fails for that. -/
   tryAgain : UInt32
   steadyClock : Wide
+  /-- What `sysconf` calls the processors at work. -/
+  processorsName : Wide
   stateBytes : Address
   modeAt : Address
   linksAt : Address
@@ -147,11 +151,11 @@ structure Numbers where
 
 def macNumbers : Numbers := {
   creates := 0x200, exclusive := 0x800, empties := 0x400, appends := 0x8, closesOnExec := 0x1000000, neverWaits := 0x4
-  tryAgain := 35, steadyClock := 6, stateBytes := 144, modeAt := 4, linksAt := 6, linksMask := 0xffff, sizeAt := 96, accessedAt := 32
+  tryAgain := 35, steadyClock := 6, processorsName := 58, stateBytes := 144, modeAt := 4, linksAt := 6, linksMask := 0xffff, sizeAt := 96, accessedAt := 32
   modifiedAt := 48, entryNameAt := 21 }
 def linuxArmNumbers : Numbers := {
   creates := 0x40, exclusive := 0x80, empties := 0x200, appends := 0x400, closesOnExec := 0x80000, neverWaits := 0x800
-  tryAgain := 11, steadyClock := 1, stateBytes := 128, modeAt := 16, linksAt := 20, linksMask := 0xffffffff, sizeAt := 48
+  tryAgain := 11, steadyClock := 1, processorsName := 84, stateBytes := 128, modeAt := 16, linksAt := 20, linksMask := 0xffffffff, sizeAt := 48
   accessedAt := 72, modifiedAt := 88, entryNameAt := 19 }
 def linuxX86Numbers : Numbers := { linuxArmNumbers with stateBytes := 144, modeAt := 24, linksAt := 16 }
 
@@ -164,5 +168,7 @@ def numbers : BaseIO Numbers := return match ← system with
   | .macArm => macNumbers
   | .linuxArm => linuxArmNumbers
   | .linuxX86 => linuxX86Numbers
+
+def processors : BaseIO Address := return (← C.sysconf (← numbers).processorsName).toUInt32
 
 end Runtime

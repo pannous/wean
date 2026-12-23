@@ -64,6 +64,12 @@ private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := un
 @[inline] def chargedAt : Address := measuredAt + 4
 /-- What the interpreted function that ended last gave. 8 bytes. -/
 @[inline] def resultAt : Address := chargedAt + 8
+/-- How many stacks run or hold up a task of those whose number is limited. -/
+@[inline] def busyAt : Address := resultAt + 8
+/-- How many may; zero before it is asked. -/
+@[inline] def mostBusyAt : Address := busyAt + 4
+/-- Whether the stack that runs is one of them. -/
+@[inline] def isBusyAt : Address := mostBusyAt + 4
 
 /-- Writes what the runtime has to say; an error of that is nobody's. -/
 partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do

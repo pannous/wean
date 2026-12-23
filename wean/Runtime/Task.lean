@@ -62,7 +62,10 @@ def thunkGet (x : Address) : BaseIO Address := do
 
 /-! ## Tasks
 
-One runs at a time. A task waits in the queue, the oldest first, until somebody needs a value that is not there. What
+One runs at a time. A task waits in the queue, the oldest first, until somebody needs a value that is not there. A task that
+waits for something outside, a process it began or a point in time, lets others begin, but not more than Lean has threads
+for (`lean/src/runtime/object.cpp`): so many as the machine has processors or the variable `LEAN_NUM_THREADS` says. One that
+waits for another task is not counted meanwhile, and those of a priority above all others have threads of their own. What
 makes the value of a task is a use of another's value: it lies in that other task until the value is there, then in the
 queue. -/
 
@@ -111,23 +114,42 @@ def newTask (value : Address) : BaseIO Address := do
 
 @[inline] def hasValue (task : Address) : BaseIO Bool := return (← load (held task)) != 0
 
+/-- When the use of a value runs that is there. -/
+inductive Turn where
+  /-- When its turn comes in the queue, if there are not too many tasks at once. -/
+  | limited
+  /-- When its turn comes, however many there are. -/
+  | unlimited
+  /-- At once, as a part of who gives the value. -/
+  | atOnce
+
+@[inline] def Turn.code : Turn → Address
+  | .limited => 0 | .unlimited => 1 | .atOnce => 2
+
+/-- The highest priority of a task that has no thread of its own (`LEAN_MAX_PRIO`). -/
+def mostPriority : Address := 8
+
 /-! A use: a constructor of its kind with the function, the task that gets the result, the next use of the same list, and
-the value once that is there; behind them, whether it runs as soon as the value is there. -/
+the value once that is there; behind them its turn. -/
 @[inline] def functionOf (use : Address) : BaseIO Address := fieldOf use 0
 @[inline] def targetOf (use : Address) : BaseIO Address := fieldOf use 1
 @[inline] def nextPlace (use : Address) : Address := fieldPlace use 2
 @[inline] def valuePlace (use : Address) : Address := fieldPlace use 3
-@[inline] def atOncePlace (use : Address) : Address := fieldPlace use 4
+@[inline] def turnPlace (use : Address) : Address := fieldPlace use 4
+@[inline] def hasTurn (use : Address) (turn : Turn) : BaseIO Bool := return (← load (turnPlace use)) == turn.code
 
 /-- Takes the function and the target. -/
-def newUse (use : Use) (function target : Address) (atOnce : Bool) : BaseIO Address := do
+def newUse (use : Use) (function target : Address) (turn : Turn) : BaseIO Address := do
   let x ← newConstructor use.code 4 4
   store (x.past fieldsAt) function
   store (fieldPlace x 1) target
   store (nextPlace x) nothing
   store (valuePlace x) nothing
-  store (atOncePlace x) (if atOnce then 1 else 0)
+  store (turnPlace x) turn.code
   return x
+
+/-- Whether a list of uses ends here. -/
+@[inline] def isEnd (use : Address) : Bool := use == 0 || isSmall use
 
 def ageOf (use : Address) : BaseIO Address := do load (agePlace (← targetOf use))
 
@@ -137,18 +159,30 @@ partial def enqueue (use : Address) : BaseIO Unit := do
 where
   before (age place : Address) : BaseIO Unit := do
     let other ← load place
-    if !isSmall other && other != 0 && (← ageOf other) <= age then return ← before age (nextPlace other)
+    if !isEnd other && (← ageOf other) <= age then return ← before age (nextPlace other)
     store (nextPlace use) other
     store place use
 
-/-- Takes the first use out of the queue that is for `target`, or the first of all if that is zero; zero if there is none. -/
+/-- How many tasks may be at work at once. -/
+def mostBusy : BaseIO Address := do
+  let known ← load mostBusyAt
+  if known != 0 then return known
+  let said ← placed "LEAN_NUM_THREADS" fun name => C.getenv (textBytes name)
+  let most := max 1 (← if said == 0 then processors else C.atoi said)
+  store mostBusyAt most
+  return most
+
+/-- Takes the first use out of the queue that is for `target`, or the first that may begin if that is zero; zero if there is
+none. -/
 partial def dequeue (target : Address) : BaseIO Address := do
-  from_ queueAt
+  let anyMay := target != 0 || (← load busyAt) < (← mostBusy)
+  from_ anyMay queueAt
 where
-  from_ (place : Address) : BaseIO Address := do
+  from_ (anyMay : Bool) (place : Address) : BaseIO Address := do
     let use ← load place
-    if use == 0 || isSmall use then return 0
-    if target != 0 && (← targetOf use) != target then return ← from_ (nextPlace use)
+    if isEnd use then return 0
+    let isIt ← if target != 0 then pure ((← targetOf use) == target) else pure anyMay <||> hasTurn use .unlimited
+    if !isIt then return ← from_ anyMay (nextPlace use)
     store place (← load (nextPlace use))
     store (nextPlace use) nothing
     return use
@@ -204,14 +238,14 @@ partial def wake (use value canceled : Address) : BaseIO Unit := do
   if canceled != 0 then store (isCanceledAt target) canceled
   keepValue value
   store (valuePlace use) value
-  if (← load (atOncePlace use)) != 0 then runUse use else enqueue use
+  if ← hasTurn use .atOnce then runUse use else enqueue use
   wake next value canceled
 
 /-- Makes the value of a use's target; takes the use. -/
 partial def runUse (use : Address) : BaseIO Unit := do
   let (function, target, value) := (← functionOf use, ← targetOf use, ← load (valuePlace use))
   let kind ← tagOf use
-  let atOnce := (← load (atOncePlace use)) != 0
+  let atOnce ← hasTurn use .atOnce
   release use
   if isPure kind && (← isExclusive target) && (← load (later target)) == 0 then
     drop function
@@ -224,7 +258,7 @@ partial def runUse (use : Address) : BaseIO Unit := do
     if kind == Use.run.code then runAction function
     else if isPure kind then applyOne function value
     else applyAndRun function value
-  if givesTask kind then follow result (← newUse .same nothing target true) else finish target result
+  if givesTask kind then follow result (← newUse .same nothing target .atOnce) else finish target result
 where
   finish (target value : Address) : BaseIO Unit := do
     giveValue target value
@@ -236,7 +270,7 @@ partial def follow (task use : Address) : BaseIO Unit := do
   if value == 0 then waitFor task use else
     keepValue value
     store (valuePlace use) value
-    if (← load (atOncePlace use)) != 0 then runUse use else enqueue use
+    if ← hasTurn use .atOnce then runUse use else enqueue use
   drop task
 
 end
@@ -251,7 +285,7 @@ def giveUp (promise : Address) : BaseIO Unit := do
 /-! ## Stacks
 
 Who waits keeps its stack and leaves the turn to another (host/host.c). A stack waits until a word of the memory has
-another value than one it knows; those without a task are workers, which wait until the queue has something. -/
+another value than one it knows; those without a task are workers, which wait at the queue until something in it may begin. -/
 
 /-! What is known of a stack: its number, the one made before it, the word it waits for with the value that this has as
 long as it waits, and then what the runtime keeps for the stack that runs. -/
@@ -261,7 +295,7 @@ long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def ownPlace (stack : Address) : Address := stack + word 4
 def ownWords : List Address :=
   [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUInt32,
-   heartbeatsAt.toUInt32 + word 1, measuredAt]
+   heartbeatsAt.toUInt32 + word 1, measuredAt, isBusyAt]
 
 /-- Enters a stack, for which nothing is kept so far. -/
 def newStack : BaseIO Address := do
@@ -302,19 +336,33 @@ where
     | [], _ => pure ()
     | place :: rest, index => do store place (← load (ownPlace stack + word index)); take stack rest (index + 1)
 
-/-- Puts an action into the queue; takes it. -/
-def enqueueAction (action : Address) : BaseIO Unit := do enqueue (← newUse .run action (← newTask 0) false)
+/-- Puts an action into the queue that comes from outside; takes it. -/
+def enqueueAction (action : Address) : BaseIO Unit := do enqueue (← newUse .run action (← newTask 0) .unlimited)
 
-/-- Another stack that can go on, with a new worker if nobody else takes what is in the queue; zero if there is none. -/
+/-- Whether the queue has something that may begin. -/
+partial def hasWork : BaseIO Bool := do
+  let first ← load queueAt
+  if isEnd first then return false
+  return (← load busyAt) < (← mostBusy) || (← hasUnlimited first)
+where
+  hasUnlimited (use : Address) : BaseIO Bool := do
+    if isEnd use then return false
+    pure (← hasTurn use .unlimited) <||> do hasUnlimited (← load (nextPlace use))
+
+/-- Another stack that can go on, with a new worker if nobody else takes what may begin; zero if there is none. -/
 partial def another : BaseIO Address := do
-  let ready ← readyFrom (← stackNow) (← load stacksAt)
-  if ready != 0 || (← load queueAt) == 0 || isSmall (← load queueAt) then return ready
+  let hasWork ← hasWork
+  let ready ← readyFrom hasWork (← stackNow) (← load stacksAt)
+  if ready != 0 || !hasWork then return ready
   newStack
 where
-  readyFrom (self stack : Address) : BaseIO Address := do
+  readyFrom (hasWork : Bool) (self stack : Address) : BaseIO Address := do
     if stack == 0 then return 0
-    if stack != self && (← load (← load (awaitedPlace stack))) != (← load (awaitedValue stack)) then return stack
-    readyFrom self (← load (stackBefore stack))
+    if stack != self then
+      let place ← load (awaitedPlace stack)
+      let canGoOn ← if place == queueAt then pure hasWork else pure ((← load place) != (← load (awaitedValue stack)))
+      if canGoOn then return stack
+    readyFrom hasWork self (← load (stackBefore stack))
 
 /-- Finds out what has come from outside so far. -/
 def lookOutside : BaseIO Unit := look false enqueueAction
@@ -353,12 +401,16 @@ def giveUpAbandoned : BaseIO Bool := do
   giveUp promise
   return true
 
+/-- Lets others go on, of whom one may give the word at `place` another value than `value`. -/
+def waitOnce (place value : Address) : BaseIO Unit := do
+  unless ← giveUpAbandoned <||> leaveTurn place value do deadlock
+
 /-- Waits until the word at `place` is no longer `value`. -/
 partial def waitWhile (place value : Address) : BaseIO Unit := do
   if (← load place) != value then return
   lookOutside
   if (← load place) != value then return
-  unless ← giveUpAbandoned <||> leaveTurn place value do deadlock
+  waitOnce place value
   waitWhile place value
 
 /-- Waits for an event that is entered, and takes it out. -/
@@ -380,11 +432,21 @@ def sleep (milliseconds : UInt64) : BaseIO Unit := do
   askUntil asked (min longestPause (2 * pause))
 where longestPause : UInt64 := 16
 
+@[inline] def countBusy (change : Address) : BaseIO Unit := do store busyAt ((← load busyAt) + change)
+
 /-- What a stack beside the first does. -/
 @[export wean_worker]
 partial def worker : BaseIO Unit := do
+  lookOutside
   let use ← dequeue 0
-  if use == 0 then waitWhile queueAt (← load queueAt) else runUse use
+  if use == 0 then waitOnce queueAt 0
+  else if ← hasTurn use .limited then
+    store isBusyAt 1
+    countBusy 1
+    runUse use
+    countBusy (0 - 1)
+    store isBusyAt 0
+  else runUse use
   worker
 
 partial def sourceOf (task : Address) : BaseIO Address := do
@@ -395,13 +457,18 @@ partial def sourceOf (task : Address) : BaseIO Address := do
 partial def waitUntil (task : Address) : BaseIO Unit := do
   if ← hasValue task then return
   let use ← dequeue (← sourceOf task)
-  if use == 0 then waitWhile (held task) 0 else runUse use
+  if use == 0 then
+    let counted ← load isBusyAt
+    countBusy (0 - counted)
+    waitWhile (held task) 0
+    countBusy counted
+  else runUse use
   waitUntil task
 
 /-- Whether a task is in the queue, or began on another stack and waits there. -/
 partial def isAtWork : BaseIO Bool := do
   let queue ← load queueAt
-  if queue != 0 && !isSmall queue then return true
+  if !isEnd queue then return true
   waitsFrom (← stackNow) (← load stacksAt)
 where
   waitsFrom (self stack : Address) : BaseIO Bool := do
@@ -409,20 +476,23 @@ where
     if stack != self && (← load (awaitedPlace stack)) != queueAt then return true
     waitsFrom self (← load (stackBefore stack))
 
-/-- At the end of the program: all that can still run does. What only comes from outside begins nothing any more. -/
+/-- At the end of the program: all that can still run does, however much at once. What only comes from outside begins nothing
+any more. -/
 @[export wean_finish_tasks]
 partial def finishTasks : BaseIO Unit := do
+  store mostBusyAt 0xffffffff
   if ← giveUpAbandoned <||> (isAtWork <&&> letOthers) then finishTasks
 
 /-- A task for what a use makes of another's value; takes all. Before the program runs there is no queue. -/
 def newTaskOf (use : Use) (function task priority : Address) (atOnce : Bool) : BaseIO Address := do
+  let turn := if atOnce || (← load runningAt) == 0 then .atOnce
+    else if isSmall priority && smallValue priority <= mostPriority then .limited else .unlimited
   dropValue priority
   let target ← newTask 0
   store (isWaitingAt target) 1
   keep target
-  let atOnce := atOnce || (← load runningAt) == 0
-  let use ← newUse use function target atOnce
-  if task != 0 then follow task use else if atOnce then runUse use else enqueue use
+  let use ← newUse use function target turn
+  if task != 0 then follow task use else if ← hasTurn use .atOnce then runUse use else enqueue use
   return target
 
 @[export lean_task_spawn]

@@ -27,8 +27,9 @@ two as its size, and its class stands before the object. The runtime's own words
 @[inline] def topAt : Nat := largeListsAt + 32 * wordBytes
 /-- Free for the other parts of the runtime. -/
 @[inline] def sharedAt : Nat := topAt + wordBytes
+@[inline] def sharedBytes : Nat := 136
 /-- Promises that nobody can keep. -/
-@[inline] def abandonedAt : Nat := sharedAt + 120
+@[inline] def abandonedAt : Nat := sharedAt + sharedBytes
 /-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
 @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
 /-- Where the heap has to end, if something else lies above it; else zero. 8 bytes. -/
