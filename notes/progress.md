@@ -1,10 +1,10 @@
 # Progress  
 
-`bash scripts/progress.sh` adds up the reports of the comparisons in the cloud (`notes/cloud/results`). Of Lean's `.lean` files on 2026-12-22:  
+`bash scripts/progress.sh` adds up the reports of the comparisons in the cloud (`notes/cloud/results`). Of Lean's `.lean` files on 2026-12-23:  
 
 | | files | alike |  
 |---|---|---|  
-| Lean's tests elaborated or run | 3749 | 3730 |  
+| Lean's tests elaborated or run | 3749 | 3733 |  
 | Lean's tests of Lake and packages | 108 | 97 |  
 | Lean's scripts and examples | 219 | 218 |  
 | library modules accepted by wean's kernel | 2356 | 2356 |  
@@ -30,8 +30,11 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
   - `tests/elab`: 3130 of 3133 files whole, 51214 of 51296 commands; the other three (`newdo`, `1039`, `frontend_meeting_2022_09_13`) are refused aloud  
   - in no file of these, found by a probe: where a file replaces the elaborator of `open` or `end`, wean reads on by Lean's own effect  
 - **Lean's own frontend as WebAssembly** (`bash scripts/wasm.sh wean`): Lean's parser, elaborator, tactics and interpreter, unchanged, compiled by wean's backend, on wean's runtime in Lean; only the start, the stacks and the calls of C's functions are C (`host/host.c`). `data/lean/wean/bin/lean <args>` is called as `lean` is. Its output beside Lean's (`test/backend/compare.sh`):  
-  - all of `tests/elab`, `elab_fail`, `elab_bench`, `server_interactive`, `compile` and `compile_bench` in the cloud (`notes/cloud/results/read-*.md`): of 3749 files 3730 alike, 7 differ, 10 are left out as Lean leaves them out, 1 stops (`file_read_overflow`), 1 is not made for want of the box's memory (`expr`, alike when run beside one other)  
-  - of the seven, four fail in the cloud's box with Lean too (no IPv6, no name server, root), one is the version of OpenSSL, and two are alike since the kernel remembers what Lean's does (`structuralNamedF`) and counts its steps as Lean's does (`kernel_maxheartbeats`; of 227 theorems 161 take the same number to the step, all others within 2.2%, `probes/kernel/heartbeats.lean`); so is `file_read_overflow`  
+  - all of `tests/elab`, `elab_fail`, `elab_bench`, `server_interactive`, `compile` and `compile_bench` in the cloud (`notes/cloud/results/read-*.md`): of 3749 files 3733 alike, 5 differ, 10 are left out as Lean leaves them out, 1 is not made for want of the box's memory (`link_lake`, alike when run by itself)  
+  - of the five, four fail in the cloud's box with Lean too (no IPv6, no name server, root), and one is the version of OpenSSL, of which wean has none  
+  - the kernel counts its steps as Lean's does: of 227 theorems 161 take the same number to the step, all others within 2.2% (`probes/kernel/heartbeats.lean`)  
+  - its command line answers wrong switches and files as Lean's (`test/backend/command.sh`)  
+  - a single object holds at most 2 GB, all of a program 4 GB, for addresses have 32 bits; what needs more ends the program  
 - **Module files**: `lean -o`, `--incr-save` and `--incr-load` work; wean writes and reads Lean's files (`Runtime/Compact.lean`, `Region.lean`), byte for byte as Lean, given the options of its release (`COMPILING` in test/backend/compare.sh), but in one case: equal big numbers of a proof may lie in the file once where Lean has them twice, which `compare.sh` calls `same-content` (test/backend/same_content.py). Of the library's 2512 modules 2507 are byte for byte Lean's, 4 of the same content, and one (`Lean.Elab.App`) differs from the release's file as the file that the installed `lean` makes does.  
 - **Interpreted code** takes 1.7 times Lean's time (`probes/interpret/calls.lean`), type checking 2.5 to 3.8 times.  
 - Next: the kernel's speed; dynamic libraries; compiled code for a file's own functions.  
