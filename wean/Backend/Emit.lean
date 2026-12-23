@@ -40,11 +40,31 @@ def Part.label : Part → String
   | .missing name => s!"missing {name}"
   | .start => "start"
 
+/-- What may put its body in the place of a call: most of a small function would be the call. -/
+inductive Openness where
+  /-- Nothing: within such a body all calls stay calls. -/
+  | nothing
+  /-- The functions of the runtime that are marked `@[inline]`: Lean's compiler does not see them behind an external
+  declaration. -/
+  | marked
+  /-- All small functions too. -/
+  | small
+  deriving BEq, Inhabited
+
+/-- What may be opened within the body of what was opened. -/
+def Openness.within : Openness → Openness
+  | .small => .marked
+  | .marked | .nothing => .nothing
+
+/-- The parts of a body up to which a function is small. -/
+def mostParts := 12
+/-- A function that has so many locals already opens no small ones any more: engines take no function of more than 50000. -/
+def fullLocals := 10000
+
 /-- What a declaration's use becomes. -/
 inductive Callee where
-  /-- A function of the runtime that is marked `@[inline]` has its body put in the place of the call where that can be:
-  Lean's compiler does not see it behind an external declaration. -/
-  | function (index : Nat) (opened : Option Decl := none)
+  /-- A function, with its declaration if its body can stand in the place of the call. -/
+  | function (index : Nat) (opened : Option (Openness × Decl) := none)
   | inline (pattern : Pattern)
   | constant
   deriving Inhabited
@@ -220,6 +240,36 @@ def literalOf : Decl → Option Instruction
     | _ => none
   | _ => none
 
+/-- How many parts a body has: a value with fields has as many, and a count of owners is a load, a test and a store. -/
+partial def partsOf : FnBody → Nat
+  | .vdecl _ _ value rest => partsOfValue value + partsOf rest
+  | .jdecl _ _ body rest => partsOf body + partsOf rest
+  | .case _ _ _ alternatives => alternatives.foldl (init := 1) fun parts alternative => parts + partsOf alternative.body
+  | .inc (b := rest) .. | .dec (b := rest) .. => 3 + partsOf rest
+  | .set (b := rest) .. | .setTag (b := rest) .. | .uset (b := rest) .. | .sset (b := rest) .. | .del (b := rest) .. =>
+    1 + partsOf rest
+  | .ret _ | .jmp .. | .unreachable => 0
+where
+  partsOfValue : IR.Expr → Nat
+    | .ctor _ fields | .reuse _ _ _ fields | .pap _ fields | .ap _ fields => 2 + fields.size
+    | .reset count _ => 3 + 3 * count
+    | _ => 1
+
+/-- Whether a body calls the function that it is of. -/
+partial def calls (name : Name) : FnBody → Bool
+  | .vdecl _ _ value rest => (match value with | .fap other _ => other == name | _ => false) || calls name rest
+  | .jdecl _ _ body rest => calls name body || calls name rest
+  | .case _ _ _ alternatives => alternatives.any (calls name ·.body)
+  | .set (b := rest) .. | .setTag (b := rest) .. | .uset (b := rest) .. | .sset (b := rest) .. | .del (b := rest) ..
+  | .inc (b := rest) .. | .dec (b := rest) .. => calls name rest
+  | .ret _ | .jmp .. | .unreachable => false
+
+/-- A small function that does not call itself; what is marked `@[noinline]` stays a call. -/
+def smallOf (declaration : Decl) : Emitter (Option (Openness × Decl)) := do
+  let .fdecl (f := name) (body := body) .. := declaration | return none
+  if partsOf body > mostParts || calls name body || Compiler.hasNoInlineAttribute (← read).env name then return none
+  return some (.small, declaration)
+
 /-- The function exported under a name, if it is marked to stand in the place of its calls. -/
 def inlineOf (symbol : String) : Emitter (Option Decl) := do
   let { env, exports, .. } ← read
@@ -234,7 +284,7 @@ partial def calleeOf (name : Name) : Emitter Callee := do
     if let some literal := literalOf declaration then
       return .inline { words := #[.instruction literal], gives := true }
     if declaration.params.isEmpty then return .constant
-    return .function (← partIndexOf (.body name))
+    return .function (← partIndexOf (.body name)) (← smallOf declaration)
   | .extern (ext := ext) .. =>
     match externalForm ext with
     | some (.inline _ text) =>
@@ -249,7 +299,7 @@ partial def calleeOf (name : Name) : Emitter Callee := do
       | some provider =>
         sameSignature declaration (← declarationOf provider)
         match ← calleeOf provider with
-        | .function index _ => return .function index (← inlineOf symbol)
+        | .function index small => return .function index (((← inlineOf symbol).map (.marked, ·)) <|> small)
         | callee => return callee
       | none =>
         match (← get).importIndex[foreignKey symbol]? with
@@ -359,10 +409,12 @@ structure Goal where
 
 /-- The function being written, and its parameters. -/
 structure Self where
+  /-- Whether this is the whole function, not a body in the place of a call. -/
+  isWhole : Bool := true
   name : Name
   params : Array Param
-  /-- Whether its body stands in the place of a call. -/
-  isOpened : Bool := false
+  /-- What may be opened within its body. -/
+  opens : Openness := .nothing
   /-- None if its value is that of the whole function. -/
   goal : Option Goal := none
 
@@ -608,7 +660,7 @@ def lastCall (x : VarId) (value : IR.Expr) (rest : FnBody) (depth : Nat) : Body 
   unless ← isLast x rest do return none
   match value with
   | .fap name given =>
-    if name == (← read).name && !(← read).isOpened then
+    if name == (← read).name && (← read).isWhole then
       let params := (← read).params
       return some <| (← argumentsFor params given) ++ (← assignAll params) ++ #[.jump (depth - 1)]
     let (.function index _, given) ← fullCall name given | return none
@@ -619,12 +671,19 @@ def lastCall (x : VarId) (value : IR.Expr) (rest : FnBody) (depth : Nat) : Body 
     return some <| code.pop.push (.returnCall index)
   | _ => return none
 
-/-- The function whose body goes in the place of its call, and the arguments. Within such a body all calls stay calls. -/
-def openedCall (value : IR.Expr) : Body (Option (Decl × Code)) := do
+/-- Whether what may be opened from this openness on is opened at this place. -/
+def opensHere (wanted : Openness) : Body Bool := do
+  match (← read).opens, wanted with
+  | .small, .small => return (← get).locals.size < fullLocals
+  | .small, _ => return true
+  | here, _ => return here == wanted
+
+/-- The function whose body goes in the place of its call, and the arguments. -/
+def openedCall (value : IR.Expr) : Body (Option (Openness × Decl × Code)) := do
   let .fap name given := value | return none
-  if (← read).isOpened then return none
-  let (.function _ (some called), given) ← fullCall name given | return none
-  return some (called, given)
+  if (← read).opens == .nothing then return none
+  let (.function _ (some (openness, called)), given) ← fullCall name given | return none
+  return if ← opensHere openness then some (openness, called, given) else none
 
 /-- Makes the arguments of a call the parameters of its body: an argument stays where it is, for nobody changes it
 meanwhile. -/
@@ -644,10 +703,10 @@ def takeArguments (params : Array Param) (given : Code) : Body Code := do
 /-- The code of a body, after `done`. `depth` counts the blocks around it: a label is named by how many lie between. -/
 partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
   | .vdecl x type value rest => do
-    if let some (called, given) ← openedCall value then
-      if ← isLast x rest then return done ++ (← opened depth called given none)
+    if let some (openness, called, given) ← openedCall value then
+      if ← isLast x rest then return done ++ (← opened depth openness called given none)
       if let place@(some _) ← declare x type then
-        let inside ← opened (depth + 1) called given (some { depth, place })
+        let inside ← opened (depth + 1) openness called given (some { depth, place })
         return ← codeOf depth (done.push (.block none inside)) rest
     if let some call ← lastCall x value rest depth then return done ++ call
     match ← declare x type with
@@ -688,18 +747,18 @@ partial def codeOf (depth : Nat) (done : Code) : FnBody → Body Code
       ++ #[.jump (depth - 1 - target.depth)]
   | .unreachable => return done.push (named "unreachable")
 where
-  opened (depth : Nat) (called : Decl) (given : Code) (goal : Option Goal) : Body Code := do
+  opened (depth : Nat) (openness : Openness) (called : Decl) (given : Code) (goal : Option Goal) : Body Code := do
     let .fdecl (f := name) (xs := params) (body := body) .. := called | refuse s!"{called.name} has no body"
     let { places, joins, .. } ← get
     let start ← takeArguments params given
-    let code ← withReader (fun _ => { name, params, isOpened := true, goal }) <| codeOf depth start body
+    let code ← withReader (fun _ => { name, params, isWhole := false, opens := openness.within, goal }) <| codeOf depth start body
     modify fun state => { state with places, joins }
     return code
   /-- An action of the runtime on an object's count. -/
   counting (depth : Nat) (symbol : String) (given : Code) : Body Code := do
-    if !(← read).isOpened then
+    if ← opensHere .marked then
       if let some called ← inlineOf symbol then
-        return #[.block none (← opened (depth + 1) called given (some { depth, place := none }))]
+        return #[.block none (← opened (depth + 1) .marked called given (some { depth, place := none }))]
     action symbol given
   /-- The last alternative is taken for every other tag. -/
   choice (depth : Nat) (done tag : Code) (alternatives : Array Alt) : Body Code := do
@@ -727,7 +786,7 @@ def functionWith (type : FunctionType) (self : Self) (body : Body Code) : Emitte
   let write : Body Code := do
     self.params.forM fun param => discard <| declare param.x param.ty
     body
-  let (body, state) ← (write.run self).run { locals := #[] }
+  let (body, state) ← (write.run { self with opens := .small }).run { locals := #[] }
   return { type := ← typeIndexOf type, locals := state.locals.extract type.params.size, body }
 
 def bodyOf (name : Name) : Emitter Function := do
