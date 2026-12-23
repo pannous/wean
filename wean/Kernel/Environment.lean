@@ -132,7 +132,7 @@ added to the context, in their order, when a term names them. -/
 structure Writing where
   known : Array Expr := #[]
   context : LocalContext := {}
-  expressions : Std.HashMap Nat Expr := {}
+  expressions : Std.HashMap UInt64 Expr := {}
 
 abbrev WritingM := StateT Writing KernelM
 
@@ -154,7 +154,7 @@ def writtenManner : Manner → BinderInfo
   | .byInstance => .instImplicit
 
 /-- The places of the locals a term holds, and of those their types and values hold. -/
-partial def placesIn (term : Term) (found : Std.TreeSet Nat) : StateT (Std.HashSet Nat) KernelM (Std.TreeSet Nat) := do
+partial def placesIn (term : Term) (found : Std.TreeSet Nat) : StateT (Std.HashSet UInt64) KernelM (Std.TreeSet Nat) := do
   if !term.holdsFree || (← get).contains term.number then return found
   modify (·.insert term.number)
   if let .free place := term.form then
@@ -199,7 +199,7 @@ where
 
 /-- The locals these terms hold, and those the checker is inside, in the context, the outer ones first. -/
 def writtenLocals (terms : List Term) : WritingM Unit := do
-  let around ← (← getThe State).checker.scope.mapM fun place => make (.free place)
+  let around ← (← getThe State).scope.mapM fun place => make (.free place)
   let places ← ((around ++ terms).foldlM (fun found term => placesIn term found) {}).run' {}
   for place in places do discard <| written (← make (.free place))
 
@@ -265,10 +265,8 @@ unsafe def outsideOf (env : Environment) (limits : Limits) : Outside :=
     compiled := { truth := codeValue Bool env, number := codeValue Nat env }
     diagnoses := env.isDiagnosticsEnabled }
   { outside with
-    ends? := fun step =>
-      if limits.cancelled.any fun token => unsafeBaseIO token.isSet then some .interrupted
-      else if limits.mostSteps != 0 && step > limits.mostSteps then some .steps
-      else none
+    isInterrupted := fun _ => limits.cancelled.any fun token => unsafeBaseIO token.isSet
+    mostSteps := if limits.mostSteps == 0 then none else some limits.mostSteps
     deepest := if limits.mostDepth == 0 then outside.deepest else min outside.deepest (limits.mostDepth * depthFactor) }
 
 /-- What is wrong, as Lean says it. -/

@@ -19,27 +19,36 @@ inductive Step where
   | stuck (left right : Term)
   deriving Inhabited
 
+/-- The steps from one question whether the answer is still wanted to the next. -/
+def stepsPerQuestion := 64
+
 /-- A step, Lean's kernel's heartbeat: a type asked for, a head to be reduced, two terms to be compared. What is known already
 counts too (`check_system` in lean/src/kernel/type_checker.cpp). -/
 def beat (steps := 1) : KernelM Unit := do
-  let made := (← get).findings.steps + steps
-  if let some why := (← read).ends? made then giveUp why
-  modify fun state => { state with findings := { state.findings with steps := made } }
+  let before := (← get).steps
+  let made := before + steps
+  if (← read).mostSteps.any (made > ·) then giveUp .steps
+  -- the first step asks too
+  let asked (steps : Nat) := (steps + stepsPerQuestion - 1) / stepsPerQuestion
+  if asked before != asked made && (← read).isInterrupted () then giveUp .interrupted
+  modify ({ · with steps := made })
 
 /-- A call the checker makes of itself. -/
 @[inline] def deeper (call : KernelM α) : KernelM α := do
-  let { depth, scope, .. } := (← get).checker
+  let { depth, scope, .. } ← get
   if depth ≥ (← read).deepest then giveUp .depth
-  modifyChecker ({ · with depth := depth + 1 })
+  modify ({ · with depth := depth + 1 })
   let made ← call
-  modifyChecker ({ · with depth, scope })
+  modify ({ · with depth, scope })
   return made
 
 def modifyFindings (change : Findings → Findings) : KernelM Unit := modify fun state =>
   { state with findings := change state.findings }
 
 /-- Two terms in the order of their numbers, as sameness has no direction. -/
-def pairOf (left right : Term) : Term × Term := if left.number < right.number then (left, right) else (right, left)
+@[inline] def pairOf (left right : Term) : Term × Term :=
+  let inOrder := left.number < right.number
+  (if inOrder then left else right, if inOrder then right else left)
 
 def checkLevel (level : Level) : KernelM Unit := do
   let some declared := (← get).checker.declaredLevels | return
@@ -108,18 +117,20 @@ def stepsToLambda := 2
 def putInPlace (value : Term) (items : Array Term) : KernelM (Term × Nat) :=
   return (← filledOrApplied value items, if value.isLambda && !items.isEmpty then stepsToLambda else 0)
 
+/-- The head's value, or its rule for the constructor of this name, with the head's levels: made once. -/
+@[inline] def leveledOnce (head : Term) (name : Name) (make : KernelM Term) : KernelM Term := do
+  if let some known := (← get).findings.leveled.value? (head, name) then return known
+  let made ← make
+  modifyFindings fun findings => { findings with leveled := findings.leveled.add ((head, name), made) }
+  return made
+
 /-- The head's definition unfolded, and the steps of Lean's kernel to there. -/
 def unfolded? (term : Term) : KernelM (Option (Term × Nat)) := do
   let some (constant, _) ← unfoldable? term | return none
   let head := term.head
   let .constant _ levels := head.form | return none
   recordUnfolding head
-  let value ← match (← get).findings.unfolded.value? head with
-    | some known => pure known
-    | none =>
-      let made ← constant.withLevels (← valueOf constant) levels
-      modifyFindings fun findings => { findings with unfolded := findings.unfolded.add (head, made) }
-      pure made
+  let value ← leveledOnce head constant.name do constant.withLevels (← valueOf constant) levels
   putInPlace value term.arguments
 
 /-- A lambda applied, reduced where that only drops arguments or picks one. -/
@@ -361,7 +372,7 @@ partial def recursionStep (head : Term) (items : Array Term) : KernelM (Option (
   if hasQuotients && name == `Quot.ind then return ← quotientStep items 4
   let some constant := ← constant? name | return none
   let .recursor recursor := constant.form | return none
-  recursorStep constant levels recursor items
+  recursorStep head constant levels recursor items
 
 /-- `major`: the place of the quotient's value among the arguments. -/
 partial def quotientStep (items : Array Term) (major : Nat) : KernelM (Option (Term × Nat)) := do
@@ -372,7 +383,7 @@ partial def quotientStep (items : Array Term) (major : Nat) : KernelM (Option (T
   unless made.head.isConstantNamed `Quot.mk && made.argumentCount == 3 do return none
   return some (← applied (← apply items[functionPlace]! represented) items (major + 1), 0)
 
-partial def recursorStep (constant : Constant) (levels : List Level) (recursor : Recursor) (items : Array Term) :
+partial def recursorStep (head : Term) (constant : Constant) (levels : List Level) (recursor : Recursor) (items : Array Term) :
     KernelM (Option (Term × Nat)) := do
   let some major := items[recursor.majorPlace]? | return none
   let major ← if recursor.byTypeAlone then constructorByType major recursor else pure major
@@ -385,7 +396,7 @@ partial def recursorStep (constant : Constant) (levels : List Level) (recursor :
   let some rule := recursor.rules.find? (·.constructor == constructor) | return none
   let given := major.arguments
   if rule.fields > given.size || levels.length != constant.parameters.length then return none
-  let value ← constant.withLevels rule.value levels
+  let value ← leveledOnce head constructor (constant.withLevels rule.value levels)
   let before := items.extract 0 (recursor.parameters + recursor.motives + recursor.minors)
   let fields := given.extract (given.size - rule.fields) given.size
   putInPlace value (before ++ fields ++ items.extract (recursor.majorPlace + 1) items.size)

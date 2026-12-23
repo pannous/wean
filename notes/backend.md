@@ -15,6 +15,7 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 - **No argument for what does not exist**: `void` and `erased` parameters are not passed; reading one gives `box(0)`.  
 - **A closure's function takes the address of its arguments**, reads them all and calls on. As nothing runs between writing and reading, one fixed buffer serves every call.  
 - **Control flow is structured**: a join point is a block whose end is its body; `case` is `if` or `br_table`; a call in tail position is `return_call`, so no chain of tail calls grows the stack.  
+- **A small function has its body in the place of its calls** (`mostParts`, `smallOf` in `Backend/Emit.lean`), if it does not call itself and is not marked `@[noinline]`; in that body only functions of the runtime marked `@[inline]` are opened again. An engine takes at most 50000 locals in a function, so one that has `fullLocals` already keeps its calls.  
 - **Text literals** are static data with the count 0, which marks a lasting object.  
 - **External functions**: `@[extern "name"]` means the declaration with `@[export name]`, in the runtime or in Lean's own source. A name nobody provides is listed when building, and calling it stops the program with that name.  
 
@@ -51,8 +52,19 @@ declarations of all modules (Lean.IR.Decl) → what `main` reaches → WebAssemb
 - **The interpreter counts no owners of code**: the environment holds the declarations and the session its symbols, so both are lent by their places (`walkAt`, `callSymbolAt` in `Runtime/Interpreter.lean`: the same functions, declared once more with an address in place of an object). `Session.walk` goes along one line of a body and gives the place where it goes on, so a jump needs no stack. A call finds its symbol by the place of the name. `probes/interpret/calls.lean` measures it.  
 - **Two widths**: addresses have 32 bits, `USize` and `ISize` 64, as everywhere Lean's files were made: `System.Platform.numBits` is 64 for programs and proofs alike. An `i64` that becomes an address loses its upper half only where the number was checked or is known to be an index within an array.  
 - **A number typed as always small** (below 2^63) may be an object here, from 2^30 on. Such an object is made once and lasts, for nothing counts it.  
-- **`@[inline]` on a function of the runtime** puts its body in place of the call in the emitted code. In that body all calls stay calls.  
+- **`@[inline]` on a function of the runtime** puts its body in place of the call in the emitted code, however large. In that body all calls stay calls.  
 
 ## Measure  
 
 Lean's programs in `lean/tests/compile*`: how many give the output that Lean expects.  
+
+## The kernel's speed  
+
+The checker asks in Lean's order and counts Lean's steps; what may differ is the cost of a term made, found and forgotten.  
+
+- **A search needs no key**: `Table.slotWhere` takes a hash and a condition, so no pair is made to look one up.  
+- **A form is made only where the term is new** (`makeInline`): where its kind is known, as for an application, its parts are hashed and compared before anything is allocated.  
+- **A walk skips what it cannot change** (`touched` in `replaced`), and remembers only parts of more than `mostRemade` parts. Each term knows its `size` for that.  
+- **The levels of a head are filled in once** (`leveledOnce`), in the values of definitions and in the rules of recursors.  
+- **Continuations must not be shared by branches in a specialized walk**: Lean's compiler makes closures of them, which cost more than the call that was saved. The names ending in `_lam_` in the `.wasm` show it.  
+- To measure: instructions retired with and without `-Ddebug.skipKernelTC=true`, on both sides. Lean's kernel has no names in a sample of its own program.  

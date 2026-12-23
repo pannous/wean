@@ -20,8 +20,8 @@ unsafe def elaboratorAdds (env : Lean.Environment) (declaration : Declaration) (
     (limits : Kernel.Limits := {}) : Except Exception Lean.Environment :=
   return withAdded env (← Kernel.added (ofElaborator env) declaration checked limits) declaration
 
-/-- The objects this kernel makes where Lean's makes one: 7 to 10. -/
-def objectsPerHeartbeat := 8
+/-- The objects this kernel makes where Lean's makes one: 6 to 10. -/
+def objectsPerHeartbeat := 7
 
 /-- The kernel's work counts for who asks, as Lean's kernel's does. -/
 @[noinline] def kernelWork {α : Type} (answer : Unit → BaseIO α) : BaseIO α :=

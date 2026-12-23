@@ -167,9 +167,6 @@ while a function on numerals is compared with its own definition. `declaredLevel
 structure Checker where
   safety : Safety := .safe
   locals : Array Local := #[]
-  /-- The places of the locals the checker is inside at the moment, the inner ones first. -/
-  scope : List Nat := []
-  depth : Nat := 0
   eager : Bool := false
   computes : Bool := true
   declaredLevels : Option (List Name) := none
@@ -182,20 +179,29 @@ structure Findings where
   checked : Map Term Term := {}
   heads : Map Term Term := {}
   normals : Map Term Term := {}
-  unfolded : Map Term Term := {}
+  /-- A constant's value, or a recursor's rule for a constructor, with the levels of a head: by the head and the name of the
+  constant or constructor. -/
+  leveled : Map (Term × Name) Term := {}
   samePairs : Set (Term × Term) := {}
   differentPairs : Set (Term × Term) := {}
-  steps : Nat := 0
+
+/-- What a walk made of a part, known by its dress, at a depth. -/
+structure Replacement where
+  dress : UInt64
+  depth : Nat
+  made : Term
+
+instance : Keyed Replacement (UInt64 × Nat) := ⟨fun { dress, depth, .. } => (dress, depth)⟩
 
 /-- `made`: how many terms were ever made; a number is not given twice, though terms are forgotten. `held`: how many of
 them stay, up to the last one a constant consists of. `unsettled`: the constants declared without a
 verdict; what uses one gets none either. -/
 structure State where
   terms : Table Term := {}
-  made : Nat := 0
-  held : Nat := 0
+  made : UInt64 := 0
+  held : UInt64 := 0
   /-- What the walk under way made of each part at each depth (Substitute.lean). -/
-  replacements : Map (Nat × Nat) Term := {}
+  replacements : Table Replacement := {}
   constants : Table Constant := {}
   /-- The constants found outside. -/
   found : Table Constant := {}
@@ -206,7 +212,13 @@ structure State where
   unsettled : Set Name := {}
   hasQuotients : Bool := false
   checker : Checker := {}
+  /-- The places of the locals the checker is inside at the moment, the inner ones first. -/
+  scope : List Nat := []
+  /-- How deep the checker has called itself. -/
+  depth : Nat := 0
   findings : Findings := {}
+  /-- The steps taken since the findings were forgotten. -/
+  steps : Nat := 0
   /-- The constants unfolded so far, if `Outside.diagnoses`. -/
   unfoldings : Array Name := #[]
 
@@ -226,8 +238,9 @@ structure Outside where
   value? : Name → EStateM Stop State (Option Term) := fun _ => pure none
   compiled : Compiled := {}
   deepest : Nat := 40000
-  /-- Asked at each step, whose number it is given, whether to give up there. -/
-  ends? : Nat → Option Limit := fun step => if step ≥ mostSteps then some .steps else none
+  mostSteps : Option Nat := some Kernel.mostSteps
+  /-- Whether the answer is wanted no more, asked now and then. -/
+  isInterrupted : Unit → Bool := fun _ => false
   /-- Whether the constants unfolded are to be told. -/
   diagnoses : Bool := false
 
@@ -239,9 +252,9 @@ def giveUp (why : Limit) : KernelM α := throw (.gaveUp why)
 
 /-! ### Terms made -/
 
-def make (form : Form Term) : KernelM Term := modifyGet fun state =>
-  let state := { state with terms := state.terms.withRoom }
-  let slot := state.terms.slotOf form
+/-- To be inlined where the kind of the form is known: then the form is made only where there is no such term. -/
+@[inline] def makeInline (form : Form Term) : KernelM Term := modifyGet fun state =>
+  let slot := state.terms.slotWhere form.code fun term => form.isSameAs term.form
   match state.terms.recordAt? slot with
   | some term =>
     if form.isDressedAs term.form then (term, state) else
@@ -250,14 +263,17 @@ def make (form : Form Term) : KernelM Term := modifyGet fun state =>
     let term := form.numbered state.made
     (term, { state with terms := state.terms.addAt slot term, made := state.made + 1 })
 
-def hold (term : Term) : KernelM Unit := modify fun state => { state with held := Nat.max state.held (term.number + 1) }
+def make (form : Form Term) : KernelM Term := makeInline form
+def apply (function argument : Term) : KernelM Term := makeInline (.apply function argument)
+
+def hold (term : Term) : KernelM Unit := modify fun state => { state with held := max state.held (term.number + 1) }
 
 /-- Holds every term made so far, and gives their count. -/
-def holdTerms : KernelM Nat := modifyGet fun state => (state.made, { state with held := state.made })
+def holdTerms : KernelM UInt64 := modifyGet fun state => (state.made, { state with held := state.made })
 
 /-- A function of its own, not to be inlined: a test that reads `held` from the state would keep the whole state, and the
 table be copied. -/
-@[noinline] def termsUpTo (held : Nat) (terms : Table Term) : Table Term := terms.withdrawn (·.number ≥ held)
+@[noinline] def termsUpTo (held : UInt64) (terms : Table Term) : Table Term := terms.withdrawn (·.number ≥ held)
 
 /-- Forgets the terms made after the last one held. -/
 def forgetTerms : KernelM Unit := modify fun state => { state with terms := termsUpTo state.held state.terms }
@@ -265,7 +281,6 @@ def forgetTerms : KernelM Unit := modify fun state => { state with terms := term
 /-- The constant without levels. -/
 def plain (name : Name) : KernelM Term := make (.constant name [])
 def natural (value : Nat) : KernelM Term := make (.natural value)
-def apply (function argument : Term) : KernelM Term := make (.apply function argument)
 /-- The function applied to the items, or to those from `start` up to `stop`. -/
 def applied (function : Term) (items : Array Term) (start := 0) (stop := items.size) : KernelM Term :=
   items.foldlM apply function start stop
@@ -335,11 +350,11 @@ def refuseTwice (name : Name) : KernelM Unit := do
 def modifyChecker (change : Checker → Checker) : KernelM Unit := modify fun state =>
   { state with checker := change state.checker }
 
-def forgetFindings : KernelM Unit := modify ({ · with findings := {} })
+def forgetFindings : KernelM Unit := modify ({ · with findings := {}, steps := 0 })
 
 /-- A checker that remembers nothing, for a declaration of this safety. -/
 def newChecker (safety : Safety := .safe) : KernelM Unit := do
-  modifyChecker fun _ => { safety }
+  modify ({ · with checker := { safety }, scope := [], depth := 0 })
   forgetFindings
 
 /-- The constants whose parameters are of the kernel's own making from here on. -/
@@ -349,14 +364,14 @@ def addLocal (added : Local) : KernelM Term := do
   modifyChecker fun checker => { checker with locals := checker.locals.push added }
   -- counted in the new state: read from the old one, that would be kept, and its locals copied to grow
   let place := (← get).checker.locals.size - 1
-  modifyChecker fun checker => { checker with scope := place :: checker.scope }
+  modify fun state => { state with scope := place :: state.scope }
   make (.free place)
 
 /-- Opens locals that a later refusal is not about. -/
 def aside (act : KernelM α) : KernelM α := do
-  let { scope, .. } := (← get).checker
+  let { scope, .. } ← get
   let made ← act
-  modifyChecker ({ · with scope })
+  modify ({ · with scope })
   return made
 
 def newLocal (type : Term) (label : Label := {}) (value : Option Term := none) : KernelM Term :=

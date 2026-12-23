@@ -53,24 +53,29 @@ inductive Form (τ : Type) where
   | marked (mark : Mark) (term : τ)
 
 /-- `loose`: how many binders around it its loose variables reach. Terms that differ in their labels and marks have the same number,
-each its own `dress`. -/
+each its own `dress`. `size`: how many parts it has, a shared one as often as it stands there, counted up to `mostCounted`. -/
 structure Term where
-  number : Nat
-  dress : Nat
+  number : UInt64
+  dress : UInt64
+  size : UInt32
   loose : Nat
   holdsFree : Bool
   holdsParameter : Bool
   form : Form Term
 
-instance : Inhabited Term := ⟨{ number := 0, dress := 0, loose := 0, holdsFree := false, holdsParameter := false, form := .sort .zero }⟩
+instance : Inhabited Term := ⟨{ number := 0, dress := 0, size := 1, loose := 0, holdsFree := false, holdsParameter := false, form := .sort .zero }⟩
 instance : BEq Term := ⟨fun left right => left.number == right.number⟩
-instance : Hashable Term := ⟨fun term => hash term.number⟩
+instance : Hashable Term := ⟨Term.number⟩
 instance : Keyed Term (Form Term) := ⟨Term.form⟩
+
+def mostCounted : UInt32 := 1000
+/-- Whether it holds no term. -/
+@[inline] def Term.isLeaf (term : Term) : Bool := term.size == 1
 
 namespace Form
 
 /-- Asked for every term that is made: the parts are the same exactly when their numbers are. -/
-def isSameAs (form other : Form Term) : Bool :=
+@[inline] def isSameAs (form other : Form Term) : Bool :=
   match form, other with
   | apply one two, apply one' two' => one == one' && two == two'
   | bound index, bound index' => index == index'
@@ -87,7 +92,7 @@ def isSameAs (form other : Form Term) : Bool :=
 
 /-- Forms of different kinds may have the same: what tells most of them apart are the numbers. These are mixed, as a sum of
 multiples would give forms whose numbers differ in step (f 1, g 2, h 3) slots in a row (Table.lean `firstSlot`). -/
-def code (form : Form Term) : UInt64 :=
+@[inline] def code (form : Form Term) : UInt64 :=
   match form with
   | apply function argument => mixHash (hash function) (hash argument)
   | bound index => mixHash 1 (hash index)
@@ -124,12 +129,8 @@ instance : Hashable (Form Term) := ⟨code⟩
   | marked mark term => return marked mark (← change term 0)
   | bound _ | free _ | sort _ | constant .. | natural _ | text _ => return form
 
-def isLeaf (form : Form τ) : Bool := form.fold true fun _ _ _ => false
-/-- Whether nothing that it holds holds a term again. -/
-def isFlat (form : Form Term) : Bool := form.fold true fun flat part _ => flat && part.form.isLeaf
-
 /-- Whether two equal forms have the same labels and marks too, down to their leaves. -/
-def isDressedAs (form other : Form Term) : Bool :=
+@[inline] def isDressedAs (form other : Form Term) : Bool :=
   let same (one other : Term) := one.dress == other.dress
   let named (one other : Label) := one.name == other.name && one.manner == other.manner
   match form, other with
@@ -142,9 +143,10 @@ def isDressedAs (form other : Form Term) : Bool :=
   | _, _ => true
 
 /-- The term of this form and number, the first of them. -/
-def numbered (form : Form Term) (number : Nat) : Term where
+@[inline] def numbered (form : Form Term) (number : UInt64) : Term where
   number
   dress := number
+  size := form.fold 1 fun size part _ => min mostCounted (size + part.size)
   loose := match form with
     | bound index => index + 1
     | _ => form.fold 0 fun reach part under => Nat.max reach (part.loose - under)
@@ -227,7 +229,7 @@ partial def holds (term : Term) (meets : Term → Bool) : Bool :=
 where
   search (term : Term) : StateM (Set Term) Bool := do
     if meets term then return true
-    if term.form.isLeaf || (← get).contains term then return false
+    if term.isLeaf || (← get).contains term then return false
     modify (·.including term)
     term.form.fold (pure false) fun found part _ => found <||> search part
 
