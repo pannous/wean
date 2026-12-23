@@ -1,6 +1,6 @@
 # read: tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench, part 1 of 3
 
-Commit a853803, Linux x86_64, 1250 of 1250 files, 2026-12-23 17:09:27.
+Commit 475a61d, Linux x86_64, 1250 of 1250 files, 2026-12-23 20:47:13.
 
 ```
 differs	lean/tests/elab/async_dns.lean	exit 1: 0a1,2 > async_dns.lean:65:0-65:5: error: unknown node or service (error code: 3008) > async_dns.lean:72:0-72:5: error: expected 'dns.google', got '8.8.8.8' 
@@ -19,10 +19,12 @@ Neither of the 2 files that are not alike differs because of wean: Lean's own bi
 | 1 | no name server is reached: `async_dns` | the box |
 | 1 | root may write a read-only file: `file_not_found` | the box |
 
+The 2 left out, `compile/dep_regions` and `elab_bench/bv_decide_mod`, are marked in Lean's suite as not to be compiled.
+
 ## The smallest reproducers
 
 There is none: Lean answers the same here.
 
 ## The box
 
-4 processors, 16087 MB, `RUNNERS=3`; 19 minutes for the part. `scripts/wasm.sh wean` before it took 10. The seed has no archive for Linux (404), as the note says. The checks of section 2 were first run at once and spoiled each other's `rows.tsv`; run again, each with its own `--results`, both said `1 alike`. Every step of the note worked as written.
+4 processors, 16087 MB, `RUNNERS=3`; 21 minutes for the part, 11 of them for `scripts/wasm.sh wean`, which `test/part.sh` runs again though the setup had just made the same command (12 minutes there). The seed has no archive for Linux (404), as the note says. The two checks of section 2 were run at once, each with its own `--results`; both said `1 alike`. Every step of the note worked as written.
