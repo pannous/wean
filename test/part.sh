@@ -32,6 +32,8 @@ job=$1 number=${2%/*} parts=${2#*/}
 shift 2
 # what is compared, and the folder of its source
 subject=kernel comparison=compare.sh
+# the kernel that wean's lean runs on, not the one it was built with
+export WEAN_KERNEL=$tree/wean
 case $job in kernel | twins) areas=("${KERNEL_AREAS[@]}") ;; parser) subject=parser areas=("${PARSER_AREAS[@]}") ;; read) subject=backend areas=("${READ_AREAS[@]}") ;; library) subject=backend areas=("${LIBRARY_AREAS[@]}") ;; lake) subject=backend areas=("${LAKE_AREAS[@]}") ;; script) subject=backend areas=("${SCRIPT_AREAS[@]}") ;; package) subject=backend comparison=packages.sh areas=("${PACKAGE_AREAS[@]}") ;; *) usage ;; esac
 [[ $number =~ ^[1-9][0-9]*$ && $parts =~ ^[1-9][0-9]*$ && $number -le $parts ]] || usage
 [ $# -eq 0 ] || areas=("$@")

@@ -75,13 +75,13 @@ A step that fails is not worked round: end with its command and its last 30 line
 
 ## 2. Are the answers sane?  
 
-Before `kernel` or `twins`. The last line must be `alike: 4854 declarations, 1 files`, with 0 at `WORST` and no other difference:  
+Before `kernel` or `twins`, wasmtime's C library as below for `read`, for they run wean's own kernel (`wean/Kernel`). The last line must be `alike: 4854 declarations, 1 files`, with 0 at `WORST` and no other difference:  
 
 ```bash
 . /etc/profile.d/wap-toolchain.sh
 bash test/kernel/test_compare.sh   # every line ✓
 bash test/kernel/oracle.sh export Init.Data.List.Basic >data/List.Basic.ndjson
-COMPARE_SECONDS=1200 bash test/kernel/compare.sh data/List.Basic.ndjson
+WEAN_KERNEL=wean COMPARE_SECONDS=1200 bash test/kernel/compare.sh data/List.Basic.ndjson
 ```
 
 Before `parser`. The last line must be `alike: 1 of 1 files whole, …`:  
@@ -93,7 +93,7 @@ bash test/parser/compare.sh --warm Init
 bash test/parser/compare.sh lean/src/Init/SizeOf.lean
 ```
 
-Before `read`, `library`, `lake`, `script` and `package`. First wasmtime's C library, on which wean's host is built (`host/host.c`):  
+Before `read`, `library`, `lake`, `script` and `package`. First, and for `kernel` and `twins` too, wasmtime's C library, on which wean's host is built (`host/host.c`):  
 
 ```bash
 mkdir -p data/host/wasmtime
