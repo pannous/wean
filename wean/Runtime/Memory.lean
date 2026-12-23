@@ -234,7 +234,8 @@ def free (x : Address) : BaseIO Unit := do
   store x 0
   freeAll x
 
-@[export lean_dec_ref]
+/-- In place, as all that counts: only the end of an object is worth a call. -/
+@[inline, export lean_dec_ref]
 def drop (x : Address) : BaseIO Unit := do
   let count ← load x
   guardCount count
@@ -245,7 +246,7 @@ def drop (x : Address) : BaseIO Unit := do
 def dropValue (x : Address) : BaseIO Unit := do
   unless isSmall x do drop x
 
-@[export lean_inc_ref_n]
+@[inline, export lean_inc_ref_n]
 def keepMany (x : Address) (more : Address) : BaseIO Unit := do
   let count ← load x
   guardCount count

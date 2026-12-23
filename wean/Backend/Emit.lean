@@ -934,9 +934,9 @@ def takeImports : Emitter Unit := do
         if let some declaration := (← read).declaration? name then
           if (foreignRefusal? declaration).isNone then foreignImportOf library symbol declaration
 
-partial def writeParts (done : Array Function) : Emitter (Array Function) := do
-  match (← get).parts[done.size]? with
-  | some part => writeParts (done.push (← partCode part))
+partial def writeParts (done : Functions := {}) : Emitter Functions := do
+  match (← get).parts[done.types.size]? with
+  | some part => writeParts (done.add (← partCode part))
   | none => return done
 
 def pageBytes : Nat := 0x10000
@@ -965,7 +965,7 @@ def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) (
       | none => pure #[]
     makeExternalsKnown ((entriesOf names externAttr).map (·.1))
     if whole then takeAllAsked
-    let functions ← writeParts #[]
+    let functions ← writeParts
     let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place))
     let modules ← tableOf (← modulesAsked)
     let state ← get
@@ -977,12 +977,12 @@ def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) (
       type := startType, locals := #[]
       body := #[constant dataAt, constant 0, constant data.size, .copyData, .call start] }
     return {
-      types := state.types, imports := state.imports, functions := functions.push first, elements := state.elements
+      types := state.types, imports := state.imports, functions := functions.add first, elements := state.elements
       pages := heap / pageBytes + 1
       globals := #[heap, known, modules].map landmark
-      exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.size⟩] ++ worker
+      exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.types.size⟩] ++ worker
       data
-      names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.size, "first") }
+      names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.types.size, "first") }
   let (module, state) ← (write.run (programOf names provided main foreign)).run {}
   return (module, state.missing)
 

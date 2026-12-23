@@ -79,6 +79,12 @@ structure Export where
   kind : ExportKind
   index : Nat
 
+/-- The types of functions, and their bodies as written by `Functions.add`: as bytes, for as instructions those of a large program
+take more memory than there is. -/
+structure Functions where
+  types : Array Nat := #[]
+  code : ByteArray := .empty
+
 /-- Where the first function stands in the table. Place 0 is empty: it means that there is no function, and a call of it traps. -/
 def firstElement : Nat := 1
 
@@ -87,7 +93,7 @@ instances of the module, so the data are passive: `Instruction.copyData` brings 
 structure Module where
   types : Array FunctionType := #[]
   imports : Array Import := #[]
-  functions : Array Function := #[]
+  functions : Functions := {}
   elements : Array Nat := #[]
   /-- Of the memory at the start. -/
   pages : Nat := 1
@@ -198,8 +204,12 @@ def locals (list : Array ValueType) : Writer Unit :=
     | none => #[(1, type)]
   vector runs fun (count, type) => do unsigned count; byte type.code
 
-def code (function : Function) : Writer Unit :=
+def bodyBytes (function : Function) : Writer Unit :=
   sized do locals function.locals; instructions function.body
+
+def Functions.add (functions : Functions) (function : Function) : Functions :=
+  let { types, code := written } := functions
+  { types := types.push function.type, code := ((bodyBytes function).run written).2 }
 
 inductive Section where
   | custom | type | import | function | table | memory | global | export | start | element | code | data | dataCount
@@ -227,7 +237,7 @@ def Module.write (module : Module) : Writer Unit := do
     unsigned (module.imports.size + 1)
     for entry in module.imports do text entry.module; text entry.name; byte ExportKind.function.code; unsigned entry.type
     text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.pages
-  writeSection .function <| vector module.functions (unsigned ·.type)
+  writeSection .function <| vector module.functions.types unsigned
   writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
   writeSection .global <| vector module.globals fun global => do
     byte global.type.code; byte global.mutable.toUInt8; instructions #[global.init]
@@ -235,7 +245,7 @@ def Module.write (module : Module) : Writer Unit := do
     text entry.name; byte entry.kind.code; unsigned entry.index
   writeSection .element do unsigned 1; unsigned 0; instructions #[.constI32 firstElement.toUInt32]; vector module.elements unsigned
   writeSection .dataCount <| unsigned 1
-  writeSection .code <| vector module.functions code
+  writeSection .code do unsigned module.functions.types.size; raw module.functions.code
   writeSection .data do unsigned 1; byte 1; unsigned module.data.size; raw module.data
   writeSection .custom do
     text "name"
