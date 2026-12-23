@@ -39,7 +39,7 @@ case $job in kernel | twins) areas=("${KERNEL_AREAS[@]}") ;; parser) subject=par
 [ $# -eq 0 ] || areas=("$@")
 name=$job-$(IFS=-; echo "${areas[*]//\//-}")-$number-of-$parts
 work=$tree/data/part/$name results=$tree/notes/cloud/results/$name.md
-source=$subject; [ "$subject" != backend ] || source=wean
+source=wean; [ "$subject" != parser ] || source=parser
 commit=$(git log -1 --format=%h -- "$source")
 [ -z "$(git status --porcelain -- "$source" test)" ] || { echo "part: $source/ or test/ is not as committed, so its results would name no commit" >&2; exit 2; }
 export COMPARE_SECONDS=$SECONDS_A_FILE SECONDS_EACH=$SECONDS_A_TEST

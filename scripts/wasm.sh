@@ -59,6 +59,9 @@ MAKE_OPTIONS='-DwarningAsError=true -Dinterpreter.prefer_native=false -Dpp.rawOn
 case $(uname) in Darwin) BUILDERS=4 ;; *) BUILDERS=$(nproc) ;; esac
 # the libraries of C's Lean, whose modules and functions every program of wean has
 LEAN_LIBRARIES=' Init Init_shared Std Lean Lake Lake_shared LeanIR Leanc LeanChecker leancpp leanmanifest leanrt leanshared leanshared_1 leanshared_2 '
+# those of them that programs load while they run
+LOADED_LIBRARIES='Init_shared Lake_shared leanshared leanshared_1 leanshared_2'
+case $(uname) in Darwin) SHARED=dylib ;; *) SHARED=so ;; esac
 # the first line of what stands for a module (wean/Runtime/Note.lean)
 NOTE='wean: a module of Lean'
 # where Lean's modules are, below lib/lean: wean's own once all are made. Whatever other lean is in PATH
@@ -251,7 +254,14 @@ makeLibrary() { # [<target of lake>…]
 		-e "s|^srcDir = \"lake\"|srcDir = \"$source/lake\"|" \
 		-e 's|^defaultFacets = .*|defaultFacets = ["leanArts"]|;/^weakLeanArgs = .*--plugin/d;s|\${[A-Z_]*}||g' "$source/lakefile.toml.in" >"$library/lakefile.toml"
 	(unset LEAN_PATH LEAN_SYSROOT; cd "$library" && LEAN_NUM_THREADS=$BUILDERS nice "$seed/bin/lake" build "$@")
-	[ $# -gt 0 ] || touch "$LIBRARY_DONE"
+	[ $# -eq 0 ] || return 0
+	makeLoaded
+	touch "$LIBRARY_DONE"
+}
+# lake gives lean these files; their names say what modules they stand for (wean/Runtime/Library.lean)
+makeLoaded() {
+	local name
+	for name in $LOADED_LIBRARIES; do echo "$NOTE" >"$library/lib/lean/lib$name.$SHARED"; done
 }
 wean() {
 	mkdir -p "$home/bin" "$tools/source"
