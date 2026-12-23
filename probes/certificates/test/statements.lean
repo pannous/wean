@@ -34,14 +34,15 @@ def called₂ : Prop := ∀ n, double n = 2 * n
 -- universes stand by their place
 def universes₁.{u, v} : Prop := ∀ (α : Type u) (β : Type v) (a : α) (b : β), (a, b).1 = a
 def universes₂.{v, u} : Prop := ∀ (α : Type v) (β : Type u) (a : α) (b : β), (a, b).1 = a
-def universes₃.{w, v, u} : Prop := ∀ (α : Type u) (β : Type v) (a : α) (b : β), (a, b).1 = a
+def universes₃.{v, u} : Prop := ∀ (α : Type u) (β : Type v) (a : α) (b : β), (a, b).1 = a
 def universes₄.{u} : Prop := ∀ (α : Type u) (β : Type u) (a : α) (b : β), (a, b).1 = a
 #same universes₁ universes₂
 #same universes₁ universes₃
 #differ universes₁ universes₄
 -- but a definition is given its universes by their places
-def first.{u, v} : Type (max u v + 1) := PUnit.{v + 1} → Type u
-def second.{v, u} : Type (max u v + 1) := PUnit.{v + 1} → Type u
+set_option linter.checkUnivs false
+def first.{u, v} : Type (max u v) := Unit → PUnit.{u + 1} × PUnit.{v + 1} × ULift.{u} Nat
+def second.{v, u} : Type (max u v) := Unit → PUnit.{u + 1} × PUnit.{v + 1} × ULift.{u} Nat
 def given₁ : Prop := ∀ x : first.{0, 1}, x = x
 def given₂ : Prop := ∀ x : second.{0, 1}, x = x
 def given₃ : Prop := ∀ x : second.{1, 0}, x = x
@@ -179,23 +180,27 @@ run_cmd
     | none => find
   if let .ok _ := asked (public_ ``twice .defn) ``called₁ then fail "a hidden body goes unseen"
   unless (asked (public_ ``small₁ .thm) ``proofs₁).toOption == (asked find ``proofs₁).toOption do fail "a theorem in the public view is another"
+  -- a universe that is declared and not used is none of the statement's
+  let some (.defnInfo d) := find.find ``universes₁ | fail "no universes₁"
+  unless (ask find (statementFingerprint (`w :: d.levelParams) d.value).run).toOption == (asked find ``universes₁).toOption do fail "an unused universe counts"
   -- shared in memory or not, it is one term
   let n := mkNatLit 7
   let shared := mkApp2 (.const ``Nat.add []) n n
   let apart := mkApp2 (.const ``Nat.add []) (mkNatLit 7) (.mdata {} (mkNatLit 7))
   unless (ask find (statementFingerprint [] shared).run).toOption == (ask find (statementFingerprint [] apart).run).toOption do fail "sharing shows"
 
+def hexadecimal (bytes : ByteArray) : String :=
+  bytes.foldl (init := "") fun (all : String) (b : UInt8) => (all.push (Nat.digitChar (b.toNat / 16))).push (Nat.digitChar (b.toNat % 16))
+def isStatement (find : Lookup) (c : Name) : Bool := match find.find c with
+  | some (.defnInfo d) => d.type.isProp && d.safety == .safe
+  | _ => false
 /-- The test vectors: each statement of this file with its bytes and their sha256. -/
 elab "#vectors" : command => do
-  let env ← getEnv
   let find ← lookup
-  let names := env.constants.map₂.toList.map (·.1) |>.filter fun c => "₁₂₃₄₅".any (c.toString.endsWith ·.toString)
+  let names := (← getEnv).constants.map₂.toList.map (·.1) |>.filter (isStatement find)
   for c in names.toArray.qsort (·.toString < ·.toString) do
-    let some (.defnInfo d) := find.find c | continue
-    unless d.type.isProp && !d.safety matches .unsafe do continue
-    match ask find (statementBytes d.levelParams d.value).run with
-    | .ok bytes =>
-      let digit (n : Nat) := (Nat.digitChar n).toString
-      IO.println s!"{c}\t{bytes.foldl (init := "") fun hex b => hex ++ digit (b.toNat / 16) ++ digit (b.toNat % 16)}\t{sha256 bytes}"
+    let some (.defnInfo d) := find.find c | fail s!"{c} is no statement"
+    match (ask find (statementBytes d.levelParams d.value).run : Except String ByteArray) with
+    | .ok bytes => IO.println s!"{c}\t{hexadecimal bytes}\t{sha256 bytes}"
     | .error e => fail e
 #vectors
