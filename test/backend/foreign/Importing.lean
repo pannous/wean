@@ -3,7 +3,10 @@ open Lean Meta Elab
 
 initialize first : IO.Ref (Array String) ← do IO.println "first"; IO.mkRef #["first"]
 initialize second : IO.Ref Nat ← do IO.println s!"second after {← first.get}"; IO.mkRef 7
+builtin_initialize third : IO.Ref Nat ← do IO.println s!"third after {← second.get}"; IO.mkRef 1
 initialize registerTraceClass `border
+@[init] def fourth : IO Unit := do IO.println s!"fourth after {← third.get}"
+@[builtin_init] def fifth : IO Unit := IO.println "fifth"
 
 /-- closures of the program in the library's sorts, maps and tasks -/
 def shuffled (n : Nat) : Array Nat := (Array.range n).map fun i => (i * 7919) % n

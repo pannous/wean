@@ -1023,7 +1023,21 @@ def entriesOf [Inhabited α] (names : Names) (marks : ParametricAttribute α) : 
   names.env.header.modules.mapIdx (fun index _ =>
     (marks.ext.getModuleEntries names.env index).map fun (name, value) => (names.meant index name, value)) |>.flatten
 
-/-- What the start runs: of each module the builtin initializers, then the others, in their own order. -/
+/-- Initializers of two kinds, each in its own order, in that of the file, which the C of Lean keeps. One of whose place the file of
+the module says nothing stays behind the one before it. -/
+def inOrderOfFile (env : Environment) (module : Nat) (builtin others : Array (Name × Name)) : Array (Name × Name) :=
+  if builtin.isEmpty || others.isEmpty then builtin ++ others else
+  let ranges := declRangeExt.getModuleEntries (level := .server) env module
+  let withPlaces (own : Array (Name × Name)) := Id.run do
+    let mut placed := []
+    let mut last : Position := ⟨0, 0⟩
+    for entry in own do
+      if let some (_, { range, .. }) := ranges.find? (·.1 == entry.1) then last := range.pos
+      placed := (last, entry) :: placed
+    return placed.reverse
+  ((withPlaces builtin).merge (withPlaces others) fun one other => !other.1.lt one.1).toArray.map (·.2)
+
+/-- What initializes the modules, or those of them that are asked for: the imports first, each in the order of its file. -/
 def initializersOf (names : Names) (modules : Nat → Bool := fun _ => true) : Array (Name × Name) := Id.run do
   let env := names.env
   let mut found := #[]
@@ -1031,7 +1045,7 @@ def initializersOf (names : Names) (modules : Nat → Bool := fun _ => true) : A
     if module.irPhases == .comptime || !modules index then continue
     let regular := regularInitAttr.ext.getModuleEntries env index
     let others := (regularInitAttr.ext.getModuleIREntries env index).filter (!regular.contains ·)
-    let own := builtinInitAttr.ext.getModuleEntries env index ++ regular ++ others
+    let own := inOrderOfFile env index (builtinInitAttr.ext.getModuleEntries env index) (regular ++ others)
     found := found ++ own.map fun (name, initializer) => (names.meant index name, names.meant index initializer)
   return found
 
