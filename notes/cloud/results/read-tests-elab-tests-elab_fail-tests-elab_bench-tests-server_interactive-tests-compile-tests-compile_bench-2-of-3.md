@@ -1,6 +1,6 @@
 # read: tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench, part 2 of 3
 
-Commit 2758b99, Linux x86_64, 1250 of 1250 files, 2026-12-23 12:01:36.
+Commit 1cee4f6, Linux x86_64, 1250 of 1250 files, 2026-12-23 16:04:45.
 
 ```
 differs	lean/tests/elab/async_tcp_server_client.lean	exit 1: 0a1 > async_tcp_server_client.lean:83:0-83:5: error: unsupported operation (error code: 97, address family not supported) 
@@ -21,7 +21,7 @@ import Lean.Runtime
 
 Lean: `3`. wean: `0`. Both exit 0.
 
-**No fault of wean: the box has no IPv6** (1 file: tests/elab/async_tcp_server_client.lean). Lean's own `lean` fails here with the same line and the same exit 1.
+**No fault of wean: the box has no IPv6** (1 file: tests/elab/async_tcp_server_client.lean). Lean's own `lean` fails on the test here with the same line and the same exit 1.
 
 ```lean
 import Std.Async.TCP
@@ -37,4 +37,4 @@ The 5 files left out are those that Lean's suite does not compile either.
 
 ## The box
 
-4 cores, 16 GB, 25 minutes with 4 runners, after 18 for the setup. Every step of `notes/cloud/compare.md` worked as written.
+`nproc` 4, 16 GB of memory, 17 minutes with 4 runners, after 14 for the setup with its checks, of which `scripts/wasm.sh wean` takes 10. Every step of `notes/cloud/compare.md` worked as written. The checks before the part ran side by side.
