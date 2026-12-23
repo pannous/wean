@@ -1,12 +1,13 @@
 import Backend.Emit
+import Runtime.Note
 
 /-!
 The compiler of Lean programs to WebAssembly (`usage`). The program runs
 the function, `main` if none is named. With `--whole` a program that interprets holds all of the library it may ask for,
 used or not: it is larger, and interprets only what is new. The library `--foreign` has the functions of C that the packages
 of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
-of the library that this program is made on, if it imports a module of Lean. The module and the runtime are found
-in LEAN_PATH, already elaborated.
+of the library that this program is made on, if it imports a module of Lean. The modules in `--notes` must have the code
+that they were noted with (Runtime/Note.lean). The module and the runtime are found in LEAN_PATH, already elaborated.
 -/
 
 open Lean Backend
@@ -67,19 +68,21 @@ def wholeOption : String := "--whole"
 def foreignOption : String := "--foreign="
 def libraryOption : String := "--library="
 def onOption : String := "--on="
+def notesOption : String := "--notes="
 def usage : String :=
-  "usage: backend [--whole] [--foreign=<library>] [--library=<index>] [--on=<index>] <Module> <program.wasm> [<function>]"
+  "usage: backend [--whole] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
   let (options, words) := arguments.partition (·.startsWith "--")
   let isLibrary := valueOf? options libraryOption
-  unless options.all fun option => option == wholeOption || [foreignOption, libraryOption, onOption].any (option.startsWith ·) do
+  unless options.all fun option => option == wholeOption || [foreignOption, libraryOption, onOption, notesOption].any (option.startsWith ·) do
     IO.eprintln usage; return 2
   let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
     | [] => pure `main
     | [name] => pure name.toName
     | _ => IO.eprintln usage; return 2
+  if let some notes := valueOf? options notesOption then (← Note.read notes).modules.forM (·.check)
   initSearchPath (← findSysroot)
   let target := target.toName
   let asked ← withImports {} target (starts := (← headOf target).isModule)
