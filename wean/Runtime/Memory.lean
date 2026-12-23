@@ -32,7 +32,9 @@ two as its size, and its class stands before the object. The runtime's own words
 @[inline] def abandonedAt : Nat := sharedAt + 120
 /-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
 @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
-@[inline] def sharedEnd : Nat := heartbeatsAt + 8
+/-- Where the heap has to end, if something else lies above it; else zero. 8 bytes. -/
+@[inline] def ceilingAt : Nat := heartbeatsAt + 8
+@[inline] def sharedEnd : Nat := ceilingAt + 8
 @[inline] def largeHeader : Nat := 8
 /-- The largest object: its block is the largest power of two that an address can count. -/
 @[inline] def largestObject : Nat := 1 <<< 31 - largeHeader
@@ -60,7 +62,8 @@ def extend (bytes : Address) : BaseIO Address := do
   let known ← load topAt.toUInt32
   let start ← if known == 0 then heapStart else pure known
   let stop := start + bytes
-  if stop < start then trap else
+  let ceiling ← load ceilingAt.toUInt32
+  if stop < start || ceiling != 0 && stop > ceiling then trap else
   let pages ← memoryPages
   let needed := (stop - 1) >>> pageShift.toUInt32 + 1
   if needed > pages then

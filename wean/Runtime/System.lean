@@ -35,6 +35,7 @@ namespace C
 @[extern wasm "c.ftruncate"] opaque ftruncate (file size : Wide) : BaseIO Address
 @[extern wasm "c.flock"] opaque flock (file how : Wide) : BaseIO Address
 @[extern wasm "c.isatty"] opaque isatty (file : Wide) : BaseIO Address
+@[extern wasm "c.mmap"] opaque mmap (place : Address) (size allowed how file offset : Wide) : BaseIO Wide
 @[extern wasm "c.poll"] opaque poll (rows : Address) (count milliseconds : Wide) : BaseIO Address
 @[extern wasm "c.pipe"] opaque pipe (to : Address) : BaseIO Address
 @[extern wasm "c.dup2"] opaque dup2 (file target : Wide) : BaseIO Address

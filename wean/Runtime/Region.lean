@@ -1,4 +1,4 @@
-import Runtime.LongForm
+import Runtime.Image
 
 /-!
 Lean's module files as this machine's objects, made in one pass: each object of a file stands after those it points to
@@ -205,9 +205,24 @@ def markIn (place : Address) : BaseIO String := do
   let mark := place + 4 + longWord (← load place)
   return valueAt (← textOf (mark + 16) (← load (mark + 12)))
 
-@[export lean_compacted_region_read]
-def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
-  let name ← borrowed path
+/-- A region with its root. -/
+def newRegion (path : String) (start size file root : Address) : BaseIO (NonScalar × NonScalar) := do
+  let region ← newConstructor 0 2 (word 3 + 1)
+  store (fieldPlace region 0) (addressOf path)
+  store (fieldPlace region 1) (start + root)
+  store (fieldPlace region regionSizeField) size
+  store (fieldPlace region regionFileField) file
+  store (fieldPlace region regionRootField) root
+  store8 (fieldPlace region regionMappedField) 0
+  return (← valueNow (start + root), ← valueNow region)
+
+/-- Where the objects of a file are made: at the end of the heap, or right after others that lie elsewhere. -/
+inductive Room where
+  | heap
+  | after (start : Address)
+
+/-- Makes the objects of a file, which may point into those of `regions`. -/
+def takeRegion (name : String) (regions : Address) (goes : Room := .heap) : IO (NonScalar × NonScalar) := do
   let (block, size) ← readWhole name
   let file := block.past fieldsAt
   let refuse (why : String) : IO Unit := do
@@ -235,34 +250,37 @@ def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
   let room := mostBytes size
   let own ← newOwn base size
   let map ← newMap .here 0 size base
-  let start ← extend room
+  let start ← match goes with
+    | .heap => extend room
+    | .after start => pure start
   store (map.past mapStartAt) start
   store regionEndAt start
   takeObjects own map holder regions file form.objectsAt.toUInt32 stop
   let root ← valueOf own holder regions (← load64 (file.past form.rootAt))
   let end_ ← load regionEndAt
   store (map.past mapStopAt) end_
-  giveBack end_ (start + room)
+  if goes matches .heap then giveBack end_ (start + room)
   release own
   let maps ← loadKept (held holder)
   drop holder
   drop regions
   lastMaps.set (valueAt (← withMap maps map))
   release block
-  let region ← newConstructor 0 2 (word 3 + 1)
-  keep path
-  store (fieldPlace region 0) path
-  store (fieldPlace region 1) root
-  store (fieldPlace region regionSizeField) (end_ - start)
-  store (fieldPlace region regionFileField) (fileWord base form)
-  store (fieldPlace region regionRootField) (root - start)
-  store8 (fieldPlace region regionMappedField) 0
-  return (← valueNow root, ← valueNow region)
+  newRegion name start (end_ - start) (fileWord base form) (root - start)
+
+@[export lean_compacted_region_read]
+def readRegion (path regions : Address) : IO (NonScalar × NonScalar) := do
+  let name ← borrowed path
+  if let some { start, size, file, root, .. } ← inImage? name then return ← newRegion name start size file root
+  takeRegion name regions
 
 /-- Gives a region's memory back. -/
 @[export lean_compacted_region_free]
 def freeRegion (region : Address) : IO Unit := do
   let start ← regionStart region
+  if ← isInImage start then
+    drop region
+    return
   let size ← fieldOf region regionSizeField
   -- the root lies in the memory that goes: who still holds the region must not come upon it
   store (fieldPlace region 1) nothing

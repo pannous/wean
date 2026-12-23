@@ -166,6 +166,14 @@ wean() {
 	sed "s|^LEAN_AR = .*|LEAN_AR = $home/bin/llvm-ar|" "$(dirname "$bin")/share/lean/lean.mk" >"$home/share/lean/lean.mk"
 	for tool in "${FOREIGN_TOOLS[@]}"; do [ ! -e "$bin/$tool" ] || ln -sf "$bin/$tool" "$home/bin/$tool"; done
 }
+# the library as wean's own objects, which its programs only map (wean/Runtime/Image.lean)
+makeImage() {
+	local sources; sources=$bin\ $(hashOf "$tree"/wean/{Image,Backend/Layout,Runtime/{Image,LongForm,Region}}.lean)
+	[ "$(cat "$home/library.image.sources" 2>/dev/null)" = "$sources" ] && [ -f "$home/library.image" ] && return
+	make "$tree/wean/Image.lean"
+	"$made/$(nameOf Image.lean)" "$home/lib/lean" "$home/library.image"
+	echo "$sources" >"$home/library.image.sources"
+}
 # beside wean, for the programs of Lean find each other by their place
 ownCommand() { # <file of wean> <name> [<function>]
 	make "$tree/wean/$1.lean" "${@:3}"
@@ -271,7 +279,7 @@ case $command in
 build) build ;;
 make) make "$1" ;;
 start) start "$@" ;;
-wean) build; wean ;;
+wean) build; wean; makeImage ;;
 kernel) build; translate Kernel.Main "$made/kernel" ;;
 seed) makeSeed ;;
 lake)
