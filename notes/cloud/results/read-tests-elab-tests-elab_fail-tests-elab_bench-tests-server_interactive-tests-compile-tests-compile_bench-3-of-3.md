@@ -91,6 +91,8 @@ run_cmd Elab.Command.liftCoreM do
 
 The same by `(3 : UInt16).toFin` and `(3 : Int16).toBitVec`.  
 
+Alike with Lean: `toBitVec` of `UInt8`, `UInt32`, `UInt64`, `USize`, `Int8`, `Int32`, `ISize`; `UInt16.ofBitVec`, `UInt16.ofFin`, `UInt16.toNat` and the arithmetic of `UInt16`.  
+
 ## Cause 4: the box has no IPv6  
 
 `async_udp_sockets` differs from its expected output, not from Lean: the toolchain's own `lean` gives the same error at the same place here and ends with 1 too.  
@@ -102,3 +104,5 @@ Lean does not compile them either: `compile/compactor_chain`, `elab_bench/cbv_ar
 ## The box  
 
 `nproc` 4, 16 GB, 22 minutes for the part, 17 for the setup and the checks, all of them as expected. Every step worked as written. `RUNNERS` was 3 but has no effect on `read`: `test/backend/compare.sh` reads `AT_ONCE`, which was `nproc`.  
+
+A second box ran `read` 3 of 3, `lake` 3 of 3 and `script` 1 of 1 at the same commit: the same counts and the same files.  
