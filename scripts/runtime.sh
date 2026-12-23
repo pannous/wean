@@ -12,7 +12,7 @@ build() { # a module after those it imports, if it, one of them or lean is newer
 	local module=$1 file=wean/${1//.//}.lean made=$OUT/${1//.//}.olean needed newest=no
 	[ -n "${done[$module]:-}" ] && return
 	[ "$lean.cwasm" -nt "$made" ] && newest=yes
-	for needed in $(sed -nE 's/^import ((Runtime|Backend|Kernel|Certificates)[A-Za-z.]*)$/\1/p' "$file"); do
+	for needed in $(sed -nE 's/^import ((Runtime|Backend|Kernel|Certificates)[A-Za-z0-9.]*)$/\1/p' "$file"); do
 		build "$needed"
 		[ "$OUT/${needed//.//}.olean" -nt "$made" ] && newest=yes
 	done
