@@ -1,5 +1,9 @@
 name = "certificates"
-defaultTargets = ["Certificates"]
+defaultTargets = ["Certificates", "certificates"]
 
 [[lean_lib]]
 name = "Certificates"
+
+[[lean_exe]]
+name = "certificates"
+root = "Main"
