@@ -17,7 +17,7 @@ The whole part was run three times, one after the other; the block above is the 
 
 The rows of the three runs are the same byte for byte. No run of wean failed in 1767, so there is no message to report and no reproducer to cut.
 
-Status 134, seen twice in one batch of the part's earlier run at e6d1fb7, did not come again at 29532b1, in `Lean.Meta.Sym.ReplaceS` and `Lean.Meta.Tactic.Cbv.Main` or elsewhere. The 1241369 alike are the 1234524 of that run and its 6845 missing verdicts. This agrees with the fix of 29532b1a1 but does not prove that it was the cause: at e6d1fb7 the abort was not repeated in 213 further runs either.
+Status 134, seen twice in one batch of the part's earlier run at e6d1fb7, did not come again at 29532b1, in `Lean.Meta.Sym.ReplaceS` and `Lean.Meta.Tactic.Cbv.Main` or elsewhere. The 1241369 alike are the 1234524 of that run and its 6845 missing verdicts. This agrees with the fix of 29532b1a1 but does not prove that it was the cause: at e6d1fb7 the abort was not repeated in 220 further runs either.
 
 Runs 2 and 3 took Lean's verdicts as run 1 had kept them; wean judged every file anew in each.
 
