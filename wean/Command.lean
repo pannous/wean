@@ -62,17 +62,18 @@ def switches : List Switch := [
 def optionalWhenLong : List Char := ['o', 'i', 'T', 'c', 'b']
 
 /-- By its long name, of which so much is enough as no other begins with (C's `getopt_long`). -/
-def ofName? (name : String) : Option Switch :=
-  switches.find? (·.long == some name) <|>
-    match switches.filter (·.long.any (·.startsWith name)) with
-    | [one] => some one
-    | _ => none
+def ofName (name : String) : Except String Switch :=
+  match switches.find? (·.long == some name), switches.filter (·.long.any (·.startsWith name)) with
+  | some switch, _ | none, [switch] => .ok switch
+  | none, [] => .error s!"unrecognized option `--{name}'"
+  | none, _ => .error s!"option `--{name}' is ambiguous"
 
 /-- What the shell takes for a switch that it does not know, and says so. -/
 def unknown : Char := '?'
 
-/-- A switch with its value. -/
-abbrev Given := Char × Option String
+inductive Given where
+  | switch (letter : Char) (value : Option String := none)
+  | wrong (fault : String)
 
 /-- The switches of a word, and what is left of the words after it. A value stands in the same word or in the next one. -/
 def ofWord (word : String) (rest : List String) : List Given × List String :=
@@ -81,25 +82,29 @@ def ofWord (word : String) (rest : List String) : List Given × List String :=
       | [name] => (name, none)
       | name :: values => (name, some ("=".intercalate values))
       | [] => ("", none)
-    match ofName? name, value with
-    | none, _ => ([(unknown, none)], rest)
-    | some { letter, takes := .nothing, .. }, none => ([(letter, none)], rest)
-    | some { takes := .nothing, .. }, some _ => ([(unknown, none)], rest)
-    | some { letter, .. }, some value => ([(letter, value)], rest)
-    | some { letter, .. }, none => if optionalWhenLong.contains letter then ([(letter, none)], rest) else fromNext letter
+    match ofName name, value with
+    | .error fault, _ => ([.wrong fault], rest)
+    | .ok { letter, takes := .nothing, .. }, none => ([.switch letter], rest)
+    | .ok { takes := .nothing, .. }, some _ => ([.wrong s!"option `--{name}' doesn't allow an argument"], rest)
+    | .ok { letter, .. }, some value => ([.switch letter value], rest)
+    | .ok { letter, .. }, none =>
+      if optionalWhenLong.contains letter then ([.switch letter], rest)
+      else fromNext letter s!"option `--{name}' requires an argument"
   else letters (word.drop 1).toString.toList
 where
-  fromNext (letter : Char) : List Given × List String :=
+  fromNext (letter : Char) (fault : String) : List Given × List String :=
     match rest with
-    | value :: rest => ([(letter, value)], rest)
-    | [] => ([(unknown, none)], [])
+    | value :: rest => ([.switch letter value], rest)
+    | [] => ([.wrong fault], [])
   letters : List Char → List Given × List String
     | [] => ([], rest)
     | letter :: more =>
       match switches.find? fun switch => switch.isShort && switch.letter == letter with
-      | none => let (others, rest) := letters more; ((unknown, none) :: others, rest)
-      | some { takes := .nothing, .. } => let (others, rest) := letters more; ((letter, none) :: others, rest)
-      | some _ => if more.isEmpty then fromNext letter else ([(letter, some (String.ofList more))], rest)
+      | none => let (others, rest) := letters more; (.wrong s!"invalid option -- {letter}" :: others, rest)
+      | some { takes := .nothing, .. } => let (others, rest) := letters more; (.switch letter :: others, rest)
+      | some _ =>
+        if more.isEmpty then fromNext letter s!"option requires an argument -- {letter}"
+        else ([.switch letter (String.ofList more)], rest)
 
 /-- What the shell gets, and what it was asked for besides the C, which it never hears of. -/
 structure Asked where
@@ -111,14 +116,22 @@ structure Asked where
   setup : Option String := none
   root : Option String := none
 
-def Asked.process (asked : Asked) (given : Given) : EIO UInt32 Asked := do
-  if let ('c', some file) := given then return { asked with code := some file }
-  let asked := match given with
-    | ('o', value) => { asked with olean := value }
-    | ('u', value) => { asked with setup := value }
-    | ('R', value) => { asked with root := value }
+def complain [ToString α] (fault : α) : BaseIO Unit := (IO.eprintln fault).catchExceptions fun _ => pure ()
+
+def Asked.process (asked : Asked) (letter : Char) (value : Option String) : EIO UInt32 Asked := do
+  if let ('c', some file) := (letter, value) then return { asked with code := some file }
+  let asked := match letter with
+    | 'o' => { asked with olean := value }
+    | 'u' => { asked with setup := value }
+    | 'R' => { asked with root := value }
     | _ => asked
-  return { asked with options := ← asked.options.process given.1 given.2 }
+  return { asked with options := ← asked.options.process letter value }
+
+def Asked.take (asked : Asked) : Given → EIO UInt32 Asked
+  | .switch letter value => asked.process letter value
+  | .wrong fault => do
+    complain s!"lean: {fault}"
+    asked.process unknown none
 
 /-- Reads the switches, wherever they stand; `--run` takes the file from the next word, whatever stood before it, and all
 behind that belongs to the program. -/
@@ -130,7 +143,7 @@ partial def read (asked : Asked) : List String → EIO UInt32 Asked
     let (given, rest) := ofWord word rest
     let mut asked := asked
     for one in given do
-      asked ← asked.process one
+      asked ← asked.take one
       if asked.options.isRun then return { asked with files := rest.toArray }
     read asked rest
 
@@ -150,9 +163,9 @@ def Asked.withOlean (asked : Asked) : EIO UInt32 Asked := do
     if let some folder := olean.parent then IO.FS.createDirAll folder
     return olean
   match ← made.toBaseIO with
-  | .ok olean => asked.process ('o', some olean.toString)
+  | .ok olean => asked.process 'o' olean.toString
   | .error error =>
-    (IO.eprintln error).catchExceptions fun _ => pure ()
+    complain error
     throw 1
 
 /-- The note in the place of the C that was asked for, once the module is written. -/
@@ -172,7 +185,9 @@ def main (arguments : List String) : IO UInt32 := do
   Command.setInitializing false
   match read with
   | .ok asked => do
-    let code ← Command.shell asked.files.toList asked.options
+    let code ← try Command.shell asked.files.toList asked.options catch error =>
+      Command.complain error
+      return 1
     if code == 0 then asked.writeNote
     -- a program that ran has its tasks still to finish, but nobody waits for those of the elaborator
     if asked.options.isRun then return code else IO.Process.exit code.toUInt8
