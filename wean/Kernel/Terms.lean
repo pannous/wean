@@ -183,6 +183,7 @@ partial def arguments (term : Term) : Array Term :=
 def isApply (term : Term) : Bool := term.form matches .apply ..
 def isLambda (term : Term) : Bool := term.form matches .binder .lambda ..
 
+def isConstant (term : Term) : Bool := term.form matches .constant ..
 def isConstantNamed (term : Term) (name : Name) : Bool :=
   match term.form with
   | .constant other _ => other == name

@@ -289,7 +289,8 @@ where
     let normal ← deeper do
       let some next ← headStep term cheap | return term
       whnfCore next cheap
-    unless cheap do modifyFindings fun findings => { findings with heads := findings.heads.add (term, normal) }
+    -- as in Lean's `whnf_core`, what a recursor makes is not remembered: each time counts as an unfolding
+    unless cheap || term.head.isConstant do modifyFindings fun findings => { findings with heads := findings.heads.add (term, normal) }
     return normal
 
 /-- The head one step on, none if it is stuck. -/
