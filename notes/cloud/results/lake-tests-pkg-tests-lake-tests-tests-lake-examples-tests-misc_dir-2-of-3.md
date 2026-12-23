@@ -1,6 +1,6 @@
 # lake: tests/pkg tests/lake/tests tests/lake/examples tests/misc_dir, part 2 of 3
 
-Commit 038737e, Linux x86_64, 37 of 37 files, 2026-12-23 10:35:30.
+Commit 2758b99, Linux x86_64, 37 of 37 files, 2026-12-23 12:15:16.
 
 ```
 with-c	lean/tests/lake/examples/ffi	wean: /home/user/wean/data/lean/programs/suite/tests/lake/examples/ffi/lib/.lake/build/lib/libleanffi.a is no module of Lean, and wean has no part in C 
@@ -78,4 +78,4 @@ int main(void) { printf("%u\n", r_f(1)); }
 
 ## The box
 
-4 cores, 16 GB, 15 minutes with 4 runners, of which part builds wean and lake again. Every step of `notes/cloud/compare.md` worked as written; the seed's 404 for a Linux archive came as foretold.
+4 cores, 16 GB, 13 minutes with 4 runners, of which part builds wean and lake again. Every step of `notes/cloud/compare.md` worked as written; the seed's 404 for a Linux archive came as foretold.

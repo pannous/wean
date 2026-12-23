@@ -1,6 +1,6 @@
 # read: tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench, part 2 of 3
 
-Commit 038737e, Linux x86_64, 1250 of 1250 files, 2026-12-23 10:20:13.
+Commit 2758b99, Linux x86_64, 1250 of 1250 files, 2026-12-23 12:01:36.
 
 ```
 differs	lean/tests/elab/async_tcp_server_client.lean	exit 1: 0a1 > async_tcp_server_client.lean:83:0-83:5: error: unsupported operation (error code: 97, address family not supported) 
@@ -37,4 +37,4 @@ The 5 files left out are those that Lean's suite does not compile either.
 
 ## The box
 
-4 cores, 16 GB, 26 minutes with 4 runners. Every step of `notes/cloud/compare.md` worked as written.
+4 cores, 16 GB, 25 minutes with 4 runners, after 18 for the setup. Every step of `notes/cloud/compare.md` worked as written.
