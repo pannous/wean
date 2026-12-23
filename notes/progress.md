@@ -5,8 +5,8 @@
 | | files | alike |  
 |---|---|---|  
 | Lean's tests elaborated or run | 3749 | 3733 |  
-| Lean's tests of Lake and packages | 111 | 100 |  
-| Lean's scripts and examples | 219 | 218 |  
+| Lean's tests of Lake and packages | 111 | 102 |  
+| Lean's scripts and examples | 219 | 219 |  
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | library modules compiled (`Init`, `Std`, `Lean`, `Lake`) to the content of Lean's | 2512 | 2511 |  
 | parse (`Init`, `Std`, `Lean`, `tests/elab`) by the parser in wap | 5486 | 5483 |  
@@ -33,6 +33,7 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
   - all of `tests/elab`, `elab_fail`, `elab_bench`, `server_interactive`, `compile` and `compile_bench` in the cloud (`notes/cloud/results/read-*.md`): of 3749 files 3733 alike, 5 differ, 10 are left out as Lean leaves them out, 1 is not made for want of the box's memory (`expr` or `link_lake`, programs that hold all of Lean; each is alike when run beside less)  
   - of the five, four fail in the cloud's box with Lean too (no IPv6, no name server, root), and one is the version of OpenSSL, of which wean has none  
   - the kernel counts its steps as Lean's does: of 227 theorems 161 take the same number to the step, all others within 2.2% (`probes/kernel/heartbeats.lean`)  
+  - of the packages three need C that works on Lean's objects, which is refused aloud (`ffi`, `reverse-ffi`, `rc_sticky`), and six are left out as Lean's suite leaves them out or as they skip themselves  
   - its command line answers wrong switches and files as Lean's (`test/backend/command.sh`)  
   - a single object holds at most 2 GB, all of a program 4 GB, for addresses have 32 bits; what needs more ends the program  
 - **Module files**: `lean -o`, `--incr-save` and `--incr-load` work; wean writes and reads Lean's files (`Runtime/Compact.lean`, `Region.lean`), byte for byte as Lean, given the options of its release (`COMPILING` in test/backend/compare.sh), but in one case: equal big numbers of a proof may lie in the file once where Lean has them twice, which `compare.sh` calls `same-content` (test/backend/same_content.py). Of the library's 2512 modules 2507 are byte for byte Lean's, 4 of the same content, and one (`Lean.Elab.App`) differs from the release's file as the file that the installed `lean` makes does.  
