@@ -26,7 +26,8 @@ where
       | _ => state
 @[implemented_by reachedUnsafe] opaque reached (e : Expr) (found : NameSet) : NameSet
 
-/-- The constants below a constant. Constructors and recursors stand for their type, whose block is taken as one. -/
+/-- The constants below a constant. Constructors and recursors stand for their type, whose block is taken as one: a recursor's
+type names it, and its rules come from it. -/
 def below (find : Name → Option ConstantInfo) (info : ConstantInfo) : Except String NameSet := do
   let ofAll (terms : List Expr) : NameSet := terms.foldl (fun found e => reached e found) {}
   match info with
@@ -36,7 +37,7 @@ def below (find : Name → Option ConstantInfo) (info : ConstantInfo) : Except S
   | .opaqueInfo v => return ofAll [v.type, v.value]
   | .thmInfo v => return ofAll [v.type, v.value]
   | .ctorInfo v => return ofAll [v.type]
-  | .recInfo v => return ofAll (v.type :: v.rules.map (·.rhs))
+  | .recInfo v => return ofAll [v.type]
   | .inductInfo v =>
     let mut types := []
     for type in v.all do
