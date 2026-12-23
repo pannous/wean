@@ -293,6 +293,9 @@ def textOfBytes (bytes : Address) : BaseIO Address := do
   drop bytes
   return text
 
+/-- Whether a byte is a later one of a character. -/
+@[inline] def isTail (byte : Address) : Bool := byte &&& 0xc0 == 0x80
+
 /-- How many bytes the character at a place has, if there is one whose later bytes are marked as such; else zero. -/
 partial def wholeChar (place stop : Address) : BaseIO Address := do
   let first ← load8 place
@@ -302,7 +305,8 @@ partial def wholeChar (place stop : Address) : BaseIO Address := do
 where
   areTails (place last : Address) : BaseIO Bool := do
     if place == last then return true
-    if place >= stop || (← load8 place) &&& 0xc0 != 0x80 then return false
+    if place >= stop then return false
+    if !isTail (← load8 place) then return false
     areTails (place + 1) last
 
 /-- Whether all that follows are characters. -/
@@ -320,7 +324,8 @@ def bytesAreText (bytes : Address) : BaseIO Bool := do
 def replacementChar : UInt32 := 0xfffd
 
 partial def nextFirstByte (place stop : Address) : BaseIO Address := do
-  if place == stop || (← load8 place) &&& 0xc0 != 0x80 then return place
+  if place == stop then return place
+  if !isTail (← load8 place) then return place
   nextFirstByte (place + 1) stop
 
 /-- Appends what follows `start`, of which all before `place` are characters. Takes `text`. -/

@@ -222,7 +222,9 @@ def textByteAt (x : Address) (at_ : USize) : BaseIO UInt8 := return (← load8 (
 /-- 0, 1 or 2: less, equal or greater, of rows of the same size. -/
 partial def compareBytes (a b left : Address) : BaseIO Address := do
   if left == 0 then return 1
-  if left >= 4 && (← load a) == (← load b) then compareBytes (a + 4) (b + 4) (left - 4) else
+  -- a word only where there is one: behind the last bytes the memory may end
+  if left >= 4 then
+    if (← load a) == (← load b) then return ← compareBytes (a + 4) (b + 4) (left - 4)
   let (x, y) := (← load8 a, ← load8 b)
   if x == y then compareBytes (a + 1) (b + 1) (left - 1) else return if x < y then 0 else 2
 

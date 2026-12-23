@@ -159,7 +159,8 @@ partial def enqueue (use : Address) : BaseIO Unit := do
 where
   before (age place : Address) : BaseIO Unit := do
     let other ← load place
-    if !isEnd other && (← ageOf other) <= age then return ← before age (nextPlace other)
+    unless isEnd other do
+      if (← ageOf other) <= age then return ← before age (nextPlace other)
     store (nextPlace use) other
     store place use
 
