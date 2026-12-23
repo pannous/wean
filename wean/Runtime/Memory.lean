@@ -34,11 +34,25 @@ two as its size, and its class stands before the object. The runtime's own words
 @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
 @[inline] def sharedEnd : Nat := heartbeatsAt + 8
 @[inline] def largeHeader : Nat := 8
+/-- The largest object: its block is the largest power of two that an address can count. -/
+@[inline] def largestObject : Nat := 1 <<< 31 - largeHeader
 /-- What growing the memory gives when the host has no more. -/
 @[inline] def refused : Address := 0xffffffff
 @[inline] def pageShift : Nat := 16
 
 @[inline] def aligned (bytes : Address) : Address := (bytes + 7) &&& 0xfffffff8
+
+/-- The bytes of an object with `count` values of `width` behind its header, counted so that nothing is lost. -/
+@[inline] def bytesWith (header : Nat) (count width : Address) : UInt64 :=
+  header.toUInt64 + count.toUInt64 * width.toUInt64
+/-- The same for an object to be made: the program ends where none can be so large. -/
+@[inline] def bytesFor (header : Nat) (count width : Address) : BaseIO Address := do
+  let bytes := bytesWith header count width
+  if bytes > largestObject.toUInt64 then trap else return bytes.toUInt32
+/-- Room for `count` values and for `spare` more, if there can be so many. -/
+@[inline] def withSpare (header : Nat) (count spare width : Address) : Address :=
+  let both := count + spare
+  if both < count || bytesWith header both width > largestObject.toUInt64 then count else both
 
 /-- New memory after all that is in use. It ends at a multiple of 8, as each object has to begin. -/
 def extend (bytes : Address) : BaseIO Address := do
@@ -102,7 +116,7 @@ def allocate (bytes other tag : Address) : BaseIO Address := do
     store x 1
     store (x.past sizeAt) (bytes ||| other <<< 16 ||| tag <<< 24)
     return x
-  else
+  else if bytes > largestObject.toUInt32 then trap else
     let power := 32 - leadingZeros (bytes + largeHeader.toUInt32 - 1)
     let block ← takeFrom (largeList power) (1 <<< power)
     store block power

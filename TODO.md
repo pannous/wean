@@ -17,5 +17,5 @@
 - DONE The kernel counts other unfoldings and heartbeats than Lean (`structuralNamedF`, `kernel_maxheartbeats`), so it may accept a true theorem that Lean gives up on. One cause, read and not tried: after a step of a recursor Lean's `whnf_core` does not remember the result (`lean/src/kernel/type_checker.cpp:526`), wean's `whnfCore` does. (e6d1fb7cb: the unfoldings)  
 - DONE (they are steps, counted as Lean's) The kernel's heartbeats are not Lean's, which are its allocations (`kernel_maxheartbeats`): near the limit wean may accept a true theorem that Lean gives up on.  
 - TODO test/wap/test_job_slot.sh: "two runs asking for the tools at once build two side by side" gets `start start 5`, expected `start start 4`: the tools are 5 by now; wap's copy of the test counts `WAP_TOOLS` instead and comes with its memory slots  
-- TODO a read of 4294967295 or more bytes from a small file: Lean reads what is there, wean throws `not enough memory` (addresses have 32 bits)  
+- DONE (test/backend/elab/large_reads.lean) a read of 4294967295 or more bytes from a small file: Lean reads what is there, wean throws `not enough memory` (addresses have 32 bits)  
 - TODO within one task Lean's kernel counts its steps on from declaration to declaration, wean's anew for each: only at a small `maxHeartbeats` and many declarations in one task could wean add what Lean gives up on  

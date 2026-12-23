@@ -16,7 +16,7 @@ open Backend.Layout
 
 /-- An array whose values are still to be written; `width` is the bytes of one. -/
 def newRow (tag : Tag) (width size room : Address) : BaseIO Address := do
-  let x ← allocate (arrayValuesAt.toUInt32 + room * width) width tag.code.toUInt32
+  let x ← allocate (← bytesFor arrayValuesAt room width) width tag.code.toUInt32
   setArraySize x size
   store (x.past arrayCapacityAt) (((← roomOf x) - arrayValuesAt.toUInt32) / width)
   return x
@@ -29,7 +29,7 @@ def newRow (tag : Tag) (width size room : Address) : BaseIO Address := do
   let size ← arraySize x
   let alone ← isExclusive x
   if alone && room <= (← arrayRoom x) then return x
-  let copied ← newRow tag width size (if room > (← arrayRoom x) then room + size else room)
+  let copied ← newRow tag width size (if room > (← arrayRoom x) then withSpare arrayValuesAt room size width else room)
   copy (arrayValues copied) (arrayValues x) (size * width)
   if alone then release x else
     takeAll (arrayValues copied) (arrayValues copied + size * width)

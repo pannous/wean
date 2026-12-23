@@ -15,7 +15,7 @@ open Backend.Layout
 
 /-- A text of `size` bytes that are still to be written, with room for more. -/
 def newText (size length room : Address) : BaseIO Address := do
-  let x ← allocate (textBytesAt.toUInt32 + room + 1) 0 Tag.string.code.toUInt32
+  let x ← allocate (← bytesFor (textBytesAt + 1) room 1) 0 Tag.string.code.toUInt32
   store (x.past textSizeAt) (size + 1)
   store (x.past textCapacityAt) ((← roomOf x) - textBytesAt.toUInt32)
   store (x.past textLengthAt) length
@@ -28,7 +28,7 @@ def emptyText : BaseIO Address := newText 0 0 0
 def textWithRoom (x more : Address) : BaseIO Address := do
   let size ← textSize x
   if (← isExclusive x) && size + more < (← load (x.past textCapacityAt)) then return x
-  let copied ← newText size (← textLength x) (size + size + more)
+  let copied ← newText size (← textLength x) (withSpare (textBytesAt + 1) (size + more) size 1)
   copy (textBytes copied) (textBytes x) size
   drop x
   return copied

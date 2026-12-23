@@ -115,11 +115,22 @@ partial def readAll (file place size done : Address) : IO Address := do
     catch error => if done == 0 then throw error else pure 0
   if count == 0 then return done else readAll file place size (done + count)
 
+/-- So much is read at once: a file may hold far less than it is asked for. -/
+def mostRead : USize := 0x4000000
+
+/-- Reads piece by piece, so that only what the file holds takes room. An error counts as in `readAll`. -/
+partial def readPieces (file : Address) (left : USize) (before : ByteArray) : IO ByteArray := do
+  let size := (min left mostRead).toUInt32
+  let piece ← try filled size fun place => readAll file place size 0
+    catch error => if before.isEmpty then throw error else return before
+  let all := if before.isEmpty then piece else before ++ piece
+  if piece.size < size.toNat || left <= mostRead then return all
+  readPieces file (left - mostRead) all
+
 @[export lean_io_prim_handle_read]
 def readBytes (handle : Address) (count : USize) : IO ByteArray := do
-  let file ← fileOf handle
-  let count ← roomFor count
-  filled count fun place => readAll file place count 0
+  if count + USize.ofNat arrayValuesAt < count then throw (← errorOf noMemory)
+  readPieces (← fileOf handle) count .empty
 
 @[export lean_io_prim_handle_write]
 def writeBytes (handle bytes : Address) : IO Unit := do
