@@ -1,9 +1,10 @@
 import Backend.Emit
 
 /-!
-The compiler of Lean programs to WebAssembly: `backend [--whole] <Module> <program.wasm> [<function>]`. The program runs
+The compiler of Lean programs to WebAssembly: `backend [--whole] [--foreign=<library>] <Module> <program.wasm> [<function>]`. The program runs
 the function, `main` if none is named. With `--whole` a program that interprets holds all of the library it may ask for,
-used or not: it is larger, and interprets only what is new. The module and the runtime are found
+used or not: it is larger, and interprets only what is new. The library `--foreign` has the functions of C that the packages
+of the program bring. The module and the runtime are found
 in LEAN_PATH, already elaborated.
 -/
 
@@ -49,12 +50,14 @@ partial def withImports (known : NameSet) (module : Name) : IO NameSet := do
   (← importsOf module).foldlM withImports (known.insert module)
 
 def wholeOption : String := "--whole"
-def usage : String := "usage: backend [--whole] <Module> <program.wasm> [<function>]"
+def foreignOption : String := "--foreign="
+def usage : String := "usage: backend [--whole] [--foreign=<library>] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
   let (options, words) := arguments.partition (·.startsWith "--")
   let whole := options.contains wholeOption
-  unless options.all (· == wholeOption) do IO.eprintln usage; return 2
+  let foreign := (options.find? (·.startsWith foreignOption)).map fun option => (option.drop foreignOption.length).toString
+  unless options.all fun option => option == wholeOption || option.startsWith foreignOption do IO.eprintln usage; return 2
   let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
     | [] => pure `main
@@ -70,7 +73,7 @@ def main (arguments : List String) : IO UInt32 := do
   let names ← importedNames modules.toArray do
     return #[target] ++ ((← parts.foldlM withImports imported).erase target).toArray
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
-  let (module, missing) ← moduleOf names (imported.erase target) main whole
+  let (module, missing) ← moduleOf names (imported.erase target) main whole foreign
   IO.FS.writeBinFile output module.bytes
   for name in missing do IO.eprintln s!"nobody provides {name}"
   return 0

@@ -1,6 +1,7 @@
 import Runtime.Terms.Shared
 import Runtime.Profile
 import Runtime.Array
+import Runtime.Foreign
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ExportAttr
@@ -374,9 +375,14 @@ partial def Session.callSymbol (session : @& Session) (symbol : @& Symbol) (fram
     let value ← session.runWhole name next params body
     store framesAt next
     return value
-  | .extern name .. =>
-    lacking name
-    return 0
+  | .extern name params type data =>
+    let some function ← Foreign.function? data
+      | lacking name
+        return 0
+    let given ← (params.zip values).filterMapM fun (param, value) => do
+      unless Backend.exists? param.ty do return none
+      return some (param.ty, ← argumentIn frame value)
+    Foreign.call name function given type
 
 partial def Session.evaluate (session : @& Session) (frame : Address) (type : @& IRType) (value : @& IR.Expr) :
     BaseIO UInt64 := do

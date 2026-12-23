@@ -283,7 +283,7 @@ def beginFile (compactor : Address) (form : Form) : BaseIO Address := do
   store64 place fileMark
   store8 (place.past fileVersionAt) form.version
   writeText (place.past fileLeanVersionAt) shortVersion
-  writeText (place.past fileHashAt) (hash ())
+  writeText (place.past fileHashAt) (releaseHash ())
   store64 (place.past fileBaseAt) base
   return offset
 

@@ -1,11 +1,12 @@
 import Runtime.Terms.Shared
 import Runtime.Note
+import Runtime.Foreign
 import Lean.Compiler.InitAttr
 
 /-!
 Libraries that a program loads while it runs (`lean/src/Lean/LoadDynlib.lean`): lists of modules (Note.lean), whose code
 is interpreted from their files as that of any other module that is imported. To load one says where its modules are; its
-initializer runs those of the module and of all it imports, each once.
+initializer runs those of the module and of all it imports, each once. A library of C has functions for interpreted code.
 -/
 
 namespace Runtime.Library
@@ -29,9 +30,10 @@ def ofLean? (path : System.FilePath) : IO (Option Note.Module) := do
 @[export lean_dynlib_load]
 def load (path : Address) : IO (List Note.Module) := do
   let path : System.FilePath ← lent path
-  let modules ← match ← ofLean? path with
-    | some module => pure [module]
+  let { modules, foreign } ← match ← ofLean? path with
+    | some module => pure { modules := [module] }
     | none => Note.read path
+  for library in foreign do Foreign.load library.toString
   let known ← searchPathRef.get
   let folders := (modules.map (·.folder)).eraseDups.filter (!known.contains ·)
   searchPathRef.set (known ++ folders)

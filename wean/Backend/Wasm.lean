@@ -52,6 +52,7 @@ structure Import where
   module : String
   name : String
   type : Nat
+  deriving Inhabited
 
 structure Function where
   type : Nat

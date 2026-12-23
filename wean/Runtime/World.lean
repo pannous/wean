@@ -12,7 +12,7 @@ open Backend.Layout
 /-! ## Lean and the platform -/
 
 /-- A word of the Lean that compiles the runtime. -/
-macro "compiled " value:ident : term => do
+local macro "compiled " value:ident : term => do
   match value.getId with
   | `major => return Lean.quote Lean.version.major
   | `minor => return Lean.quote Lean.version.minor
@@ -31,7 +31,7 @@ macro "compiled " value:ident : term => do
 def shortVersion : String :=
   s!"{major ()}.{minor ()}.{patch ()}" ++
     (if special () != "" then "-" ++ special () else if isRelease () then "" else "-pre")
-@[export lean_get_githash] def hash (_ : Unit) : String := compiled hash
+@[export lean_get_githash] def releaseHash (_ : Unit) : String := compiled hash
 @[export lean_internal_is_stage0] def isStage0 (_ : Unit) : Bool := false
 @[export lean_internal_has_llvm_backend] def hasLlvm (_ : Unit) : Bool := false
 

@@ -7,7 +7,8 @@
 // the module on a thread of its own, and all have the one memory, which the module imports.
 // An import `c.name` is the function of C of that name. An i32 is a place in the program's memory, given as a pointer (0 as
 // NULL), an i64 a number or pointer of C as it is; a result of i32 is an int. `c.name/2` takes any number of arguments after
-// the second one.
+// the second one. An import of the module `c:<library>` is a function of that library, where an i32 is a number too, as an f32
+// is a `float` and an f64 a `double`: the C that a package brings.
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
@@ -142,23 +143,41 @@ static int64_t system_kind(void) {
 #endif
 }
 
-enum { MOST_ARGUMENTS = 8 };
+enum { MOST_ARGUMENTS = 8 }; // of whole numbers and of floats, each
 typedef int64_t Row[MOST_ARGUMENTS];
 #define ALL(row) row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7]
-// The arguments beyond the eighth are on the stack, where Apple's C has all those a function takes in any number.
+// Whole numbers and floats go in registers of their own, so one call serves every mixture of the two. A `float` is the lower
+// half of its register. The arguments beyond the eighth are on the stack, where Apple's C has all those a function takes in any number.
 typedef int64_t (*Function)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+	double, double, double, double, double, double, double, double,
 	int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+typedef double (*FloatFunction)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+	double, double, double, double, double, double, double, double,
+	int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+typedef double Floats[MOST_ARGUMENTS];
+// a result of floats as its bits
+static int64_t call_of_c(Function function, const Row whole, const Floats floats, const Row stacked, bool gives_float) {
+	if (!gives_float) return function(ALL(whole), ALL(floats), ALL(stacked));
+	double result = ((FloatFunction)function)(ALL(whole), ALL(floats), ALL(stacked));
+	int64_t bits;
+	memcpy(&bits, &result, sizeof bits);
+	return bits;
+}
+// for a function that the program has found itself
+static int64_t call_found(Function function, const int64_t* whole, const double* floats, int64_t gives_float) {
+	return call_of_c(function, whole, floats, (Row){0}, gives_float);
+}
 static const struct { const char* name; Function function; } OWN_WORDS[] = {
 	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
-	{"environment", (Function)environment_place}, {"system", (Function)system_kind}};
-static const char *const OWN = "wean", *const OF_C = "c";
+	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found}};
+static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
 static const char ANY_NUMBER_MARK = '/'; // before how many arguments a function has at least, if it takes any number
 
 typedef struct {
 	char* name;
 	Function function;
 	int count, fixed;
-	bool is_place[MOST_ARGUMENTS], is_long;
+	enum { PLACE, NUMBER, SMALL_NUMBER, FLOAT, SMALL_FLOAT } kinds[2 * MOST_ARGUMENTS], result;
 } Word;
 
 static void* place(uint32_t address) {
@@ -170,32 +189,67 @@ static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_
 	(void)caller;
 	const Word* word = given;
 	if (!word->function) stop("nobody provides the function", word->name);
-	Row all = {0}, stacked = {0};
-	for (int i = 0; i < word->count; i++) all[i] = word->is_place[i] ? (intptr_t)place(values[i].i32) : values[i].i64;
-	for (int i = word->fixed; i < word->count; i++) stacked[i - word->fixed] = all[i];
-	int64_t result = word->function(ALL(all), ALL(stacked));
+	Row whole = {0}, stacked = {0};
+	Floats floats = {0};
+	int whole_count = 0, float_count = 0;
+	for (int i = 0; i < word->count; i++) switch (word->kinds[i]) {
+		case PLACE: whole[whole_count++] = (intptr_t)place(values[i].i32); break;
+		case NUMBER: whole[whole_count++] = values[i].i64; break;
+		case SMALL_NUMBER: whole[whole_count++] = (uint32_t)values[i].i32; break;
+		case FLOAT: floats[float_count++] = values[i].f64; break;
+		case SMALL_FLOAT: memcpy(&floats[float_count++], &values[i].f32, sizeof(float)); break;
+	}
+	for (int i = word->fixed; i < word->count; i++) stacked[i - word->fixed] = whole[i];
+	int64_t result = call_of_c(word->function, whole, floats, stacked, word->result == FLOAT || word->result == SMALL_FLOAT);
 	last_error = errno;
 	if (!room_for) return NULL;
-	if (word->is_long) values[0].i64 = result;
+	if (word->result == NUMBER || word->result == FLOAT) values[0].i64 = result;
 	else values[0].i32 = result;
 	return NULL;
 }
 
 static bool same(const wasm_name_t* name, const char* text) { return name->size == strlen(text) && !memcmp(name->data, text, name->size); }
 
-// NULL for a function of neither module
+static int kind_of(const wasm_valtype_t* type, bool knows_places) {
+	switch (wasm_valtype_kind(type)) {
+	case WASM_I32: return knows_places ? PLACE : SMALL_NUMBER;
+	case WASM_F32: return SMALL_FLOAT;
+	case WASM_F64: return FLOAT;
+	default: return NUMBER;
+	}
+}
+
+// the library that a package's C is in, or NULL
+static void* library_of(const wasm_name_t* from) {
+	size_t mark = strlen(OF_LIBRARY);
+	if (from->size <= mark || memcmp(from->data, OF_LIBRARY, mark)) return NULL;
+	char* path = strndup(from->data + mark, from->size - mark);
+	void* library = dlopen(path, RTLD_NOW);
+	if (!library) stop("a library of C is not found", dlerror());
+	free(path);
+	return library;
+}
+
+// NULL for a function of another module
 static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const wasm_functype_t* type) {
-	if (!same(from, OWN) && !same(from, OF_C)) return NULL;
+	void* library = library_of(from);
+	if (!library && !same(from, OWN) && !same(from, OF_C)) return NULL;
 	const wasm_valtype_vec_t *parameters = wasm_functype_params(type), *results = wasm_functype_results(type);
 	Word* word = room(sizeof *word);
 	word->name = strndup(name->data, name->size);
-	if (parameters->size > MOST_ARGUMENTS) stop("too many arguments", word->name);
 	word->count = word->fixed = parameters->size;
-	for (int i = 0; i < word->count; i++) word->is_place[i] = wasm_valtype_kind(parameters->data[i]) == WASM_I32;
-	word->is_long = results->size && wasm_valtype_kind(results->data[0]) == WASM_I64;
+	int floats = 0;
+	for (int i = 0; i < word->count; i++) {
+		int kind = kind_of(parameters->data[i], !library);
+		if (kind == FLOAT || kind == SMALL_FLOAT) floats++;
+		if (floats > MOST_ARGUMENTS || i + 1 - floats > MOST_ARGUMENTS) stop("too many arguments", word->name);
+		word->kinds[i] = kind;
+	}
+	word->result = results->size ? kind_of(results->data[0], false) : NUMBER;
 	char* mark = strchr(word->name, ANY_NUMBER_MARK);
 	if (mark) *mark = 0, word->fixed = atoi(mark + 1);
-	if (same(from, OF_C)) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
+	if (library) word->function = (Function)dlsym(library, word->name);
+	else if (same(from, OF_C)) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
 	else for (size_t i = 0; i < sizeof OWN_WORDS / sizeof *OWN_WORDS; i++)
 		if (!strcmp(OWN_WORDS[i].name, word->name)) word->function = OWN_WORDS[i].function;
 	return word;

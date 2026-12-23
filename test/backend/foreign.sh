@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# test/backend/foreign.sh: a package with C of its own (test/backend/foreign), built and run by wean and by Lean.
+# Functions on numbers must give what they give Lean, compiled and interpreted; what wean refuses must be named by the call.
+# A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.
+set -uo pipefail
+TREE=$(cd "$(dirname "$0")/../.." && pwd)
+bin=$TREE/data/lean/wean/bin
+shipped=$(dirname "$(readlink -f "$bin/cadical")")
+made=$TREE/data/lean/programs/foreign
+OBJECTS='a function of C on objects of Lean, which wean has only for its own'
+MANY='a function of C with more than 8 numbers of a kind'
+
+prepare() { # <who> <folder of the commands>: the package built in a folder of its own
+  rm -rf "${made:?}/$1"
+  mkdir -p "$made/$1"
+  cp "$TREE"/test/backend/foreign/* "$made/$1"
+  (cd "$made/$1" && PATH=$2:$PATH lake build) >"$made/$1.log" 2>&1 || { echo "not built by $1:"; tail -n 20 "$made/$1.log"; exit 1; }
+}
+compiled() { "$made/$1/.lake/build/bin/run" "${@:2}" 2>&1; }
+interpreted() { (cd "$made/$1" && PATH=$bin:$PATH && { [ "$1" = wean ] || PATH=$shipped:$PATH; } && lake lean "$2" 2>&1); }
+
+checks=0 failed=0
+expect() { # <what> <wanted> <given>
+  checks=$((checks + 1))
+  [ "$2" = "$3" ] && return
+  printf 'differs: %s\n%s\n' "$1" "$(diff <(echo "$2") <(echo "$3"))"
+  failed=1
+}
+prepare lean "$shipped" &
+prepare wean "$bin"
+wait $! || exit 1
+expect "the program" "$(compiled lean)" "$(compiled wean)"
+expect "the interpreter" "$(interpreted lean Interpreted.lean)" "$(interpreted wean Interpreted.lean)"
+expect "a text, compiled" "nobody provides sameText, $OBJECTS" "$(compiled wean text)"
+expect "a text, interpreted" "nobody provides sameText, $OBJECTS" "$(interpreted wean Text.lean)"
+expect "nine numbers, compiled" "nobody provides nine, $MANY" "$(compiled wean nine)"
+expect "nine numbers, interpreted" "nobody provides nine, $MANY" "$(interpreted wean Nine.lean)"
+# Lean itself ends here with a segmentation fault
+expect "a function that is nowhere" "Could not find native implementation of external declaration 'isNowhere'" "$(interpreted wean Nowhere.lean)"
+[ $failed = 0 ] && echo "$checks alike"
+exit $failed

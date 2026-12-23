@@ -1,3 +1,4 @@
+import Backend.Foreign
 import Backend.Layout
 import Backend.Names
 import Backend.Pattern
@@ -77,6 +78,8 @@ structure Program extends Names where
   asked : Array Bool
   /-- The function that the program runs. -/
   main : Name
+  /-- The library with the C that the packages of the program bring. -/
+  foreign : Option String := none
 
 structure State where
   types : Array FunctionType := #[]
@@ -104,11 +107,6 @@ abbrev Code := Array Instruction
 def refuse (message : String) : Emitter α := throw <| IO.userError message
 
 /-! ## Types and declarations -/
-
-/-- `void` and `erased` are not there when the program runs. -/
-def exists? : IRType → Bool
-  | .void | .erased => false
-  | _ => true
 
 def valueType : IRType → Emitter ValueType
   | .float => return .f64
@@ -182,6 +180,28 @@ def importOf (name : String) (declaration : Decl) : Emitter Unit := do
     importIndex := state.importIndex.insert name state.imports.size
     imports := state.imports.push { module, name := function, type } }
 
+/-! The functions of C that a package brings are imports of the module `c:<library>`, where an i32 is a number. -/
+
+def foreignModule (library : String) : String := "c:" ++ library
+def foreignKey (symbol : String) : String := foreignModule symbol
+def foreignRefusal? (declaration : Decl) : Option String :=
+  Foreign.refusal? ((passed declaration.params).map (·.ty)) declaration.resultType
+
+/-- What C leaves above the bits of a small number means nothing. -/
+def narrowing : IRType → Code
+  | .uint8 => #[.constI32 0xff, named "i32.and"]
+  | .uint16 => #[.constI32 0xffff, named "i32.and"]
+  | _ => #[]
+
+def foreignImportOf (library symbol : String) (declaration : Decl) : Emitter Unit := do
+  let type ← typeIndexOf (← functionTypeOf declaration)
+  if let some known := (← get).importIndex[foreignKey symbol]? then
+    unless (← get).imports[known]!.type == type do refuse s!"{declaration.name}: {symbol} is declared with another type too"
+    return
+  modify fun state => { state with
+    importIndex := state.importIndex.insert (foreignKey symbol) state.imports.size
+    imports := state.imports.push { module := foreignModule library, name := symbol, type } }
+
 def sameSignature (user provider : Decl) : Emitter Unit := do
   let (wanted, given) := (← functionTypeOf user, ← functionTypeOf provider)
   unless wanted == given do
@@ -231,7 +251,12 @@ partial def calleeOf (name : Name) : Emitter Callee := do
         match ← calleeOf provider with
         | .function index _ => return .function index (← inlineOf symbol)
         | callee => return callee
-      | none => lacking name symbol
+      | none =>
+        match (← get).importIndex[foreignKey symbol]? with
+        | some index =>
+          return .inline <| .afterArguments (passed declaration.params).size
+            ((#[Instruction.call index] ++ narrowing declaration.resultType).map .instruction) true
+        | none => lacking name symbol
     | _ => lacking name (toString name)
 where
   lacking (name : Name) (symbol : String) : Emitter Callee := do
@@ -757,8 +782,10 @@ where
 
 /-- Names on the way out what the program lacks. -/
 def missingOf (name : Name) : Emitter Function := do
-  let text ← textAt (toString name)
-  functionWith (← functionTypeOf (← declarationOf name)) { name, params := #[] } do
+  let declaration ← declarationOf name
+  let reason := (← read).foreign.bind fun _ => foreignRefusal? declaration
+  let text ← textAt (reason.elim (toString name) (s!"{name}, {·}"))
+  functionWith (← functionTypeOf declaration) { name, params := #[] } do
     return #[constant text, ← runtime "wean_missing", named "unreachable"]
 
 /-- Whether the function that the program runs gives its exit code. -/
@@ -888,19 +915,24 @@ def initializersOf (names : Names) : Array (Name × Name) := Id.run do
 /-- What the interpreter of the runtime is exported under. -/
 def interpreterSymbol : String := "wean_interpret"
 
-def programOf (names : Names) (provided : NameSet) (main : Name) : Program :=
+def programOf (names : Names) (provided : NameSet) (main : Name) (foreign : Option String) : Program :=
   let initializers := initializersOf names
   let exports := .ofList <| (entriesOf names exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
-  { toNames := names, exports, main
+  { toNames := names, exports, main, foreign
     asked := if exports.contains interpreterSymbol then names.env.header.moduleNames.map provided.contains else #[]
     initializers := .ofList initializers.toList
     atStart := initializers.map (·.1) }
 
-/-- The functions of the host that the runtime declares. -/
+/-- The functions of the host that the runtime declares, and those of C that nobody but a package's library can provide. -/
 def takeImports : Emitter Unit := do
+  let { foreign, exports, .. } ← read
   for (name, data) in entriesOf (← read).toNames externAttr do
     if let some (.standard backend symbol) := externalForm data then
-      if backend.eraseMacroScopes == wasmBackend then importOf symbol (← declarationOf name)
+      if backend.eraseMacroScopes == wasmBackend then importOf symbol (← declarationOf name) else
+      if let some library := foreign then
+        if exports.contains symbol then continue
+        if let some declaration := (← read).declaration? name then
+          if (foreignRefusal? declaration).isNone then foreignImportOf library symbol declaration
 
 partial def writeParts (done : Array Function) : Emitter (Array Function) := do
   match (← get).parts[done.size]? with
@@ -918,8 +950,8 @@ def dataFrom (data : Array Data) : ByteArray :=
     (address - dataAt - row.size).fold (init := row) (fun _ _ row => row.push 0) ++ bytes
 
 /-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
-name; a `whole` program holds all of it. -/
-def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) : IO (Wasm.Module × Array String) := do
+name; a `whole` program holds all of it. The library `foreign` has the C of its packages. -/
+def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) (foreign : Option String) : IO (Wasm.Module × Array String) := do
   let write : Emitter Wasm.Module := do
     -- the landmarks, known at the end
     let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
@@ -951,7 +983,7 @@ def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) :
       exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.size⟩] ++ worker
       data
       names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.size, "first") }
-  let (module, state) ← (write.run (programOf names provided main)).run {}
+  let (module, state) ← (write.run (programOf names provided main foreign)).run {}
   return (module, state.missing)
 
 end Backend
