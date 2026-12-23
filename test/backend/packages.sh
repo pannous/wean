@@ -68,7 +68,7 @@ compareCommand() { # <package> <number> <argument of lake>…
 		status=0
 		inSide "$side" "$package" "$COMMAND_SECONDS" "${@//%out%/$at.$side}" >"$at.$side" 2>&1 || status=$?
 		[ "$side" = wean ] || [ $status -le $SIGNALLED ] || crashed=$status
-		{ grep -v "$PROGRESS" "$at.$side"; echo "exit $status"; find "$ground" -maxdepth 1 -name "command-$package-*.$side.*" -exec cat {} +; } |
+		{ grep -v "$PROGRESS" "$at.$side"; echo "exit $status"; find "$ground" -maxdepth 1 -name "${at##*/}.$side.*" -exec cat {} +; } |
 			sed "s#$ground/$side/#<>/#g;s#$at.$side#<out>#g" >"$at.$side-said"
 	done
 	if [ -n "$crashed" ]; then row left-out "$package: lake $*" "Lean's own program crashes, exit $crashed; wean's: $(tail -n 3 "$at.wean-said")"
@@ -85,7 +85,7 @@ one() { # <package>: its rows
 	done
 	if [ "${ends[0]}" = "${ends[1]}" ]; then row alike "$package: the build"; else row differs "$package: the build" "exit ${ends[1]}, Lean's exit ${ends[0]}: $(grep -m3 '^✖\|error' "$ground/wean/$package.log")"; fi
 	# shellcheck disable=SC2046
-	python3 "$TREE/test/backend/same_build.py" "$ground/wean" "$ground/lean" "$package" $(variedIn "$package")
+	python3 -B "$TREE/test/backend/same_build.py" "$ground/wean" "$ground/lean" "$package" $(variedIn "$package")
 	while read -r _ _ said; do
 		number=$((number + 1))
 		# shellcheck disable=SC2086
