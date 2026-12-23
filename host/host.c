@@ -1,9 +1,11 @@
 // What starts wean's programs (wean/Backend), on wasmtime's C library, and what they cannot do themselves: call a function
 // of C, and have more than one stack. All else is the runtime's (wean/Runtime/System.lean).
 //   host compile <program.wasm> <program.cwasm>
-//   host run [--on <library.cwasm>] <program.cwasm> <the program's own name> [<argument>…]
+//   host run [--on <library.cwasm>] [--linker <command>] <program.cwasm> <the program's own name> [<argument>…]
 // A program may be made on a library (wean/Backend/Library.lean): it imports the library's functions and its table from the module
 // of the library's stamp, which the library exports too, so none made for another one starts. Who needs no library loads none.
+// A program for another library or another wasmtime is made anew by `<command> relink <program>`, and then runs; without a linker, or
+// if it fails, the program is refused.
 // A program has as many stacks as its runtime (wean/Runtime/Task.lean) asks for, and one of them runs. `switch(n)` goes on
 // with stack n where that left off; the first time, stack n begins with the program's `worker`. Each is an instance of
 // the program, and one of its library, on a thread of its own, and all have the one memory, which the modules import.
@@ -13,13 +15,16 @@
 // is a `float` and an f64 a `double`: the C that a package brings.
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <wasm.h>
 #include <wasmtime.h>
@@ -28,7 +33,7 @@ extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
-static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on";
+static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on", *const LINKER = "--linker";
 
 static void stop(const char* what, const char* why) {
 	fprintf(stderr, "Error: %s%s%s\n", what, *why ? ": " : "", why);
@@ -81,6 +86,37 @@ static void check_trap(wasm_trap_t* trap) {
 	_exit(TRAPPED);
 }
 
+// how the host was called
+static struct {
+	const char *library, *linker, *program;
+	char** words;
+} call;
+
+// The program's own standard input and output stay untouched. Then the host begins again as it was called, but without the linker, so
+// that a program which does not fit after that either is refused.
+static _Noreturn void make_anew(void) {
+	const char* program = realpath(call.program, NULL);
+	if (!call.linker) goto refused;
+	fprintf(stderr, "wean was made again: linking %s anew\n", program);
+	posix_spawn_file_actions_t streams;
+	posix_spawn_file_actions_init(&streams);
+	posix_spawn_file_actions_addopen(&streams, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+	posix_spawn_file_actions_adddup2(&streams, STDERR_FILENO, STDOUT_FILENO);
+	pid_t child;
+	int status;
+	char* order[] = {(char*)call.linker, "relink", (char*)program, NULL};
+	if (posix_spawn(&child, call.linker, &streams, NULL, order, environ) != 0) goto refused;
+	while (waitpid(child, &status, 0) < 0) if (errno != EINTR) goto refused;
+	if (status != 0) goto refused;
+	char** word = call.words;
+	while (strcmp(*word, LINKER)) word++;
+	do word[0] = word[2]; while (*word++);
+	execvp(call.words[0], call.words);
+refused:
+	fprintf(stderr, "Error: the program was made on another wean than this one: remove %s and make it again\n", program);
+	_exit(TRAPPED);
+}
+
 static void wait_for_turn(Stack* stack) {
 	while (running != stack->number) pthread_cond_wait(&stack->goes_on, &turn);
 }
@@ -96,7 +132,8 @@ static void instantiate(wasmtime_context_t* context, Instances instances, int la
 	for (size_t i = 0; i < imports->size; i++) {
 		const wasm_name_t *from = wasm_importtype_module(imports->data[i]), *name = wasm_importtype_name(imports->data[i]);
 		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &items[i])) continue;
-		if (!layer || !exported(context, instances, layer - 1, from, &items[i])) stop("the program was made on another wean than this one", "remove it and make it again");
+		if (!layer) stop("the program needs a library", "");
+		if (!exported(context, instances, layer - 1, from, &items[i])) make_anew();
 		if (!exported(context, instances, layer - 1, name, &items[i])) stop("the library lacks a function", "");
 	}
 	wasm_trap_t* trap = NULL;
@@ -336,7 +373,7 @@ static uint8_t* content(const char* path, size_t* size) {
 	return bytes;
 }
 
-// a program of one file is a script of two lines, which calls the host with the script itself, and then the code
+// a program of one file is a script of two lines, which calls the host with the script itself, then comments, and then the code
 static bool is_script(const char* path) {
 	char start[2] = "";
 	FILE* file = fopen(path, "rb");
@@ -346,37 +383,35 @@ static bool is_script(const char* path) {
 	return begins;
 }
 
-static wasmtime_module_t* load(const char* program) {
-	wasmtime_module_t* module;
-	if (!is_script(program)) {
-		check(wasmtime_module_deserialize_file(engine, program, &module), program);
-		return module;
-	}
+static wasmtime_error_t* load(const char* program, wasmtime_module_t** module) {
+	if (!is_script(program)) return wasmtime_module_deserialize_file(engine, program, module);
 	size_t size;
 	uint8_t* bytes = content(program, &size);
 	uint8_t* code = bytes;
-	for (int line = 0; line < 2; line++) {
+	for (int line = 0; line < 2 || *code == '#'; line++) {
 		code = memchr(code, '\n', bytes + size - code);
 		if (!code++) stop(program, "a script without a program");
 	}
-	check(wasmtime_module_deserialize(engine, code, bytes + size - code, &module), program);
+	wasmtime_error_t* error = wasmtime_module_deserialize(engine, code, bytes + size - code, module);
 	free(bytes);
-	return module;
+	return error;
 }
 
-static Layer layer_of(const char* file) {
-	Layer layer = {.module = load(file)};
-	wasmtime_module_imports(layer.module, &layer.imports);
-	return layer;
+static wasmtime_error_t* take_layer(const char* file, Layer* layer) {
+	wasmtime_error_t* error = load(file, &layer->module);
+	if (!error) wasmtime_module_imports(layer->module, &layer->imports);
+	return error;
 }
 
-static void run(const char* library, const char* program) {
+static void run(void) {
 	make_engine();
 	linker = wasmtime_linker_new(engine);
-	Layer own = layer_of(program);
+	Layer own;
+	if (take_layer(call.program, &own)) make_anew();
 	// the memory is as the program asks for it, whose data are behind the library's
-	if (provide(&own) && library) {
-		layers[layer_count++] = layer_of(library);
+	if (provide(&own) && call.library) {
+		if (access(call.library, R_OK) != 0) call.linker = NULL, make_anew();
+		check(take_layer(call.library, &layers[layer_count++]), call.library);
 		provide(&layers[0]);
 	}
 	layers[layer_count++] = own;
@@ -403,12 +438,17 @@ static void compile(const char* source, const char* target) {
 int main(int count, char** words) {
 	if (count == 4 && !strcmp(words[1], "compile")) compile(words[2], words[3]);
 	else if (count >= 4 && !strcmp(words[1], "run")) {
-		bool is_on = count >= 6 && !strcmp(words[2], ON_LIBRARY);
-		int program = is_on ? 4 : 2;
-		arguments = words + program + 1, argument_count = count - program - 1;
-		run(is_on ? words[3] : NULL, words[program]);
+		call.words = words;
+		int next = 2;
+		for (; next + 3 < count; next += 2)
+			if (!strcmp(words[next], ON_LIBRARY)) call.library = words[next + 1];
+			else if (!strcmp(words[next], LINKER)) call.linker = words[next + 1];
+			else break;
+		call.program = words[next];
+		arguments = words + next + 1, argument_count = count - next - 1;
+		run();
 	} else {
-		fputs("usage: host compile <program.wasm> <program.cwasm> | host run [--on <library.cwasm>] <program.cwasm> <name> [<argument>…]\n", stderr);
+		fputs("usage: host compile <program.wasm> <program.cwasm> | host run [--on <library.cwasm>] [--linker <command>] <program.cwasm> <name> [<argument>…]\n", stderr);
 		return USAGE;
 	}
 	return EXIT_SUCCESS;

@@ -169,13 +169,14 @@ partial def blockFingerprint (v : InductiveVal) : ExceptT String FingerprintM Di
       types := types ++ [c.type]
   hashTerms "block" v.levelParams v.all (Write.list (Write.list Write.name) names ∘ Write.number v.numParams) types
 partial def hashTerms (kind : String) (parameters block : List Name) (head : ByteArray → ByteArray) (terms : List Expr) : ExceptT String FingerprintM Digest :=
-  sha256 <$> termBytes kind parameters block head terms
-/-- How many universes there are, the head, how many parts, the parts, and at which places the terms themselves are. -/
+  return sha256 (← termBytes kind parameters block head terms).1
+/-- How many universes there are, the head, how many parts, the parts, and at which places the terms themselves are; and the universes in the order
+in which they are numbered. -/
 partial def termBytes (kind : String) (parameters block : List Name) (head : ByteArray → ByteArray) (terms : List Expr) (byAppearance := false) :
-    ExceptT String FingerprintM ByteArray := do
+    ExceptT String FingerprintM (ByteArray × List Name) := do
   if parameters.eraseDups.length != parameters.length then throw "a universe is declared twice"
   let (places, w) ← (terms.mapM writeTerm).run { parameters := if byAppearance then [] else parameters, unplaced := if byAppearance then parameters else [], block }
-  return written kind fun bytes => Write.list Write.number places (Write.number w.places.size (head (Write.number w.parameters.length bytes)) ++ w.bytes)
+  return (written kind fun bytes => Write.list Write.number places (Write.number w.places.size (head (Write.number w.parameters.length bytes)) ++ w.bytes), w.parameters)
 partial def writeTerm (e : Expr) : WriteM Nat := do
   if let some i := (← get).terms[e]? then return i
   let i ← match e with
@@ -206,10 +207,14 @@ end
 
 /-- The bytes that stand for a closed statement over the universes `parameters`, or why there are none. Those that it uses are
 numbered as they are first met; one that it does not use is none of its own. That it is a proposition is the caller's to know. -/
-def statementBytes (parameters : List Name) (statement : Expr) : ExceptT String FingerprintM ByteArray := do
+def statementBytes (parameters : List Name) (statement : Expr) : ExceptT String FingerprintM (ByteArray × List Name) := do
   if statement.hasLooseBVars then throw "it is about a variable that is not bound"
   termBytes "statement" parameters [] id [statement] (byAppearance := true)
-def statementFingerprint (parameters : List Name) (statement : Expr) : ExceptT String FingerprintM Digest := sha256 <$> statementBytes parameters statement
+/-- With the universes that the statement uses, in the order in which the fingerprint numbers them. -/
+def statementWithUniverses (parameters : List Name) (statement : Expr) : ExceptT String FingerprintM (Digest × List Name) := do
+  let (bytes, universes) ← statementBytes parameters statement
+  return (sha256 bytes, universes)
+def statementFingerprint (parameters : List Name) (statement : Expr) : ExceptT String FingerprintM Digest := Prod.fst <$> statementWithUniverses parameters statement
 
 /-- Every constant that the kernel knows by its name, with Lean's own fingerprint. Where one of them is another, everything can be proven from
 no axiom, and nothing is certified. -/

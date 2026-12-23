@@ -12,6 +12,7 @@
 #   wasm.sh seed                         lean, lake and the backend made by themselves until their bytes stay the same, published
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; it compiles no C,
 #                                        but what a package's build compiled of its own goes into a library beside the program
+#   wasm.sh relink <program>             a program of link's made anew, for another wean than it was made on
 #   wasm.sh ar <argument>…               what lake takes for the archiver
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 #   wasm.sh package                      all that wean needs in one folder below data/lean/package, for machines without
@@ -94,7 +95,7 @@ makeHost() {
 hashOf() { cat "$@" | shasum -a 256 | cut -d' ' -f1; }
 sourcesOf() { # <program>
 	case $1 in
-	backend) hashOf "$tree"/wean/Backend/*.lean ;;
+	backend) hashOf "$tree"/wean/{Backend/*,Runtime/Note}.lean ;;
 	lean | lake) find "$tree/wean" -name '*.lean' | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -d' ' -f1 ;;
 	esac
 }
@@ -167,14 +168,19 @@ makeSeed() {
 	cat "$LOCK"
 }
 # a program that can be called: the host with the program's code, and the program's own place as its name
-launcher() { # <program.cwasm> <program> [<line before>]
-	printf '#!/bin/sh\n%sexec %s %q %q "$@"\n' "${3:+$3$'\n'}" "$(runs)" "$1" "$2" >"$2"
+launcher() { # <program.cwasm> <program>
+	printf '#!/bin/sh\nexec %s %q %q "$@"\n' "$(runs)" "$1" "$2" >"$2"
 	chmod +x "$2"
 }
 runs() { printf '%q run' "$host"; [ -z "$base" ] || printf ' --on %q' "$base"; }
-# the same in one file, for who copies and moves programs: the code stands behind the script
+# the same in one file, for who copies and moves programs: behind the script stand the program's rows as comments, and then the code
 pack() { # <program>
-	{ printf '#!/bin/sh\nexec %s "$0" "$0" "$@"\n' "$(runs)"; cat "$1.cwasm"; } >"$1.packed"
+	{
+		printf '#!/bin/sh\n[ -x %q ] || { echo "Error: the wean that this program was made on is gone: remove $0 and make it again" >&2; exit 127; }; ' "$host"
+		printf 'exec %s --linker %q "$0" "$0" "$@"\n' "$(runs)" "$tree/scripts/wasm.sh"
+		sed 's/^/#/' <<<"$rows"
+		cat "$1.cwasm"
+	} >"$1.packed"
 	chmod +x "$1.packed"
 	mv "$1.packed" "$1"
 	rm "$1.cwasm"
@@ -198,8 +204,7 @@ backend() {
 }
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
 	backend "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
-	"$host" compile "$2.wasm" "$2.cwasm"
-	launcher "$2.cwasm" "$2"
+	"$host" compile "$2.wasm" "$2.cwasm" && launcher "$2.cwasm" "$2"
 }
 elaborate() { # <file.lean> <module>: into the folder of the programs
 	"$seed/bin/lean" -R "$(dirname "$1")" -o "$made/$2.olean" -Dlinter.all=false "$1" >"$made/$2.messages" || { cat "$made/$2.messages" >&2; return 1; }
@@ -316,14 +321,7 @@ ownCommand() { # <file of wean> <name> [<function>]
 }
 place() { # <program> <name>
 	mv "$made/$1.cwasm" "$home/bin/$2.cwasm"
-	launcher "$home/bin/$2.cwasm" "$home/bin/$2" "$(identityFor "$2")"
-}
-# lake makes again what another Lean has made, and asks for the name of its commit. Of wean that alone says nothing: it has the stamp of
-# its library too, the first text of the index, behind the eight bytes of its length
-identityFor() { # <program>
-	[ "$1" = lake ] || return 0
-	local size; size=$(od -An -tu8 -N8 "$home/$LIBRARY_INDEX" | tr -d ' ')
-	printf 'export LEAN_GITHASH="${LEAN_GITHASH:-%s-wean-%s}"' "$("$home/bin/wean" --githash)" "$(tail -c +9 "$home/$LIBRARY_INDEX" | head -c "$size")"
+	launcher "$home/bin/$2.cwasm" "$home/bin/$2"
 }
 # what lake calls for a compiler and linker of C. A note (wean/Runtime/Note.lean) stands for the C of a module, and compiled it is
 # still that note, an archive or a library is the rows of all its notes; a program is made by the backend from the modules that the rows name, the
@@ -437,19 +435,35 @@ link() {
 		} >"$output"
 		return
 	fi
-	LEAN_PATH=$LEAN_PATH:$(fieldOf module 4 | sort -u | paste -sd : -)
 	[ -z "$library" ] || backendOptions+=("--foreign=$library")
+	rows=$(grep '^module' <<<"$rows"; [ ${#backendOptions[@]} -eq 0 ] || printf 'option\t%s\n' "${backendOptions[@]}")
+	makeProgram "$output"
+}
+# of $rows: the modules, the first of them its root, and the options that it was asked for with
+makeProgram() { # <program>
+	local option
+	LEAN_PATH=$LEAN_PATH:$(fieldOf module 4 | sort -u | paste -sd : -)
+	backendOptions=()
+	while IFS= read -r option; do [ -z "$option" ] || backendOptions+=("$option"); done < <(fieldOf option 2)
+	{ echo "$NOTE"; grep '^module' <<<"$rows"; } >"$1.notes"
+	backendOptions+=("--notes=$1.notes")
 	onLibrary
-	translate "$(fieldOf module 2 | head -n 1)" "$output"
-	pack "$output"
-	rm -f "$output.wasm" "$output.missing"
+	translate "$(fieldOf module 2 | head -n 1)" "$1" && pack "$1" && rm -f "$1".{notes,wasm,missing}
+}
+# the host asks for it where a program meets another wean than its own. Another start may do the same at once
+relink() { # <program>
+	local program beside rows
+	program=$(readlink -f "$1")
+	rows=$(LC_ALL=C awk 'NR > 2 { if (!/^#/) exit; print substr($0, 2) }' "$program")
+	beside=$program.$$
+	makeProgram "$beside" && mv "$beside" "$program" || { rm -f "$beside" "$beside".*; return 1; }
 }
 # A folder laid out as Lean's own; what makes programs lies below lib/wean as in this tree, so that this script serves both.
 # Nothing in it knows where it is.
 package=$tree/data/lean/package
 packageName() { echo "wean-$version-$(uname | sed 's/Darwin/macos/;s/Linux/linux/')-$(uname -m)"; }
 movableLauncher() { # <file> <host from there> <name of the program there>
-	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\n%s\nexec "$here/%s" run --on "$here/wean.cwasm" "$here/%s.cwasm" "$here/%s" "$@"\n' "$(identityFor "$3")" "$2" "$3" "$3" >"$1"
+	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s" run --on "$here/wean.cwasm" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
 }
 makePackage() {
@@ -561,6 +575,7 @@ library) makeLibrary "$@" ;;
 package) makePackage ;;
 publish) publishPackage ;;
 link) link "$@" ;;
+relink) relink "$1" ;;
 ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; ! libraryIsCurrent || onLibrary; make "$1"; start "$@" ;;

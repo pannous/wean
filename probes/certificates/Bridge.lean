@@ -137,4 +137,6 @@ elab "open_export" : tactic => liftMetaTactic fun goal => return [â† openAll (â
 /-- A statement of wap on integers and truth values as one on Lean's `Int`, for the tactics of Lean. -/
 macro "translate_export" : tactic => `(tactic| (intros; open_export; try simp only [toInt_inj, not_above_eq, below_eq, equal_integers_eq, count_equals_eq, negated_eq, no_eq, sum_eq, minus_eq, times_eq, quotient_eq, truncated_remainder_eq,
     add_eq, multiply_eq, subtract_eq, (remainder_eq _ _).1, (remainder_eq _ _).2, toInt_natural, toInt_negative] at *))
-macro "prove_export" : tactic => `(tactic| (translate_export; first | done | omega | grind | (simp_all; done)))
+/-- Each part of a statement by itself, so that the conditions of its variables are known where it is translated. -/
+macro "part_export" : tactic => `(tactic| repeat' first | intro _ | with_reducible apply And.intro)
+macro "prove_export" : tactic => `(tactic| (part_export <;> (translate_export; first | done | omega | grind | (simp_all; done))))

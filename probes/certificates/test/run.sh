@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# run.sh [<Lean's lean>]: certificates, by what they answer. Fingerprints are to be those of vectors.tsv, by wean and by Lean alike; the
+# program is to certify what the kernel accepts, to refuse what it does not, and to find a statement under another name.
+# A line for each check; exit 0 if all hold.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd) sources=$(cd "$(dirname "$0")/.." && pwd)
+tree=$(git -C "$here" rev-parse --show-toplevel)
+wean=$tree/data/lean/wean/bin
+oracle=${1:-$HOME/.elan/toolchains/$(sed 's|/|--|;s|:|---|' "$tree/wean/lean-toolchain")/bin/lean}
+work=$tree/data/certificates/test
+certificates=$sources/.lake/build/bin/certificates
+failed=0
+
+check() { # <what holds> <command>…
+	local what=$1; shift
+	if "$@" >"$work/said" 2>&1; then echo "✓ $what"; else echo "✗ $what"; head -n 12 "$work/said"; failed=1; fi
+}
+fails() { ! "$@"; }
+says() { local expected=$1; shift; "$@"; grep -qF -- "$expected" "$work/said"; }
+vectors() { "$@" "$here/statements.lean" | diff - "$here/vectors.tsv"; }
+byLean() {
+	local module
+	mkdir -p "$work/oracle/Certificates"
+	export LEAN_PATH=$work/oracle
+	for module in Sha256 Fingerprint Axioms; do "$oracle" -R "$sources" -o "$work/oracle/Certificates/$module.olean" "$sources/Certificates/$module.lean" || return 1; done
+	vectors "$oracle"
+}
+write() { "$certificates" write "$@" --checker test; }
+forge() { "$wean/lean" -R "$here" -o "$work/forged/forged.olean" "$here/forged.lean"; }
+
+mkdir -p "$work/forged"
+rm -rf "$work/records" "$work/part"
+cd "$sources" || exit 2
+"$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
+check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
+check "Lean gives them the same" byLean
+check "a library is checked and written" write "$work/records" Init.Core
+check "an index is made of it" "$certificates" index "$work/index" "$work/records"
+check "a theorem is found by its name" says "And.comm" "$certificates" find "$work/index" --import Init.Core --theorem And.comm
+check "a statement is found by what it says" says "And.comm" "$certificates" find "$work/index" --import Init.Core "∀ {p q : Prop}, p ∧ q ↔ q ∧ p"
+check "what nobody has proven is not found" says "not in this index" "$certificates" find "$work/index" --import Init.Core "∀ p : Prop, p"
+check "text that is no statement is refused" fails "$certificates" find "$work/index" --import Init.Core "1 + 1"
+check "records without those of their imports make no index" fails bash -c "mkdir -p '$work/part' && cp '$work/records/Init.Core.records' '$work/part' && '$certificates' index '$work/part.index' '$work/part'"
+check "a module with a false theorem is made" forge
+check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --of forged forged
+check "and no file" fails test -e "$work/forged/records/forged.records"
+exit $failed

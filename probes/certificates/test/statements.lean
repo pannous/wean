@@ -1,4 +1,4 @@
-import Certificates.Fingerprint
+import Certificates.Axioms
 /-! Which statements have one fingerprint and which have different ones: what is read as one must be one to the kernel, whatever stands around it. -/
 open Lean Elab Command Certificates
 
@@ -183,11 +183,45 @@ run_cmd
   -- a universe that is declared and not used is none of the statement's
   let some (.defnInfo d) := find.find ``universes₁ | fail "no universes₁"
   unless (ask find (statementFingerprint (`w :: d.levelParams) d.value).run).toOption == (asked find ``universes₁).toOption do fail "an unused universe counts"
+  -- the order in which the universes are numbered comes with the fingerprint
+  unless (ask find (statementWithUniverses [`w, `v, `u] (.forallE `α (.sort (.param `u)) (.sort (.param `v)) .default)).run).toOption.map (·.2) == some [`u, `v] do
+    fail "the universes are not in the order in which they are met"
   -- shared in memory or not, it is one term
   let n := mkNatLit 7
   let shared := mkApp2 (.const ``Nat.add []) n n
   let apart := mkApp2 (.const ``Nat.add []) (mkNatLit 7) (.mdata {} (mkNatLit 7))
   unless (ask find (statementFingerprint [] shared).run).toOption == (ask find (statementFingerprint [] apart).run).toOption do fail "sharing shows"
+
+-- what a proof rests on: through its lemmas, through its statement and through the types of what it names
+theorem plain : 1 + 1 = 2 := rfl
+theorem extensional (p q : Prop) (h : p ↔ q) : p = q := propext h
+theorem through : True = True := extensional _ _ .rfl
+axiom assumed : one = 1
+theorem byLemma : one = 1 := assumed
+theorem aboutAxiom : one = one := rfl
+theorem literal : "a" = "a" := rfl
+theorem number : (nat_lit 5) = (nat_lit 5) := rfl
+set_option warn.sorry false in
+theorem unproven : 1 = 2 := sorry
+theorem compiled : 10 * 10 = 100 := by native_decide
+inductive Holds : one = 1 → Prop | intro : Holds assumed
+theorem byConstructor (h : Holds assumed) : h = h := rfl
+def rests (find : Name → Option ConstantInfo) (c : Name) : Except String (List Name) := Array.toList <$> (((axiomsOf c).run.run find).run' {}).run
+
+run_cmd
+  let find := (← getEnv).find?
+  for (c, expected) in [(``plain, []), (``extensional, [``propext]), (``through, [``propext]), (``byLemma, [``assumed, ``one]), (``aboutAxiom, [``one]),
+      (``number, []), (``unproven, [``sorryAx]), (``byConstructor, [``assumed, ``one])] do
+    match rests find c with
+    | .ok found => unless found.length == expected.length && expected.all found.contains do fail s!"{c} rests on {found}"
+    | .error e => fail e
+  -- what the compiler says is an axiom of its own name, and none of the plain ones
+  match rests find ``compiled with
+  | .ok found => if found.all (PLAIN_AXIOMS.map (·.1)).contains then fail "native_decide's axiom goes unseen"
+  | .error e => fail e
+  -- a literal in a proof needs all that the kernel unfolds it to
+  for (c, missing) in [(``literal, ``String.ofList), (``literal, ``Char.ofNat), (``number, ``Nat)] do
+    if let .ok _ := rests (fun n => if n == missing then none else find n) c then fail s!"{c} passes without {missing}"
 
 def hexadecimal (bytes : ByteArray) : String :=
   bytes.foldl (init := "") fun (all : String) (b : UInt8) => (all.push (Nat.digitChar (b.toNat / 16))).push (Nat.digitChar (b.toNat % 16))
@@ -200,7 +234,7 @@ elab "#vectors" : command => do
   let names := (← getEnv).constants.map₂.toList.map (·.1) |>.filter (isStatement find)
   for c in names.toArray.qsort (·.toString < ·.toString) do
     let some (.defnInfo d) := find.find c | fail s!"{c} is no statement"
-    match (ask find (statementBytes d.levelParams d.value).run : Except String ByteArray) with
-    | .ok bytes => IO.println s!"{c}\t{hexadecimal bytes}\t{sha256 bytes}"
+    match (ask find (statementBytes d.levelParams d.value).run : Except String (ByteArray × List Name)) with
+    | .ok (bytes, _) => IO.println s!"{c}\t{hexadecimal bytes}\t{sha256 bytes}"
     | .error e => fail e
 #vectors

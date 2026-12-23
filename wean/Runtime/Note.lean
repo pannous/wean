@@ -1,5 +1,6 @@
 import Lean.Compiler.NameMangling
 import Lean.Setup
+import Lean.Util.Path
 
 /-!
 What stands where Lean would write the C of a module, and what a library of modules is: a line that says so, then a row for
@@ -22,6 +23,22 @@ structure Module where
   content : String
   deriving Inhabited
 
+/-- The files with what is compiled of a module: its own, and that of its code if the module has one apart. -/
+def filesOf (folder : FilePath) (module : Name) : IO (List FilePath) := do
+  let code := modToFilePath folder module "ir"
+  return modToFilePath folder module "olean" :: (if ← code.pathExists then [code] else [])
+
+def contentOf (files : List FilePath) : IO String := do
+  return toString (← files.foldlM (init := 7) fun mark file => return mixHash mark (hash (← IO.FS.readBinFile file)))
+
+/-- Fails unless the module's files are those that the note was written for. -/
+def Module.check (module : Module) : IO Unit := do
+  let files ← filesOf module.folder module.name
+  for file in files do
+    unless ← file.pathExists do throw (.userError s!"{file} is gone")
+  unless (← contentOf files) == module.content do
+    throw (.userError s!"{", ".intercalate (files.map (·.toString))}: not what the program was made of")
+
 structure Library where
   modules : List Module := []
   /-- Libraries of C. -/
@@ -31,13 +48,13 @@ structure Library where
 def folderOf (module : Name) (file : FilePath) : FilePath :=
   module.components.foldl (fun place _ => place.parent.getD ".") file
 
-/-- `file`: one of the module's files, the one with the compiled code last to be written. -/
+/-- `file`: one of the module's files; all are written. -/
 def write (note : FilePath) (module : Name) (package? : Option PkgId) (file : FilePath) : IO Unit := do
-  let content := hash (← IO.FS.readBinFile file)
   let folder ← IO.FS.realPath (folderOf module file)
+  let content ← contentOf (← filesOf folder module)
   IO.FS.writeFile note ("\n".intercalate
     [firstLine, "\t".intercalate ["module", toString module, mkModuleInitializationFunctionName module package?,
-      folder.toString, toString content], ""])
+      folder.toString, content], ""])
 
 /-- What a note or a library of modules holds; a file that is neither is a library of C. -/
 def read (file : FilePath) : IO Library := do
