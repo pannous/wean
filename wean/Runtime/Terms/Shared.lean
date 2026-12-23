@@ -151,6 +151,11 @@ private def Seen.placeFor (seen : Address) (key : Key) : BaseIO Address := do
 /-- Whether the walk was here before; from now on it was. -/
 @[inline] def Seen.wasHere (seen : @& Seen Unit) (key : Key) : BaseIO Bool := wasPlaceHere (placeOf seen) key
 
+@[inline] def Seen.find? {α : Type} [Nonempty α] (seen : @& Seen α) (key : Key) : BaseIO (Option α) := do
+  let known ← placeFor (placeOf seen) key
+  if known == 0 then return none
+  return some (← lent known)
+
 /-- The result for `key`, computed once if its value is `shared`. -/
 @[inline] def Seen.once {α : Type} [Nonempty α] (seen : @& Seen α) (shared : Bool) (key : Key) (compute : BaseIO α) :
     BaseIO α := do

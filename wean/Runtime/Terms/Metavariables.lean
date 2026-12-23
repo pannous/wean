@@ -43,40 +43,46 @@ def simpleImax (a b : Level) : Level :=
   if b.isZero || a.isZero || a == .succ .zero then b else
   if a == b then a else .imax a b
 
-structure LevelState where
-  context : MetavarContext
-  known : Table Level := {}
+/-- What a walk over levels writes down. -/
+structure LevelWalk where
+  context : IO.Ref MetavarContext
+  known : Seen Level
   /-- Values that were overwritten and whose places are still keys. -/
-  kept : Array Level := #[]
+  kept : IO.Ref (Array Level)
 
-partial def fillLevel (level : @& Level) : StateM LevelState Level := do
+def LevelWalk.new (context : IO.Ref MetavarContext) : BaseIO LevelWalk :=
+  return { context, known := ← Seen.new Level, kept := ← IO.mkRef #[] }
+
+partial def fillLevel (walk : @& LevelWalk) (level : @& Level) : BaseIO Level := do
   if !level.hasMVar then return level
   if let .mvar id := level then
-    let some value := getLevelMVarAssignmentExp (← get).context id | return level
+    let some value := getLevelMVarAssignmentExp (← walk.context.get) id | return level
     if !value.hasMVar then return value
-    let filled ← fillLevel value
+    let filled ← fillLevel walk value
     unless samePlace value filled do
-      modify fun state =>
-        { state with kept := state.kept.push value, context := assignLevelMVarExp state.context id filled }
+      walk.kept.modify (·.push value)
+      walk.context.modify (assignLevelMVarExp · id filled)
     return filled
-  let key := keyOf level
-  let shared := isShared level
-  if shared then
-    if let some filled := (← get).known[key]? then return filled
-  let filled ← match level with
+  walk.known.once (isShared level) (keyOf level) do
+    match level with
     | .succ part =>
-      let part' ← fillLevel part
-      pure <| if samePlace part part' then level else .succ part'
+      let part' ← fillLevel walk part
+      return if samePlace part part' then level else .succ part'
     | .max a b => both level a b simpleMax
     | .imax a b => both level a b simpleImax
-    | _ => pure level
-  if shared then modify fun state => { state with known := state.known.insert key filled }
-  return filled
+    | _ => return level
 where
-  both (level a b : @& Level) (make : Level → Level → Level) : StateM LevelState Level := do
-    let a' ← fillLevel a
-    let b' ← fillLevel b
+  both (level a b : @& Level) (make : Level → Level → Level) : BaseIO Level := do
+    let a' ← fillLevel walk a
+    let b' ← fillLevel walk b
     return if samePlace a a' && samePlace b b' then level else make a' b'
+
+/-- The same list if no level in it changes. -/
+def fillLevels (walk : @& LevelWalk) (levels : @& List Level) : BaseIO (List Level) := do
+  let level :: rest := levels | return levels
+  let level' ← fillLevel walk level
+  let rest' ← fillLevels walk rest
+  return if samePlace level level' && samePlace rest rest' then levels else level' :: rest'
 
 /-! ## Applications -/
 
@@ -100,93 +106,85 @@ where
 
 /-! ## First pass: what is assigned directly -/
 
-structure DirectState where
-  levels : LevelState
-  known : Table Expr := {}
+structure DirectNotes where
   kept : Array Expr := #[]
   done : Std.HashSet MVarId := {}
   /-- Whether a delayed metavariable was met whose pending one is assigned. -/
   hasDelayed : Bool := false
 
-abbrev Direct := StateM DirectState
+structure Direct where
+  context : IO.Ref MetavarContext
+  levels : LevelWalk
+  known : Seen Expr
+  notes : IO.Ref DirectNotes
 
-@[inline] def fillLevelDirect (level : Level) : Direct Level :=
-  modifyGet fun state =>
-    let levels := state.levels
-    let state := { state with levels := { context := {} } }
-    let (level, levels) := (fillLevel level).run levels
-    (level, { state with levels })
+def Direct.new (context : MetavarContext) : BaseIO Direct := do
+  let context ← IO.mkRef context
+  return { context, levels := ← LevelWalk.new context, known := ← Seen.new Expr, notes := ← IO.mkRef {} }
+
+namespace Direct
 
 mutual
-partial def fillDirect (term : @& Expr) : Direct Expr := do
+partial def fill (walk : @& Direct) (term : @& Expr) : BaseIO Expr := do
   if !term.hasMVar then return term
   if let .mvar id := term then
-    if let some value ← valueOf id then return value
-    notePending id
+    if let some value ← walk.valueOf id then return value
+    walk.notePending id
     return term
-  let key := keyOf term
-  let shared := isShared term
-  if shared then
-    if let some filled := (← get).known[key]? then return filled
-  let filled ← match term with
-    | .sort level => pure <| term.updateSort! (← fillLevelDirect level)
-    | .const _ levels =>
-      let levels' ← levels.mapM fillLevelDirect
-      let same := (levels.zip levels').all fun (a, b) => samePlace a b
-      pure <| if same then term else term.updateConst! levels'
-    | .mdata _ body => pure <| term.updateMData! (← fillDirect body)
-    | .proj _ _ body => pure <| term.updateProj! (← fillDirect body)
-    | .app .. => applicationDirect term
-    | .lam _ type body _ => pure <| term.updateLambdaE! (← fillDirect type) (← fillDirect body)
-    | .forallE _ type body _ => pure <| term.updateForallE! (← fillDirect type) (← fillDirect body)
+  walk.known.once (isShared term) (keyOf term) do
+    match term with
+    | .sort level => return term.updateSort! (← fillLevel walk.levels level)
+    | .const _ levels => return term.updateConst! (← fillLevels walk.levels levels)
+    | .mdata _ body => return term.updateMData! (← walk.fill body)
+    | .proj _ _ body => return term.updateProj! (← walk.fill body)
+    | .app .. => walk.application term
+    | .lam _ type body _ => return term.updateLambdaE! (← walk.fill type) (← walk.fill body)
+    | .forallE _ type body _ => return term.updateForallE! (← walk.fill type) (← walk.fill body)
     | .letE _ type value body _ =>
-      pure <| term.updateLetE! (← fillDirect type) (← fillDirect value) (← fillDirect body)
-    | _ => pure term
-  if shared then modify fun state => { state with known := state.known.insert key filled }
-  return filled
+      return term.updateLetE! (← walk.fill type) (← walk.fill value) (← walk.fill body)
+    | _ => return term
 
 /-- The value of a metavariable that is assigned directly; it is written back when it was filled. -/
-partial def valueOf (id : MVarId) : Direct (Option Expr) := do
-  let some value := (← get).levels.context.getExprAssignmentExp id | return none
-  if !value.hasMVar || (← get).done.contains id then return value
-  modify fun state => { state with done := state.done.insert id }
-  let filled ← fillDirect value
+partial def valueOf (walk : @& Direct) (id : MVarId) : BaseIO (Option Expr) := do
+  let some value := (← walk.context.get).getExprAssignmentExp id | return none
+  if !value.hasMVar || (← walk.notes.get).done.contains id then return value
+  walk.notes.modify fun notes => { notes with done := notes.done.insert id }
+  let filled ← walk.fill value
   unless samePlace value filled do
-    modify fun state =>
-      let levels := state.levels
-      let state := { state with levels := { context := {} } }
-      { state with
-        kept := state.kept.push value
-        levels := { levels with context := assignExp levels.context id filled } }
+    walk.notes.modify fun notes => { notes with kept := notes.kept.push value }
+    walk.context.modify (assignExp · id filled)
   return some filled
 
-partial def notePending (id : MVarId) : Direct Unit := do
-  if let some delayed := (← get).levels.context.getDelayedMVarAssignmentExp id then
-    if (← valueOf delayed.mvarIdPending).isSome then modify fun state => { state with hasDelayed := true }
+partial def notePending (walk : @& Direct) (id : MVarId) : BaseIO Unit := do
+  if let some delayed := (← walk.context.get).getDelayedMVarAssignmentExp id then
+    if (← walk.valueOf delayed.mvarIdPending).isSome then
+      walk.notes.modify fun notes => { notes with hasDelayed := true }
 
-partial def applicationDirect (term : @& Expr) : Direct Expr := do
+partial def application (walk : @& Direct) (term : @& Expr) : BaseIO Expr := do
   if let .mvar id := term.getAppFn then
-    if let some value ← valueOf id then
-      let reversed ← argumentsDirect term #[]
+    if let some value ← walk.valueOf id then
+      let reversed ← walk.arguments term #[]
       return applyBeta value reversed.size reversed
-    notePending id
-  spineDirect term
+    walk.notePending id
+  walk.spine term
 
-partial def argumentsDirect (term : @& Expr) (reversed : Array Expr) : Direct (Array Expr) := do
+partial def arguments (walk : @& Direct) (term : @& Expr) (reversed : Array Expr) : BaseIO (Array Expr) := do
   let .app function argument := term | return reversed
-  argumentsDirect function (reversed.push (← fillDirect argument))
+  walk.arguments function (reversed.push (← walk.fill argument))
 
 /-- An application part by part: its beginnings stay the same objects when nothing in them changes. -/
-partial def spineDirect (term : @& Expr) : Direct Expr := do
-  let .app function argument := term | fillDirectHead term
-  let argument ← fillDirect argument
-  let function ← spineDirect function
-  pure <| term.updateApp! function argument
+partial def spine (walk : @& Direct) (term : @& Expr) : BaseIO Expr := do
+  let .app function argument := term | walk.head term
+  let argument ← walk.fill argument
+  let function ← walk.spine function
+  return term.updateApp! function argument
 
 /-- The head of an application whose metavariable, if it is one, has no value. -/
-partial def fillDirectHead (term : @& Expr) : Direct Expr :=
-  if term.isMVar then return term else fillDirect term
+partial def head (walk : @& Direct) (term : @& Expr) : BaseIO Expr :=
+  if term.isMVar then return term else walk.fill term
 end
+
+end Direct
 
 /-! ## Lifting the values of a substitution
 
@@ -250,12 +248,10 @@ structure Scopes where
   /-- The level of the innermost scope. -/
   level : Nat := 0
   last : Nat := 0
-  /-- What was found for a part, the innermost first. -/
-  known : Table (List ScopedResult) := {}
 
 @[inline] def Scopes.enter (scopes : Scopes) : Scopes :=
   let last := scopes.last + 1
-  { scopes with opened := last :: scopes.opened, level := scopes.level + 1, last }
+  { opened := last :: scopes.opened, level := scopes.level + 1, last }
 
 @[inline] def Scopes.leave (scopes : Scopes) : Scopes :=
   { scopes with opened := scopes.opened.tail, level := scopes.level - 1 }
@@ -267,10 +263,16 @@ def sharedScopes : Opened → Opened → (level needed : Nat) → Option (Opened
     if level ≤ needed then none else sharedScopes a' b' (level - 1) needed
   | _, _, _, _ => none
 
+/-- Whether nothing was opened or left between two moments. -/
+@[inline] def Opened.isSame : (a b : @& Opened) → Bool
+  | a :: _, b :: _ => a == b
+  | _, _ => false
+
 /-- The results that still hold; each is kept for those of its scopes only that are still open. -/
 def stillHolding (opened : Opened) (level : Nat) : List ScopedResult → List ScopedResult
   | [] => []
-  | found :: rest =>
+  | results@(found :: rest) =>
+    if found.opened.isSame opened then results else
     let common := min found.level level
     let shared := if found.needed > level then none else
       sharedScopes (found.opened.drop (found.level - common)) (opened.drop (level - common)) common found.needed
@@ -278,23 +280,26 @@ def stillHolding (opened : Opened) (level : Nat) : List ScopedResult → List Sc
     | some (opened, level) => { found with opened, level } :: rest
     | none => stillHolding opened level rest
 
-def Scopes.find (scopes : Scopes) (key : Key) : Option ScopedResult × Scopes :=
-  match scopes.known[key]? with
-  | none => (none, scopes)
-  | some results =>
-    let results := stillHolding scopes.opened scopes.level results
-    let found := results.head?.filter (·.level == scopes.level)
-    (found, { scopes with known := scopes.known.insert key results })
+/-- What was found for a part, the innermost first. -/
+abbrev Results := IO.Ref (List ScopedResult)
+
+def Scopes.find (scopes : Scopes) (known : @& Seen Results) (key : Key) : BaseIO (Option ScopedResult) := do
+  let some cell ← known.find? key | return none
+  let results := stillHolding scopes.opened scopes.level (← cell.swap [])
+  cell.set results
+  return results.head?.filter (·.level == scopes.level)
 
 /-- Keeps a result; gives the one that was there before, if it holds as widely. -/
-def Scopes.remember (scopes : Scopes) (key : Key) (result : Expr) (needed : Nat) : Expr × Scopes :=
-  let results := stillHolding scopes.opened scopes.level (scopes.known.getD key [])
+def Scopes.remember (scopes : Scopes) (known : @& Seen Results) (key : Key) (result : Expr) (needed : Nat) :
+    BaseIO Expr := do
+  let cell ← known.once true key (IO.mkRef [])
+  let results := stillHolding scopes.opened scopes.level (← cell.swap [])
   let result := match results with
     | found :: _ => if found.needed == needed then found.result else result
     | [] => result
-  let results := { result, opened := scopes.opened, level := scopes.level, needed } ::
+  cell.set <| { result, opened := scopes.opened, level := scopes.level, needed } ::
     results.dropWhile (·.level ≥ needed)
-  (result, { scopes with known := scopes.known.insert key results })
+  return result
 
 /-! ## Second pass: what is assigned with delay -/
 
@@ -310,25 +315,27 @@ structure Delaying where
   context : IO.Ref MetavarContext
   replaced : IO.Ref (Std.HashMap FVarId Replacement)
   scopes : IO.Ref Scopes
+  known : Seen Results
   lifts : IO.Ref Lifts
   /-- The innermost scope that the term under way has needed. -/
   needed : IO.Ref Nat
   done : IO.Ref (Std.HashSet MVarId)
   kept : IO.Ref (Array Expr)
   /-- Whether nothing in a part stays unassigned; and of a pending metavariable. -/
-  settledTerms : IO.Ref (Table Bool)
+  settledTerms : Seen Bool
   settled : IO.Ref (Std.HashMap MVarId Bool)
 
-def Delaying.new (context : MetavarContext) : BaseIO Delaying :=
+def Delaying.new (context : IO.Ref MetavarContext) : BaseIO Delaying :=
   return {
-    context := ← IO.mkRef context
+    context
     replaced := ← IO.mkRef {}
     scopes := ← IO.mkRef {}
+    known := ← Seen.new Results
     lifts := ← IO.mkRef {}
     needed := ← IO.mkRef 0
     done := ← IO.mkRef {}
     kept := ← IO.mkRef #[]
-    settledTerms := ← IO.mkRef {}
+    settledTerms := ← Seen.new Bool
     settled := ← IO.mkRef {} }
 
 /-- Where the walk is: below how many binders, and whether outside of any settled metavariable, where no variable is
@@ -358,11 +365,8 @@ partial def isSettled (walk : @& Delaying) (id : MVarId) : BaseIO Bool := do
 
 partial def isSettledTerm (walk : @& Delaying) (term : @& Expr) : BaseIO Bool := do
   if !term.hasExprMVar then return true
-  let key := keyOf term
-  let shared := isShared term
-  if shared then
-    if let some known := (← walk.settledTerms.get)[key]? then return known
-  let answer ← match term with
+  walk.settledTerms.once (isShared term) (keyOf term) do
+    match term with
     | .mvar _ => pure false
     | .app function argument =>
       match term.getAppFn with
@@ -378,8 +382,6 @@ partial def isSettledTerm (walk : @& Delaying) (term : @& Expr) : BaseIO Bool :=
       walk.isSettledTerm type <&&> walk.isSettledTerm value <&&> walk.isSettledTerm body
     | .mdata _ body | .proj _ _ body => walk.isSettledTerm body
     | _ => pure true
-  if shared then walk.settledTerms.modify (·.insert key answer)
-  return answer
 
 /-- The arguments of an application. -/
 partial def areSettled (walk : @& Delaying) (term : @& Expr) : BaseIO Bool := do
@@ -406,7 +408,7 @@ partial def fill (walk : @& Delaying) (term : @& Expr) (spot : Spot) : BaseIO Ex
   | _ =>
   let shared := isShared term
   if shared then
-    if let some found ← walk.scopes.modifyGet (·.find (keyOf term spot.depth)) then
+    if let some found ← (← walk.scopes.get).find walk.known (keyOf term spot.depth) then
       walk.need found.needed
       return found.result
   let before ← walk.needed.swap 0
@@ -421,7 +423,7 @@ partial def fill (walk : @& Delaying) (term : @& Expr) (spot : Spot) : BaseIO Ex
     | _ => pure term
   let filled ← if shared then
       let needed ← walk.needed.get
-      walk.scopes.modifyGet (·.remember (keyOf term spot.depth) filled needed)
+      (← walk.scopes.get).remember walk.known (keyOf term spot.depth) filled needed
     else pure filled
   walk.need before
   return filled
@@ -482,17 +484,19 @@ end Delaying
 /-! ## What Lean calls -/
 
 @[export lean_instantiate_level_mvars]
-def fillLevelIn (context : MetavarContext) (level : Level) : MetavarContext × Level :=
-  let (level, state) := (fillLevel level).run { context }
-  (state.context, level)
+def fillLevelIn (context : MetavarContext) (level : Level) : BaseIO (MetavarContext × Level) := do
+  let walk ← LevelWalk.new (← IO.mkRef context)
+  let level ← fillLevel walk level
+  return (← walk.context.get, level)
 
 @[export lean_instantiate_expr_mvars]
 def fillTermIn (context : MetavarContext) (term : Expr) : BaseIO (MetavarContext × Expr) := uncounted fun _ =>
   filledIn context term
 where filledIn (context : MetavarContext) (term : Expr) : BaseIO (MetavarContext × Expr) := do
-  let (first, direct) := (fillDirect term).run { levels := { context } }
-  if !direct.hasDelayed then return (direct.levels.context, first)
-  let walk ← Delaying.new direct.levels.context
+  let direct ← Direct.new context
+  let first ← direct.fill term
+  if !(← direct.notes.get).hasDelayed then return (← direct.context.get, first)
+  let walk ← Delaying.new direct.context
   let second ← walk.fill first {}
   return (← walk.context.get, second)
 
