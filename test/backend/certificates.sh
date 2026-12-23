@@ -36,6 +36,7 @@ $SLOW
   start=$SECONDS
   said=$(take fast fast)
   [ $((SECONDS - start)) -lt $SLOW_SECONDS ] || wrong "fast: the proof ran" "$said"
+  lacks fast "$(cat "$work/fast.certificates")" '"name":"wean"'
   has fast "$said" "1 proofs taken from certificates"
   has fast "$said" "'slow' depends on axioms: [slow._certificate.fast.sha256_"
   has fast "$said" "is taken from a certificate; checked by wean "
@@ -68,8 +69,8 @@ theorem fine : a = a := by rfl'
 axiom b : Nat
 theorem no : a = b := by rfl'
   write same >/dev/null
-  has same "$(take same same)" "1 proofs taken"
-  has different "$(take different same)" "0 proofs taken"
+  has same "$(take same same --allow-axiom a)" "1 proofs taken"
+  has different "$(take different same --allow-axiom a --allow-axiom b)" "0 proofs taken"
   has different "$(take different same)" "exit 1"
 }
 unprovenIsNotWritten() {
@@ -118,7 +119,8 @@ proofThatComputes() {
 example : And.rec (motive := fun _ => Nat) (fun _ _ => 5) both = 5 := by decide +kernel'
   asLean computes
   write computes >/dev/null
-  grep -v "$(grep -o '"statement":"[^"]*"' "$work/computes.certificates" | tail -1)" "$work/computes.certificates" >"$work/both.certificates"
+  # the theorem's alone: examples come first
+  tail -1 "$work/computes.certificates" >"$work/both.certificates"
   has computes "$(take computes both)" "all are proven now"
   has computes "$(take computes both)" "exit 0"
 }
@@ -142,6 +144,7 @@ example (v : Fin (g 3)) : Fin 4 := by dsimp at v; exact v'
 sectionsAndEquations() {
   file section <<<'section
 variable (α : Type u) [inst : DecidableEq α] (x y : α)
+omit inst in
 theorem all (h : x = y) : y = x := by exact h.symm
 include inst in
 theorem withInstance : x = x := by rfl
@@ -158,7 +161,7 @@ theorem implicit : ∀ {n : Nat}, n < 3 → n < 4 := by intro n h; omega
   asLean section
   write section >/dev/null
   local said; said=$(take section section)
-  has section "$said" "6 proofs taken"
+  has section "$said" "5 proofs taken"
   [ "$(grep -v '^wean: ' <<<"$said")" = "$(answer section "$wean")" ] || wrong "section: says other things" "$said"
 }
 importShowsThem() {
@@ -168,7 +171,7 @@ theorem above : 3 < 4 := below 3
 #print axioms above'
   write Below >/dev/null
   has Below "$(take Below Below -R "$work" -o "$work/Below.olean")" "1 proofs taken"
-  has above "$(answer above "$wean")" "above' depends on axioms: [propext, below._certificate.Below.sha256_"
+  has above "$(answer above "$wean")" "above' depends on axioms: [below._certificate.Below.sha256_"
   has above "$(answer above "$shipped")" "below._certificate.Below.sha256_"
   has above "$(answer above "$wean")" "nothing here vouches for"
   has above "$(take above Below)" "is taken from a certificate; checked by wean "

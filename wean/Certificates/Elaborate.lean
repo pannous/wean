@@ -29,7 +29,7 @@ initialize known : IO.Ref Table ← IO.mkRef {}
 initialize taken : IO.Ref (Array Name) ← IO.mkRef #[]
 /-- As the last declaration left it. -/
 initialize lastEnvironment : IO.Ref (Option Environment) ← IO.mkRef none
-initialize examples : IO.Ref (Array Record) ← IO.mkRef #[]
+initialize examples : IO.Ref (Array (Name × Except String Record)) ← IO.mkRef #[]
 /-- Whether the kernel was told to check nothing. -/
 initialize isUnchecked : IO.Ref Bool ← IO.mkRef false
 
@@ -247,25 +247,17 @@ def writeExample : Command.CommandElabM Unit := do
       if name matches .str _ "_example" then some info else found) none
     let some (.defnInfo info) := found | continue
     if ← Command.liftTermElabM (withEnv env (Meta.isProp info.type)) then
-      if let .ok record ← recordOf env (← ownChecker.get) info.name info.type then examples.modify (·.push record)
+      let record ← recordOf env (← ownChecker.get) info.name info.type
+      examples.modify (·.push (info.name, record))
     return
 
-/-- Records of all theorems of the file that the kernel has checked, and of its examples. -/
-def newRecords : IO (Array Record) := do
+/-- Of all theorems of the file that the kernel has checked, and of its examples: a record, or why there is none. -/
+def newRecords : IO (Array (Name × Except String Record)) := do
   let some env := ← lastEnvironment.get | return #[]
   let theorems := env.checked.get.constants.foldStage2 (fun (found : Array ConstantInfo) name info =>
     if info matches .thmInfo _ && !(privateToUserName name).isInternalDetail then found.push info else found) #[]
   let checker ← ownChecker.get
-  let mut records ← examples.get
-  for info in theorems do
-    if let .ok record ← recordOf env checker info.name info.type then records := records.push record
-  let mut seen : Std.HashSet String := {}
-  let mut once := #[]
-  for record in records do
-    unless seen.contains record.statement do
-      seen := seen.insert record.statement
-      once := once.push record
-  return once
+  return (← examples.get) ++ (← theorems.mapM fun info => return (info.name, ← recordOf env checker info.name info.type))
 
 /-! ## The commands -/
 
