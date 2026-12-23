@@ -2,7 +2,7 @@ import Lean.Elab.Declaration
 import Lean.Elab.Print
 import Lean.OriginalConstKind
 import Lean.Util.CollectAxioms
-import Certificates.Record
+import Certificates.Given
 
 /-!
 Lean's elaborator with certificates (notes/certificates-in-lean.md). Lean's own modules stay as they are: what is here
@@ -13,8 +13,8 @@ namespace Certificates
 open Lean Elab
 
 structure Settings where
-  /-- None are given: nothing is taken. -/
-  records? : Option Records := none
+  /-- If none are given, nothing is taken. -/
+  given? : Option Given := none
   /-- Axioms besides Lean's three that a certificate may rest on. -/
   allowed : List Name := []
   writes : Bool := false
@@ -44,32 +44,37 @@ def importWhole (env : Environment) : IO Environment := do
   wholeImports.set whole
   return whole
 
-/-- A view of what a file can name, and which of it is imported. -/
+/-- A view of what a file can name and of all that this means, and which of it an import shows to the file. -/
 structure Sight extends View where
   isImported : Name → Bool
 
 def sightOf (env : Environment) : IO Sight := do
   let env := env.setExporting false
-  let isImported name := (env.getModuleIdxFor? name).isSome
+  let isIn (env : Environment) (name : Name) := (env.getModuleIdxFor? name).isSome
   let whole ← if env.header.isModule then importWhole env else pure env
-  let holder name := if isImported name then whole else env
+  -- a name that the file gives to its own constant while an import hides another below it means nothing certain
+  let holder? name : Option Environment :=
+    if isIn env name then some whole
+    else if !isIn whole name then some env
+    else if (env.findAsync? name).isNone then some whole
+    else none
   return {
-    isImported
-    declaredAs := fun name => getOriginalConstKind? (holder name) name
+    isImported := isIn env
+    declaredAs := fun name => do getOriginalConstKind? (← holder? name) name
     find := fun name => do
-      let constant ← (holder name).findAsync? name
+      let constant ← (← holder? name).findAsync? name
       -- a theorem's proof need not be there, and nobody waits for it
       if constant.kind matches .thm then return .thmInfo { constant.toConstantVal with value := .sort .zero }
       return constant.toConstantInfo }
 
 /-- The answer in an environment whose kernel computes with Lean's own constants, else a refusal. -/
-def asking (sight : Sight) (question : ExceptT String FingerprintM Digest) : IO (Except String String) := do
+def asking (sight : Sight) (question : ExceptT String FingerprintM Digest) : IO (Except String Digest) := do
   let (answer, table) := (do assertKernel; question : ExceptT String FingerprintM Digest).run.run sight.toView |>.run (← known.get)
   -- a block of inductive types is kept below the name of its first
   known.set (table.filter fun name _ => sight.isImported (if name matches .num (.str _ "") _ then name.getPrefix.getPrefix else name))
-  return answer.map toString
+  return answer
 
-def fingerprintOf (sight : Sight) (statement : Expr) : IO (Except String String) :=
+def fingerprintOf (sight : Sight) (statement : Expr) : IO (Except String Digest) :=
   asking sight (statementFingerprint (collectLevelParams {} statement).params.toList statement)
 
 /-! ## The axiom that stands for a certificate -/
@@ -77,7 +82,7 @@ def fingerprintOf (sight : Sight) (statement : Expr) : IO (Except String String)
 /-- The part of a name that no source may write: before it the theorem, behind it the module and the fingerprint. -/
 def RESERVED : Name := `_certificate
 
-def axiomName (theoremName module : Name) (statement : String) : Name :=
+def axiomName (theoremName module : Name) (statement : Digest) : Name :=
   .str (theoremName ++ RESERVED ++ module) s!"sha256_{statement}"
 
 def isReserved (name : Name) : Bool := name.components.contains RESERVED
@@ -90,17 +95,13 @@ def isNever (name : Name) : Bool := NEVER.contains name || name.components.conta
 
 /-- Whether a record's axiom is one of Lean's three, or one that the reader allows and that stands here as the record means it. -/
 def Axiom.isAllowed (sight : Sight) (one : Axiom) : IO Bool := do
-  if isNever one.name then return false
-  if PLAIN_AXIOMS.contains (one.name, one.fingerprint) then return true
-  unless (← settings.get).allowed.contains one.name && sight.declaredAs one.name matches some .axiom do return false
-  return (← asking sight (constantFingerprint one.name)).toOption == some one.fingerprint
+  if PLAIN_AXIOMS.any fun (name, fingerprint) => toString name == one.name && fingerprint == one.fingerprint then return true
+  let some name := (← settings.get).allowed.find? (toString · == one.name) | return false
+  unless !isNever name && sight.declaredAs name matches some .axiom do return false
+  return (← asking sight (constantFingerprint name)).toOption.map toString == some one.fingerprint
 
-def usable? (sight : Sight) (records : Records) (statement : String) : IO (Option Record) := do
-  match records.of statement with
-  | .error fault =>
-    IO.eprintln s!"wean: the certificate of {statement} is not used: {fault}"
-    return none
-  | .ok found => found.findM? fun record => return !record.checkers.isEmpty && (← record.axioms.allM (·.isAllowed sight))
+def usable? (sight : Sight) (given : Given) (statement : Digest) : IO (Option Record) :=
+  (given.find statement).findM? fun record => return !record.checkers.isEmpty && (← record.axioms.allM (·.isAllowed sight))
 
 /-- The record that vouches for a reserved axiom, or why none does. Its type counts, not what its name claims. -/
 def vouched (sight : Sight) (name : Name) : IO (Except String Record) := do
@@ -108,8 +109,8 @@ def vouched (sight : Sight) (name : Name) : IO (Except String Record) := do
   match ← fingerprintOf sight info.type with
   | .error fault => return .error fault
   | .ok statement =>
-    let some records := (← settings.get).records? | return .error "no certificates were given to look it up"
-    let some record ← usable? sight records statement | return .error "there is no certificate of its statement"
+    let some given := (← settings.get).given? | return .error "no certificates were given to look it up"
+    let some record ← usable? sight given statement | return .error "there is no certificate of its statement"
     return .ok record
 
 /-! ## Taking -/
@@ -134,7 +135,7 @@ def statementsOf (type : Expr) : TermElabM (List (Array Expr × Expr)) := do
 
 /-- The proof of a proposition that has a certificate: its axiom, applied to the variables. -/
 def certified? (type : Expr) : TermElabM (Option Expr) := do
-  let some records := (← settings.get).records? | return none
+  let some given := (← settings.get).given? | return none
   let some theoremName ← Term.getDeclName? | return none
   let type ← instantiateMVars type
   if type.hasMVar || type.hasSorry then return none
@@ -142,7 +143,7 @@ def certified? (type : Expr) : TermElabM (Option Expr) := do
   let sight ← sightOf (← getEnv)
   for (variables, statement) in ← statementsOf type do
     let .ok found ← fingerprintOf sight statement | continue
-    let some _ ← usable? sight records found | continue
+    let some _ ← usable? sight given found | continue
     let name := axiomName theoremName (← getMainModule) found
     let levelParams := (collectLevelParams {} statement).params.toList
     addDecl (.axiomDecl { name, levelParams, type := statement, isUnsafe := false })
@@ -207,11 +208,14 @@ instance : MonadEnv (StateM Environment) where
   getEnv := get
   modifyEnv := modify
 
+/-- Each stands there once. -/
+def withOne [BEq α] (all : Array α) (one : α) : Array α := if all.contains one then all else all.push one
+
 /-- What this run can say of a constant that the kernel has checked. -/
 def recordOf (env : Environment) (checker : Checker) (name : Name) (type : Expr) : IO (Except String Record) := do
   let sight ← sightOf env
   let statement ← match ← fingerprintOf sight type with
-    | .ok statement => pure statement
+    | .ok statement => pure (toString statement)
     | .error fault => return .error fault
   let mut axioms := #[]
   let mut uses := #[]
@@ -222,15 +226,16 @@ def recordOf (env : Environment) (checker : Checker) (name : Name) (type : Expr)
       | .error fault => return .error s!"{one}: {fault}"
       | .ok record =>
         if record.statement == statement then return .error "it has a certificate"
-        axioms := record.axioms.foldl (fun all one => if all.contains one then all else all.push one) axioms
-        uses := if uses.contains record.statement then uses else uses.push record.statement
+        axioms := record.axioms.foldl withOne axioms
+        uses := withOne uses record.statement
     else match ← asking sight (constantFingerprint one) with
       | .error fault => return .error fault
-      | .ok fingerprint => if !axioms.any (·.name == one) then axioms := axioms.push { name := one, fingerprint }
-  return .ok { statement, axioms, checkers := #[checker], uses }
+      | .ok fingerprint => axioms := withOne axioms { name := toString one, fingerprint := toString fingerprint }
+  let places := #[{ name := toString name, module := toString env.mainModule }]
+  return .ok { statement, axioms, uses, checkers := #[checker], places }
 
 /-- The checker that signs for this run. -/
-initialize ownChecker : IO.Ref Checker ← IO.mkRef { name := "wean", lean := Lean.versionString }
+initialize ownChecker : IO.Ref Checker ← IO.mkRef { name := "wean" }
 
 /-- The environments in which a command left its trees. -/
 partial def environmentsOf : InfoTree → List Environment
@@ -264,13 +269,13 @@ def newRecords : IO (Array (Name × Except String Record)) := do
 def elabDeclaration : Command.CommandElab := fun stx => do
   if isReserved ((← getCurrNamespace) ++ stx[1][1][0].getId) then
     throwErrorAt stx[1][1] "`{RESERVED}` in a name is reserved for what is taken from a certificate"
-  let given ← settings.get
+  let asked ← settings.get
   let env ← getEnv
-  let stx := if given.records?.isSome then withMarkedBody env stx else stx
+  let stx := if asked.given?.isSome then withMarkedBody env stx else stx
   try Command.elabDeclaration stx
   finally
     lastEnvironment.set (← getEnv)
-    if given.writes then
+    if asked.writes then
       if debug.skipKernelTC.get (← getOptions) then isUnchecked.set true
       if stx[1].isOfKind ``Parser.Command.example then writeExample
 
@@ -278,8 +283,8 @@ def describe (sight : Sight) (name : Name) : IO MessageData := do
   match ← vouched sight name with
   | .error fault => return m!"'{.ofConstName name}' claims a certificate that nothing here vouches for: {fault}"
   | .ok record =>
-    let axioms := record.axioms.toList.map (MessageData.ofConstName ·.name)
-    let checkers := ", ".intercalate (record.checkers.toList.map (·.toText))
+    let axioms := record.axioms.toList.map (·.name)
+    let checkers := ", ".intercalate (record.checkers.toList.map fun checker => s!"{checker.name} with Lean {checker.lean}")
     return m!"'{.ofConstName name}' is taken from a certificate; checked by {checkers}; its proof depends on axioms: {axioms}"
 
 def elabPrintAxioms : Command.CommandElab := fun stx => do

@@ -142,7 +142,8 @@ example (v : Fin (g 3)) : Fin 4 := by dsimp at v; exact v'
   lacks equation "$(take equation equation)" "all are proven now"
 }
 sectionsAndEquations() {
-  file section <<<'section
+  file section <<<'set_option linter.unusedSectionVars false
+section
 variable (α : Type u) [inst : DecidableEq α] (x y : α)
 omit inst in
 theorem all (h : x = y) : y = x := by exact h.symm
@@ -195,14 +196,26 @@ public theorem open1 (n : Nat) : n ≤ n * n + n := by exact Nat.le_add_left n (
   has hidden "$(write hidden)" "2 certificates written"
   has hidden "$(take hidden hidden)" "2 proofs taken"
 }
+namesOfOtherModules() {
+  file Names <<<'module
+public theorem shown (n : Nat) : n < n + 1 := by omega'
+  file names <<<'module
+import Names
+theorem again (k : Nat) : k < k + 1 := by omega
+theorem _root_.Char.ofNat._proof_1 : 1 = 1 := by decide'
+  (cd "$work" && "$wean" -R . -o Names.olean Names.lean)
+  write Names >/dev/null
+  asLean names
+  has names "$(take names Names)" "1 proofs taken"
+}
 unknownFormat() {
   file format <<<'theorem truth : 1 + 1 = 2 := by decide'
   write format >/dev/null
   sed 's/"format":1/"format":2/' "$work/format.certificates" >"$work/later.certificates"
-  has format "$(take format later)" "a certificate of the format 2"
+  has format "$(take format later)" "a record of format 2; this reads 1"
 }
 CASES=(secondRunIsFast otherNamesAreTheSame changedDefinition axiomsByName unprovenIsNotWritten uncheckedIsNotWritten forgedShows reservedName
-  otherAxiomsNeedLeave proofThatComputes helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules unknownFormat)
+  otherAxiomsNeedLeave proofThatComputes helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat)
 
 [ $# -gt 0 ] || set -- "${CASES[@]}"
 for case in "$@"; do "$case"; done

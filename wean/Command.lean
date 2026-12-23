@@ -208,28 +208,29 @@ def Asked.useCertificates (asked : Asked) : IO Unit := do
   if asked.certificates.isNone && asked.certificatesToWrite.isNone then return
   if asked.options.isRun || asked.files.size != 1 then
     throw (.userError "certificates are for one file that is read, not for --run, --stdin or --server")
-  Certificates.ownChecker.set { name := s!"wean {← ownStamp}", lean := Lean.versionString }
-  let records? ← asked.certificates.mapM (Certificates.Records.read ·)
+  Certificates.ownChecker.set { name := s!"wean {← ownStamp}" }
+  let given? ← asked.certificates.mapM (Certificates.Given.ofPath ·)
   let artifacts ← asked.setup.mapM fun setup => return (← Lean.ModuleSetup.load setup).importArts
   Certificates.settings.set
-    { records?, allowed := asked.allowed, writes := asked.certificatesToWrite.isSome, artifacts := artifacts.getD {} }
+    { given?, allowed := asked.allowed, writes := asked.certificatesToWrite.isSome, artifacts := artifacts.getD {} }
 
 /-- Adds the records of what this run has proven to the file, those that are not in it. -/
 def writeCertificates (file : System.FilePath) : IO Unit := do
   if ← Certificates.isUnchecked.get then
     complain "wean: no certificates written: debug.skipKernelTC kept the kernel from checking"
     return
-  let there ← if ← file.pathExists then Certificates.Records.addFile {} file else pure {}
-  let mut seen : Std.HashSet String := {}
+  let there ← if ← file.pathExists then Certificates.Given.ofPath file else pure #[]
+  let mut written : Std.HashSet String := {}
   let mut records := #[]
   for (name, result) in ← Certificates.newRecords do
     match result with
     | .error reason => complain s!"wean: no certificate of {name}: {reason}"
     | .ok record =>
-      if there.contains record.statement || seen.contains record.statement then continue
-      seen := seen.insert record.statement
+      let isThere := (Certificates.Digest.ofString? record.statement).any fun statement => !(there.find statement).isEmpty
+      if isThere || written.contains record.statement then continue
+      written := written.insert record.statement
       records := records.push record
-  let text := String.join (records.toList.map fun record => (Lean.toJson record).compress ++ "\n")
+  let text := String.join (records.toList.map (·.line ++ "\n"))
   (← IO.FS.Handle.mk file .append).putStr text
   complain s!"wean: {records.size} certificates written to {file}"
 
