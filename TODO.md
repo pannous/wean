@@ -19,4 +19,4 @@
 - TODO test/wap/test_job_slot.sh: "two runs asking for the tools at once build two side by side" gets `start start 5`, expected `start start 4`: the tools are 5 by now; wap's copy of the test counts `WAP_TOOLS` instead and comes with its memory slots  
 - DONE (test/backend/elab/large_reads.lean) a read of 4294967295 or more bytes from a small file: Lean reads what is there, wean throws `not enough memory` (addresses have 32 bits)  
 - TODO within one task Lean's kernel counts its steps on from declaration to declaration, wean's anew for each: only at a small `maxHeartbeats` and many declarations in one task could wean add what Lean gives up on  
-- TODO the next working lean of wean as a download on the releases page of GitHub (`wasm.sh package`): one folder that runs without this tree and without an installed Lean, tried in a sandbox that denies both  
+- DONE (wasm.sh package, wasm.sh publish) the next working lean of wean as a download on the releases page of GitHub (`wasm.sh package`): one folder that runs without this tree and without an installed Lean, tried in a sandbox that denies both  
