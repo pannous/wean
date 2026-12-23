@@ -35,7 +35,7 @@ The kernel's check runs as for every theorem, async or not (`Lean/AddDecl.lean`)
 
 ## What is lost with a skipped proof  
 
-Its messages: errors of its tactics, warnings of linters, output of `trace` and `#guard_msgs`. Its helper lemmas `foo._proof_1`, `foo.match_1`. A theorem with a certificate whose written proof is broken passes: the statement is proven, the text is not looked at beyond its syntax.  
+Its messages: errors of its tactics, warnings of linters, output of `trace` and `#guard_msgs`. Its helper lemmas `foo._proof_1`, `foo.match_1`. What `#print` shows of its proof: the axiom. A theorem with a certificate whose written proof is broken passes: the statement is proven, the text is not looked at beyond its syntax.  
 
 A proof that is an axiom does not compute. Where the kernel has to look into a proof (`Acc.rec`, `And.rec`), or where a later text names a lost helper, an error comes that Lean has not. So with certificates wean keeps what it says until the end. If there is an error and a certificate was used, it says so in a line on stderr and reads the file again without certificates; the answer is then Lean's own. A tactic that fails without an error, as in `first | decide | simp`, may choose another way.  
 
