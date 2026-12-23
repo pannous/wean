@@ -125,6 +125,8 @@ instance : Hashable (Form Term) := ⟨code⟩
   | bound _ | free _ | sort _ | constant .. | natural _ | text _ => return form
 
 def isLeaf (form : Form τ) : Bool := form.fold true fun _ _ _ => false
+/-- Whether nothing that it holds holds a term again. -/
+def isFlat (form : Form Term) : Bool := form.fold true fun flat part _ => flat && part.form.isLeaf
 
 /-- Whether two equal forms have the same labels and marks too, down to their leaves. -/
 def isDressedAs (form other : Form Term) : Bool :=

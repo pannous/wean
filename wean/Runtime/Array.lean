@@ -41,7 +41,8 @@ def newRow (tag : Tag) (width size room : Address) : BaseIO Address := do
 
 /-- The array itself or a copy of it that has one owner and room for `room` values. Takes `x`. -/
 def arrayWithRoom (x room : Address) : BaseIO Address := rowWithRoom .array wordBytes.toUInt32 keepFrom x room
-@[inline] def ownArray (x : Address) : BaseIO Address := do arrayWithRoom x (← arraySize x)
+@[inline] def ownArray (x : Address) : BaseIO Address := do
+  if ← isExclusive x then return x else arrayWithRoom x (← arraySize x)
 
 /-! ## Arrays of values -/
 
@@ -118,7 +119,7 @@ def arraySetOr (x index value : Address) : BaseIO Address := do
 @[export lean_array_push]
 def arrayPush (x value : Address) : BaseIO Address := do
   let size ← arraySize x
-  let x ← arrayWithRoom x (size + 1)
+  let x ← if (← isExclusive x) && size < (← arrayRoom x) then pure x else arrayWithRoom x (size + 1)
   store (arrayPlace x size) value
   setArraySize x (size + 1)
   return x

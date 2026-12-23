@@ -373,7 +373,7 @@ def boxLong (value : UInt64) : BaseIO Address := do
   let x ← newConstructor 0 0 8
   store64 (x.past fieldsAt) value
   return x
-@[export lean_unbox_uint64] def unboxLong (x : Address) : BaseIO UInt64 := load64 (x.past fieldsAt)
+@[inline, export lean_unbox_uint64] def unboxLong (x : Address) : BaseIO UInt64 := load64 (x.past fieldsAt)
 @[export lean_box_usize] def boxSize (value : USize) : BaseIO Address := boxLong value.toUInt64
 @[export lean_unbox_usize] def unboxSize (x : Address) : BaseIO USize := return (← unboxLong x).toUSize
 
