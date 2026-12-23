@@ -141,7 +141,7 @@ summary() {
 					best = 0
 					for (other = 1; other <= kinds[class]; other++) if ((class, other) in reasons && (!best || times[class, reasons[class, other]] > times[class, reasons[class, best]])) best = other
 					reason = reasons[class, best]; delete reasons[class, best]
-					printf "    %5d  %s\n           %s\n", times[class, reason], class == "failed" ? reason : substr(reason, 1, width), examples[class, reason]
+					printf "    %5d  %s\n           %s\n", times[class, reason], (class == "failed" ? reason : substr(reason, 1, width)), examples[class, reason]
 				}
 				if (kinds[class] > shown) printf "    … %d more reasons\n", kinds[class] - shown
 			}
