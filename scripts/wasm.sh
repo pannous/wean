@@ -68,8 +68,17 @@ fetchSeed() {
 		seedWith "$seed/$program.wasm" "$program" "$sources"
 	done <"$LOCK"
 }
+# a changed backend is only taken if what it writes is a program: a broken one could not make its own successor
+TRIAL=Kernel.Main
+writesPrograms() {
+	[ -f "$tree/data/lean/runtime/${TRIAL/.//}.olean" ] || return 0
+	"$host" run "$seed/new.cwasm" "$seed/bin/backend" "$TRIAL" "$seed/trial.wasm" && "$host" compile "$seed/trial.wasm" "$seed/trial.cwasm" ||
+		{ echo "wasm.sh: the new backend writes no program; the one before stays" >&2; return 1; }
+	rm "$seed"/trial.{wasm,cwasm}
+}
 seedWith() { # <file.wasm> <program> <hash of its sources>
 	"$host" compile "$1" "$seed/new.cwasm"
+	[ "$2" != backend ] || writesPrograms || return 1
 	[ "$1" -ef "$seed/$2.wasm" ] || cp "$1" "$seed/$2.wasm"
 	mv "$seed/new.cwasm" "$seed/bin/$2.cwasm"
 	launcher "$seed/bin/$2.cwasm" "$seed/bin/$2"
@@ -82,7 +91,7 @@ build() {
 	[ -f "$seed/lean.sources" ] && [ -f "$seed/backend.sources" ] || fetchSeed
 	bash "$tree/scripts/runtime.sh"
 	local sources; sources=$(sourcesOf backend)
-	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself; seedWith "$seed/new.wasm" backend "$sources"; }
+	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself && seedWith "$seed/new.wasm" backend "$sources" || exit 1; }
 }
 MOST_ROUNDS=4
 # each round makes both programs with those of the round before

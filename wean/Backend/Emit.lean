@@ -736,18 +736,26 @@ def bodyOf (name : Name) : Emitter Function := do
   functionWith (← functionTypeOf declaration) { name, params } do
     return #[.loop none (← codeOf 1 #[] body), named "unreachable"]
 
-/-- Reads the arguments from where the caller put them. A constant has none and gives its value in a box. -/
+/-- Reads the arguments from where the caller put them. A constant has none and gives its value in a box. What has a boxed
+form is entered by that alone, so its body stands here and not behind another call. -/
 def entryOf (name : Name) : Emitter Function := do
   let declaration ← declarationOf name
-  let mut given := #[]
-  for param in declaration.params, at_ in 0...declaration.params.size do
-    if exists? param.ty then
-      if param.ty.isScalar then refuse s!"a closure of {name}, which takes values without a box"
-      given := given ++ #[.localGet 0, onMemory "i32.load" (at_ * wordBytes)]
+  let read (at_ : Nat) : Code := #[.localGet 0, onMemory "i32.load" (at_ * wordBytes)]
+  let params := declaration.params
+  for param in params do
+    if exists? param.ty && param.ty.isScalar then refuse s!"a closure of {name}, which takes values without a box"
+  if let (true, .fdecl (body := body) ..) := (Compiler.LCNF.isBoxedName name, declaration) then
+    return ← functionWith entryType { name, params := #[] } do
+      -- the address of the arguments is the first local
+      discard <| newLocal .i32
+      let mut start := #[]
+      for param in params, at_ in 0...params.size do
+        if let some place ← declare param.x param.ty then start := start ++ (read at_).push (.localSet place)
+      return (← codeOf 0 start body).push (named "unreachable")
+  let given := (params.zipIdx.filter (exists? ·.1.ty)).flatMap (read ·.2)
   let code ← callOf (← calleeOf name) name given
   functionWith entryType { name, params := #[] } do
     unless declaration.params.isEmpty && declaration.resultType.isScalar do return code
-    -- the address of the arguments is the first local
     discard <| newLocal .i32
     let place ← newLocal (← valueType declaration.resultType)
     return code.push (.localSet place) ++ (← boxOf declaration.resultType (.localGet place))
