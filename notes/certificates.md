@@ -38,6 +38,8 @@ The fingerprint's encoding is fixed byte by byte by test vectors: small statemen
 - The axioms are those reached from the proof and from the statement, through types, values, proofs and constructors.  
 - `uses` names the fingerprints of the certificates a proof itself was built on; their axioms are taken over.  
 - Of two records for one statement each stands for itself: either may be used, their axioms are never mixed. A format that is not known is refused aloud.  
+- A signature covers every byte of a record, `axioms`, `uses` and `checkers` included: nothing in it can be changed alone.  
+- Any change of the fields raises `format`, and who reads a number it does not know refuses the record.  
 - A record is believed only from a place the reader chose: the folder given on the command line, or a file with a signature of a key the reader trusts. Never from the source that is being checked.  
 - **All checking is done when the record is made.** wean checks, the official Lean checks after it, each is entered under `checkers`. Who reads a record proves nothing and runs no checker: it looks up the fingerprint and compares the signature.  
 - Each checker writes only its own entry, after it has checked the proof in an environment that holds nothing but what it checked.  
