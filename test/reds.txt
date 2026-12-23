@@ -85,10 +85,6 @@ test_async_wanted.wap: shared total = 0
 [Darwin] test_data_wanted.wap: settings = data {
 [Darwin] test_data_wanted.wap: the node words read parsed data
 [Darwin] test_declaration_wanted.wap: do runs a block as a call does
-test_dev_wanted.wap: and the version is served
-test_dev_wanted.wap: the page is answered with the dev script
-test_dev_wanted.wap: the program is built into a version
-test_dev_wanted.wap: the state says the version
 [Darwin] test_dsl_wanted.wap: a data parameter keeps bare words as symbols
 [Darwin] test_dsl_wanted.wap: a data parameter keeps the structure
 [Darwin] test_dsl_wanted.wap: a raw block keeps its foreign text verbatim
