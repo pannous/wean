@@ -1,0 +1,4 @@
+double(n: nat) as nat := n + n
+law doubles(n: nat): double(n) == 2 * n
+law ordered(a: nat, b: nat): a <= a + b
+print double(4)
