@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/runtime.sh: elaborates the runtime, the backend and the kernel (wean/) into data/lean/runtime, where the backend finds it.
+# scripts/runtime.sh: elaborates the runtime, the backend, the kernel and the certificates (wean/) into data/lean/runtime, where the backend finds it.
 #   runtime.sh [<folder>]   into another folder, to check a change while programs are made with what is there
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,7 +12,7 @@ build() { # a module after those it imports, if it, one of them or lean is newer
 	local module=$1 file=wean/${1//.//}.lean made=$OUT/${1//.//}.olean needed newest=no
 	[ -n "${done[$module]:-}" ] && return
 	[ "$lean.cwasm" -nt "$made" ] && newest=yes
-	for needed in $(sed -nE 's/^import ((Runtime|Backend|Kernel)[A-Za-z.]*)$/\1/p' "$file"); do
+	for needed in $(sed -nE 's/^import ((Runtime|Backend|Kernel|Certificates)[A-Za-z.]*)$/\1/p' "$file"); do
 		build "$needed"
 		[ "$OUT/${needed//.//}.olean" -nt "$made" ] && newest=yes
 	done
@@ -35,3 +35,5 @@ for part in Timer Tcp Udp Dns Interfaces Signal System; do build Runtime.Uv.$par
 # wean's own programs
 build Backend.Main
 build Kernel.Main
+# what the command wean adds to Lean's elaborator
+build Certificates.Elaborate
