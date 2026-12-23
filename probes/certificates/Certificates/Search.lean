@@ -31,14 +31,47 @@ def report (summaries : Array Library.Summary) : IO Unit := do
   let refused := summaries.foldl (init := ({} : Std.HashMap String Nat)) fun all s => s.refused.foldl (init := all) fun all (why, n) => all.alter why fun m => some (m.getD 0 + n)
   for (why, n) in refused.toArray.qsort (·.2 > ·.2) do IO.println s!"{n} without: {why}"
 
-/-- A module was checked on top of its imports, so its records count only with theirs. -/
-def make (index : FilePath) (folders : List String) : IO Unit := do
+/-- One record for what several checkers say alike of one theorem, and a line for each theorem and module on which they are not at one. -/
+def joined (records : Array Record) (summaries : Array Library.Summary) : Array Record × Array String := Id.run do
+  let mut findings := #[]
+  let mut checked : Std.HashMap String (Array Library.Summary) := {}
+  for s in summaries do checked := checked.alter s.module fun all => some ((all.getD #[]).push s)
+  for (module, all) in checked do
+    unless all.all (·.state == all[0]!.state) do findings := findings.push s!"{module} was not the same module to {all.map (·.checker.name)}"
+  let mut byPlace : Std.HashMap Place (Array Record) := {}
+  for r in records do for place in r.places do byPlace := byPlace.alter place fun all => some ((all.getD #[]).push r)
+  let mut result := Array.mkEmpty byPlace.size
+  for (place, all) in byPlace do
+    let same (a b : Record) := a.statement == b.statement && a.axioms == b.axioms && a.uses == b.uses
+    let says (r : Record) := s!"{r.checkers.map (·.name)}: {r.statement} on {r.axioms.map (·.name)}"
+    let mut distinct : Array Record := #[]
+    for r in all do match distinct.findIdx? (same r) with
+      | some i => distinct := distinct.modify i fun d => { d with checkers := d.checkers ++ r.checkers }
+      | none => distinct := distinct.push { r with places := #[place] }
+    if distinct.size > 1 then findings := findings.push s!"{place.name} of {place.module}: {distinct.map says}"
+    let silent := (checked.getD place.module #[]).filter fun s => !all.any (·.checkers.contains s.checker)
+    unless silent.isEmpty do findings := findings.push s!"{place.name} of {place.module} has no record of {silent.map (·.checker.name)}"
+    for r in distinct do result := result.push { r with checkers := r.checkers.qsort (·.name < ·.name) }
+  return (result, findings.qsort (· < ·))
+
+/-- The counts of each checker, and where they are not at one; whether they are. -/
+def compare (summaries : Array Library.Summary) (findings : Array String) : IO Bool := do
+  for checker in (summaries.map (·.checker)).toList.eraseDups do
+    IO.println s!"{checker.name}:"
+    report (summaries.filter (·.checker == checker))
+  IO.println s!"{findings.size} differences between the checkers"
+  for f in findings do IO.println s!"differs: {f}"
+  return findings.isEmpty
+
+/-- A module was checked on top of its imports, so its records count only with those of its imports, by the same checker. -/
+def make (index : FilePath) (folders : List String) : IO Bool := do
   let (records, summaries) ← readFolders folders
-  let states : Std.HashMap String String := summaries.foldl (fun all s => all.insert s.module s.state) {}
+  let states : Std.HashMap (Checker × String) String := summaries.foldl (fun all s => all.insert (s.checker, s.module) s.state) {}
   for s in summaries do for (name, state) in s.imports do
-    unless states[name]? == some state do throw <| .userError s!"{s.module} was checked on a {name} that no record is of"
+    unless states[(s.checker, name)]? == some state do throw <| .userError s!"{s.module} was checked by {s.checker.name} on a {name} that it has no records of"
+  let (records, findings) := joined records summaries
   (← IO.ofExcept (Index.ofRecords records)).save index
-  report summaries
+  compare summaries findings
 
 /-- How often an index is asked, to say how long once takes. -/
 def TRIALS := 10000
