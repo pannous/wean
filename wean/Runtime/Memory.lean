@@ -149,13 +149,14 @@ def roomOf (x : Address) : BaseIO Address := do
   if isFromSmallList bytes then return aligned bytes
   return 1 <<< (← load (x - largeHeader.toUInt32)) - largeHeader.toUInt32
 
-/-- Gives an object's own memory back, whatever its fields hold. -/
-def release (x : Address) : BaseIO Unit := do
+/-- Gives an object's own memory back, whatever its fields hold; `bytes` as its header says them. -/
+@[inline] def releaseSaid (x bytes : Address) : BaseIO Unit := do
   if isGuarded then store x freed.toUInt32 else
-  let bytes ← saidBytes x
   if isFromSmallList bytes then putInto (smallList (aligned bytes)) x else
   let block := x - largeHeader.toUInt32
   putInto (largeList (← load block)) block
+
+def release (x : Address) : BaseIO Unit := do releaseSaid x (← saidBytes x)
 
 /-- What was to be used again may be no object. -/
 @[export lean_del_object]
@@ -221,17 +222,27 @@ def closeHandle (x : Address) : BaseIO Unit := do
 @[inline] def isBroken (x tag : Address) : BaseIO Bool := do
   if isTag tag .promise then return (← load ((← load (x.past fieldsAt)).past fieldsAt)) == 0 else return false
 
+/-- Ends an object that is no constructor: what waits then. -/
+def freeSpecial (x tag waiting : Address) : BaseIO Address := do
+  if ← isBroken x tag then
+    putInto abandonedAt.toUInt32 x
+    return waiting
+  let start := x + fieldsStart tag
+  let waiting ← dropFields start (start + word (← fieldCount x tag)) waiting
+  if isTag tag .handle then closeHandle x
+  release x
+  return waiting
+
+/-- Nearly all objects are constructors, of which the header says everything. -/
 partial def freeAll (waiting : Address) : BaseIO Unit := do
   if waiting == 0 then return
   let next ← load waiting
-  let tag ← tagOf waiting
-  if ← isBroken waiting tag then
-    putInto abandonedAt.toUInt32 waiting
-    return ← freeAll next
-  let start := waiting + fieldsStart tag
-  let next ← dropFields start (start + word (← fieldCount waiting tag)) next
-  if isTag tag .handle then closeHandle waiting
-  release waiting
+  let header ← load (waiting.past sizeAt)
+  let tag := header >>> 24
+  if tag >= Tag.closure.code.toUInt32 then freeAll (← freeSpecial waiting tag next) else
+  let start := waiting.past fieldsAt
+  let next ← dropFields start (start + word (header >>> 16 &&& 0xff)) next
+  releaseSaid waiting (header &&& 0xffff)
   freeAll next
 
 def free (x : Address) : BaseIO Unit := do
