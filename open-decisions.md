@@ -13,3 +13,5 @@ Not blocking: the kernel, the runtime and the backend come first and serve both.
 Lean 4.34.1 computes `Nat.add` and its like by name and accepts files that define them otherwise, so `False` can be proven there (notes.md). AGENTS.md asks for Lean's verdict.  
 - **A** Lean's verdict, with a loud warning line for each such constant that is not the real one (what wean does until decided)  
 - **B, recommended** (also wap-supervisor's wish): refuse it, listed as the one known difference from Lean  
+
+- **Delete my trial copies of the download?** The folders `try`, `fetched`, `fresh`, `release` and `download-*` in `/private/tmp/claude-501/-Users-me-dev-angles-wean/2bf3f7f4-a769-433c-95bd-79a4e7778b8a/scratchpad` hold unpacked packages and a second tree, all made again by a script or a download. Recommended: yes.  
