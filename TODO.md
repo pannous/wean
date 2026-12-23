@@ -15,4 +15,4 @@
 - A program that uses an outside library (Batteries, by `lake build`) as a repeatable test.  
 - The program of a small `main` that names a module of `Lean` holds all of Lean and takes half a minute to link.  
 - DONE The kernel counts other unfoldings and heartbeats than Lean (`structuralNamedF`, `kernel_maxheartbeats`), so it may accept a true theorem that Lean gives up on. One cause, read and not tried: after a step of a recursor Lean's `whnf_core` does not remember the result (`lean/src/kernel/type_checker.cpp:526`), wean's `whnfCore` does. (e6d1fb7cb: the unfoldings)  
-- The kernel's heartbeats are not Lean's, which are its allocations (`kernel_maxheartbeats`): near the limit wean may accept a true theorem that Lean gives up on.  
+- DONE (counted as Lean's, a tenth apart) The kernel's heartbeats are not Lean's, which are its allocations (`kernel_maxheartbeats`): near the limit wean may accept a true theorem that Lean gives up on.  

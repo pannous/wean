@@ -25,8 +25,7 @@ inductive Step where
   let { depth, scope, .. } := checker
   let outside ← read
   if depth ≥ outside.deepest then giveUp .depth
-  if outside.isInterrupted findings.steps then giveUp .interrupted
-  if findings.steps ≥ outside.mostSteps then giveUp .steps
+  if let some why := outside.ends? findings.steps then giveUp why
   modify fun state => { state with
     checker := { state.checker with depth := depth + 1 }
     findings := { state.findings with steps := state.findings.steps + 1 } }

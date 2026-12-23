@@ -14,14 +14,17 @@ namespace Runtime.Terms
   keepValue x
   valueNow x
 
+/-- A call whose objects count as so many. -/
+@[inline] def countedAs {α : Type} (worth : UInt64 → UInt64) (call : BaseIO α) : BaseIO α := do
+  let before ← load64 heartbeatsAt.toUInt32
+  let made ← call
+  store64 heartbeatsAt.toUInt32 (before + worth ((← load64 heartbeatsAt.toUInt32) - before))
+  return made
+
 /-- What is made to find the answer is not counted as work of who asks: Lean's own runtime makes no such objects, and a
 limit is to end the same programs. The call must be of a function that is not inlined, else parts of it may be moved to
 where the answer is used. -/
-@[inline] def uncountedCall {α : Type} (call : BaseIO α) : BaseIO α := do
-  let before ← load64 heartbeatsAt.toUInt32
-  let made ← call
-  store64 heartbeatsAt.toUInt32 before
-  return made
+@[inline] def uncountedCall {α : Type} (call : BaseIO α) : BaseIO α := countedAs (fun _ => 0) call
 
 @[noinline] def uncounted {α : Type} (answer : Unit → BaseIO α) : BaseIO α := uncountedCall (answer ())
 

@@ -215,17 +215,19 @@ structure Compiled where
   truth : Name → Except String Bool := fun _ => throw "compiled code is not run: Lean.reduceBool"
   number : Name → Except String Nat := fun _ => throw "compiled code is not run: Lean.reduceNat"
 
+/-- How many steps a declaration may take where who asks sets no limit of their own. -/
+def mostSteps := 50000000
+
 /-- Who asks the kernel: where the constants are that were declared before, and how far a check may go. `deepest`: how
-deep the checker may call itself; `mostSteps`: how many steps a declaration may take, before it gives up. -/
+deep the checker may call itself. -/
 structure Outside where
   constant? : Name → EStateM Stop State (Option Constant) := fun _ => pure none
   /-- The value of a constant that `constant?` gave without one. -/
   value? : Name → EStateM Stop State (Option Term) := fun _ => pure none
   compiled : Compiled := {}
   deepest : Nat := 40000
-  mostSteps : Nat := 50000000
-  /-- Asked at each step, whose number it is given. -/
-  isInterrupted : Nat → Bool := fun _ => false
+  /-- Asked at each step, whose number it is given, whether to give up there. -/
+  ends? : Nat → Option Limit := fun step => if step ≥ mostSteps then some .steps else none
   /-- Whether the constants unfolded are to be told. -/
   diagnoses : Bool := false
 
