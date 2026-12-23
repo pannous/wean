@@ -8,7 +8,7 @@ Certificates as they stand in files (notes/certificates.md): a record a line.
 namespace Certificates
 open Lean
 
-def FORMAT : Nat := 1
+def RECORD_FORMAT : Nat := 1
 
 structure Axiom where
   name : Name
@@ -21,7 +21,7 @@ structure Checker where
   deriving ToJson, FromJson, BEq, Inhabited
 
 structure Record where
-  format : Nat := FORMAT
+  format : Nat := RECORD_FORMAT
   statement : String
   axioms : Array Axiom
   checkers : Array Checker
@@ -67,7 +67,7 @@ def Records.of (records : Records) (statement : String) : Except String (List Re
   let found ← (records.getD statement []).mapM fun line => do
     let json ← Json.parse line
     let format ← json.getObjValAs? Nat "format"
-    unless format == FORMAT do throw s!"a certificate of the format {format}, and {FORMAT} is known"
+    unless format == RECORD_FORMAT do throw s!"a certificate of the format {format}, and {RECORD_FORMAT} is known"
     let json := if (json.getObjVal? "uses").isOk then json else json.setObjVal! "uses" (.arr #[])
     fromJson? json
   return found.filter (·.statement == statement)
