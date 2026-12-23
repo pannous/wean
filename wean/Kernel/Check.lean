@@ -57,6 +57,19 @@ def nativeComputed? (term : Term) : KernelM (Option Term) := do
   if function.isPlain `Lean.reduceNat then return some (← natural (← given (compiled.number name)))
   return none
 
+/-- What one step makes of a term's head. -/
+inductive HeadStep where
+  /-- It is stuck. -/
+  | none
+  | moved (next : Term)
+  /-- A lambda applied, its arguments filled in. -/
+  | filled (next : Term)
+  deriving Inhabited
+
+def HeadStep.ofOption : Option Term → HeadStep
+  | some next => .moved next
+  | .none => .none
+
 /-- Notes that the head's rule or definition is used, for who wants to know. -/
 def recordUnfolding (head : Term) : KernelM Unit := do
   unless (← read).diagnoses do return
@@ -276,36 +289,43 @@ partial def projectionType (term : Term) (name : Name) (field : Nat) (value : Te
 
 -- --- Weak head normal form ---
 
-/-- The head reduced without unfolding definitions; what a `cheap` projection projects is not unfolded either. -/
-partial def whnfCore (term : Term) (cheap := false) : KernelM Term := do
+/-- The head reduced without unfolding definitions; what a `cheap` projection projects is not unfolded either.
+`filled`: the term is a lambda applied whose arguments are filled in. What begins with a constant is remembered only then:
+Lean's `whnf_core` knows the lambda applied, but reduces each recursor anew, and each time counts as an unfolding. -/
+partial def whnfCore (term : Term) (cheap := false) (filled := false) : KernelM Term := do
   match term.form with
-  | .marked _ inner => whnfCore inner cheap
+  | .marked _ inner => whnfCore inner cheap filled
   | .free _ => if (← localOf term).value.isSome then remembered else return term
-  | .apply .. | .letIn .. | .projection .. => remembered
+  | .letIn .. | .projection .. => remembered
+  | .apply .. => if filled || !term.head.isConstant then remembered else further
   | _ => return term
 where
+  further : KernelM Term := deeper do
+    match ← headStep term cheap with
+    | .none => return term
+    | .moved next => whnfCore next cheap
+    | .filled next => whnfCore next cheap (filled := true)
   remembered : KernelM Term := do
     if let some known := (← get).findings.heads.value? term then return known.inDressOf term
-    let normal ← deeper do
-      let some next ← headStep term cheap | return term
-      whnfCore next cheap
-    -- as in Lean's `whnf_core`, what a recursor makes is not remembered: each time counts as an unfolding
-    unless cheap || term.head.isConstant do modifyFindings fun findings => { findings with heads := findings.heads.add (term, normal) }
+    let normal ← further
+    unless cheap do modifyFindings fun findings => { findings with heads := findings.heads.add (term, normal) }
     return normal
 
-/-- The head one step on, none if it is stuck. -/
-partial def headStep (term : Term) (cheap : Bool) : KernelM (Option Term) := do
+/-- The head one step on. -/
+partial def headStep (term : Term) (cheap : Bool) : KernelM HeadStep := do
   match term.form with
-  | .free _ => return (← localOf term).value
-  | .letIn _ _ value body => filledWith body value
-  | .projection family field value => fieldOf? (← if cheap then whnfCore value cheap else whnf value) family field
+  | .free _ => return .ofOption (← localOf term).value
+  | .letIn _ _ value body => return .moved (← filledWith body value)
+  | .projection family field value =>
+    return .ofOption (← fieldOf? (← if cheap then whnfCore value cheap else whnf value) family field)
   | _ =>
     let head ← whnfCore term.head cheap
     let items := term.arguments
-    if head.isLambda || head != term.head then return ← filledOrApplied head items
-    let made ← recursionStep head items
-    if made.isSome then recordUnfolding head
-    return made
+    if head.isLambda then return .filled (← filledOrApplied head items)
+    if head != term.head then return .moved (← applied head items)
+    let some made ← recursionStep head items | return .none
+    recordUnfolding head
+    return .filled made
 
 /-- The field of a structure's constructor applied, none if the term is no such thing. -/
 partial def fieldOf? (term : Term) (family : Name) (field : Nat) : KernelM (Option Term) := do
@@ -388,7 +408,7 @@ partial def whnf (term : Term) : KernelM Term := do
       normal := computed
       break
     let some next ← unfolded? normal | break
-    normal ← whnfCore next
+    normal ← whnfCore next (filled := normal.isApply)
   let made := normal
   modifyFindings fun findings => { findings with normals := findings.normals.add (term, made) }
   return made
@@ -515,7 +535,7 @@ partial def projectionReduced? (term : Term) : KernelM (Option Term) := do
 partial def unfoldingStep (left right : Term) : KernelM Step := do
   let unfolded (term : Term) : KernelM Term := do
     let some value ← unfolded? term | return term
-    whnfCore value (cheap := true)
+    whnfCore value (cheap := true) (filled := term.isApply)
   let (newLeft, newRight) ← match ← unfoldable? left, ← unfoldable? right with
     | none, none => return .stuck left right
     | some _, none =>
