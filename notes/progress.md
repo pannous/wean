@@ -4,10 +4,14 @@
 
 | | files | alike |  
 |---|---|---|  
-| parse (`Init`, `Std`, `Lean`, `tests/elab`) | 5486 | 5483 |  
-| library modules accepted by wean's kernel | 2356 | 2356 |  
 | Lean's tests elaborated or run | 3749 | 3730 |  
-| library modules compiled (`Init`, `Std`, `Lean`, `Lake`), byte for byte | 2512 | 2507 |  
+| Lean's tests of Lake and packages | 108 | 97 |  
+| Lean's scripts and examples | 219 | 218 |  
+| library modules accepted by wean's kernel | 2356 | 2356 |  
+| library modules compiled (`Init`, `Std`, `Lean`, `Lake`) to the content of Lean's | 2512 | 2511 |  
+| parse (`Init`, `Std`, `Lean`, `tests/elab`) by the parser in wap | 5486 | 5483 |  
+
+The tests are the measure; that a module file has Lean's very bytes is only a sharp and cheap check.  
 
 - The copy has its own seed (`data/seed`), builds (`data/builds`) and job class: it takes a slot only while wap uses none.  
 - The oracle judges any export file by Lean's own kernel (`test/kernel/oracle.sh`): `Init.Prelude`, 1824 declarations, all accepted.  
