@@ -2,7 +2,7 @@
 # scripts/wasm.sh: a Lean program as WebAssembly, by wean's backend.
 #   wasm.sh build                        the backend and the runtime, what changed of them
 #   wasm.sh make <file.lean>             data/lean/programs/program_<name>, which runs its .cwasm, the host's translation of .wasm;
-#                                        what nobody provides goes to its .missing
+#                                        what nobody provides goes to its .missing. It is made on the command wean if that is current
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
 #   wasm.sh lake                         Lean's lake, beside it, with leanchecker, leanc and the tools that they call
@@ -50,6 +50,8 @@ x86_64-unknown-linux-musl 1789878731efbd6eb56515dbe511f7836547defde237cf5e4b29e7
 # Lean's library as wean makes it: its build's folder, and the module whose file is there last
 library=$tree/data/lean/library
 LIBRARY_DONE=$library/whole
+# what the backend writes of the command wean, for programs that are made on it
+LIBRARY_INDEX=library.index
 # what the build of Lean's release gives lean (lean/stage0/src/stdlib_flags.h, lean/src/CMakeLists.txt)
 LIBRARY_OPTIONS=(-Dinterpreter.prefer_native=false -Dinternal.parseQuotWithCurrentStage=true -Dpp.rawOnError=true)
 # what leanc calls, as in Lean's release (lean/script/prepare-llvm-macos.sh); by that name wean has its own linker
@@ -166,20 +168,36 @@ makeSeed() {
 }
 # a program that can be called: the host with the program's code, and the program's own place as its name
 launcher() { # <program.cwasm> <program>
-	printf '#!/bin/sh\nexec %q run %q %q "$@"\n' "$host" "$1" "$2" >"$2"
+	printf '#!/bin/sh\nexec %s %q %q "$@"\n' "$(runs)" "$1" "$2" >"$2"
 	chmod +x "$2"
 }
+runs() { printf '%q run' "$host"; [ -z "$base" ] || printf ' --on %q' "$base"; }
 # the same in one file, for who copies and moves programs: the code stands behind the script
 pack() { # <program>
-	{ printf '#!/bin/sh\nexec %q run "$0" "$0" "$@"\n' "$host"; cat "$1.cwasm"; } >"$1.packed"
+	{ printf '#!/bin/sh\nexec %s "$0" "$0" "$@"\n' "$(runs)"; cat "$1.cwasm"; } >"$1.packed"
 	chmod +x "$1.packed"
 	mv "$1.packed" "$1"
 	rm "$1.cwasm"
 }
 # options of the backend for the next programs
 backendOptions=()
+# the command wean holds all of Lean's modules, compiled, and has an index of them. The next programs are made on it if they need these
+# modules, and hold only their own
+base=
+onLibrary() {
+	[ -f "$home/$LIBRARY_INDEX" ] || { echo "wasm.sh: no $home/$LIBRARY_INDEX (wasm.sh wean)" >&2; return 1; }
+	base=$home/bin/wean.cwasm
+	backendOptions+=("--on=$home/$LIBRARY_INDEX")
+}
+# whether nothing that wean was made of is newer: what is tried out is not on a library of the state before
+libraryIsCurrent() { [ -f "$home/$LIBRARY_INDEX" ] && [ -z "$(find "$tree/data/lean/runtime" "$seed/bin/backend.cwasm" -type f -newer "$home/$LIBRARY_INDEX" | head -n 1)" ]; }
+# in the place of wean it finds the mapped library
+backend() {
+	if [ -n "$base" ]; then LEAN_SYSROOT=$home "$host" run "$seed/bin/backend.cwasm" "$home/bin/wean" "$@"
+	else "$seed/bin/backend" "$@"; fi
+}
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
-	"$seed/bin/backend" "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
+	backend "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
 	"$host" compile "$2.wasm" "$2.cwasm"
 	launcher "$2.cwasm" "$2"
 }
@@ -200,7 +218,7 @@ start() { # <file.lean> <argument>…
 home=$tree/data/lean/wean
 # the command that compiles and runs everything holds the whole library
 makeCommand() {
-	local backendOptions=(--whole)
+	local backendOptions=(--whole "--library=$made/$LIBRARY_INDEX")
 	make "$tree/wean/Command.lean"
 }
 makeSolver() {
@@ -267,6 +285,7 @@ wean() {
 	mkdir -p "$home/bin" "$tools/source"
 	makeCommand
 	place "$(nameOf Command.lean)" wean
+	mv "$made/$LIBRARY_INDEX" "$home"
 	ln -sfn "$LEAN_SYSROOT/lib" "$home/lib"
 	ln -sf wean "$home/bin/lean"
 	makeHeaders
@@ -375,6 +394,8 @@ link() {
 		-o) output=$2; shift ;;
 		-c) only=yes ;;
 		-shared) shared=yes ;;
+		# the program's interpreter is to find all of its functions, not only those that the program calls
+		-rdynamic) backendOptions+=(--whole) ;;
 		-L) folders+=("$2"); shift ;;
 		-L*) folders+=("${1#-L}") ;;
 		-l*) libraries+=("${1#-l}") ;;
@@ -411,6 +432,7 @@ link() {
 	fi
 	LEAN_PATH=$LEAN_PATH:$(fieldOf module 4 | sort -u | paste -sd : -)
 	[ -z "$library" ] || backendOptions+=("--foreign=$library")
+	onLibrary
 	translate "$(fieldOf module 2 | head -n 1)" "$output"
 	pack "$output"
 	rm -f "$output.wasm" "$output.missing"
@@ -420,7 +442,7 @@ link() {
 package=$tree/data/lean/package
 packageName() { echo "wean-$version-$(uname | sed 's/Darwin/macos/;s/Linux/linux/')-$(uname -m)"; }
 movableLauncher() { # <file> <host from there> <name of the program there>
-	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s" run "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$3" "$3" >"$1"
+	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s" run --on "$here/wean.cwasm" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
 }
 makePackage() {
@@ -446,7 +468,9 @@ makePackage() {
 	cp -RL "$home/include" "$folder"
 	sed "s|$home/bin/|\$(dir \$(lastword \$(MAKEFILE_LIST)))../../bin/|" "$home/share/lean/lean.mk" >"$folder/share/lean/lean.mk"
 	rsync -a --include='*/' --include='*.lean' --exclude='*' --prune-empty-dirs "$source/" "$folder/src/lean"
-	cp "$home/library.image" "$folder"
+	cp "$home/library.image" "$home/$LIBRARY_INDEX" "$folder"
+	# this script finds them where they are in its tree
+	ln -s ../../../.. "$support/data/lean/wean"
 	cp "$tree/scripts/wasm.sh" "$support/scripts"
 	cp "$tree/wean/lean-toolchain" "$support/wean"
 	cp "$seed/bin/backend.cwasm" "$support/data/lean/seed/bin"
@@ -509,13 +533,14 @@ publishPackage() {
 command=$1; shift
 case $command in
 build) build ;;
-make) make "$1" ;;
+make) ! libraryIsCurrent || onLibrary; make "$1" ;;
 start) start "$@" ;;
-wean) build; wean; makeImage ;;
+wean) build; wean; onLibrary; makeImage ;;
 kernel) build; translate Kernel.Main "$made/kernel" ;;
 seed) makeSeed ;;
 lake)
 	build
+	onLibrary
 	translate LakeMain "$made/lake"
 	place lake lake
 	translate LeanChecker "$made/leanchecker"
@@ -531,6 +556,6 @@ publish) publishPackage ;;
 link) link "$@" ;;
 ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
-run) build; make "$1"; start "$@" ;;
+run) build; ! libraryIsCurrent || onLibrary; make "$1"; start "$@" ;;
 *) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac

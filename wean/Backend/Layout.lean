@@ -64,9 +64,23 @@ inductive Tag where
 same as either. -/
 @[inline] def smallLimit : Nat := 0x40000000
 
-/-! The low memory: the runtime's own words, the arguments of a closure's call with room before them for those the
+/-! The low memory: the landmarks, the runtime's own words, the arguments of a closure's call with room before them for those the
 closure holds, and the static data. -/
-@[inline] def runtimeAt : Nat := 16
+/-- What is known when all of the program is written. The start puts it here, where the runtime finds it: what a library has is
+written before the program on it. -/
+inductive Landmark where
+  /-- Where static data ends and the heap begins. -/
+  | heap
+  /-- The functions and constants that can be asked for by name, and the modules whose initializers the start runs, as
+  `Emit.lean` writes them. -/
+  | functions | modules
+  /-- Of the bytes of the program, so that two made apart have two. -/
+  | stamp
+  deriving Inhabited
+def landmarks : List Landmark := [.heap, .functions, .modules, .stamp]
+@[inline] def Landmark.address (landmark : Landmark) : Nat := (1 + landmark.ctorIdx) * wordBytes
+
+@[inline] def runtimeAt : Nat := 24
 @[inline] def argumentsAt : Nat := 2064
 @[inline] def dataAt : Nat := 4096
 @[inline] def mostArguments : Nat := (dataAt - argumentsAt) / wordBytes

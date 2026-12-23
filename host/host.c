@@ -1,10 +1,12 @@
 // What starts wean's programs (wean/Backend), on wasmtime's C library, and what they cannot do themselves: call a function
 // of C, and have more than one stack. All else is the runtime's (wean/Runtime/System.lean).
 //   host compile <program.wasm> <program.cwasm>
-//   host run <program.cwasm> <the program's own name> [<argument>…]
+//   host run [--on <library.cwasm>] <program.cwasm> <the program's own name> [<argument>…]
+// A program may be made on a library (wean/Backend/Library.lean): it imports the library's functions and its table from the module
+// of the library's stamp, which the library exports too, so none made for another one starts. Who needs no library loads none.
 // A program has as many stacks as its runtime (wean/Runtime/Task.lean) asks for, and one of them runs. `switch(n)` goes on
 // with stack n where that left off; the first time, stack n begins with the program's `worker`. Each is an instance of
-// the module on a thread of its own, and all have the one memory, which the module imports.
+// the program, and one of its library, on a thread of its own, and all have the one memory, which the modules import.
 // An import `c.name` is the function of C of that name. An i32 is a place in the program's memory, given as a pointer (0 as
 // NULL), an i64 a number or pointer of C as it is; a result of i32 is an int. `c.name/2` takes any number of arguments after
 // the second one. An import of the module `c:<library>` is a function of that library, where an i32 is a number too, as an f32
@@ -26,7 +28,7 @@ extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
-static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker";
+static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on";
 
 static void stop(const char* what, const char* why) {
 	fprintf(stderr, "Error: %s%s%s\n", what, *why ? ": " : "", why);
@@ -46,8 +48,15 @@ typedef struct {
 } Stack;
 
 static wasm_engine_t* engine;
-static wasmtime_module_t* module;
-static wasmtime_linker_t* linker;
+// a module and what it imports; the library, if there is one, comes before the program
+typedef struct {
+	wasmtime_module_t* module;
+	wasm_importtype_vec_t imports;
+} Layer;
+enum { MOST_LAYERS = 2 };
+static Layer layers[MOST_LAYERS];
+static int layer_count;
+static wasmtime_linker_t* linker; // what the host itself provides
 static wasmtime_sharedmemory_t* memory;
 static char** arguments;
 static int argument_count;
@@ -76,6 +85,26 @@ static void wait_for_turn(Stack* stack) {
 	while (running != stack->number) pthread_cond_wait(&stack->goes_on, &turn);
 }
 
+typedef wasmtime_instance_t Instances[MOST_LAYERS];
+
+static bool exported(wasmtime_context_t* context, const Instances instances, int layer, const wasm_name_t* name, wasmtime_extern_t* item) {
+	return wasmtime_instance_export_get(context, &instances[layer], name->data, name->size, item);
+}
+static void instantiate(wasmtime_context_t* context, Instances instances, int layer) {
+	const wasm_importtype_vec_t* imports = &layers[layer].imports;
+	wasmtime_extern_t* items = room((imports->size + 1) * sizeof *items);
+	for (size_t i = 0; i < imports->size; i++) {
+		const wasm_name_t *from = wasm_importtype_module(imports->data[i]), *name = wasm_importtype_name(imports->data[i]);
+		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &items[i])) continue;
+		if (!layer || !exported(context, instances, layer - 1, from, &items[i])) stop("the program was made on another wean than this one", "remove it and make it again");
+		if (!exported(context, instances, layer - 1, name, &items[i])) stop("the library lacks a function", "");
+	}
+	wasm_trap_t* trap = NULL;
+	check(wasmtime_instance_new(context, layers[layer].module, items, imports->size, &instances[layer], &trap), "the program does not fit this host");
+	check_trap(trap);
+	free(items);
+}
+
 static void* stack_begins(void* given) {
 	Stack* stack = given;
 	pthread_mutex_lock(&turn);
@@ -83,12 +112,13 @@ static void* stack_begins(void* given) {
 	pthread_mutex_unlock(&turn);
 	const char* entry = stack->number ? WORKER_ENTRY : MAIN_ENTRY;
 	wasmtime_context_t* context = wasmtime_store_context(wasmtime_store_new(engine, NULL, NULL));
-	wasmtime_instance_t instance;
-	wasm_trap_t* trap = NULL;
-	check(wasmtime_linker_instantiate(linker, context, module, &instance, &trap), "the program does not fit this host");
-	check_trap(trap);
+	Instances instances;
+	for (int layer = 0; layer < layer_count; layer++) instantiate(context, instances, layer);
 	wasmtime_extern_t function;
-	if (!wasmtime_instance_export_get(context, &instance, entry, strlen(entry), &function)) stop("the program lacks an entry", entry);
+	int layer = layer_count;
+	do if (!layer--) stop("the program lacks an entry", entry);
+	while (!wasmtime_instance_export_get(context, &instances[layer], entry, strlen(entry), &function));
+	wasm_trap_t* trap = NULL;
 	size_t result_count = wasm_functype_results(wasmtime_func_type(context, &function.of.func))->size;
 	wasmtime_val_t* results = room((result_count + 1) * sizeof *results);
 	check(wasmtime_func_call(context, &function.of.func, NULL, 0, results, result_count, &trap), "the program failed");
@@ -272,27 +302,27 @@ static void make_engine(void) {
 	if (!engine) stop("wasmtime refuses the host's configuration", "");
 }
 
-// The functions and the memory that the module imports.
-static void provide(void) {
-	linker = wasmtime_linker_new(engine);
-	wasm_importtype_vec_t imports;
-	wasmtime_module_imports(module, &imports);
+// Gives the linker the functions and the memory that a module imports; whether it needs a library besides.
+static bool provide(const Layer* layer) {
+	bool needs_more = false;
 	wasmtime_context_t* context = wasmtime_store_context(wasmtime_store_new(engine, NULL, NULL));
-	for (size_t i = 0; i < imports.size; i++) {
-		const wasm_name_t *from = wasm_importtype_module(imports.data[i]), *name = wasm_importtype_name(imports.data[i]);
-		const wasm_externtype_t* type = wasm_importtype_type(imports.data[i]);
+	for (size_t i = 0; i < layer->imports.size; i++) {
+		const wasm_name_t *from = wasm_importtype_module(layer->imports.data[i]), *name = wasm_importtype_name(layer->imports.data[i]);
+		const wasm_externtype_t* type = wasm_importtype_type(layer->imports.data[i]);
+		wasmtime_extern_t known;
+		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &known)) continue;
 		if (wasm_externtype_kind(type) == WASM_EXTERN_MEMORY) {
 			check(wasmtime_sharedmemory_new(engine, wasm_externtype_as_memorytype_const(type), &memory), "the memory");
 			wasmtime_extern_t item = {.kind = WASMTIME_EXTERN_SHAREDMEMORY, .of.sharedmemory = memory};
 			check(wasmtime_linker_define(linker, context, from->data, from->size, name->data, name->size, &item), "the memory");
 			continue;
 		}
-		Word* word = word_of(from, name, wasm_externtype_as_functype_const(type));
+		Word* word = wasm_externtype_kind(type) == WASM_EXTERN_FUNC ? word_of(from, name, wasm_externtype_as_functype_const(type)) : NULL;
 		if (word) check(wasmtime_linker_define_func_unchecked(linker, from->data, from->size, name->data, name->size,
 			wasm_externtype_as_functype_const(type), called, word, NULL), word->name);
-		// what another module has to provide is said when the program begins
+		else needs_more = true;
 	}
-	if (!memory) stop("the program imports no memory", "");
+	return needs_more;
 }
 
 static uint8_t* content(const char* path, size_t* size) {
@@ -316,10 +346,11 @@ static bool is_script(const char* path) {
 	return begins;
 }
 
-static void load(const char* program) {
+static wasmtime_module_t* load(const char* program) {
+	wasmtime_module_t* module;
 	if (!is_script(program)) {
 		check(wasmtime_module_deserialize_file(engine, program, &module), program);
-		return;
+		return module;
 	}
 	size_t size;
 	uint8_t* bytes = content(program, &size);
@@ -330,12 +361,26 @@ static void load(const char* program) {
 	}
 	check(wasmtime_module_deserialize(engine, code, bytes + size - code, &module), program);
 	free(bytes);
+	return module;
 }
 
-static void run(const char* program) {
+static Layer layer_of(const char* file) {
+	Layer layer = {.module = load(file)};
+	wasmtime_module_imports(layer.module, &layer.imports);
+	return layer;
+}
+
+static void run(const char* library, const char* program) {
 	make_engine();
-	load(program);
-	provide();
+	linker = wasmtime_linker_new(engine);
+	Layer own = layer_of(program);
+	// the memory is as the program asks for it, whose data are behind the library's
+	if (provide(&own) && library) {
+		layers[layer_count++] = layer_of(library);
+		provide(&layers[0]);
+	}
+	layers[layer_count++] = own;
+	if (!memory) stop("the program imports no memory", "");
 	new_stack();
 	for (;;) pause();
 }
@@ -344,6 +389,7 @@ static void compile(const char* source, const char* target) {
 	make_engine();
 	size_t size;
 	uint8_t* bytes = content(source, &size);
+	wasmtime_module_t* module;
 	check(wasmtime_module_new(engine, bytes, size, &module), source);
 	wasm_byte_vec_t code;
 	check(wasmtime_module_serialize(module, &code), source);
@@ -357,10 +403,12 @@ static void compile(const char* source, const char* target) {
 int main(int count, char** words) {
 	if (count == 4 && !strcmp(words[1], "compile")) compile(words[2], words[3]);
 	else if (count >= 4 && !strcmp(words[1], "run")) {
-		arguments = words + 3, argument_count = count - 3;
-		run(words[2]);
+		bool is_on = count >= 6 && !strcmp(words[2], ON_LIBRARY);
+		int program = is_on ? 4 : 2;
+		arguments = words + program + 1, argument_count = count - program - 1;
+		run(is_on ? words[3] : NULL, words[program]);
 	} else {
-		fputs("usage: host compile <program.wasm> <program.cwasm> | host run <program.cwasm> <name> [<argument>…]\n", stderr);
+		fputs("usage: host compile <program.wasm> <program.cwasm> | host run [--on <library.cwasm>] <program.cwasm> <name> [<argument>…]\n", stderr);
 		return USAGE;
 	}
 	return EXIT_SUCCESS;

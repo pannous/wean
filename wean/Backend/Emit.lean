@@ -1,5 +1,6 @@
 import Backend.Foreign
 import Backend.Layout
+import Backend.Library
 import Backend.Names
 import Backend.Pattern
 import Lean.Compiler.IR.CompilerM
@@ -30,6 +31,8 @@ inductive Part where
   | entry (name : Name)
   /-- Stands for a function nobody provides. -/
   | missing (name : Name)
+  /-- Runs the initializers of the program's own modules. -/
+  | initialize
   | start
   deriving BEq, Hashable, Inhabited
 
@@ -38,6 +41,7 @@ def Part.label : Part → String
   | .constant name => s!"constant {name}"
   | .entry name => s!"entry {name}"
   | .missing name => s!"missing {name}"
+  | .initialize => "initialize"
   | .start => "start"
 
 /-- What may put its body in the place of a call: most of a small function would be the call. -/
@@ -100,6 +104,13 @@ structure Program extends Names where
   main : Name
   /-- The library with the C that the packages of the program bring. -/
   foreign : Option String := none
+  /-- What the program is made on, if it is not whole in itself, and of each module whether it is there. -/
+  library : Option Library := none
+  held : Array Bool := #[]
+
+/-- Where the program's own data and places in the table begin. -/
+def Program.dataStart (program : Program) : Nat := program.library.elim dataAt fun library => aligned library.bounds.dataEnd
+def Program.firstElement (program : Program) : Nat := program.library.elim Wasm.firstElement (·.bounds.tableEnd)
 
 structure State where
   types : Array FunctionType := #[]
@@ -114,9 +125,11 @@ structure State where
   known : Std.HashMap Name Nat := {}
   kept : Std.HashMap Name Kept := {}
   data : Array Data := #[]
-  dataEnd : Nat := dataAt
+  dataEnd : Nat
   texts : Std.HashMap String Nat := {}
   numbers : Std.HashMap Nat Nat := {}
+  /-- The functions of the library that the program calls. -/
+  borrowed : Array Part := #[]
   /-- What nobody provides. -/
   missing : Array String := #[]
 
@@ -158,21 +171,60 @@ def typeIndexOf (type : FunctionType) : Emitter Nat := do
     let index := state.types.size
     (index, { state with types := state.types.push type, typeIndex := state.typeIndex.insert type index })
 
-/-- The imports have the first indices, so all are taken in before the first part. -/
+/-- Of a function in the table: it takes the address of its arguments. -/
+def entryType : FunctionType := ⟨#[.i32], #[.i32]⟩
+
+/-! What the library has -/
+
+/-- By which the library knows a name of its modules. -/
+def heldKey? (name : Name) : Emitter (Option (Library × UInt64)) := do
+  let { library, held, toNames := names, .. } ← read
+  let some library := library | return none
+  return do
+    let (module, key) ← names.key? name
+    if held.getD module false then some (library, key) else none
+
+def partKey : Part → Option (Name × UInt64)
+  | .body name => some (name, 1)
+  | .constant name => some (name, 2)
+  | .entry name => some (name, 3)
+  | .missing _ | .initialize | .start => none
+
+def partType : Part → Emitter FunctionType
+  | .body name | .missing name => do functionTypeOf (← declarationOf name)
+  | .entry _ => return entryType
+  | .constant _ | .initialize | .start => return ⟨#[], #[]⟩
+
+/-- What the library's rows say of a part. -/
+def heldPart? (rows : Library → Rows) (part : Part) : Emitter (Option Nat) := do
+  let some (name, kind) := partKey part | return none
+  let some (library, key) ← heldKey? name | return none
+  return (rows library).find? (mixHash kind key)
+
+def importLibrary (symbol : String) (type : FunctionType) : Emitter Nat := do
+  let some { stamp, .. } := (← read).library | refuse s!"{symbol} is of no library"
+  let entry := { module := stamp, name := symbol, type := ← typeIndexOf type }
+  modifyGet fun state => (state.imports.size, { state with imports := state.imports.push entry })
+
+/-- Imports have the first indices. A function of the library that is found while bodies are written has its own only when all
+are written once more (`moduleOf`). -/
 def partIndexOf (part : Part) : Emitter Nat := do
   if let some index := (← get).partIndex[part]? then return index
+  if let some symbol ← heldPart? (·.functions) part then
+    let index ← importLibrary (toString symbol) (← partType part)
+    modify fun state => { state with
+      borrowed := state.borrowed.push part, partIndex := state.partIndex.insert part index }
+    return index
   modifyGet fun state =>
     let index := state.imports.size + state.parts.size
     (index, { state with parts := state.parts.push part, partIndex := state.partIndex.insert part index })
 
 def keptOf (name : Name) (type : ValueType) : Emitter Kept := do
   if let some kept := (← get).kept[name]? then return kept
+  if let some address ← heldPart? (·.constants) (.constant name) then return { address, type }
   modifyGet fun state =>
     let kept := { address := aligned state.dataEnd, type }
     (kept, { state with dataEnd := kept.address + Kept.bytes, kept := state.kept.insert name kept })
-
-/-- Of a function in the table: it takes the address of its arguments. -/
-def entryType : FunctionType := ⟨#[.i32], #[.i32]⟩
 
 /-! ## What a use means -/
 
@@ -327,9 +379,11 @@ def action (symbol : String) (arguments : Array Instruction) : Emitter (Array In
 /-- Where a function that takes the address of its arguments stands in the table. -/
 def elementOf (part : Part) : Emitter Nat := do
   if let some place := (← get).elementIndex[part]? then return place
+  if let some place ← heldPart? (·.elements) part then return place
+  let first := (← read).firstElement
   let index ← partIndexOf part
   modifyGet fun state =>
-    let place := firstElement + state.elements.size
+    let place := first + state.elements.size
     (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert part place })
 
 /-! ## Static data -/
@@ -527,7 +581,7 @@ def inlined (pattern : Pattern) (given : Code) : Emitter Code := do
       let some value := given[index]? | refuse s!"a pattern asks for argument {index + 1}"
       code := code.push value
     | .instruction instruction => code := code.push instruction
-    | .landmark landmark => code := code.push (.globalGet landmark.ctorIdx)
+    | .landmark landmark => code := code ++ #[constant landmark.address, onMemory "i32.load" 0]
     | .place symbol =>
       let some name := (← read).exports[symbol]? | refuse s!"the runtime has no {symbol}"
       unless (← functionTypeOf (← declarationOf name)) == entryType do refuse s!"{symbol} takes no address of arguments"
@@ -864,24 +918,27 @@ def givesCode (env : Environment) (main : Name) : Bool :=
   | some info => info.type.getForallBody.appArg!.constName? == some ``UInt32
   | none => false
 
-/-- Runs the initializers, then the program's function. -/
-def startOf : Emitter Function := do
+def initializeOf : Emitter Function := do
   let mut code := #[]
   for name in (← read).atStart do
     if (← declarationOf name).params.isEmpty && !(← read).initializers[name]!.isAnonymous then
       code := code ++ (← readConstant name).push (named "drop")
     else
       code := code ++ (← actionValue name 0).push (named "drop")
-  code := code ++ (← action "wean_initialized" #[])
+  functionWith ⟨#[], #[]⟩ { name := `initialize, params := #[] } do
+    discard <| newLocal .i32
+    return code
+
+/-- What comes after the initializers: the program's function, and the end. -/
+def startOf : Emitter Function := do
+  let mut code ← action "wean_initialized" #[]
   let main := (← read).main
   let given ← if (passed (← declarationOf main).params).isEmpty then pure #[] else pure #[← runtime "wean_arguments"]
   let result ← callOf (← calleeOf main) main given
   -- the tasks still in the queue run before the result, which lies on the stack, is looked at
   code := code ++ result ++ (← action "wean_finish_tasks" #[])
   code := code ++ (← action "wean_finish" (#[].push (constant (givesCode (← read).env ((← read).written main)).toNat)))
-  functionWith ⟨#[], #[]⟩ { name := `start, params := #[] } do
-    discard <| newLocal .i32
-    return code
+  functionWith ⟨#[], #[]⟩ { name := `start, params := #[] } do return code
 
 /-! ## What the running program can ask for by name -/
 
@@ -931,17 +988,12 @@ def takeAllAsked : Emitter Unit := do
       let name := names.meant index name
       if let .constant ← calleeOf name then discard <| partIndexOf (.constant name)
 
-/-- A row of the static data for each key: the key, and what belongs to it. Their number stands before them, and they are
-in the order of the keys. -/
-def tableOf (rows : Array (UInt64 × Nat)) : Emitter Nat := do
-  let rows := rows.qsort (·.1 < ·.1)
-  for row in rows, next in rows.toSubarray 1 do
-    if row.1 == next.1 then refuse s!"two names have the hash {row.1}"
+/-- Rows in the static data. Before them stand their number and the address of the library's, where the search goes on. -/
+def tableOf (rows : Array (UInt64 × Nat)) (below : Bounds → Nat) : Emitter Nat := do
+  let write ← Rows.write rows
+  let below := (← read).library.elim 0 (below ·.bounds)
   modifyGet fun state =>
-    let write : Writer Unit := do
-      littleEndian 8 rows.size
-      for (key, value) in rows do littleEndian 8 key.toNat; littleEndian 8 value
-    let bytes := (write.run .empty).2
+    let bytes := ((do littleEndian wordBytes rows.size; littleEndian wordBytes below; write : Writer Unit).run .empty).2
     let address := aligned state.dataEnd
     (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
 
@@ -961,6 +1013,7 @@ def partCode : Part → Emitter Function
   | .constant name => do makeKnown name; constantOf name
   | .entry name => entryOf name
   | .missing name => missingOf name
+  | .initialize => initializeOf
   | .start => startOf
 
 /-! ## The program -/
@@ -971,11 +1024,11 @@ def entriesOf [Inhabited α] (names : Names) (marks : ParametricAttribute α) : 
     (marks.ext.getModuleEntries names.env index).map fun (name, value) => (names.meant index name, value)) |>.flatten
 
 /-- What the start runs: of each module the builtin initializers, then the others, in their own order. -/
-def initializersOf (names : Names) : Array (Name × Name) := Id.run do
+def initializersOf (names : Names) (modules : Nat → Bool := fun _ => true) : Array (Name × Name) := Id.run do
   let env := names.env
   let mut found := #[]
   for module in env.header.modules, index in 0...env.header.modules.size do
-    if module.irPhases == .comptime then continue
+    if module.irPhases == .comptime || !modules index then continue
     let regular := regularInitAttr.ext.getModuleEntries env index
     let others := (regularInitAttr.ext.getModuleIREntries env index).filter (!regular.contains ·)
     let own := builtinInitAttr.ext.getModuleEntries env index ++ regular ++ others
@@ -985,13 +1038,39 @@ def initializersOf (names : Names) : Array (Name × Name) := Id.run do
 /-- What the interpreter of the runtime is exported under. -/
 def interpreterSymbol : String := "wean_interpret"
 
-def programOf (names : Names) (provided : NameSet) (main : Name) (foreign : Option String) : Program :=
-  let initializers := initializersOf names
-  let exports := .ofList <| (entriesOf names exportAttr).toList.map fun (name, symbol) => (symbol.toString, name)
-  { toNames := names, exports, main, foreign
-    asked := if exports.contains interpreterSymbol then names.env.header.moduleNames.map provided.contains else #[]
-    initializers := .ofList initializers.toList
-    atStart := initializers.map (·.1) }
+/-- How a program is made. -/
+structure Wishes where
+  /-- It holds all that can be asked for by name. -/
+  whole : Bool := false
+  /-- The library with the C of its packages. -/
+  foreign : Option String := none
+  /-- The library that it is made on. -/
+  library : Option Library := none
+  /-- Whether others are made on it. -/
+  isLibrary : Bool := false
+
+/-- What the modules of the program export must not be the library's: that keeps to its own. -/
+def exportsOf (names : Names) (held : Array Bool) : IO (Std.HashMap String Name) := do
+  let mut exports : Std.HashMap String (Name × Bool) := {}
+  for module in 0...names.env.header.modules.size do
+    let isHeld := held.getD module false
+    for (name, symbol) in exportAttr.ext.getModuleEntries names.env module do
+      let symbol := symbol.toString
+      if let some (other, true) := exports[symbol]? then
+        unless isHeld do throw <| IO.userError s!"{name} is exported as {symbol}, which the library has as {other}"
+      exports := exports.insert symbol (names.meant module name, isHeld)
+  return exports.map fun _ => (·.1)
+
+def programOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishes) : IO Program := do
+  let { foreign, library, .. } := wishes
+  let held ← library.elim (pure #[]) (·.holds names.env)
+  let isHeld (module : Nat) := held.getD module false
+  let exports ← exportsOf names held
+  return { toNames := names, exports, main, foreign, library, held
+           asked := if exports.contains interpreterSymbol then
+             names.env.header.moduleNames.mapIdx fun index module => provided.contains module && !isHeld index else #[]
+           initializers := .ofList (initializersOf names).toList
+           atStart := (initializersOf names (!isHeld ·)).map (·.1) }
 
 /-- The functions of the host that the runtime declares, and those of C that nobody but a package's library can provide. -/
 def takeImports : Emitter Unit := do
@@ -1014,46 +1093,108 @@ def pageBytes : Nat := 0x10000
 /-- What the runtime exports for the stacks beside the first (host/host.c). -/
 def workerSymbol : String := "wean_worker"
 
-/-- All data in one row from `dataAt` on. -/
-def dataFrom (data : Array Data) : ByteArray :=
+/-- All data in one row from `start` on. -/
+def dataFrom (start : Nat) (data : Array Data) : ByteArray :=
   data.foldl (init := .empty) fun row { address, bytes } =>
-    (address - dataAt - row.size).fold (init := row) (fun _ _ row => row.push 0) ++ bytes
+    (address - start - row.size).fold (init := row) (fun _ _ row => row.push 0) ++ bytes
 
-/-- The module, and what the program calls that nobody provides. What is in the modules `provided` can be asked for by
-name; a `whole` program holds all of it. The library `foreign` has the C of its packages. -/
-def moduleOf (names : Names) (provided : NameSet) (main : Name) (whole : Bool) (foreign : Option String) : IO (Wasm.Module × Array String) := do
-  let write : Emitter Wasm.Module := do
-    -- the landmarks, known at the end
-    let landmark (address : Nat) : Global := ⟨.i32, false, constant address⟩
-    -- the runtime's `call_indirect 0` means this one
-    discard <| typeIndexOf entryType
-    takeImports
-    let start ← partIndexOf .start
-    let startType ← typeIndexOf ⟨#[], #[]⟩
-    let worker ← match (← read).exports[workerSymbol]? with
-      | some name => pure #[⟨"worker", .function, ← partIndexOf (.body name)⟩]
-      | none => pure #[]
-    makeExternalsKnown ((entriesOf names externAttr).map (·.1))
-    if whole then takeAllAsked
-    let functions ← writeParts
-    let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place))
-    let modules ← tableOf (← modulesAsked)
-    let state ← get
-    let heap := (state.dataEnd + 15) / 16 * 16
-    let firstPart := state.imports.size
-    let data := dataFrom state.data
-    -- the first instance brings the data into the memory
-    let first : Function := {
-      type := startType, locals := #[]
-      body := #[constant dataAt, constant 0, constant data.size, .copyData, .call start] }
-    return {
-      types := state.types, imports := state.imports, functions := functions.add first, elements := state.elements
-      pages := heap / pageBytes + 1
-      globals := #[heap, known, modules].map landmark
-      exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, firstPart + functions.types.size⟩] ++ worker
-      data
-      names := (state.parts.mapIdx fun at_ part => (firstPart + at_, part.label)).push (firstPart + functions.types.size, "first") }
-  let (module, state) ← (write.run (programOf names provided main foreign)).run {}
-  return (module, state.missing)
+/-- What a library exports its table under. -/
+def tableSymbol : String := "table"
+
+/-- What the index of the library says. -/
+def indexOf (bounds : Bounds) (shared : Array (Part × Nat)) : Emitter ByteArray := do
+  let { toNames := names, .. } ← read
+  let { elementIndex, kept, .. } ← get
+  let row (part : Part) (value : Nat) : Option (UInt64 × Nat) := do
+    let (name, kind) ← partKey part
+    return (mixHash kind (← names.key? name).2, value)
+  let modules := names.env.header.moduleNames.mapIdx fun index module => (hash module, (fingerprintOf names.env index).toNat)
+  let elements := elementIndex.toArray.filterMap fun (part, place) => row part place
+  let mut constants := #[]
+  for (name, { address, .. }) in kept do
+    let some entry := row (.constant name) address | refuse s!"{name} is of no module, so no program would find where it is kept"
+    constants := constants.push entry
+  let write ← Library.write bounds [modules, shared.filterMap fun (part, index) => row part index, elements, constants]
+  return (write.run .empty).2
+
+/-- What the program has to give to the ones that are made on it: the functions that they may call, by their numbers. -/
+def sharedParts : Emitter (Array (Part × Nat)) := do
+  let { imports, parts, .. } ← get
+  return parts.zipIdx imports.size |>.filter fun (part, _) =>
+    match part with
+    | .body name | .constant name => !isOfOneFunction name
+    | _ => false
+
+/-- A program: its module, what it calls that nobody provides, and its index if it is a library. -/
+structure Made where
+  module : Wasm.Module
+  missing : Array String
+  index : ByteArray := .empty
+
+/-- Writes the module with the functions of the library that it is said to call; the parts that it does call if they are others. -/
+def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array Part) Made) := do
+  let program@{ library, exports, .. } ← read
+  let (dataStart, firstElement) := (program.dataStart, program.firstElement)
+  -- the runtime's `call_indirect 0` means this one
+  discard <| typeIndexOf entryType
+  takeImports
+  let below ← library.mapM fun { stamp, .. } => importLibrary stamp ⟨#[], #[]⟩
+  borrowed.forM (discard <| partIndexOf ·)
+  let (initializers, start) := (← partIndexOf .initialize, ← partIndexOf .start)
+  let worker ← match library, exports[workerSymbol]? with
+    | none, some name => pure #[⟨"worker", .function, ← partIndexOf (.body name)⟩]
+    | _, _ => pure #[]
+  makeExternalsKnown ((entriesOf (← read).toNames externAttr).map (·.1))
+  if wishes.whole then takeAllAsked
+  let functions ← writeParts
+  if (← get).borrowed.size != borrowed.size then return .error (← get).borrowed
+  let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place)) (·.functions)
+  let modules ← tableOf (← modulesAsked) (·.modules)
+  let state ← get
+  let data := dataFrom dataStart state.data
+  let bounds := { dataEnd := state.dataEnd, tableEnd := firstElement + state.elements.size, functions := known, modules }
+  let heap := (state.dataEnd + 15) / 16 * 16
+  let shared ← if wishes.isLibrary then sharedParts else pure #[]
+  let index ← if wishes.isLibrary then indexOf bounds shared else pure .empty
+  let mark := [hash data, hash state.elements, hash state.types, hash index].foldl mixHash (hash functions.code)
+  let stamp := toString mark
+  let value : Landmark → Nat
+    | .heap => heap
+    | .functions => known
+    | .modules => modules
+    | .stamp => mark.toUInt32.toNat
+  let numberOfFirst := state.imports.size + functions.types.size
+  let type ← typeIndexOf ⟨#[], #[]⟩
+  let own (label : String) (body : Code) : String × Function := (label, { type, locals := #[], body })
+  -- the first instance brings the data into the memory
+  let begin_ := #[constant dataStart, constant 0, constant data.size, .copyData] ++ below.toArray.map .call ++ #[.call initializers]
+  let first := landmarks.toArray.flatMap (fun landmark =>
+    #[constant landmark.address, constant (value landmark), onMemory "i32.store" 0]) ++ #[.call numberOfFirst, .call start]
+  let elementCount := constant state.elements.size
+  let enter := Instruction.growTable elementCount ++ #[constant firstElement, named "i32.ne", .branchIf none #[named "unreachable"] #[],
+    constant firstElement, constant 0, elementCount, .copyElements]
+  let last := #[own "begin" begin_, own "first" first] ++ if library.isSome then #[own "enter" enter] else #[]
+  let shares := if wishes.isLibrary then
+    #[⟨stamp, .function, numberOfFirst⟩, ⟨tableSymbol, .table, 0⟩] ++ shared.map fun (_, index) => ⟨toString index, .function, index⟩ else #[]
+  let module := {
+    types := (← get).types, imports := state.imports, functions := last.foldl (·.add ·.2) functions, elements := state.elements
+    table := library.map fun { stamp, .. } => { module := stamp, name := tableSymbol, size := firstElement }
+    start := library.map fun _ => numberOfFirst + 2
+    pages := heap / pageBytes + 1
+    exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, numberOfFirst + 1⟩] ++ worker ++ shares
+    data
+    names := state.parts.map (·.label) ++ last.map (·.1) |>.mapIdx fun at_ label => (state.imports.size + at_, label) }
+  let index := if wishes.isLibrary then ((Library.writeText stamp).run .empty).2 ++ index else index
+  return .ok { module, index, missing := state.missing }
+
+/-- What is in the modules `provided` can be asked for by name. A program on a library is written until it is known what it calls of
+that, which the first time tells. -/
+partial def moduleOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishes) : IO Made := do
+  let program ← programOf names provided main wishes
+  let rec make (borrowed : Array Part) : IO Made := do
+    match (← ((makeWith wishes borrowed).run program).run { dataEnd := program.dataStart }).1 with
+    | .ok made => return made
+    | .error borrowed => make borrowed
+  make #[]
 
 end Backend

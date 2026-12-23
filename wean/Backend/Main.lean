@@ -1,10 +1,11 @@
 import Backend.Emit
 
 /-!
-The compiler of Lean programs to WebAssembly: `backend [--whole] [--foreign=<library>] <Module> <program.wasm> [<function>]`. The program runs
+The compiler of Lean programs to WebAssembly (`usage`). The program runs
 the function, `main` if none is named. With `--whole` a program that interprets holds all of the library it may ask for,
 used or not: it is larger, and interprets only what is new. The library `--foreign` has the functions of C that the packages
-of the program bring. The module and the runtime are found
+of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
+of the library that this program is made on, if it holds all that Lean's own start. The module and the runtime are found
 in LEAN_PATH, already elaborated.
 -/
 
@@ -49,15 +50,22 @@ partial def withImports (known : NameSet) (module : Name) : IO NameSet := do
   if known.contains module then return known
   (← importsOf module).foldlM withImports (known.insert module)
 
+/-- An option `--<name>=<value>`. -/
+def valueOf? (options : List String) (name : String) : Option String :=
+  (options.find? (·.startsWith name)).map fun option => (option.drop name.length).toString
+
 def wholeOption : String := "--whole"
 def foreignOption : String := "--foreign="
-def usage : String := "usage: backend [--whole] [--foreign=<library>] <Module> <program.wasm> [<function>]"
+def libraryOption : String := "--library="
+def onOption : String := "--on="
+def usage : String :=
+  "usage: backend [--whole] [--foreign=<library>] [--library=<index>] [--on=<index>] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
   let (options, words) := arguments.partition (·.startsWith "--")
-  let whole := options.contains wholeOption
-  let foreign := (options.find? (·.startsWith foreignOption)).map fun option => (option.drop foreignOption.length).toString
-  unless options.all fun option => option == wholeOption || option.startsWith foreignOption do IO.eprintln usage; return 2
+  let isLibrary := valueOf? options libraryOption
+  unless options.all fun option => option == wholeOption || [foreignOption, libraryOption, onOption].any (option.startsWith ·) do
+    IO.eprintln usage; return 2
   let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
     | [] => pure `main
@@ -67,13 +75,16 @@ def main (arguments : List String) : IO UInt32 := do
   let target := target.toName
   let asked ← withImports {} target
   let holdsAll := asked.contains holdsBuiltins
+  let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
   let imported ← if holdsAll then withImports asked allBuiltins else pure asked
   let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1)
   let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
   let names ← importedNames modules.toArray do
     return #[target] ++ ((← parts.foldlM withImports imported).erase target).toArray
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
-  let (module, missing) ← moduleOf names (imported.erase target) main whole foreign
+  let { module, missing, index } ← moduleOf names (imported.erase target) main
+    { whole := options.contains wholeOption, foreign := valueOf? options foreignOption, library, isLibrary := isLibrary.isSome }
   IO.FS.writeBinFile output module.bytes
+  if let some file := isLibrary then IO.FS.writeBinFile file index
   for name in missing do IO.eprintln s!"nobody provides {name}"
   return 0

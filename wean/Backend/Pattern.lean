@@ -1,4 +1,5 @@
 import Backend.Wasm
+import Backend.Layout
 import Std.Data.HashMap
 
 /-!
@@ -10,21 +11,12 @@ Without any `#k` all arguments come first, in their order.
 namespace Backend
 open Wasm
 
-/-- An address that is known when all of the module is written. -/
-inductive Landmark where
-  /-- Where static data ends and the heap begins. -/
-  | heap
-  /-- The functions and constants that can be asked for by name, and the modules whose initializers the start runs, as
-  `Emit.lean` writes them. -/
-  | functions | modules
-  deriving Inhabited
-
-def Landmark.count : Nat := Landmark.modules.ctorIdx + 1
+def landmarkNames : List (String × Layout.Landmark) := [("heap", .heap), ("functions", .functions), ("modules", .modules)]
 
 inductive Word where
   | argument (index : Nat)
   | instruction (code : Instruction)
-  | landmark (landmark : Landmark)
+  | landmark (landmark : Layout.Landmark)
   /-- Where the function exported under a name stands in the table. -/
   | place (symbol : String)
   deriving Inhabited
@@ -105,9 +97,6 @@ private def numberAfter (start word : String) : Option Nat :=
 
 private partial def wordsOf : List String → Except String (List Word)
   | [] => return []
-  | "heap" :: rest => return .landmark .heap :: (← wordsOf rest)
-  | "functions" :: rest => return .landmark .functions :: (← wordsOf rest)
-  | "modules" :: rest => return .landmark .modules :: (← wordsOf rest)
   | "place" :: symbol :: rest => return .place symbol :: (← wordsOf rest)
   | word :: next :: rest => do
     if let (some code, some offset) := (memoryCodes[word]?, numberAfter "offset=" next) then
@@ -126,6 +115,7 @@ private partial def wordsOf : List String → Except String (List Word)
   | [word] => return [← single word]
 where
   single (word : String) : Except String Word := do
+    if let some landmark := landmarkNames.lookup word then return .landmark landmark
     if let some index := numberAfter "#" word then return .argument (index - 1)
     if let some code := codes[word]? then return .instruction (.plain code)
     if let some code := memoryCodes[word]? then return .instruction (.memory code 0 0)

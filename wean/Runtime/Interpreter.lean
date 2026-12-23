@@ -26,8 +26,9 @@ open Runtime.Terms (lent placeOf samePlace uncountedCall)
 @[extern wasm inline "functions"] opaque compiledFunctions : BaseIO Address
 @[extern wasm inline "modules"] opaque startedModules : BaseIO Address
 
-/-- A row of these tables: a hash, and what belongs to it. -/
+/-- These tables: how many rows, the table of the library that the program is on or 0, and the rows. A row is a hash, and what belongs to it. -/
 @[inline] def rowBytes : Nat := 16
+@[inline] def belowAt : Nat := 4
 @[inline] def rowsAt : Nat := 8
 
 /-- The address of a value, or 0. The rows are in the order of their keys. -/
@@ -38,9 +39,12 @@ partial def findRow (key : UInt64) (low high : Address) : BaseIO Address := do
   if found == key then return middle + 8
   if found < key then findRow key (middle.past rowBytes) high else findRow key low middle
 
-def findIn (table : Address) (key : UInt64) : BaseIO Address := do
+partial def findIn (table : Address) (key : UInt64) : BaseIO Address := do
+  if table == 0 then return 0
   let rows := table.past rowsAt
-  findRow key rows (rows + (← load table) * rowBytes.toUInt32)
+  let found ← findRow key rows (rows + (← load table) * rowBytes.toUInt32)
+  if found != 0 then return found
+  findIn (← load (table.past belowAt)) key
 
 /-- No place: 0 is no object and no function that is called by its place. -/
 @[inline] def noPlace : Address := 0

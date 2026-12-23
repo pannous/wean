@@ -22,7 +22,7 @@ opaque ShellOptions.process (options : ShellOptions) (letter : Char) (value : Op
 @[extern "lean_shell_options_get_run"] opaque ShellOptions.isRun (options : ShellOptions) : Bool
 @[extern "lean_shell_main"] opaque shell (arguments : List String) (options : ShellOptions) : IO UInt32
 @[extern "lean_init_search_path"] opaque initSearchPath : IO Unit
-@[extern "lean_enable_initializer_execution"] opaque enableInitializers : IO Unit
+@[extern "lean_enable_initializer_execution"] opaque enableInitializers : BaseIO Unit
 @[extern "lean_set_initializing"] opaque setInitializing (initializing : Bool) : BaseIO Unit
 
 inductive Takes where

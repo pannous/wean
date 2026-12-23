@@ -198,7 +198,7 @@ def mapsStillOf (regions : Address) : BaseIO Address := do
   return maps
 
 /-- Which program may take an extended file: the one that wrote it, for a function is its place in the program's table. -/
-def programMark : IO String := return s!"{← programPath}#{← tableSize}"
+def programMark : IO String := return s!"{← programPath}#{← tableSize}#{← load Landmark.stamp.address.toUInt32}"
 
 /-- The mark behind the objects, after the places of the functions. -/
 def markIn (place : Address) : BaseIO String := do

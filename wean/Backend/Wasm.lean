@@ -22,7 +22,7 @@ structure FunctionType where
 /-- What a block leaves on the stack. -/
 abbrev BlockType := Option ValueType
 
-/-- Functions, types and globals are named by their index, labels by their distance. A plain instruction is one without
+/-- Functions and types are named by their index, labels by their distance. A plain instruction is one without
 an operand, given by its bytes. -/
 inductive Instruction where
   | plain (code : Array UInt8)
@@ -34,8 +34,6 @@ inductive Instruction where
   | localGet (index : Nat)
   | localSet (index : Nat)
   | localTee (index : Nat)
-  | globalGet (index : Nat)
-  | globalSet (index : Nat)
   | call (function : Nat)
   | returnCall (function : Nat)
   | callIndirect (type : Nat)
@@ -60,19 +58,13 @@ structure Function where
   body : Array Instruction
   deriving Inhabited
 
-structure Global where
-  type : ValueType
-  mutable : Bool
-  init : Instruction
-
 inductive ExportKind where
-  | function | table | memory | global
+  | function | table | memory
 
 def ExportKind.code : ExportKind → UInt8
   | .function => 0
   | .table => 1
   | .memory => 2
-  | .global => 3
 
 structure Export where
   name : String
@@ -88,16 +80,24 @@ structure Functions where
 /-- Where the first function stands in the table. Place 0 is empty: it means that there is no function, and a call of it traps. -/
 def firstElement : Nat := 1
 
-/-- The table holds the functions of `elements` from `firstElement` on. The one memory is the host's, which shares it between the
+/-- The table that a module goes on with: another module's export, which has so many places. -/
+structure TableImport where
+  module : String
+  name : String
+  size : Nat
+
+/-- The table holds the functions of `elements` from `firstElement` on, or behind what a `table` has that is another module's: then
+`start` brings them there (`Instruction.growTable`), and a new instance runs it at once. The one memory is the host's, which shares it between the
 instances of the module, so the data are passive: `Instruction.copyData` brings them there. -/
 structure Module where
   types : Array FunctionType := #[]
   imports : Array Import := #[]
   functions : Functions := {}
   elements : Array Nat := #[]
+  table : Option TableImport := none
+  start : Option Nat := none
   /-- Of the memory at the start. -/
   pages : Nat := 1
-  globals : Array Global := #[]
   exports : Array Export := #[]
   data : ByteArray := .empty
   /-- The functions' names by index, for what a trap prints. -/
@@ -109,6 +109,10 @@ abbrev Writer := StateM ByteArray
 
 /-- `memory.init`: takes where in the memory, where in the data, and how many bytes. -/
 def Instruction.copyData : Instruction := .plain #[0xfc, 8, 0, 0]
+/-- `table.grow` by empty places: takes how many, and gives how many there were. -/
+def Instruction.growTable (count : Instruction) : Array Instruction := #[.plain #[0xd0, 0x70], count, .plain #[0xfc, 15, 0]]
+/-- `table.init`: takes where in the table, where in the elements, and how many. -/
+def Instruction.copyElements : Instruction := .plain #[0xfc, 12, 0, 0]
 
 private def low7 : Nat := 0x7f
 private def more : UInt8 := 0x80
@@ -171,8 +175,6 @@ partial def instruction : Instruction → Writer Unit
   | .localGet index => do byte 0x20; unsigned index
   | .localSet index => do byte 0x21; unsigned index
   | .localTee index => do byte 0x22; unsigned index
-  | .globalGet index => do byte 0x23; unsigned index
-  | .globalSet index => do byte 0x24; unsigned index
   | .call function => do byte 0x10; unsigned function
   | .returnCall function => do byte 0x12; unsigned function
   | .callIndirect type => do byte 0x11; unsigned type; unsigned 0
@@ -234,16 +236,22 @@ def Module.write (module : Module) : Writer Unit := do
   littleEndian 4 1
   writeSection .type <| vector module.types fun type => do byte 0x60; valueTypes type.params; valueTypes type.results
   writeSection .import do
-    unsigned (module.imports.size + 1)
+    unsigned (module.imports.size + module.table.toArray.size + 1)
     for entry in module.imports do text entry.module; text entry.name; byte ExportKind.function.code; unsigned entry.type
     text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.pages
+    if let some { module, name, size } := module.table then
+      text module; text name; byte ExportKind.table.code; byte functionReference; atLeast size
   writeSection .function <| vector module.functions.types unsigned
-  writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
-  writeSection .global <| vector module.globals fun global => do
-    byte global.type.code; byte global.mutable.toUInt8; instructions #[global.init]
+  if module.table.isNone then
+    writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
   writeSection .export <| vector module.exports fun entry => do
     text entry.name; byte entry.kind.code; unsigned entry.index
-  writeSection .element do unsigned 1; unsigned 0; instructions #[.constI32 firstElement.toUInt32]; vector module.elements unsigned
+  if let some start := module.start then writeSection .start <| unsigned start
+  writeSection .element do
+    unsigned 1
+    if module.table.isNone then unsigned 0; instructions #[.constI32 firstElement.toUInt32]
+    else unsigned 1; byte ExportKind.function.code
+    vector module.elements unsigned
   writeSection .dataCount <| unsigned 1
   writeSection .code do unsigned module.functions.types.size; raw module.functions.code
   writeSection .data do unsigned 1; byte 1; unsigned module.data.size; raw module.data

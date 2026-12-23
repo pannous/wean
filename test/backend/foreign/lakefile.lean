@@ -18,3 +18,17 @@ lean_lib Numbers where
 @[default_target]
 lean_exe run where
   root := `Main
+
+lean_lib Extending
+
+/-- It imports Lean, whose compiled code is not in it. -/
+@[default_target]
+lean_exe importing where
+  root := `Importing
+  supportInterpreter := true
+
+/-- Its interpreter finds the program's own functions. -/
+@[default_target]
+lean_exe interpreting where
+  root := `Interpreting
+  supportInterpreter := true
