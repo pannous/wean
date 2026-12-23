@@ -1,6 +1,6 @@
 # script: tests/docparse tests/misc tests/server doc/examples doc/examples/compiler, part 1 of 1
 
-Commit 86de280, Linux x86_64, 219 of 219 files, 2026-12-23 09:38:21.
+Commit 038737e, Linux x86_64, 219 of 219 files, 2026-12-23 10:47:03.
 
 ```
     218 alike
@@ -16,7 +16,7 @@ Its script calls `leanmake`. It fails here with both, for different reasons:
 - Lean: `lean.mk` of the release names an archiver by a path of the machine that built it: `make` ends with `Error 127`.  
 - wean: `leanmake: command not found`, for `data/lean/wean/bin` has none.  
 
-With both causes removed by hand (`LEAN_AR` given; for wean the toolchain's `leanmake` and `share/` in a folder beside wean's commands) they still answer differently, as in the last run:  
+With both causes removed by hand (`LEAN_AR` given; for wean the toolchain's `leanmake` and `share/` in a folder beside wean's commands) they still answer differently, as at 86de280:  
 
 ```bash
 cp lean/doc/examples/compiler/test.lean . && leanmake LEAN_AR=<toolchain>/bin/llvm-ar --always-make bin && ./build/bin/test hello world
@@ -27,7 +27,7 @@ cp lean/doc/examples/compiler/test.lean . && leanmake LEAN_AR=<toolchain>/bin/ll
 
 ## What alike hides here  
 
-The scripts of `tests/misc` look for some words and the exit code only. Compared in full by hand, the exit codes agree and these texts differ, as in the last run:  
+The scripts of `tests/misc` look for some words and the exit code only. Compared in full by hand, the exit codes agree and these texts differ, as at 86de280:  
 
 | command | Lean | wean |  
 |---|---|---|  
@@ -38,4 +38,4 @@ The scripts of `tests/misc` look for some words and the exit code only. Compared
 
 ## The box  
 
-`nproc` 4, 16 GB, 9 minutes for the part, wean and lake made anew in it. Every step worked as written; `RUNNERS` has no effect on `script`.  
+`nproc` 4, 16 GB, `RUNNERS` 3, 11 minutes for the part, wean and lake made anew in it. Every step worked as written.  

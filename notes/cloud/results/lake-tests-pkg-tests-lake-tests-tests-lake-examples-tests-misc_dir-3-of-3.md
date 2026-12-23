@@ -1,6 +1,6 @@
 # lake: tests/pkg tests/lake/tests tests/lake/examples tests/misc_dir, part 3 of 3
 
-Commit 86de280, Linux x86_64, 37 of 37 files, 2026-12-23 09:29:34.
+Commit 038737e, Linux x86_64, 37 of 37 files, 2026-12-23 10:35:53.
 
 ```
 with-c	lean/tests/lake/tests/externLib	wean: /home/user/wean/data/lean/programs/suite/tests/lake/tests/externLib/ffi/.lake/build/lib/libleanffi.a is no module of Lean, and wean has no part in C 
@@ -42,4 +42,4 @@ uint32_t my_add(uint32_t a, uint32_t b) { return a + b; }
 
 ## The box  
 
-`nproc` 4, 16 GB, 12 minutes for the part, wean and lake made anew in it; the setup and its checks served all parts of this box. Every step worked as written. The areas of `lake` now hold `tests/misc_dir`, which the note does not name, so this file has another name than the last run's. `RUNNERS` has no effect on `lake`.  
+`nproc` 4, 16 GB, `RUNNERS` 3, 16 minutes for the part, wean and lake made anew in it; the setup and its checks served all parts of this box. Every step worked as written.  
