@@ -8,11 +8,6 @@ shipped=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$TREE/wean
 work=$TREE/data/lean/certificates
 rm -rf "$work"; mkdir -p "$work"
 export LEAN_PATH=$work
-# a proof that takes long to find
-SLOW='theorem slow (a b : Nat) (h : a < b) : a + 1 ≤ b := by
-  run_tac IO.sleep 3000
-  omega'
-SLOW_SECONDS=3
 
 failed=0
 wrong() { printf 'wrong: %s\n%s\n' "$1" "$2"; failed=1; }
@@ -26,16 +21,17 @@ take() { local name=$1 from=$2; shift 2; answer "$name" "$wean" --certificates "
 # Lean's answer, wean's without the switches, and they are alike
 asLean() { local theirs ours; theirs=$(answer "$1" "$shipped"); ours=$(answer "$1" "$wean"); [ "$theirs" = "$ours" ] || wrong "$1 without certificates" "$(diff <(echo "$theirs") <(echo "$ours"))"; }
 
-secondRunIsFast() {
-  local said start
-  file fast <<<"import Lean.Elab.Tactic
-$SLOW
-#print axioms slow"
+secondRunSearchesNothing() {
+  local said
+  file fast <<<'import Lean.Elab.Tactic
+theorem slow (a b : Nat) (h : a < b) : a + 1 ≤ b := by
+  run_tac Lean.logInfo "searching"
+  omega
+#print axioms slow'
   asLean fast
   has fast "$(write fast)" "1 certificates written"
-  start=$SECONDS
   said=$(take fast fast)
-  [ $((SECONDS - start)) -lt $SLOW_SECONDS ] || wrong "fast: the proof ran" "$said"
+  lacks fast "$said" "searching"
   lacks fast "$(cat "$work/fast.certificates")" '"name":"wean"'
   has fast "$said" "1 proofs taken from certificates"
   has fast "$said" "'slow' depends on axioms: [slow._certificate.fast.sha256_"
@@ -197,16 +193,16 @@ public theorem open1 (n : Nat) : n ≤ n * n + n := by exact Nat.le_add_left n (
   has hidden "$(take hidden hidden)" "2 proofs taken"
 }
 namesOfOtherModules() {
-  file Names <<<'module
+  file Shows <<<'module
 public theorem shown (n : Nat) : n < n + 1 := by omega'
   file names <<<'module
-import Names
+import Shows
 theorem again (k : Nat) : k < k + 1 := by omega
 theorem _root_.Char.ofNat._proof_1 : 1 = 1 := by decide'
-  (cd "$work" && "$wean" -R . -o Names.olean Names.lean)
-  write Names >/dev/null
+  (cd "$work" && "$wean" -R . -o Shows.olean Shows.lean)
+  write Shows >/dev/null
   asLean names
-  has names "$(take names Names)" "1 proofs taken"
+  has names "$(take names Shows)" "1 proofs taken"
 }
 unknownFormat() {
   file format <<<'theorem truth : 1 + 1 = 2 := by decide'
@@ -214,7 +210,7 @@ unknownFormat() {
   sed 's/"format":1/"format":2/' "$work/format.certificates" >"$work/later.certificates"
   has format "$(take format later)" "a record of format 2; this reads 1"
 }
-CASES=(secondRunIsFast otherNamesAreTheSame changedDefinition axiomsByName unprovenIsNotWritten uncheckedIsNotWritten forgedShows reservedName
+CASES=(secondRunSearchesNothing otherNamesAreTheSame changedDefinition axiomsByName unprovenIsNotWritten uncheckedIsNotWritten forgedShows reservedName
   otherAxiomsNeedLeave proofThatComputes helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat)
 
 [ $# -gt 0 ] || set -- "${CASES[@]}"

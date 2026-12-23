@@ -6,11 +6,11 @@ How wean's Lean takes proofs from certificates and writes them. What a certifica
 
 | switch | |  
 |---|---|  
-| `--certificates <file or folder>` | theorems and examples with a certificate there are not proven. In a folder the files `*.certificates` count, in all folders below too. |  
+| `--certificates <file or folder>` | theorems and examples with a certificate there are not proven. A file ends with `.certificates`, a record a line, or with `.index`, an index over many (`wean/Certificates/Record.lean`), which is mapped as it is. Of a folder all such files count, in the folders below it too. |  
 | `--allow-axiom <name>` | certificates may rest on this axiom besides `propext`, `Quot.sound` and `Classical.choice`; it has to stand in the environment as the record means it. |  
 | `--write-certificates <file>` | adds a record for each theorem and example of the file that the kernel checked in this run and that has none there. |  
 
-They are for one file that is read, not for `--run`, `--stdin` or `--server`. Without them wean answers as Lean does; only `#print axioms` says more, where a certificate was used.  
+They are for one file that is read, not for `--run`, `--stdin` or `--server`. A record of another format or a line that is none is an error before the file is read. Without the switches wean answers as Lean does; only `#print axioms` says more, where a certificate was used.  
 
 ## Where a proof is skipped  
 
@@ -43,10 +43,10 @@ A module compiled with certificates holds the axioms. An importing file that nee
 
 ## Modules  
 
-A file with the `module` header sees other modules without their hidden bodies. A statement means these bodies all the same, so its fingerprint is taken from the same imports loaded with their private parts. The library's certificates, made from whole environments, so serve there too.  
+A file with the `module` header sees other modules without their hidden bodies. A statement means these bodies all the same, so its fingerprint is taken from the same imports loaded with their private parts. The library's certificates, made from whole environments, so serve there too. A name that the file gives to a constant of its own while an import hides another below it gets no fingerprint, and no statement that means it.  
 
 ## Writing  
 
 After the last declaration each theorem in the environment that the kernel checked, but Lean's internal ones, gets a record with the axioms that `#print axioms` finds. Examples are recorded when their command ends, for they are then forgotten. Nothing is written if the file has an error, if `debug.skipKernelTC` was set, or if a constant that the kernel knows by name is not Lean's. A proof built on certificates takes over their axioms and names them in `uses`; one that itself came from a certificate gets no second record.  
 
-The checker is `wean <stamp>`, the stamp of the library that this wean was built with, by which `lake` knows it too. What the file imports was checked by whoever made these modules; the record vouches for the file's own proofs.  
+The checker is `wean <stamp>`, the stamp of the library that this wean was built with, by which `lake` knows it too. The record names the theorem and its module as its place. What the file imports was checked by whoever made these modules; the record vouches for the file's own proofs.  
