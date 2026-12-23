@@ -619,7 +619,6 @@ wap/test_theory_logic.wap: Exists eliminates into Prop only: its witness stays i
 wap/test_warning_wanted.wap: a getter whose body has effects gets a got-it warning at its definition (wiki/charged.md)
 wap/test_theory_excluded_middle_wanted.wap: a law resting on excluded middle is Proved
 wap/test_theory_excluded_middle_wanted.wap: excluded middle written a or not a is an axiom
-[Linux] wap/test_playground.sh: the page loads
 wap/test_theory_effects_wanted.wap: a loop that returns early computes without acting, so a law reads its function's value
 [Darwin] wap/test_effects.wap: ! Pure on an untyped function nothing calls is checked at each type its body takes
 [Darwin] wap/test_theory_verify.wap: a broken law shows its counterexample
