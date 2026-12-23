@@ -31,13 +31,18 @@ def report (summaries : Array Library.Summary) : IO Unit := do
   let refused := summaries.foldl (init := ({} : Std.HashMap String Nat)) fun all s => s.refused.foldl (init := all) fun all (why, n) => all.alter why fun m => some (m.getD 0 + n)
   for (why, n) in refused.toArray.qsort (·.2 > ·.2) do IO.println s!"{n} without: {why}"
 
+/-- What the checkers say of each module. -/
+def byModule (summaries : Array Library.Summary) : Std.HashMap String (Array Library.Summary) :=
+  summaries.foldl (fun all s => all.alter s.module fun known => some ((known.getD #[]).push s)) {}
+
 /-- One record for what several checkers say alike of one theorem, and a line for each theorem and module on which they are not at one. -/
 def joined (records : Array Record) (summaries : Array Library.Summary) : Array Record × Array String := Id.run do
   let mut findings := #[]
-  let mut checked : Std.HashMap String (Array Library.Summary) := {}
-  for s in summaries do checked := checked.alter s.module fun all => some ((all.getD #[]).push s)
+  let checked := byModule summaries
+  let checkers := (summaries.map (·.checker)).toList.eraseDups
   for (module, all) in checked do
-    unless all.all (·.state == all[0]!.state) do findings := findings.push s!"{module} was not the same module to {all.map (·.checker.name)}"
+    let without := checkers.filter fun c => !all.any (·.checker == c)
+    unless without.isEmpty do findings := findings.push s!"{module} was not checked by {without.map (·.name)}"
   let mut byPlace : Std.HashMap Place (Array Record) := {}
   for r in records do for place in r.places do byPlace := byPlace.alter place fun all => some ((all.getD #[]).push r)
   let mut result := Array.mkEmpty byPlace.size
@@ -54,11 +59,19 @@ def joined (records : Array Record) (summaries : Array Library.Summary) : Array 
     for r in distinct do result := result.push { r with checkers := r.checkers.qsort (·.name < ·.name) }
   return (result, findings.qsort (· < ·))
 
+/-- The modules whose own files are not the same to each checker: a compiler may share the parts of a proof otherwise. That is no
+difference in what is proven, as the records are compared one by one. Of a module on top of them only the imports differ. -/
+def ofOtherFiles (summaries : Array Library.Summary) : Array String :=
+  (byModule summaries).fold (init := #[]) (fun found module all =>
+    if all.all (·.state == all[0]!.state) || !all.all (·.imports == all[0]!.imports) then found else found.push module) |>.qsort (· < ·)
+
 /-- The counts of each checker, and where they are not at one; whether they are. -/
 def compare (summaries : Array Library.Summary) (findings : Array String) : IO Bool := do
   for checker in (summaries.map (·.checker)).toList.eraseDups do
     IO.println s!"{checker.name}:"
     report (summaries.filter (·.checker == checker))
+  let others := ofOtherFiles summaries
+  unless others.isEmpty do IO.println s!"{others.size} modules in other files to each checker: {", ".intercalate others.toList}"
   IO.println s!"{findings.size} differences between the checkers"
   for f in findings do IO.println s!"differs: {f}"
   return findings.isEmpty

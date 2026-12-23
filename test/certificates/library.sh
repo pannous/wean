@@ -6,6 +6,7 @@
 # a file for each module, so a second run goes on where the first stopped. At the end they stand packed in data/certificates/<part>.tar.xz,
 # the index of a whole in data/certificates/<part>.index. The counts go to notes/cloud/results/<part>.md.
 # Mathlib and its packages stand in data/certificates/mathlib, with the module files that its makers built; nothing of it is compiled here.
+# Without Mathlib the packages are those that test/backend/packages.sh built by Lean's lake.
 set -uo pipefail
 MATHLIB=https://github.com/leanprover-community/mathlib4.git
 MATHLIB_TAG=v4.34.1
@@ -18,7 +19,7 @@ GIGABYTES_EACH=4
 CAUSES_SHOWN=100
 
 die() { echo "library.sh: $*" >&2; exit 2; }
-[[ ${1:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { sed -n '2,10p' "$0" | cut -c3- >&2; exit 2; }
+[[ ${1:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { sed -n '2,11p' "$0" | cut -c3- >&2; exit 2; }
 number=${BASH_REMATCH[1]} parts=${BASH_REMATCH[2]}
 shift
 name=certificates-${*:+$(IFS=-; echo "$*")-}$number-of-$parts
@@ -30,7 +31,7 @@ ground=$tree/data/certificates mathlib=$tree/data/certificates/mathlib
 results=$tree/notes/cloud/results/$name.md
 version=$(sed 's/.*:v//' wean/lean-toolchain)
 shipped=$HOME/.elan/toolchains/leanprover--lean4---v$version/bin
-checkerOf() { case $1 in wean) echo "wean $(git log -1 --format=%h -- wean)" ;; lean) echo "lean $version" ;; esac; }
+checkerOf() { case $1 in wean) echo "wean $(git -C "$tree" log -1 --format=%h -- wean)" ;; lean) echo "lean $version" ;; esac; }
 binOf() { case $1 in wean) echo "$tree/data/lean/wean/bin" ;; lean) echo "$shipped" ;; esac; }
 # the Mac is shared: one process there, a machine of the cloud is all ours
 case $(uname) in
@@ -51,7 +52,10 @@ if [[ " ${MODULES[*]} " == *" Mathlib "* ]]; then
 	[ -f "$ground/fetched" ] || { inMathlib lake exe cache get && inMathlib lake build Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph && touch "$ground/fetched"; } >"$ground/fetch.log" 2>&1 ||
 		{ tail -n 30 "$ground/fetch.log" >&2; die "the built modules cannot be fetched"; }
 	modules=$(inMathlib lake env printenv LEAN_PATH) || die "no LEAN_PATH"
-else mkdir -p "$mathlib"; fi
+else
+	mkdir -p "$mathlib"
+	for built in "$tree"/data/packages/lean/*/.lake/build/lib/lean; do [ ! -d "$built" ] || modules+=${modules:+:}$built; done
+fi
 
 # the same sources for each checker, built by its own lake in a folder of its own
 for side in wean lean; do
@@ -97,7 +101,7 @@ tar -C "$ground" -cJf "$ground/$name.tar.xz" "$name"
 	head -n $CAUSES_SHOWN "$ground/$name-findings.log"
 	for log in "$ground/$name"-{wean,lean}-*.log; do echo "${log##*/}:"; head -n 1 "$log"; tail -n 1 "$log"; done
 	echo "packed: $(wc -c <"$ground/$name.tar.xz") bytes"
-	[ -z "$modules" ] || echo "module files: $(find -L "$mathlib" -name '*.olean*' ! -name '*.hash' -printf '%f %s\n' | awk '{ kind = $1; sub(/.*\.olean/, "olean", kind); sum[kind] += $2; n[kind]++ } END { for (kind in sum) printf "%d %s, %d MB; ", n[kind], kind, sum[kind] / 1000000 }')"
+	[ ! -d "$mathlib/.lake" ] || echo "module files: $(find -L "$mathlib" -name '*.olean*' ! -name '*.hash' -printf '%f %s\n' | awk '{ kind = $1; sub(/.*\.olean/, "olean", kind); sum[kind] += $2; n[kind]++ } END { for (kind in sum) printf "%d %s, %d MB; ", n[kind], kind, sum[kind] / 1000000 }')"
 	echo '```'
 } >"$results.new"
 mv "$results.new" "$results"
