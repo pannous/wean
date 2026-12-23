@@ -1,6 +1,6 @@
 # library: Init Std Lean lake/Lake, part 1 of 3
 
-Commit 1cee4f6, Linux x86_64, 838 of 838 files, 2026-12-23 16:14:58.
+Commit a853803, Linux x86_64, 838 of 838 files, 2026-12-23 17:22:18.
 
 ```
 differs	lean/src/Lean/Elab/App.lean	exit 0: olean.private ir ilean  
@@ -13,7 +13,7 @@ same-content	lean/src/Init/Data/UInt/Basic.lean	bytes differ by what is shared o
 
 ## The causes
 
-The same 3 modules as in the run of commit 5eee666. Each was compiled again here by wean and by the toolchain's `lean`, with the options of `test/backend/compare.sh`, and compared with the shipped files. No module failed to compile, stopped or was too slow.
+The same 3 modules as in the run of commit 1cee4f6. Each was compiled again here by wean and by the toolchain's `lean`, with the options of `test/backend/compare.sh`, and compared with the shipped files. No module failed to compile, stopped or was too slow.
 
 | modules | cause | whose |
 |---|---|---|
@@ -33,22 +33,18 @@ Both directions in small files, by the size of the `.olean`:
 theorem p (a : Int64) : Int64.minValue ≤ a := by simpa [Int64.le_iff_toInt_le] using a.minValue_le_toInt
 ```
 
-- Lean: 13216 bytes
-- wean: 13144 bytes
+- Lean: 13216 bytes, 387 objects, `9223372036854775808` twice
+- wean: 13144 bytes, 384 objects, the number once
 
 With the same theorem a second time, as `q`:
 
-- Lean: 15472 bytes
-- wean: 15848 bytes
+- Lean: 15472 bytes, 459 objects, the number 3 times
+- wean: 15848 bytes, 470 objects, the number twice
 
 ### 2. Lean's own binary differs too (1 module)
 
 `Lean.Elab.App`: `.olean.private`, `.ir`, `.ilean`. wean's six files are those of the toolchain's `lean`, byte for byte.
 
-### Alike now
-
-The bound names of the recursor of `inductive T : (Nat → Nat) → Prop | a : T (fun x => x) → T (fun z => z) → T id`, which the report of commit 5eee666 gave as different: `#check @T.rec` prints the same in both.
-
 ## The box
 
-4 processors, 16087 MB, `RUNNERS=3`; 14 minutes for the part, on the box that did `read` 1 of 3 before, whose setup and checks served for both. Every step of the note worked as written.
+4 processors, 16087 MB, `RUNNERS=3`; 13 minutes for the part, on the box that did `read` 1 of 3 before, whose setup and checks served for both. Every step of the note worked as written.
