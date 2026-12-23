@@ -22,6 +22,10 @@
 - DONE (wasm.sh package, wasm.sh publish) the next working lean of wean as a download on the releases page of GitHub (`wasm.sh package`): one folder that runs without this tree and without an installed Lean, tried in a sandbox that denies both  
 - TODO test/part.sh makes wean and lake again though the setup has just made them: 11 minutes of each cloud run; make them only where their sources changed  
 - TODO a precompiled module or plugin still runs in the interpreter; it could be compiled in the form of a program on the library, with its data and table places moved to where it is loaded, and enter the stacks that run already  
-- TODO lake calls a program up to date after wean was made again in place, though the program then refuses to start and says to make it again: lake's trace knows only Lean's version  
-- TODO a module with both `builtin_initialize` and `initialize` runs all of the first kind before the second; Lean runs them as they stand in the file, an order that the module files do not keep  
-- TODO a program that imports a part of Lean starts all of Lean's modules, as they are one library: who lists all options or attributes sees more than with Lean, and the start takes 0.14 s in place of 0.08 s  
+- DONE lake calls a program up to date after wean was made again in place, though the program then refuses to start and says to make it again: lake's trace knows only Lean's version  
+- DONE a module with both `builtin_initialize` and `initialize` runs all of the first kind before the second; Lean runs them as they stand in the file, an order that the module files do not keep  
+- DONE a program that imports a part of Lean starts all of Lean's modules, as they are one library: who lists all options or attributes sees more than with Lean, and the start takes 0.14 s in place of 0.08 s  
+  Lean's own programs start all of Lean too (`emitInitFn`, `lean_initialize`) and list the same 674 options; those that import a module of Lean but not `Lean.Environment` listed none here.  
+- TODO the start of a program that imports Lean takes 0.14 s, Lean's own 0.02 s: what the initializers compute, and wasmtime's 118000 exports  
+- TODO `meta initialize` in a module that itself starts runs at the start of the program; in Lean's C only when the compiler loads the module  
+- TODO `interpreter.prefer_native` is declared by `Runtime.Interpreter…initFn`, in Lean by `[anonymous]`  
