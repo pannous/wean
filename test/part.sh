@@ -8,6 +8,7 @@
 #   part.sh script <number>/<parts> [<tests/docparse|tests/misc|tests/server|doc/examples|…>…]  files judged by the script of their folder
 #   part.sh library <number>/<parts> [<Init|Std|Lean|lake/Lake>…]  Lean's library, compiled by wean, against the files Lean ships
 #   part.sh package <number>/<parts> [<package>…]  packages of others (test/backend/packages.txt), built by wean's lake and by Lean's
+#   part.sh certificates <number>/<parts> [<module>…]  a certificate for every theorem of Lean's library, the packages and Mathlib (test/certificates/library.sh)
 # The files are dealt out in turn, so the parts take alike. The counts, causes and shortest examples so far are written
 # to notes/cloud/results/<job>-<areas>-<number>-of-<parts>.md after each batch; all rows, and the kernel's
 # files that are not alike, stay in data/part/<the same name>. Run again it goes on where it stopped.
@@ -25,11 +26,12 @@ SCRIPT_AREAS=(tests/docparse tests/misc tests/server doc/examples doc/examples/c
 
 mapfile -t PACKAGE_AREAS < <(bash "$(dirname "$0")/backend/packages.sh" --list)
 
-usage() { sed -n '3,10p' "$0" | cut -c3- >&2; exit 2; }
+usage() { sed -n '3,11p' "$0" | cut -c3- >&2; exit 2; }
 tree=$(cd -P "$(dirname "$0")/.." && pwd -P); cd "$tree" || exit 2
 [ $# -ge 2 ] || usage
 job=$1 number=${2%/*} parts=${2#*/}
 shift 2
+[ "$job" != certificates ] || exec bash test/certificates/library.sh "$number/$parts" "$@"
 # what is compared, and the folder of its source
 subject=kernel comparison=compare.sh
 # the kernel that wean's lean runs on, not the one it was built with

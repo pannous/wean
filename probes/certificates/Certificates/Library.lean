@@ -1,14 +1,19 @@
 import Certificates.Record
 /-! Records for the theorems of compiled modules. The modules are laid on one environment in the order of their imports. The constants of a
 module that is asked for are checked by the kernel this program runs on, the others are taken as they are: they are another run's to check, and
-the state of each module says whether it was the same module. -/
+the state of each module says whether it was the same module.
+
+Of a module that is not asked for only the public part stays in memory, as Lean itself imports it. What lies below its hidden bodies and its
+proofs is read once, and kept as fingerprints and axioms. -/
 open Lean System
 namespace Certificates.Library
 
 structure Module where
   name : Name
   files : Array FilePath
-  imports : Array Name
+  isModule : Bool
+  imports : Array Import
+  /-- those of its public part -/
   constants : Array ConstantInfo
   /-- a sha256 over the sizes of its files and the states of its imports -/
   state : Digest
@@ -44,13 +49,12 @@ where
   visit (name : Name) (state : Std.HashMap Name Digest × Array Module) : IO (Std.HashMap Name Digest × Array Module) := do
     if state.1.contains name then return state
     let files ← filesOf name
-    -- the last part, the most private one, holds all
-    let some (data, _) := (← readModuleDataParts files).back? | throw <| .userError s!"{name} has no files"
+    let (data, _) ← readModuleData files[0]!
     let imports := data.imports.map (·.module)
     let mut (states, modules) := state
     for i in imports do (states, modules) ← visit i (states, modules)
     let own ← stateOf files name (imports.map states.get!)
-    return (states.insert name own, modules.push { name, files, imports, constants := data.constants, state := own })
+    return (states.insert name own, modules.push { name, files, isModule := data.isModule, imports := data.imports, constants := data.constants, state := own })
 
 /-- The kernel's own way to add a constant that is already checked. -/
 @[extern "lean_environment_add"] opaque addAsItIs (env : Kernel.Environment) (info : ConstantInfo) : Kernel.Environment
@@ -59,49 +63,135 @@ def given (what : String) (e : Except Kernel.Exception α) : IO α := match e wi
   | .ok a => return a
   | .error e => do throw <| .userError s!"{what}: {← (e.toMessageData {}).toString}"
 
-/-- The quotient is added by the kernel, as it has to know that it is there. -/
-def lay (env : Kernel.Environment) (m : Module) : IO Kernel.Environment := do
-  let mut env := env
-  let mut quotient := false
-  for info in m.constants do
-    if info matches .quotInfo _ then quotient := true
-    else if !(info.isUnsafe || info.isPartial) && (env.find? info.name).isNone then env := addAsItIs env info
-  if quotient then env ← given "the quotient" (env.addDeclCore 0 0 .quotDecl none)
-  return env
-
 structure State where
   env : Kernel.Environment
   table : Table := {}
   rests : Rests := {}
+  /-- how a constant was declared, where the public part shows it as an axiom -/
+  kinds : Std.HashMap Name ConstantKind := {}
+
+/-- It holds nothing of the tables, so that they have one owner and grow in place. -/
+def viewIn (env : Kernel.Environment) (kinds : Std.HashMap Name ConstantKind) : View := {
+  find := env.find?
+  declaredAs := fun c => kinds[c]? <|> .ofConstantInfo <$> env.find? c }
+
+/-- The quotient is added by the kernel, as it has to know that it is there. -/
+def lay (constants : Array ConstantInfo) (s : State) : IO State := do
+  let mut env := s.env
+  let mut quotient := false
+  for info in constants do
+    if info matches .quotInfo _ then quotient := true
+    else if !(info.isUnsafe || info.isPartial) && (env.find? info.name).isNone then env := addAsItIs env info
+  if quotient then env ← given "the quotient" (env.addDeclCore 0 0 .quotDecl none)
+  return { s with env }
+
+/-- A name that shares no memory with the module it comes from: its texts are written anew, and its numbers, of which a large one is an object. -/
+def apart : Name → Name
+  | .anonymous => .anonymous
+  | .str p s => .str (apart p) (String.fromUTF8! s.toUTF8)
+  | .num p i => .num (apart p) (i / 2 + (i - i / 2))
+
+/-- What outlives a module's private part. -/
+structure Remains where
+  digests : Array (Name × Except String Digest)
+  axioms : Array (Name × Except String (Array Name))
+  kinds : Array (Name × ConstantKind)
+
+/-- The axioms below every constant of a module, and the fingerprints of those that its public part hides or does not name. -/
+@[noinline] def remains (constants : Array ConstantInfo) (s : State) : Remains := Id.run do
+  let own : Std.HashMap Name ConstantInfo := constants.foldl (fun all info => all.insert info.name info) {}
+  let view : View := {
+    find := fun c => own[c]? <|> s.env.find? c
+    declaredAs := fun c => .ofConstantInfo <$> own[c]? <|> (viewIn s.env s.kinds).declaredAs c
+    known := (s.table[·]?)
+    knownAxioms := (s.rests[·]?) }
+  let mut table : Table := {}
+  let mut rests : Rests := {}
+  let mut kinds := #[]
+  for info in constants do
+    if info.isUnsafe || info.isPartial then continue
+    rests := (((axiomsOf info.name).run.run view).run rests).2
+    let shown := s.env.find? info.name
+    if shown.isNone || (shown matches some (.axiomInfo _)) then
+      table := (((constantFingerprint info.name).run.run view).run table).2
+      if shown.isSome then kinds := kinds.push (apart info.name, ConstantKind.ofConstantInfo info)
+  return {
+    digests := table.toArray.map fun (c, d) => (apart c, d)
+    axioms := rests.toArray.map fun (c, all) => (apart c, all.map (·.map apart))
+    kinds }
+
+def keep (r : Remains) (s : State) : State :=
+  let { env, table, rests, kinds } := s
+  { env
+    table := r.digests.foldl (fun all (c, d) => all.insert c d) table
+    rests := r.axioms.foldl (fun all (c, a) => all.insert c a) rests
+    kinds := r.kinds.foldl (fun all (c, k) => all.insert c k) kinds }
+
+/-- Runs with the constants of all parts of a module, and gives the regions back when nothing but them holds anything of it. -/
+@[noinline] def visited (m : Module) (go : Array ConstantInfo → IO α) : IO (α × Array CompactedRegion) := do
+  let parts ← readModuleDataParts m.files
+  -- the last part, the most private one, holds all
+  return (← go (parts.back?.map (·.1.constants) |>.getD #[]), parts.map (·.2))
+/-- Their memory is given back unless they are to stay. -/
+def withConstants (m : Module) (stay : Bool) (go : Array ConstantInfo → IO α) : IO α := do
+  let (result, regions) ← visited m go
+  unless stay do for region in regions.reverse do unsafe region.free
+  return result
+
+/-- Lays a module that another run checks: whole, or its public part. -/
+def pass (m : Module) (whole : Bool) (s : State) : IO State := do
+  if whole then withConstants m (stay := true) (lay · s) else
+  let s ← lay m.constants s
+  if !m.isModule then return s
+  let r ← withConstants m (stay := false) fun constants => return remains constants s
+  return keep r s
+
+/-- The modules whose private parts have to be there for the kernel to check `mine`: those imported as `import all`, on and on, and all that
+is below a file that is no `module`. -/
+def opened (modules : Array Module) (mine : NameSet) : NameSet := Id.run do
+  let mut all := mine
+  let mut everything := {}
+  for m in modules.reverse do
+    if everything.contains m.name || mine.contains m.name && !m.isModule then
+      all := all.insert m.name
+      for i in m.imports do everything := NameSet.insert everything i.module
+    else if all.contains m.name then for i in m.imports do if i.importAll then all := all.insert i.module
+  return all
+
+/-- What no certificate may rest on: gaps, and what the compiler says. -/
+def FORBIDDEN_AXIOMS : List Name := [``sorryAx, ``Lean.ofReduceBool, ``Lean.ofReduceNat, ``Lean.trustCompiler]
+/-- The part of a name by which native_decide and bv_decide call the axioms that they make. -/
+def NATIVE_PART := "_native"
+def isNative (c : Name) : Bool := c.components.contains (.mkSimple NATIVE_PART)
+def isForbidden (c : Name) : Bool := FORBIDDEN_AXIOMS.contains c || isNative c
 
 /-- What the certificate of a theorem says, or why it has none. -/
-def certify (checker : Checker) (module : Name) (t : TheoremVal) : StateT State Id (Except String Record) := fun s =>
-  let find := s.env.find?
-  let (axioms, rests) := (axiomsOf t.name).run.run find |>.run s.rests
-  let view : View := { find }
+def certify (checker : Checker) (module : Name) (t : TheoremVal) : StateT State Id (Except String Record) := fun { env, table, rests, kinds } =>
+  let view := viewIn env kinds
+  let (axioms, rests) := (axiomsOf t.name).run.run view |>.run rests
   let make : ExceptT String FingerprintM Record := do
     let axioms ← axioms
     let named ← axioms.mapM fun c => return ({ name := toString c, fingerprint := toString (← constantFingerprint c) } : Axiom)
-    for a in named do unless PLAIN_AXIOMS.any fun (name, fingerprint) => toString name == a.name && fingerprint == a.fingerprint do throw s!"rests on {a.name}"
+    if let some c := axioms.find? isForbidden then throw s!"rests on {if isNative c then NATIVE_PART else toString c}"
     let statement ← statementFingerprint t.levelParams t.type
     return { statement := toString statement, axioms := named, checkers := #[checker], places := #[{ name := toString t.name, module := toString module }] }
-  let (made, table) := (make.run.run view).run s.table
-  (made, { s with table, rests })
+  let (made, table) := (make.run.run view).run table
+  (made, { env, table, rests, kinds })
 
 def outOf (folder : FilePath) (module : Name) : FilePath := folder / s!"{module}.records"
 
 /-- Checks one module and writes its file, whole or not at all. -/
-def write (folder : FilePath) (checker : Checker) (states : Std.HashMap Name Digest) (m : Module) (s : State) : IO (State × Summary) := do
+def write (folder : FilePath) (checker : Checker) (states : Std.HashMap Name Digest) (m : Module) (constants : Array ConstantInfo) (s : State) : IO (State × Summary) := do
   let start ← IO.monoMsNow
-  let env ← s.env.replay (m.constants.foldl (fun all info => all.insert info.name info) {})
-  let mut s := { s with env }
-  let (kernel, table) := (assertKernel.run.run { find := env.find? }).run s.table
-  s := { s with table }
+  let env ← s.env.replay (constants.foldl (fun all info => all.insert info.name info) {})
+  let { env := _, table, rests, kinds } := s
+  let (kernel, table) := (assertKernel.run.run (viewIn env kinds)).run table
+  let mut s : State := { env, table, rests, kinds }
   IO.ofExcept (kernel.mapError fun e => IO.userError s!"{m.name}: {e}")
   let mut lines := ""
   let mut refused : Std.HashMap String Nat := {}
   let mut theorems := 0
-  for info in m.constants do
+  for info in constants do
     let .thmInfo t := info | continue
     theorems := theorems + 1
     let (made, after) := (certify checker m.name t).run s
@@ -112,7 +202,7 @@ def write (folder : FilePath) (checker : Checker) (states : Std.HashMap Name Dig
   let summary : Summary := {
     module := toString m.name
     state := toString m.state
-    imports := m.imports.map fun i => (toString i, toString (states.get! i))
+    imports := m.imports.map fun i => (toString i.module, toString (states.get! i.module))
     checker
     theorems
     refused := refused.toArray
@@ -130,16 +220,25 @@ def run (folder : FilePath) (checker : Checker) (roots of : Array Name) (part pa
   let modules ← loadAll roots
   let states : Std.HashMap Name Digest := modules.foldl (fun all m => all.insert m.name m.state) {}
   let asked := modules.filter fun m => of.isEmpty || of.any (·.isPrefixOf m.name)
-  let mine : NameSet := (Array.range asked.size).foldl (fun all i => if i % parts == part - 1 then all.insert asked[i]!.name else all) {}
+  let mut mine : NameSet := {}
+  for h : i in [0:asked.size] do if i % parts == part - 1 && !(← (outOf folder asked[i].name).pathExists) then mine := mine.insert asked[i].name
+  let open_ := opened modules mine
+  -- wean holds Lean's own library in its image: it costs no memory
+  let library ← getLibDir (← findSysroot)
   IO.FS.createDirAll folder
-  IO.println s!"{modules.size} modules, {mine.size} of {asked.size} in this part, read in {← seconds}"
+  IO.println s!"{modules.size} modules, {mine.size} of {asked.size} to check, read in {← seconds}"
   let mut s : State := { env := (← mkEmptyEnvironment).toKernelEnv }
+  let mut passing := 0
   for m in modules do
-    if !mine.contains m.name || (← (outOf folder m.name).pathExists) then s := { s with env := ← lay s.env m }
-    else
-      let (after, summary) ← write folder checker states m s
+    if mine.contains m.name then
+      let before := s
+      let (after, summary) ← withConstants m (stay := true) (write folder checker states m · before)
       s := after
       IO.println s!"{summary.module}: {summary.theorems} theorems, {summary.refused.foldl (fun n r => n + r.2) 0} refused, {summary.milliseconds} ms"
       (← IO.getStdout).flush
-  IO.println s!"done in {← seconds}, {s.table.size} fingerprints"
+    else
+      let began ← IO.monoMsNow
+      s ← pass m (open_.contains m.name || m.files[0]!.toString.startsWith library.toString) s
+      passing := passing + (← IO.monoMsNow) - began
+  IO.println s!"done in {← seconds}, {passing / 1000} s of them for modules of others; {s.table.size} fingerprints"
 end Certificates.Library

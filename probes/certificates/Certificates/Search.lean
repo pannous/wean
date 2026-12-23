@@ -10,8 +10,7 @@ def readModule (file : FilePath) : IO (Array Record × Library.Summary) := do
   let summary : Library.Summary ← IO.ofExcept ((Json.parse last >>= fromJson?).mapError fun e => s!"{file} is not whole: {e}")
   return (← lines.pop.mapM fun line => IO.ofExcept ((Record.ofLine? line).mapError fun e => s!"{file}: {e}"), summary)
 
-/-- A module was checked on top of its imports, so its records count only with theirs. -/
-def make (index : FilePath) (folders : List String) : IO Unit := do
+def readFolders (folders : List String) : IO (Array Record × Array Library.Summary) := do
   let mut records := #[]
   let mut summaries := #[]
   for folder in folders do for entry in ← FilePath.readDir folder do
@@ -19,13 +18,27 @@ def make (index : FilePath) (folders : List String) : IO Unit := do
       let (found, summary) ← readModule entry.path
       records := records ++ found
       summaries := summaries.push summary
+  return (records, summaries)
+
+/-- The counts for each library, and why theorems have no record. -/
+def report (summaries : Array Library.Summary) : IO Unit := do
+  let line (what : String) (of : Array Library.Summary) : IO Unit := do
+    let sum (f : Library.Summary → Nat) := of.foldl (fun n s => n + f s) 0
+    IO.println s!"{what}: {of.size} modules, {sum (·.theorems)} theorems, {sum fun s => s.refused.foldl (fun n r => n + r.2) 0} without a record, {sum (·.milliseconds) / 1000} s of checking"
+  let rootOf (s : Library.Summary) : String := (s.module.splitOn ".").head!
+  for root in (summaries.map rootOf).toList.eraseDups do line root (summaries.filter (rootOf · == root))
+  line "all" summaries
+  let refused := summaries.foldl (init := ({} : Std.HashMap String Nat)) fun all s => s.refused.foldl (init := all) fun all (why, n) => all.alter why fun m => some (m.getD 0 + n)
+  for (why, n) in refused.toArray.qsort (·.2 > ·.2) do IO.println s!"{n} without: {why}"
+
+/-- A module was checked on top of its imports, so its records count only with theirs. -/
+def make (index : FilePath) (folders : List String) : IO Unit := do
+  let (records, summaries) ← readFolders folders
   let states : Std.HashMap String String := summaries.foldl (fun all s => all.insert s.module s.state) {}
   for s in summaries do for (name, state) in s.imports do
     unless states[name]? == some state do throw <| .userError s!"{s.module} was checked on a {name} that no record is of"
   (← IO.ofExcept (Index.ofRecords records)).save index
-  let refused := summaries.foldl (init := ({} : Std.HashMap String Nat)) fun all s => s.refused.foldl (init := all) fun all (why, n) => all.alter why fun m => some (m.getD 0 + n)
-  IO.println s!"{summaries.size} modules, {summaries.foldl (fun n s => n + s.theorems) 0} theorems, {records.size} records, {summaries.foldl (fun n s => n + s.milliseconds) 0 / 1000} s of checking"
-  for (why, n) in refused.toArray.qsort (·.2 > ·.2) do IO.println s!"{n} without: {why}"
+  report summaries
 
 /-- How often an index is asked, to say how long once takes. -/
 def TRIALS := 10000
@@ -51,7 +64,13 @@ def count (file : FilePath) : IO Unit := do
   let done ← IO.monoNanosNow
   IO.println s!"{index.size} records of {statements} statements with {names} names; {many} have more than one name, the most {most.places.size}: {(most.places.extract 0 3).map (·.name)}"
   IO.println s!"{(← file.metadata).byteSize} bytes, mapped in {(mapped - start) / 1000} µs; found one of {found} in {(done - asked) / TRIALS / 1000} µs"
-  for ground in index.grounds do IO.println s!"rests on {ground.axioms.map (·.name)}, checked by {ground.checkers.map (·.name)}"
+  let isPlain (ground : Ground) : Bool := ground.axioms.all fun a => PLAIN_AXIOMS.any fun (name, fingerprint) => toString name == a.name && fingerprint == a.fingerprint
+  let mut rows := Array.replicate index.grounds.size 0
+  for row in [0:index.size] do rows := rows.modify (index.groundAt row) (· + 1)
+  let mut others := 0
+  for ground in index.grounds, number in rows do
+    if isPlain ground then IO.println s!"{number} rest on {ground.axioms.map (·.name)}, checked by {ground.checkers.map (·.name)}" else others := others + number
+  IO.println s!"{others} rest on other axioms, which a reader has to allow"
 
 /-- The type of a theorem, or what stands in the text, with its universes. -/
 def statementOf (theorems : Array Name) (text : String) : Command.CommandElabM (List Name × Expr) := do

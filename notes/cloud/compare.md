@@ -16,6 +16,7 @@ Never edit `kernel/`, `parser/` or anything else but your results file; never al
 | `script` | the rest of Lean's suite, each file judged by the script of its folder, with wean's `lean` | 1 |  
 | `package` | packages of others (`test/backend/packages.txt`: Batteries, Aesop …), fetched from GitHub, built by wean's lake and by Lean's: each module's files and messages, and the commands the package brings | 1 |  
 | `library` | modules of Lean's library compiled by Lean's frontend as WebAssembly on wean's kernel, against the files Lean ships, byte for byte | 6 |  
+| `certificates` | no comparison: wean's kernel checks every theorem of Lean's library, the packages and Mathlib, and writes a record for each (`notes/certificates.md`). It fetches Mathlib's built files, some GB | 6 |  
 
 - `kernel`, `twins` and `library` take the areas Init, Std, Lean (2356 modules). `parser` takes Init, Std, Lean, tests/elab (5486 files), `read` takes tests/elab, tests/elab_fail, tests/elab_bench, tests/server_interactive, tests/compile and tests/compile_bench (about 3700), `lake` takes tests/pkg, tests/lake/tests, tests/lake/examples and tests/misc_dir (111 folders). Without areas a part holds its share of all.  
 - `test/part.sh` deals the files out in turn, so any number of parts gives boxes of about the same work. Another count is only another number in the prompt; all parts of one run name the same.  
@@ -114,6 +115,12 @@ bash test/backend/compare.sh lean/src/Init/Core.lean   # before `library`: 1 ali
 bash scripts/wasm.sh lake && bash test/backend/compare.sh lean/tests/pkg/homo   # before `lake` and `package`: 1 alike
 ```
 
+Before `certificates`, after wasmtime, `wasm.sh wean` and `wasm.sh lake`: the last line must be `✓ and no file`, all lines ✓:  
+
+```bash
+bash probes/certificates/test/run.sh
+```
+
 Another answer means the box, the seed or wean differs here from the Mac: do not start the part. Push what you saw as your results file (step 4), as that is a finding of its own.  
 
 ## 3. The part  
@@ -139,6 +146,8 @@ Below the file's block add, by hand, the smallest reproducers: for each case of 
 - package: for each cause the module, and a file of a few lines as for `read`; both builds stay in `data/packages/{wean,lean}/<package>`, with their logs beside them.  
 - parser: a `.lean` file of a few lines that `bash test/parser/compare.sh <file>` still tells apart.  
 
+- certificates: the reason of each theorem without a record, with an example of each; a process that failed, with the last 30 lines of its log in `data/certificates/`; `df -h .` and `du -sh data/certificates/mathlib`.  
+
 Then one line on the box: `nproc`, memory, minutes, and any step of this note that did not work as written.  
 
 Push it on a branch of its own, after every hour of a long part and at the end:  
@@ -148,6 +157,15 @@ export GIT_AUTHOR_NAME=pannous GIT_AUTHOR_EMAIL=pannous@users.noreply.github.com
 git add notes/cloud/results/<file>.md && git commit -q -m "test: <job> <number> of <parts> against Lean, <the counts>"
 git log -1 --format='%an <%ae> | %cn <%ce>%n%b'   # pannous twice, and nothing below
 git push -f origin HEAD:refs/heads/results/<job>-<areas>-<number>-of-<parts>
+```
+
+The records of `certificates` go on a branch of their own that holds nothing else, never on the one of the report:  
+
+```bash
+name=certificates-<number>-of-<parts>
+blob=$(git hash-object -w "data/certificates/$name.tar.zst")
+tree=$(printf '100644 blob %s\t%s\n' "$blob" "$name.tar.zst" | git mktree)
+git push -f origin "$(git commit-tree "$tree" -m "$name"):refs/heads/records/$name"
 ```
 
 Your final report: the counts, each case of `WORST`, the three most frequent causes, what did not work.  
