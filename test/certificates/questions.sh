@@ -18,9 +18,10 @@ prepare() { # <who> <its lean>: the export and the bridge compiled in a folder o
     { echo "the export is not compiled by $1:"; tail -n 20 compiled.log; return 1; }
 }
 answer() { # <who> <its lean>: 0 with all answered, 1 with some open
-  LEAN_PATH=$made/$1 "$2" --run "$source/Certify.lean" "$made/$1/Exported.lean" "$1" "$records" >"$made/$1.log" 2>&1
+  LEAN_PATH=$made/$1:$source/.lake/build/lib/lean "$2" --run "$source/Certify.lean" "$made/$1/Exported.lean" "$1" "$records" >"$made/$1.log" 2>&1
 }
 
+(cd "$source" && "$(dirname "$wean")/lake" build Certificates) >"$TREE/data/certificates/build.log" 2>&1 || { tail -n 20 "$TREE/data/certificates/build.log"; exit 1; }
 rm -rf "$made"
 mkdir -p "$made"
 cp "$here/sum.wap" "$made/"
