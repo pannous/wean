@@ -14,6 +14,9 @@ open Backend.Layout
 @[inline] def arrayValues (x : Address) : Address := x.past arrayValuesAt
 @[inline] def arrayPlace (x index : Address) : Address := arrayValues x + word index
 
+/-- Memory without fields. -/
+@[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toUInt32
+
 /-- An array whose values are still to be written; `width` is the bytes of one. -/
 def newRow (tag : Tag) (width size room : Address) : BaseIO Address := do
   let x ← allocate (← bytesFor arrayValuesAt room width) width tag.code.toUInt32

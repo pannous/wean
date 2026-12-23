@@ -74,9 +74,6 @@ inductive Keys where
 @[inline] def tableCountAt : Nat := 12
 @[inline] def lastRowAt : Nat := 16
 
-/-- Memory without fields. -/
-@[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toUInt32
-
 def setRows (table count : Address) : BaseIO Unit := do
   let bytes := count <<< rowShift
   let rows ← newRoom (bytes.past fieldsAt)

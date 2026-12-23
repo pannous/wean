@@ -406,13 +406,24 @@ partial def keepFrom (field stop : Address) : BaseIO Unit := do
   keepValue (← load field)
   keepFrom (field.past wordBytes) stop
 
+/-- Copies the few values of a call word by word, which takes less than the call of the host that `copy` is. -/
+@[specialize] partial def moveWords (keepEach : Bool) (first stop to : Address) : BaseIO Unit := do
+  if first == stop then return
+  let value ← load first
+  if keepEach then keepValue value
+  store to value
+  moveWords keepEach (first.past wordBytes) stop (to.past wordBytes)
+
 /-- Copies the values a closure holds to `to` and takes the caller's hold of the closure away. -/
 def takeFixed (closure fixed to : Address) : BaseIO Unit := do
   let values := closure.past closureValuesAt
-  copy to values (word fixed)
-  if ← isExclusive closure then release closure else
-  keepFrom values (values + word fixed)
-  drop closure
+  let stop := values + word fixed
+  if ← isExclusive closure then
+    moveWords false values stop to
+    release closure
+  else
+    moveWords true values stop to
+    drop closure
 
 partial def dropEach (field stop : Address) : BaseIO Unit := do
   if field == stop then return
@@ -434,7 +445,7 @@ partial def apply (closure count : Address) : BaseIO Address := do
     let longer ← newClosure (← load (closure.past functionAt)) arity (fixed + count)
     let values := longer.past closureValuesAt
     takeFixed closure fixed values
-    copy (values + word fixed) arguments (word count)
+    moveWords false arguments (arguments + word count) (values + word fixed)
     return longer
   let function ← load (closure.past functionAt)
   let start := arguments - word fixed
@@ -445,10 +456,10 @@ partial def apply (closure count : Address) : BaseIO Address := do
   else
     let rest := count - wanted
     let aside ← allocate (fieldsAt.toUInt32 + word rest) 0 0
-    copy (aside.past fieldsAt) (arguments + word wanted) (word rest)
+    moveWords false (arguments + word wanted) (arguments + word count) (aside.past fieldsAt)
     takeFixed closure fixed start
     let result ← callAt start function
-    copy arguments (aside.past fieldsAt) (word rest)
+    moveWords false (aside.past fieldsAt) ((aside + word rest).past fieldsAt) arguments
     release aside
     apply result rest
 
