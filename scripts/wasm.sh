@@ -14,8 +14,9 @@
 #                                        but what a package's build compiled of its own goes into a library beside the program
 #   wasm.sh ar <argument>…               what lake takes for the archiver
 #   wasm.sh lean <argument>…             the command wean, called as lean is
-#   wasm.sh package                      all that wean needs in one folder and its archive, data/lean/package: for machines
-#                                        without this tree and without an installed Lean
+#   wasm.sh package                      all that wean needs in one folder below data/lean/package, for machines without
+#                                        this tree and without an installed Lean
+#   wasm.sh publish                      that folder as a release
 set -eo pipefail
 # the Mac's own bash takes an empty list for a name without a value
 [ "${BASH_VERSINFO[0]}" -lt 5 ] || set -u
@@ -449,10 +450,39 @@ makePackage() {
 	mkdir "$folder/licenses"
 	cp "$engine/LICENSE" "$folder/licenses/wasmtime"
 	cp "$tools/source/cadical/LICENSE" "$folder/licenses/cadical"
-	file=$(LC_ALL=C grep -rlaE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" "$folder" | grep -v "/lib/wean/scripts/wasm.sh$" || true)
-	[ -z "$file" ] || { echo "wasm.sh: something private is in $file" >&2; return 1; }
-	tar -C "$package" -cf - "$(packageName)" | zstd -T0 -10 -q -f -o "$folder.tar.zst"
-	du -sh "$folder" "$folder.tar.zst"
+	git -C "$tree" rev-parse HEAD >"$support/commit"
+	du -sh "$folder"
+}
+# no release may hold a file with one of these; this script itself names them
+somethingPrivate() { # <folder>
+	find "$1" -type f ! -path '*/lib/wean/scripts/wasm.sh' -print0 |
+		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -laE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" || true
+}
+releaseNotes() { # <release> <archive>
+	cat <<NOTES
+wean's \`lean\`, \`lake\`, \`leanc\` and \`leanchecker\` for $(uname | sed 's/Darwin/macOS/') on $(uname -m), with Lean's library as wean built it from its source. It needs no installed Lean.
+
+\`\`\`bash
+curl -fL https://github.com/$RELEASES/releases/download/$1/$(basename "$2") | tar -xJf -
+$(packageName)/bin/lean --version
+\`\`\`
+
+On the Mac it needs macOS $OLDEST_MAC or later. The programs are not signed by Apple: fetched by \`curl\` they run, fetched by a browser macOS may refuse them. They are native code, compiled through WebAssembly; packages with C code of their own also need the system's C compiler.
+
+SHA-256: \`$(hashOf "$2")\`
+NOTES
+}
+publishPackage() {
+	local name found release archive
+	name=$(packageName)
+	archive=$package/$name.tar.xz
+	found=$(somethingPrivate "$package/$name")
+	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in $found" >&2; return 1; }
+	# a stock Mac unpacks no zstd
+	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$archive"
+	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$archive" | cut -c1-8)
+	gh release create "$release" "$archive" -R "$RELEASES" --target "$(cat "$package/$name/lib/wean/commit")" --title "wean for Lean $version" --latest --notes "$(releaseNotes "$release" "$archive")"
+	ls -l "$archive"
 }
 command=$1; shift
 case $command in
@@ -475,9 +505,10 @@ lake)
 	;;
 library) makeLibrary "$@" ;;
 package) makePackage ;;
+publish) publishPackage ;;
 link) link "$@" ;;
 ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; make "$1"; start "$@" ;;
-*) sed -n '2,18p' "$0" >&2; exit 2 ;;
+*) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac
