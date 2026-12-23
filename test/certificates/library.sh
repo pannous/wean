@@ -3,7 +3,7 @@
 # Mathlib (notes/certificates-library.md). Without modules: all of them. All of Lean's library, and an index of it, in one command:
 #   library.sh 1/1 Init Std Lean Lake.All
 # Two checkers go through each part: wean's kernel, and Lean's own as Lean ships it. Their records go to data/certificates/<part>/{wean,lean}/,
-# a file for each module, so a second run goes on where the first stopped. At the end they stand packed in data/certificates/<part>.tar.zst,
+# a file for each module, so a second run goes on where the first stopped. At the end they stand packed in data/certificates/<part>.tar.xz,
 # the index of a whole in data/certificates/<part>.index. The counts go to notes/cloud/results/<part>.md.
 # Mathlib and its packages stand in data/certificates/mathlib, with the module files that its makers built; nothing of it is compiled here.
 set -uo pipefail
@@ -87,7 +87,7 @@ if [ "$parts" = 1 ]; then
 else task=(compare); fi
 "$(programOf lean)" "${task[@]}" "$ground/$name/wean" "$ground/$name/lean" >"$ground/$name-findings.log" 2>&1 || failed=$((failed + 1))
 [ "$parts" != 1 ] || "$(programOf lean)" count "$ground/$name.index" >>"$ground/$name-findings.log" 2>&1 || failed=$((failed + 1))
-tar -C "$ground" -cf - "$name" | zstd -q -19 -T0 -f -o "$ground/$name.tar.zst"
+tar -C "$ground" -cJf "$ground/$name.tar.xz" "$name"
 {
 	echo "# certificates: ${MODULES[*]}, part $number of $parts"
 	echo
@@ -96,7 +96,7 @@ tar -C "$ground" -cf - "$name" | zstd -q -19 -T0 -f -o "$ground/$name.tar.zst"
 	echo '```'
 	head -n $CAUSES_SHOWN "$ground/$name-findings.log"
 	for log in "$ground/$name"-{wean,lean}-*.log; do echo "${log##*/}:"; head -n 1 "$log"; tail -n 1 "$log"; done
-	echo "packed: $(wc -c <"$ground/$name.tar.zst") bytes"
+	echo "packed: $(wc -c <"$ground/$name.tar.xz") bytes"
 	[ -z "$modules" ] || echo "module files: $(find -L "$mathlib" -name '*.olean*' ! -name '*.hash' -printf '%f %s\n' | awk '{ kind = $1; sub(/.*\.olean/, "olean", kind); sum[kind] += $2; n[kind]++ } END { for (kind in sum) printf "%d %s, %d MB; ", n[kind], kind, sum[kind] / 1000000 }')"
 	echo '```'
 } >"$results.new"

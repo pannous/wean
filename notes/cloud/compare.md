@@ -59,7 +59,7 @@ lean_home=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1
 release=https://github.com/leanprover/lean4/releases/download/v4.34.1
 mkdir -p "$lean_home" data
 if command -v zstd >/dev/null; then
-	curl -fsSL --retry 3 "$release/lean-4.34.1-linux.tar.zst" -o data/lean.archive
+	curl -fsSL --retry 3 "$release/lean-4.34.1-linux.tar.xz" -o data/lean.archive
 	echo "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4  data/lean.archive" | sha256sum -c &&
 		tar --zstd -xf data/lean.archive -C "$lean_home" --strip-components=1
 else
@@ -163,8 +163,8 @@ The records of `certificates` go on a branch of their own that holds nothing els
 
 ```bash
 name=certificates-<number>-of-<parts>
-blob=$(git hash-object -w "data/certificates/$name.tar.zst")
-tree=$(printf '100644 blob %s\t%s\n' "$blob" "$name.tar.zst" | git mktree)
+blob=$(git hash-object -w "data/certificates/$name.tar.xz")
+tree=$(printf '100644 blob %s\t%s\n' "$blob" "$name.tar.xz" | git mktree)
 git push -f origin "$(git commit-tree "$tree" -m "$name"):refs/heads/records/$name"
 ```
 
