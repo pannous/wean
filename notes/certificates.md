@@ -57,3 +57,7 @@ The kernel is not changed and is told no lie. A theorem taken from a certificate
 ## What it does not do  
 
 A certificate answers its own statement, up to the names of variables and of definitions, not a similar one. An imported theorem is never proven again by Lean as it is. What is saved is a proof run again after a change elsewhere, the kernel's second check of a library, and the search for a statement someone has already proven under another name.  
+
+## Checked by  
+
+`bash test/certificates/questions.sh`: a program of wap, its laws exported as open questions, answered by wean and by Lean; the true ones get a record with both checkers, the false one none.  

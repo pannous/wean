@@ -80,7 +80,8 @@ partial def reached (env : Environment) (goOn : Name → Bool) (found : NameSet)
 def proofOf (statement : Expr) : MetaM Expr := do
   let goal ← mkFreshExprMVar statement
   let tactic ← `(tactic| prove_export)
-  let (left, _) ← runTactic goal.mvarId! tactic
+  -- a tactic that fails is to say so, not to go on with `sorry`
+  let left ← (Term.withoutErrToSorry <| Term.withSynthesize <| Tactic.run goal.mvarId! (Tactic.withoutRecover (Tactic.evalTactic tactic *> Tactic.pruneSolvedGoals))).run'
   unless left.isEmpty do throwError "goals are left"
   let proof ← instantiateMVars goal
   if proof.hasMVar then throwError "the proof has holes"
