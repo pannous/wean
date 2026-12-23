@@ -1,9 +1,10 @@
 import Bridge
 /-! Answers the open questions of a file that wap exported (`wap verify --lean`): each theorem `«question <digest>»`
 that stands there with `sorry` is tried with Lean's tactics; what they find is checked again by the kernel in an
-environment that holds the export alone, and written as a record (notes/certificates.md).
+environment that holds the export alone, and written as a record (notes/certificates.md). Records that stand in the file
+already stay; who proves a question of theirs again, as Lean does after wean, is entered as one more checker.
 
-    lean --run Certify.lean <export.lean> <commit of wean> <records.jsonl>
+    lean --run Certify.lean <export.lean> <name of the checker> <records.jsonl>
 
 Exit: 0 all questions answered, 1 some are open (named on stderr), 2 a wrong call. -/
 open Lean Meta Elab
@@ -21,7 +22,7 @@ def leansAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 structure Checker where
   name : String
   lean : String := Lean.versionString
-  deriving ToJson
+  deriving ToJson, FromJson, BEq
 
 structure Record where
   format : Nat := 1
@@ -30,7 +31,27 @@ structure Record where
   axioms : Array String
   constants : Array String
   checkers : Array Checker
-  deriving ToJson
+  deriving ToJson, FromJson
+
+def Record.answers (one other : Record) : Bool := one.question == other.question && one.export == other.export
+
+def union [BEq α] (one other : Array α) : Array α := one ++ other.filter (!one.contains ·)
+
+/-- One statement, proven twice: what either proof rests on counts. -/
+def Record.with (one other : Record) : Record :=
+  { one with
+    axioms := union one.axioms other.axioms |>.qsort (· < ·)
+    constants := union one.constants other.constants |>.qsort (· < ·)
+    checkers := union one.checkers other.checkers }
+
+def entered (records : Array Record) (new : Record) : Array Record :=
+  match records.findIdx? new.answers with
+  | some i => records.modify i (·.with new)
+  | none => records.push new
+
+def readRecords (file : System.FilePath) : IO (Array Record) := do
+  unless ← file.pathExists do return #[]
+  (← IO.FS.lines file).mapM fun line => IO.ofExcept (Json.parse line >>= fromJson?)
 
 inductive Answer where
   | proved (record : Record)
@@ -70,7 +91,7 @@ def checkedAgain (env : Environment) (base : Kernel.Environment) (name : Name) :
   let own := (reached env (fun _ => true) {} [name]).toList.filter fun name => (base.find? name).isNone
   base.replay (.ofList (own.filterMap fun name => (env.find? name).map (name, ·)))
 
-def answered (base : Kernel.Environment) (wean exportDigest : String) (question : ConstantInfo) (digest : String) : CoreM Answer := do
+def answered (base : Kernel.Environment) (checker exportDigest : String) (question : ConstantInfo) (digest : String) : CoreM Answer := do
   let name := `Certify ++ .mkSimple digest
   try
     let proof ← (proofOf question.type).run'
@@ -86,7 +107,7 @@ def answered (base : Kernel.Environment) (wean exportDigest : String) (question 
     let constants := all.toList.filter (isOf env [exportModule])
     if let some asked := constants.find? fun name => (digestOf name).isSome then return .open s!"it uses the open {asked}"
     let texts (names : List Name) := (names.map wapName).toArray.qsort (· < ·)
-    return .proved { question := digest, «export» := exportDigest, axioms := texts axioms, constants := texts constants, checkers := #[{ name := s!"wean {wean}" }] }
+    return .proved { question := digest, «export» := exportDigest, axioms := texts axioms, constants := texts constants, checkers := #[{ name := checker }] }
   catch failure => return .open (← failure.toMessageData.toString)
 
 def digestOfFile (file : String) : IO String := do
@@ -97,25 +118,28 @@ end Certify
 
 open Certify in
 unsafe def main : List String → IO UInt32
-  | [exported, wean, records] => do
+  | [exported, checker, file] => do
     initSearchPath (← findSysroot)
     let base ← importModules #[{ module := exportModule }] {}
     enableInitializersExecution
     let env ← importModules (#[`Lean, exportModule] ++ bridgeModules |>.map ({ module := · })) {} (loadExts := true)
     let exportDigest ← digestOfFile exported
     let questions := env.constants.map₁.toList.filterMap fun (name, info) => if isOf env [exportModule] name then (digestOf name).map (info, ·) else none
-    let mut lines := #[]
+    let mut records ← readRecords file
+    let mut proved := 0
     let mut leftOpen := 0
     for (question, digest) in questions do
       let context : Core.Context := { fileName := exported, fileMap := default, maxHeartbeats := heartbeats * 1000 }
-      match (← (answered base.toKernelEnv wean exportDigest question digest).toIO context { env }).1 with
-      | .proved record => lines := lines.push (toJson record).compress
+      match (← (answered base.toKernelEnv checker exportDigest question digest).toIO context { env }).1 with
+      | .proved record =>
+        records := entered records record
+        proved := proved + 1
       | .open why =>
         leftOpen := leftOpen + 1
         IO.eprintln s!"open: {digest}: {why}"
-    IO.FS.writeFile records (String.join (lines.toList.map (· ++ "\n")))
-    IO.println s!"{lines.size} proved, {leftOpen} open"
+    IO.FS.writeFile file (String.join (records.toList.map fun record => (toJson record).compress ++ "\n"))
+    IO.println s!"{proved} proved, {leftOpen} open"
     return if leftOpen == 0 then 0 else 1
   | _ => do
-    IO.eprintln "usage: Certify <export.lean> <commit of wean> <records.jsonl>"
+    IO.eprintln "usage: Certify <export.lean> <name of the checker> <records.jsonl>"
     return 2

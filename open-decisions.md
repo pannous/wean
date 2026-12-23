@@ -15,3 +15,21 @@ Lean 4.34.1 computes `Nat.add` and its like by name and accepts files that defin
 - **B, recommended** (also wap-supervisor's wish): refuse it, listed as the one known difference from Lean  
 
 - **Delete my trial copies of the download?** The folders `try`, `fetched`, `fresh`, `release` and `download-*` in `/private/tmp/claude-501/-Users-me-dev-angles-wean/2bf3f7f4-a769-433c-95bd-79a4e7778b8a/scratchpad` hold unpacked packages and a second tree, all made again by a script or a download. The speed worker's old builds, about 17 GB, belong to it: `/Users/me/dev/angles/wean/data/lean/shared`, `/Users/me/dev/angles/wean/data/lean/self/link` (but for `design.md`) and `w` in the same scratchpad. Recommended: yes.  
+
+## The signing key for certificates  
+wap-supervisor passed on that you agreed to a key of wean's own, the private half on this Mac. As it is a key that others trust, it is made only on your word here. What would be done:  
+- Recommended: `ssh-keygen -t ed25519` makes `~/.ssh/wean_certificates` (private, readable by you alone, never in git), and `probes/certificates/wean_certificates.pub` goes into git and to wap.  
+- Until then the records stay unsigned, and wap does not take them.  
+
+## README: the Status section  
+It says "Just begun: wean does not run Lean programs yet", which is out of date. Proposed in its place, all else unchanged:  
+
+> wean runs Lean: Lean 4.34.1's own frontend, unchanged, compiled by wean to WebAssembly, on a kernel and runtime of wean's own.  
+> 1. **Kernel**: the verdict of Lean on all 4.8 million declarations of Lean's library  
+> 2. **Compiler and runtime**: no C is emitted; the only C is the host, [host.c](host/host.c)  
+> 3. **Lean's tests**: 3734 of 3749 files answer as Lean's; five differ, four of them for the machine they ran on, ten are left out as Lean leaves them out  
+> 4. **Packages**: batteries, aesop, proofwidgets and five others build with wean's `lake`; 671 of 674 files alike, three left out  
+> 5. **Not done**: C code that works on Lean's own objects is refused; one program holds at most 4 GB; elaborating with tactics takes 1.5 to 1.7 times as long as Lean  
+> 6. **In progress**: wean's own parser, which reads all of Init, Std and Lean, and [certificates](notes/certificates.md)  
+>  
+> Download: [releases](https://github.com/pannous/wean/releases). The counts: [notes/progress.md](notes/progress.md).  
