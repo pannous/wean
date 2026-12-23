@@ -1,5 +1,6 @@
 # The packages of test/backend/packages.sh, each after those that it needs, at the revision its makers released for Lean 4.34.
 # package  <name>  <repository on GitHub>  <revision>  <tag>  <needed packages, or ->  <what lake builds>
+# varies   <name>  <module>  <why>        Lean itself makes it otherwise each time, so it is only to be made
 # run      <name>  <arguments of lake>     answers and exit are to be Lean's; %out% is a file whose content is compared too
 package batteries leanprover-community/batteries f2effa3d803fda822b1f97b806c47cf2adfbcbc2 v4.34.0 - Batteries BatteriesTest
 run batteries lint -- Batteries.Data.List.Basic
@@ -8,7 +9,9 @@ package Qq leanprover-community/quote4 6a489d9af5d0c47e5b259e2e8bcdfc1811b5a259 
 package Cli leanprover/lean4-cli e92c9f15fdfacc8536f31cfb3b7ad26c3c8cd204 v4.34.0 - Cli CliTest
 package LeanSearchClient leanprover-community/LeanSearchClient ddf04cf3949fa556442341e87d47f9f6e6074707 v4.34.0 - LeanSearchClient LeanSearchClientTest
 package aesop leanprover-community/aesop 355695d523e41d0554926416cba2a2b3544fbbc9 v4.34.0 batteries Aesop AesopTest
+varies aesop AesopTest.Stats measured times are in the file
 package importGraph leanprover-community/import-graph e928b72544873815af278d38681b31c0293588e3 v4.34.0 Cli ImportGraph ImportGraphTest
 run importGraph exe graph %out%.dot
-run importGraph exe unused_transitive_imports ImportGraph.Imports
+run importGraph exe unused_transitive_imports ImportGraph.Tools
 package proofwidgets leanprover-community/ProofWidgets4 106ff4fafc74ef4ac99d81dbf3ab399118f497a5 v0.0.111 - ProofWidgets ProofWidgets.Demos test
+varies proofwidgets ProofWidgets.Demos.RefreshComponent a thread speaks after a second, if the file still runs

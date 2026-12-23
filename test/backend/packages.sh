@@ -16,11 +16,16 @@ case $(uname) in Darwin) RUNNERS=${RUNNERS:-2} ;; *) RUNNERS=${RUNNERS:-$(nproc)
 PACKAGE_SECONDS=10800
 COMMAND_SECONDS=3600
 STACK_KB=65520
+# lake's own lines, whose order and times vary
+PROGRESS='^[^ ]* \[[0-9]*/[0-9]*\] \|^Build completed'
+# the exit of a program that a signal ended is above this
+SIGNALLED=128
 programs=$TREE/data/lean/wean rows=$ground/rows.tsv
 
 die() { echo "packages.sh: $*" >&2; exit 2; }
 fieldOf() { awk -v name="$1" -v field="$2" '$1 == "package" && $2 == name { print $field }' "$PACKAGES"; } # <package> <field>
 targetsOf() { awk -v name="$1" '$1 == "package" && $2 == name { for (i = 7; i <= NF; i++) print $i }' "$PACKAGES"; }
+variedIn() { awk -v name="$1" '$1 == "varies" && $2 == name { print $3 }' "$PACKAGES"; } # <package>: modules that Lean makes otherwise each time
 neededBy() { local needed; needed=$(fieldOf "$1" 6); [ "$needed" = - ] || tr , '\n' <<<"$needed"; }
 row() { printf '%s\t%s\t%s\n' "$1" "$2" "$(tr '\t\n' '  ' <<<"${3:-}" | cut -c1-300)"; }
 
@@ -56,16 +61,18 @@ inSide() { # <side> <package> <seconds> <argument of lake>…
 	) </dev/null
 }
 compareCommand() { # <package> <number> <argument of lake>…
-	local package=$1 at=$ground/command-$1-$2 side status
+	local package=$1 at=$ground/command-$1-$2 side status=0 crashed=
 	shift 2
 	for side in lean wean; do
 		rm -f "$at.$side"*
 		status=0
 		inSide "$side" "$package" "$COMMAND_SECONDS" "${@//%out%/$at.$side}" >"$at.$side" 2>&1 || status=$?
-		{ grep -v '^[✔ℹ⚠✖] \[\|^Build completed' "$at.$side"; echo "exit $status"; find "$ground" -maxdepth 1 -name "command-$package-*.$side.*" -exec cat {} +; } |
+		[ "$side" = wean ] || [ $status -le $SIGNALLED ] || crashed=$status
+		{ grep -v "$PROGRESS" "$at.$side"; echo "exit $status"; find "$ground" -maxdepth 1 -name "command-$package-*.$side.*" -exec cat {} +; } |
 			sed "s#$ground/$side/#<>/#g;s#$at.$side#<out>#g" >"$at.$side-said"
 	done
-	if cmp -s "$at.lean-said" "$at.wean-said"; then row alike "$package: lake $*"; else row differs "$package: lake $*" "$(diff "$at.lean-said" "$at.wean-said" | head -n 6)"; fi
+	if [ -n "$crashed" ]; then row left-out "$package: lake $*" "Lean's own program crashes, exit $crashed; wean's: $(tail -n 3 "$at.wean-said")"
+	elif cmp -s "$at.lean-said" "$at.wean-said"; then row alike "$package: lake $*"; else row differs "$package: lake $*" "$(diff "$at.lean-said" "$at.wean-said" | head -n 6)"; fi
 }
 one() { # <package>: its rows
 	local package=$1 side number=0 said status ends=()
@@ -77,7 +84,8 @@ one() { # <package>: its rows
 		ends+=("$status")
 	done
 	if [ "${ends[0]}" = "${ends[1]}" ]; then row alike "$package: the build"; else row differs "$package: the build" "exit ${ends[1]}, Lean's exit ${ends[0]}: $(grep -m3 '^✖\|error' "$ground/wean/$package.log")"; fi
-	python3 "$TREE/test/backend/same_build.py" "$ground/wean" "$ground/lean" "$package"
+	# shellcheck disable=SC2046
+	python3 "$TREE/test/backend/same_build.py" "$ground/wean" "$ground/lean" "$package" $(variedIn "$package")
 	while read -r _ _ said; do
 		number=$((number + 1))
 		# shellcheck disable=SC2086
@@ -110,3 +118,6 @@ for package; do
 	one "$package" >>"$rows.part"
 done
 bash "$TREE/test/backend/compare.sh" --results "$rows" --summary <"$rows.part"
+code=$?
+rm "$rows.part"
+exit $code
