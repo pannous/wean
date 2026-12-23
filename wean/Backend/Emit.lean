@@ -1056,6 +1056,8 @@ def interpreterSymbol : String := "wean_interpret"
 structure Wishes where
   /-- It holds all that can be asked for by name. -/
   whole : Bool := false
+  /-- The modules that are there for the compiler alone, whose initializers do not run. -/
+  unstarted : NameSet := {}
   /-- The library with the C of its packages. -/
   foreign : Option String := none
   /-- The library that it is made on. -/
@@ -1079,12 +1081,13 @@ def programOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishe
   let { foreign, library, .. } := wishes
   let held ← library.elim (pure #[]) (·.holds names.env)
   let isHeld (module : Nat) := held.getD module false
+  let isUnstarted (module : Nat) := wishes.unstarted.contains names.env.header.moduleNames[module]!
   let exports ← exportsOf names held
   return { toNames := names, exports, main, foreign, library, held
            asked := if exports.contains interpreterSymbol then
              names.env.header.moduleNames.mapIdx fun index module => provided.contains module && !isHeld index else #[]
            initializers := .ofList (initializersOf names).toList
-           atStart := (initializersOf names (!isHeld ·)).map (·.1) }
+           atStart := (initializersOf names fun index => !isHeld index && !isUnstarted index).map (·.1) }
 
 /-- The functions of the host that the runtime declares, and those of C that nobody but a package's library can provide. -/
 def takeImports : Emitter Unit := do

@@ -5,7 +5,7 @@ The compiler of Lean programs to WebAssembly (`usage`). The program runs
 the function, `main` if none is named. With `--whole` a program that interprets holds all of the library it may ask for,
 used or not: it is larger, and interprets only what is new. The library `--foreign` has the functions of C that the packages
 of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
-of the library that this program is made on, if it holds all that Lean's own start. The module and the runtime are found
+of the library that this program is made on, if it imports a module of Lean. The module and the runtime are found
 in LEAN_PATH, already elaborated.
 -/
 
@@ -21,9 +21,9 @@ def runtimeParts : List (Name × Name) :=
    (`Runtime.Uv.Dns, `Std.Internal.UV.DNS), (`Runtime.Uv.Interfaces, `Std.Net.Addr),
    (`Runtime.Uv.Signal, `Std.Internal.UV.Signal), (`Runtime.Uv.System, `Std.Internal.UV.System)]
 
-/-- What an environment holds of built-in parsers, elaborators and attributes comes from all of Lean's modules, named or
-not: Lean's own programs start them all (`lean_initialize`, lean/src/initialize/init.cpp). -/
-def holdsBuiltins : Name := `Lean.Environment
+/-- Options, attributes, built-in parsers and elaborators come from all of Lean's modules, named or not: a program that imports
+one of them starts them all (`emitInitFn` in lean/src/Lean/Compiler/LCNF/EmitC.lean, `lean_initialize` in
+lean/src/initialize/init.cpp). -/
 def allBuiltins : Name := `Lean
 
 /-- The name in memory of its own. -/
@@ -32,23 +32,32 @@ def ownName : Name → Name
   | .str front part => .str (ownName front) (.fromUTF8! part.toUTF8)
   | .num front part => .num (ownName front) part
 
-/-- What a module's file says it imports, and the file's memory. Not inlined, and the list is a new one even when it is
+/-- What a module's file says of it. -/
+structure Head where
+  /-- Whether it tells what it imports for the compiler alone. -/
+  isModule : Bool
+  /-- Each with whether it is for the compiler alone. -/
+  imports : Array (Name × Bool)
+
+/-- The head, and the file's memory. Not inlined, and the list is a new one even when it is
 empty: when this returns, nothing refers to that memory any more, so that it can be given back. -/
-@[noinline] def importsAndRegion (module : Name) : IO (Array Name × CompactedRegion) := do
+@[noinline] def headAndRegion (module : Name) : IO (Head × CompactedRegion) := do
   let (data, region) ← readModuleData (← findOLean module)
-  return (← data.imports.foldlM (init := #[]) fun list entry => return list.push (ownName entry.module), region)
+  let imports ← data.imports.foldlM (init := #[]) fun list entry => return list.push (ownName entry.module, entry.isMeta)
+  return ({ isModule := data.isModule, imports }, region)
 
-unsafe def importsFreed (module : Name) : IO (Array Name) := do
-  let (imports, region) ← importsAndRegion module
+unsafe def headFreed (module : Name) : IO Head := do
+  let (head, region) ← headAndRegion module
   region.free
-  return imports
-@[implemented_by importsFreed]
-def importsOf (module : Name) : IO (Array Name) := return (← importsAndRegion module).1
+  return head
+@[implemented_by headFreed]
+def headOf (module : Name) : IO Head := return (← headAndRegion module).1
 
-/-- The module and all that it brings with it, added to those known. -/
-partial def withImports (known : NameSet) (module : Name) : IO NameSet := do
+/-- The module and all that it brings with it, added to those known; `starts`: only what starts with it. -/
+partial def withImports (known : NameSet) (module : Name) (starts := false) : IO NameSet := do
   if known.contains module then return known
-  (← importsOf module).foldlM withImports (known.insert module)
+  let imports := (← headOf module).imports.filter fun (_, isMeta) => !(starts && isMeta)
+  imports.foldlM (fun known (name, _) => withImports known name starts) (known.insert module)
 
 /-- An option `--<name>=<value>`. -/
 def valueOf? (options : List String) (name : String) : Option String :=
@@ -73,17 +82,19 @@ def main (arguments : List String) : IO UInt32 := do
     | _ => IO.eprintln usage; return 2
   initSearchPath (← findSysroot)
   let target := target.toName
-  let asked ← withImports {} target
-  let holdsAll := asked.contains holdsBuiltins
+  let asked ← withImports {} target (starts := (← headOf target).isModule)
+  let holdsAll := asked.any (allBuiltins.isPrefixOf ·)
   let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
   let imported ← if holdsAll then withImports asked allBuiltins else pure asked
   let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1)
   let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
-  let names ← importedNames modules.toArray do
-    return #[target] ++ ((← parts.foldlM withImports imported).erase target).toArray
+  let started ← parts.foldlM withImports imported
+  let present := started ++ (← withImports {} target)
+  let names ← importedNames modules.toArray do return #[target] ++ (present.erase target).toArray
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
   let { module, missing, index } ← moduleOf names (imported.erase target) main
-    { whole := options.contains wholeOption, foreign := valueOf? options foreignOption, library, isLibrary := isLibrary.isSome }
+    { whole := options.contains wholeOption, unstarted := present.filter (!started.contains ·)
+      foreign := valueOf? options foreignOption, library, isLibrary := isLibrary.isSome }
   IO.FS.writeBinFile output module.bytes
   if let some file := isLibrary then IO.FS.writeBinFile file index
   for name in missing do IO.eprintln s!"nobody provides {name}"

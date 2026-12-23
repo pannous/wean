@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test/backend/foreign.sh: a package with C of its own (test/backend/foreign), built and run by wean and by Lean.
-# So are two programs that import Lean.
+# So are programs that import Lean.
 # Functions on numbers must give what they give Lean, compiled and interpreted; what wean refuses must be named by the call.
 # A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.
 set -uo pipefail
@@ -36,6 +36,7 @@ expect "the program" "$(compiled lean)" "$(compiled wean)"
 importing() { PATH=$2:$PATH program "$1" importing a b; echo "exit $?"; }
 interpreting() { PATH=$2:$PATH program "$1" interpreting "$made/$1/.lake/build/lib/lean"; }
 expect "a program that imports Lean" "$(importing lean "$shipped")" "$(importing wean "$bin")"
+expect "what Lean registers" "$(program lean listing)" "$(program wean listing)"
 expect "a program that interprets" "$(interpreting lean "$shipped")" "$(interpreting wean "$bin")"
 expect "the interpreter" "$(interpreted lean Interpreted.lean)" "$(interpreted wean Interpreted.lean)"
 expect "a text, compiled" "nobody provides sameText, $OBJECTS" "$(compiled wean text)"

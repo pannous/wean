@@ -32,3 +32,9 @@ lean_exe importing where
 lean_exe interpreting where
   root := `Interpreting
   supportInterpreter := true
+
+lean_lib Unstarted
+
+@[default_target]
+lean_exe listing where
+  root := `Listing
