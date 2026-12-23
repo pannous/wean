@@ -9,7 +9,7 @@
 #   wasm.sh library [<target of lake>…]  Lean's library from its source by wean's lake and lean, in data/lean/library;
 #                                        wean takes it, once it is whole, instead of the installed one
 #   wasm.sh kernel                       wean's checker of exported declarations (wean/Kernel/Main.lean), data/lean/programs/kernel
-#   wasm.sh seed                         lean and the backend made by themselves until their bytes stay the same, published
+#   wasm.sh seed                         lean, lake and the backend made by themselves until their bytes stay the same, published
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; it compiles no C,
 #                                        but what a package's build compiled of its own goes into a library beside the program
 #   wasm.sh ar <argument>…               what lake takes for the archiver
@@ -26,7 +26,7 @@ bin=$HOME/.elan/toolchains/leanprover--lean4---v$version/bin
 source=$tree/lean/src
 made=$tree/data/lean/programs
 host=$tree/data/host/host
-# wean's lean and backend are programs that they made themselves. A tree starts with those that the lock names, a line
+# wean's lean, lake and backend are programs that they made themselves. A tree starts with those that the lock names, a line
 # each: the program, its release, the hash of its bytes, and the hash of the sources it was made of
 seed=$tree/data/lean/seed
 LOCK=$tree/wean-programs.lock
@@ -90,7 +90,7 @@ hashOf() { cat "$@" | shasum -a 256 | cut -d' ' -f1; }
 sourcesOf() { # <program>
 	case $1 in
 	backend) hashOf "$tree"/wean/Backend/*.lean ;;
-	lean) find "$tree/wean" -name '*.lean' | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -d' ' -f1 ;;
+	lean | lake) find "$tree/wean" -name '*.lean' | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -d' ' -f1 ;;
 	esac
 }
 fetchSeed() {
@@ -101,6 +101,12 @@ fetchSeed() {
 		[ "$(hashOf "$seed/$program.wasm")" = "$hash" ] || { echo "wasm.sh: $program of $release is not what $LOCK says" >&2; return 1; }
 		seedWith "$seed/$program.wasm" "$program" "$sources"
 	done <"$LOCK"
+}
+haveSeed() {
+	makeHost
+	local program _
+	while read -r program _; do [ -f "$seed/$program.sources" ] || { fetchSeed; break; }; done <"$LOCK"
+	ln -sfn "$LEAN_SYSROOT/lib" "$seed/lib"
 }
 # a changed backend is only taken if what it writes is a program: a broken one could not make its own successor
 TRIAL=Kernel.Main
@@ -121,9 +127,7 @@ seedWith() { # <file.wasm> <program> <hash of its sources>
 backendByItself() { "$seed/bin/backend" Backend.Main "$seed/new.wasm"; }
 build() {
 	mkdir -p "$made"
-	makeHost
-	[ -f "$seed/lean.sources" ] && [ -f "$seed/backend.sources" ] || fetchSeed
-	ln -sfn "$LEAN_SYSROOT/lib" "$seed/lib"
+	haveSeed
 	bash "$tree/scripts/runtime.sh"
 	local sources; sources=$(sourcesOf backend)
 	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself && seedWith "$seed/new.wasm" backend "$sources" || exit 1; }
@@ -143,16 +147,18 @@ makeSeed() {
 		echo "round $round: other bytes of $changed" >&2
 		[ "$round" -lt "$MOST_ROUNDS" ] || { echo "wasm.sh: the programs still make other ones of themselves" >&2; return 1; }
 	done
-	! LC_ALL=C grep -aqE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" "$seed"/{lean,backend}.wasm || { echo "wasm.sh: not published, something private is in it" >&2; return 1; }
-	release=$SEED_NAME-$(date +%Y-%m-%d)-$(hashOf "$seed"/{lean,backend}.wasm | cut -c1-8)
-	for program in lean backend; do
+	translate LakeMain "$made/lake"
+	seedWith "$made/lake.wasm" lake "$(sourcesOf lake)"
+	! LC_ALL=C grep -aqE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" "$seed"/{lean,backend,lake}.wasm || { echo "wasm.sh: not published, something private is in it" >&2; return 1; }
+	release=$SEED_NAME-$(date +%Y-%m-%d)-$(hashOf "$seed"/{lean,backend,lake}.wasm | cut -c1-8)
+	for program in lean backend lake; do
 		gzip -9 -n -c "$seed/$program.wasm" >"$seed/$program.wasm.gz"
 		echo "$program $release $(hashOf "$seed/$program.wasm") $(sourcesOf "$program")"
 	done >"$seed/lock"
-	gh release create "$release" "$seed"/{lean,backend}.wasm.gz -R "$RELEASES" --target "$(git -C "$tree" rev-parse origin/main)" --title "$release" \
-		--notes "wean's lean and the backend that makes its programs, made by themselves. \`scripts/wasm.sh build\` takes those that wean-programs.lock names."
+	gh release create "$release" "$seed"/{lean,backend,lake}.wasm.gz -R "$RELEASES" --target "$(git -C "$tree" rev-parse origin/main)" --title "$release" \
+		--notes "wean's lean and lake and the backend that makes its programs, made by themselves. \`scripts/wasm.sh build\` takes those that wean-programs.lock names."
 	mv "$seed/lock" "$LOCK"
-	rm "$seed/new.wasm" "$seed"/{lean,backend}.wasm.gz
+	rm "$seed/new.wasm" "$seed"/{lean,backend,lake}.wasm.gz
 	cat "$LOCK"
 }
 # a program that can be called: the host with the program's code, and the program's own place as its name
@@ -233,15 +239,18 @@ callsThis() { # <name in bin> <command of this script>
 }
 makeLibrary() { # [<target of lake>…]
 	local options
-	mkdir -p "$library/leanc"
+	mkdir -p "$library"/{leanc,lib/lean}
 	rm -f "$LIBRARY_DONE"
+	# with those of the seed, which need no library: nothing else has to be there before
+	LEAN_SYSROOT=$library
+	haveSeed
 	sed "s|@LEANC_CC@|$LEANC_COMPILER|" "$source/Leanc.lean" >"$library/leanc/Leanc.lean"
 	options=$(printf ', "%s"' "${LIBRARY_OPTIONS[@]}")
 	sed -e 's|\${CMAKE_BUILD_TYPE_TOML}|release|;s|\${LAKE_ARTIFACT_CACHE_TOML}|false|' \
 		-e "s|\\\${CMAKE_BINARY_DIR}|$library|;s|\\\${LEAN_SOURCE_DIR}|$source|;s|\\\${LEAN_EXTRA_OPTS_TOML}|${options#, }|" \
 		-e "s|^srcDir = \"lake\"|srcDir = \"$source/lake\"|" \
 		-e 's|^defaultFacets = .*|defaultFacets = ["leanArts"]|;/^weakLeanArgs = .*--plugin/d;s|\${[A-Z_]*}||g' "$source/lakefile.toml.in" >"$library/lakefile.toml"
-	(unset LEAN_PATH LEAN_SYSROOT; cd "$library" && LEAN_NUM_THREADS=$BUILDERS nice "$home/bin/lake" build "$@")
+	(unset LEAN_PATH LEAN_SYSROOT; cd "$library" && LEAN_NUM_THREADS=$BUILDERS nice "$seed/bin/lake" build "$@")
 	[ $# -gt 0 ] || touch "$LIBRARY_DONE"
 }
 wean() {
