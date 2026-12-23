@@ -1,67 +1,40 @@
 # read: tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench, part 2 of 3
 
-Commit 5eee666, Linux x86_64, 1250 of 1250 files, 2026-12-22 23:04:03.
+Commit 038737e, Linux x86_64, 1250 of 1250 files, 2026-12-23 10:20:13.
 
 ```
 differs	lean/tests/elab/async_tcp_server_client.lean	exit 1: 0a1 > async_tcp_server_client.lean:83:0-83:5: error: unsupported operation (error code: 97, address family not supported) 
 differs	lean/tests/elab/openssl.lean	exit 1: 0a1,5 > 0 > openssl.lean:5:0-5:11: error: ❌️ Docstring on `#guard_msgs` does not match generated message: >  
-differs	lean/tests/elab/structuralNamedF.lean	exit 1: 0a1,36 > [diag] Diagnostics >   [reduction] unfolded declarations (max: 79, num: 4): >     [reduction] Nat.rec ↦ 79 
-   1242 alike
-      3 differs
+   1243 alike
+      2 differs
       5 left-out
 ```
 
-There is no `WORST` in this job, and no case was seen in which wean accepts what Lean refuses. Of the three files that are not alike, two have another answer because of wean, and one fails here with Lean too. They are the three that differed in this part at commit 1fe84f5; `grind_indexmap_trace`, too slow there, is alike.
+## Reproducers
 
-## The causes
-
-| files | cause | in wean |
-|---|---|---|
-| `structuralNamedF` | the kernel counts fewer unfoldings of `Nat.rec` for `diagnostics` | probably `wean/Kernel/Check.lean`, `whnfCore` |
-| `openssl` | `Lean.openSSLVersion` is 0 | `wean/Runtime/Toolchain.lean:24`, `opensslVersion` |
-| `async_tcp_server_client` | the box has no IPv6 | none |
-
-The five left out have a mark beside them that Lean's suite does not run them.
-
-## The smallest reproducers
-
-`lean` is the toolchain's, `wean` is `data/lean/wean/bin/lean`.
-
-### The kernel's diagnostics (structuralNamedF)
-
-```lean
-def fib (n : Nat) := match n with | 0 | 1 => 1 | x+2 => fib x + fib (x+1)
-termination_by structural n
-set_option diagnostics true in
-set_option diagnostics.threshold 0 in
-theorem t : fib 3 = 3 := rfl
-```
-
-- lean: `[kernel] unfolded declarations (max: 12, num: 13)`, `[kernel] Nat.rec ↦ 12`
-- wean: `[kernel] unfolded declarations (max: 11, num: 13)`, `[kernel] Nat.rec ↦ 11`
-
-Every other line is the same; both accept the theorem. In the test itself Lean counts 80 and wean 62.
-
-Read from the sources, not tried by a change: after a step of a recursor Lean's `whnf_core` returns at once and does not store the result for the term (`lean/src/kernel/type_checker.cpp:526-533`), so the same term is reduced and counted again; wean's `whnfCore` stores it (`findings.heads`).
-
-### OpenSSL (openssl)
+**The version of OpenSSL is 0** (1 file: tests/elab/openssl.lean). `lean_openssl_version` in `wean/Runtime/Toolchain.lean:24` always answers 0.
 
 ```lean
 import Lean.Runtime
 #eval Lean.openSSLVersion >>> 28
 ```
 
-- lean: `3`
-- wean: `0`
+Lean: `3`. wean: `0`. Both exit 0.
 
-### The box's network (async_tcp_server_client)
+**No fault of wean: the box has no IPv6** (1 file: tests/elab/async_tcp_server_client.lean). Lean's own `lean` fails here with the same line and the same exit 1.
 
-Line 83 opens a socket on `::1`. Lean and wean give the same whole output: `async_tcp_server_client.lean:83:0-83:5: error: unsupported operation (error code: 97, address family not supported)`.
+```lean
+import Std.Async.TCP
+open Std Async Net
+#eval show IO Unit from do
+  let server ← TCP.Socket.Server.mk
+  server.bind (SocketAddressV6.mk (.ofParts 0 0 0 0 0 0 0 1) 9000)
+```
 
-## Speed
+Lean and wean: `error: unsupported operation (error code: 97, address family not supported)`, exit 1.
 
-`grind_indexmap_trace`, run alone once each after the part: wean 96 s, Lean 38 s, so the limit of 120 s is near.
+The 5 files left out are those that Lean's suite does not compile either.
 
 ## The box
 
-`nproc` 4, 16 GB of memory, 27 minutes for the part, on the box of `library` 2 of 3, whose setup and checks served both. Every step worked as written. While the part ran, single small runs of `lean` and wean for the reproducers ran beside it. `RUNNERS` has no effect on `read` either: four files ran at once.
+4 cores, 16 GB, 26 minutes with 4 runners. Every step of `notes/cloud/compare.md` worked as written.
