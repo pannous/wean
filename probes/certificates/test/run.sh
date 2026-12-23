@@ -26,10 +26,15 @@ byLean() {
 	vectors "$oracle"
 }
 write() { "$certificates" write "$@" --checker test; }
+# the same records as another checker writes them
+other() { # <folder> [<sed command>]
+	mkdir -p "$1"
+	for file in "$work/records"/*.records; do sed -e 's/"name":"test"/"name":"other"/g' ${2:+-e "$2"} "$file" >"$1/${file##*/}"; done
+}
 forge() { "$wean/lean" -R "$here" -o "$work/forged/forged.olean" "$here/forged.lean"; }
 
 mkdir -p "$work/forged"
-rm -rf "$work/records" "$work/part"
+rm -rf "$work"/{records,part,alike,unlike,silent,bare}
 cd "$sources" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
@@ -41,6 +46,17 @@ check "a statement is found by what it says" says "And.comm" "$certificates" fin
 check "what nobody has proven is not found" says "not in this index" "$certificates" find "$work/index" --import Init.Core "∀ p : Prop, p"
 check "text that is no statement is refused" fails "$certificates" find "$work/index" --import Init.Core "1 + 1"
 check "records without those of their imports make no index" fails bash -c "mkdir -p '$work/part' && cp '$work/records/Init.Core.records' '$work/part' && '$certificates' index '$work/part.index' '$work/part'"
+other "$work/alike"
+other "$work/unlike" '/"name":"And.comm"/s/"axioms":\[\]/"axioms":[{"fingerprint":"0","name":"more"}]/'
+other "$work/bare"
+rm "$work/bare/Init.Core.records"
+other "$work/silent" '/"name":"And.comm"/d'
+check "two checkers at one make one record" says "0 differences" "$certificates" index "$work/both.index" "$work/records" "$work/alike"
+check "it names them both" says "other, test" "$certificates" find "$work/both.index" --import Init.Core --theorem And.comm
+check "an axiom that one of them does not name is told" fails "$certificates" compare "$work/records" "$work/unlike"
+check "with the theorem" says "differs: And.comm of Init.Core" "$certificates" compare "$work/records" "$work/unlike"
+check "a theorem that one of them left out is told" says "And.comm of Init.Core has no record of" "$certificates" compare "$work/records" "$work/silent"
+check "and a module that one of them did not check" says "differs: Init.Core was not checked by [other]" "$certificates" compare "$work/records" "$work/bare"
 check "a module with a false theorem is made" forge
 check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --of forged forged
 check "and no file" fails test -e "$work/forged/records/forged.records"

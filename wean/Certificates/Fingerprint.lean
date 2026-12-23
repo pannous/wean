@@ -89,6 +89,10 @@ tells them apart. -/
 structure View where
   find : Name → Option ConstantInfo
   declaredAs : Name → Option ConstantKind := fun c => .ofConstantInfo <$> find c
+  /-- what is known already of constants whose bodies are not at hand -/
+  known : Name → Option (Except String Digest) := fun _ => none
+  knownAxioms : Name → Option (Except String (Array Name)) := fun _ => none
+instance : Coe (Name → Option ConstantInfo) View := ⟨fun find => { find }⟩
 def viewOf (env : Environment) : View := { find := env.find?, declaredAs := getOriginalConstKind? env }
 abbrev FingerprintM := ReaderT View (StateM Table)
 abbrev WriteM := StateT Writing (ExceptT String FingerprintM)
@@ -119,7 +123,7 @@ def hashed (kind : String) (rest : ByteArray → ByteArray) : Digest := sha256 (
 
 /-- What the table has under a name, or what is made now and kept there. While it is made, whoever asks for it is told that it rests on itself. -/
 def remembered (key : Name) (make : ExceptT String FingerprintM Digest) : ExceptT String FingerprintM Digest := ExceptT.mk do
-  if let some known := (← getThe Table)[key]? then return known
+  if let some known := (← getThe Table)[key]? <|> (← read).known key then return known
   modifyThe Table (·.insert key (.error s!"{key} is defined by itself"))
   let made ← make.run
   modifyThe Table (·.insert key made)

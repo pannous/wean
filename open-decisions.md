@@ -33,3 +33,9 @@ It says "Just begun: wean does not run Lean programs yet", which is out of date.
 > 6. **In progress**: wean's own parser, which reads all of Init, Std and Lean, and [certificates](notes/certificates.md)  
 >  
 > Download: [releases](https://github.com/pannous/wean/releases). The counts: [notes/progress.md](notes/progress.md).  
+
+## Mathlib's certificates: where its built files may come from  
+The cloud's boxes reach only github.com and pannous.com; Mathlib's built files lie on cache.mathlib.org, so the trial part was refused.  
+- Recommended: add `cache.mathlib.org` to the allowed hosts of the cloud environment "Pannous" (claude.ai/code, settings of the environment). Then the trial starts again by itself.  
+- Or a GitHub Actions workflow in pannous/wean, whose machines have an open network: a new workflow file and the repo's minutes.  
+- Or Mathlib built from its source in the cloud: no new host, but very long.  

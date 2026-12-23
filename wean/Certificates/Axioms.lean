@@ -50,22 +50,23 @@ def below (find : Name → Option ConstantInfo) (info : ConstantInfo) : Except S
 
 /-- The axioms below each constant that was asked for, sorted by name, or why they are not known. -/
 abbrev Rests := Std.HashMap Name (Except String (Array Name))
-abbrev RestsM := ReaderT (Name → Option ConstantInfo) (StateM Rests)
+abbrev RestsM := ReaderT View (StateM Rests)
 
 def joined (a b : Array Name) : Array Name := if b.all a.contains then a else ((a ++ b.filter (!a.contains ·)).qsort Name.quickLt)
 
 /-- The axioms that a constant rests on, itself if it is one. What is needed and absent is refused: so is a literal where one of the
 constants is missing that the kernel unfolds it to. -/
 partial def axiomsOf (c : Name) : ExceptT String RestsM (Array Name) := ExceptT.mk do
-  if let some known := (← getThe Rests)[c]? then return known
+  if let some known := (← getThe Rests)[c]? <|> (← read).knownAxioms c then return known
   modifyThe Rests (·.insert c (.error s!"{c} rests on itself"))
   let made ← (do
-    let some info := (← read) c | throw s!"{c} is not known"
+    let some info := (← read).find c | throw s!"{c} is not known"
+    if info matches .axiomInfo _ && !(← read).declaredAs c matches some .axiom then throw s!"the body of {c} is hidden here"
     if info.isUnsafe || info.isPartial then throw s!"{c} is unsafe or partial"
     let mut all := if info matches .axiomInfo _ then #[c] else #[]
     match info with
     | .ctorInfo v => all ← axiomsOf v.induct
-    | _ => for name in (← below (← read) info) do unless name == c do all := joined all (← axiomsOf name)
+    | _ => for name in (← below (← read).find info) do unless name == c do all := joined all (← axiomsOf name)
     return all : ExceptT String RestsM (Array Name)).run
   modifyThe Rests (·.insert c made)
   return made
