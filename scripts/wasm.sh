@@ -453,10 +453,13 @@ makePackage() {
 	git -C "$tree" rev-parse HEAD >"$support/commit"
 	du -sh "$folder"
 }
-# no release may hold a file with one of these; this script itself names them
+# the public machines that built what others give: their folders are nobody's
+PUBLIC_BUILDERS='/Users/(runner|brew)'
+# what no release may hold, with its file; this script itself names it
 somethingPrivate() { # <folder>
 	find "$1" -type f ! -path '*/lib/wean/scripts/wasm.sh' -print0 |
-		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -laE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" || true
+		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -HoaE -e '/Users/[A-Za-z0-9._-]+' -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" |
+		grep -vE ":$PUBLIC_BUILDERS\$" | sort -u || true
 }
 releaseNotes() { # <release> <archive>
 	cat <<NOTES
@@ -477,7 +480,7 @@ publishPackage() {
 	name=$(packageName)
 	archive=$package/$name.tar.xz
 	found=$(somethingPrivate "$package/$name")
-	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in $found" >&2; return 1; }
+	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in it: $found" >&2; return 1; }
 	# a stock Mac unpacks no zstd
 	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$archive"
 	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$archive" | cut -c1-8)
