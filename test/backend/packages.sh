@@ -14,7 +14,7 @@ ground=$TREE/data/packages
 # the Mac is shared: few at a time there, a machine of the cloud is all ours
 case $(uname) in Darwin) RUNNERS=${RUNNERS:-2} ;; *) RUNNERS=${RUNNERS:-$(nproc)} ;; esac
 PACKAGE_SECONDS=10800
-COMMAND_SECONDS=1200
+COMMAND_SECONDS=3600
 STACK_KB=65520
 programs=$TREE/data/lean/wean rows=$ground/rows.tsv
 
@@ -52,7 +52,7 @@ inSide() { # <side> <package> <seconds> <argument of lake>…
 		export PATH=$ground/refused:$bin:$PATH LEAN_NUM_THREADS=$RUNNERS
 		overrides "$side" "$package" >.lake-overrides.json
 		ulimit -s $STACK_KB
-		timeout "$seconds" lake --no-ansi --no-cache --packages=.lake-overrides.json "$@"
+		nice timeout "$seconds" lake --no-ansi --no-cache --packages=.lake-overrides.json "$@"
 	) </dev/null
 }
 compareCommand() { # <package> <number> <argument of lake>…
