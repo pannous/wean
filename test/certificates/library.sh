@@ -21,12 +21,12 @@ die() { echo "library.sh: $*" >&2; exit 2; }
 [[ ${1:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { sed -n '2,10p' "$0" | cut -c3- >&2; exit 2; }
 number=${BASH_REMATCH[1]} parts=${BASH_REMATCH[2]}
 shift
+name=certificates-${*:+$(IFS=-; echo "$*")-}$number-of-$parts
 [ $# -eq 0 ] || MODULES=("$@")
 tree=$(cd -P "$(dirname "$0")/../.." && pwd -P); cd "$tree" || exit 2
 # where the program's sources and its lakefile are
 sources=$tree/probes/certificates
 ground=$tree/data/certificates mathlib=$tree/data/certificates/mathlib
-name=certificates-$(IFS=-; echo "${MODULES[*]}")-$number-of-$parts
 results=$tree/notes/cloud/results/$name.md
 version=$(sed 's/.*:v//' wean/lean-toolchain)
 shipped=$HOME/.elan/toolchains/leanprover--lean4---v$version/bin
