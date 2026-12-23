@@ -61,12 +61,23 @@ slot_holders() {
 			}
 		}' | sort
 }
+# the folder a process runs in, nothing if it has ended
+folder_of() { if [ -d /proc/self ]; then readlink "/proc/$1/cwd"; else lsof -a -p "$1" -d cwd -Fn | sed -n 's/^n//p'; fi 2>/dev/null; }
+# whether a heavy run of wap's goes on. One that runs in wean's folder is wean's own, this one's start perhaps, however it was
+# called; one that ended meanwhile (a fork of this shell) is none
+wap_heavy_run() {
+	local pid
+	for pid in $(ps -A -o pid=,command= | grep -E "$WAP_HEAVY_RUNS" | grep -v "$WEAN_TREE" | awk '{ print $1 }'); do
+		case $(folder_of "$pid")/ in "$WEAN_TREE"/*) ;; *) ! ps -p "$pid" >/dev/null || return 0 ;; esac
+	done
+	return 1
+}
 # whether this run may take a slot now: the oldest of the queue; one of wean's also when it let wap go first long
 # enough, but only one at a time and never beside wap's heavy runs
 slot_turn() {
 	[ "$slot_class" = wean ] || { slot_ticket_oldest "$jobs_folder"; return; }
 	{ slot_ticket_oldest "$jobs_folder" || [ $((SECONDS - queued)) -ge $WAP_FIRST_SECONDS ]; } &&
-		! ps -A -o command= | grep -v "$WEAN_TREE" | grep -qE "$WAP_HEAVY_RUNS" &&
+		! wap_heavy_run &&
 		! ps -A -o command= | grep -qE "^${SLOT_LOCK[*]} $jobs_folder/[0-9]+ .*$WEAN_TREE/"
 }
 # the command run in the slot that frees for the oldest waiter, its status; a landing run not yet the oldest tries its
