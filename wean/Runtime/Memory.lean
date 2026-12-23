@@ -22,7 +22,6 @@ open Backend.Layout
 A block of up to `mostSmall` bytes is freed into the list of its size in words of 8 bytes; a larger one has a power of
 two as its size, and its class stands before the object. The runtime's own words lie at `runtimeAt`. -/
 
-@[inline] def mostSmall : Nat := 512
 @[inline] def smallListsAt : Nat := runtimeAt
 @[inline] def largeListsAt : Nat := smallListsAt + (mostSmall / 8 + 1) * wordBytes
 @[inline] def topAt : Nat := largeListsAt + 32 * wordBytes
@@ -107,26 +106,31 @@ at the last of them, and the way there is shown. -/
 @[inline] def isTraced : Bool := false
 @[inline] def lastBeat : UInt64 := 0x10000000000
 
-/-- The room of an object of `bytes`, whose header says how it is freed; `other` and `tag` are its kind's. -/
-@[export wean_allocate]
-def allocate (bytes other tag : Address) : BaseIO Address := do
+@[inline] def countBeat : BaseIO Unit := do
   let beats := (← load64 heartbeatsAt.toUInt32) + 1
   if isTraced && beats == lastBeat then discard trap
   store64 heartbeatsAt.toUInt32 beats
-  if bytes <= mostSmall.toUInt32 then
-    let room := aligned bytes
-    let x ← takeFrom (smallList room) room
-    store x 1
-    store (x.past sizeAt) (bytes ||| other <<< 16 ||| tag <<< 24)
-    return x
+
+@[inline] def takeSmall (bytes : Address) : BaseIO Address :=
+  let room := aligned bytes
+  takeFrom (smallList room) room
+
+/-- Makes the memory at `x` an object with one owner. -/
+@[inline] def asObject (x header : Address) : BaseIO Address := do
+  store x 1
+  store (x.past sizeAt) header
+  return x
+
+/-- The room of an object of `bytes`, whose header says how it is freed; `other` and `tag` are its kind's. -/
+@[export wean_allocate]
+def allocate (bytes other tag : Address) : BaseIO Address := do
+  countBeat
+  if bytes <= mostSmall.toUInt32 then asObject (← takeSmall bytes) (header bytes other tag)
   else if bytes > largestObject.toUInt32 then trap else
     let power := 32 - leadingZeros (bytes + largeHeader.toUInt32 - 1)
     let block ← takeFrom (largeList power) (1 <<< power)
     store block power
-    let x := block.past largeHeader
-    store x 1
-    store (x.past sizeAt) (headerBytes bytes ||| other <<< 16 ||| tag <<< 24)
-    return x
+    asObject (block.past largeHeader) (header (headerBytes bytes) other tag)
 
 /-- For the search after a value that is used after it was freed: a freed object is never used again, and the first who
 counts it ends the program. -/
@@ -309,6 +313,16 @@ def newConstructor (tag fields scalarBytes : Address) : BaseIO Address := do
   let x ← allocate bytes fields tag
   if scalarBytes != 0 then store64 (x + bytes - 8) 0
   return x
+
+/-- The same for a small one whose header is known where it is made. Its last 8 bytes are zero until its fields are
+written, whether or not they are numbers; those of an object with one field reach into the header, which comes after. -/
+@[export wean_new_small]
+def newSmallConstructor (header : Address) : BaseIO Address := do
+  countBeat
+  let bytes := header &&& 0xffff
+  let x ← takeSmall bytes
+  store64 (x + bytes - 8) 0
+  asObject x header
 
 @[inline] def fieldPlace (x index : Address) : Address := (x + word index).past fieldsAt
 /-- Where a number stands behind the fields: told as if a field and a `USize` took the same room (`scalarAt` in

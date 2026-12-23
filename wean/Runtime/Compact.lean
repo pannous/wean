@@ -85,7 +85,7 @@ def newCompactor (base : UInt64) (regions : Address) (form : Form) : BaseIO Addr
 
 /-- The header of an object in the row; what may be large does not say its bytes there. -/
 @[inline] def writeHeader (place said other tag : Address) : BaseIO Unit :=
-  store (place.past sizeAt) (said ||| other <<< 16 ||| tag <<< 24)
+  store (place.past sizeAt) (header said other tag)
 @[inline] def notSaid : Address := 1
 
 /-- Remembers the object at `offset`, which ends the row, or takes it away if its equal is there: where it is. -/

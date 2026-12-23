@@ -224,8 +224,9 @@ static void* library_of(const wasm_name_t* from) {
 	size_t mark = strlen(OF_LIBRARY);
 	if (from->size <= mark || memcmp(from->data, OF_LIBRARY, mark)) return NULL;
 	char* path = strndup(from->data + mark, from->size - mark);
-	void* library = dlopen(path, RTLD_NOW);
-	if (!library) stop("a library of C is not found", dlerror());
+	// lazily: what a function calls has to be there only when that function is called
+	void* library = dlopen(path, RTLD_LAZY);
+	if (!library) stop("a library of C cannot be loaded", dlerror());
 	free(path);
 	return library;
 }

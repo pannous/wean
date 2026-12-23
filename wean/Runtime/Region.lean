@@ -47,7 +47,7 @@ says how large it is where it can, as for every constructor. -/
   let x ← load regionEndAt
   store regionEndAt (x + aligned bytes)
   store x lasting.toUInt32
-  store (x.past sizeAt) (headerBytes bytes ||| other <<< 16 ||| tag <<< 24)
+  store (x.past sizeAt) (header (headerBytes bytes) other tag)
   return x
 
 @[inline] def newLastingArray (bytes size other tag : Address) : BaseIO Address := do

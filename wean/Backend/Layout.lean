@@ -17,6 +17,11 @@ namespace Backend.Layout
 /-- Where the fields begin. -/
 @[inline] def fieldsAt : Nat := 8
 
+/-- The word behind the count. -/
+@[inline] def header (said other tag : UInt32) : UInt32 := said ||| other <<< 16 ||| tag <<< 24
+/-- The largest object whose memory comes from the list of its size. -/
+@[inline] def mostSmall : Nat := 512
+
 /-- The count of an object that lasts for the whole run. -/
 @[inline] def lasting : Nat := 0
 

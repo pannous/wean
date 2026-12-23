@@ -522,9 +522,12 @@ def setFields (place : Nat) (fields : Array Arg) : Body Code := do
     code := code ++ #[.localGet place, ← argument field, storeField at_]
   return code
 
-def allocation (info : CtorInfo) : Emitter Code :=
-  return #[constant info.cidx, constant info.size, constant (info.usize * usizeBytes + info.ssize),
-    ← runtime "lean_alloc_ctor"]
+def allocation (info : CtorInfo) : Emitter Code := do
+  let scalarBytes := info.usize * usizeBytes + info.ssize
+  let bytes := fieldsAt + info.size * wordBytes + aligned scalarBytes
+  if bytes ≤ mostSmall then
+    return #[constant (header bytes.toUInt32 info.size.toUInt32 info.cidx.toUInt32).toNat, ← runtime "wean_new_small"]
+  return #[constant info.cidx, constant info.size, constant scalarBytes, ← runtime "lean_alloc_ctor"]
 
 /-- Writes the arguments of a closure's call and calls it. -/
 def application (f : VarId) (given : Array Arg) : Body Code := do
