@@ -167,8 +167,8 @@ makeSeed() {
 	cat "$LOCK"
 }
 # a program that can be called: the host with the program's code, and the program's own place as its name
-launcher() { # <program.cwasm> <program>
-	printf '#!/bin/sh\nexec %s %q %q "$@"\n' "$(runs)" "$1" "$2" >"$2"
+launcher() { # <program.cwasm> <program> [<line before>]
+	printf '#!/bin/sh\n%sexec %s %q %q "$@"\n' "${3:+$3$'\n'}" "$(runs)" "$1" "$2" >"$2"
 	chmod +x "$2"
 }
 runs() { printf '%q run' "$host"; [ -z "$base" ] || printf ' --on %q' "$base"; }
@@ -316,7 +316,14 @@ ownCommand() { # <file of wean> <name> [<function>]
 }
 place() { # <program> <name>
 	mv "$made/$1.cwasm" "$home/bin/$2.cwasm"
-	launcher "$home/bin/$2.cwasm" "$home/bin/$2"
+	launcher "$home/bin/$2.cwasm" "$home/bin/$2" "$(identityFor "$2")"
+}
+# lake makes again what another Lean has made, and asks for the name of its commit. Of wean that alone says nothing: it has the stamp of
+# its library too, the first text of the index, behind the eight bytes of its length
+identityFor() { # <program>
+	[ "$1" = lake ] || return 0
+	local size; size=$(od -An -tu8 -N8 "$home/$LIBRARY_INDEX" | tr -d ' ')
+	printf 'export LEAN_GITHASH="${LEAN_GITHASH:-%s-wean-%s}"' "$("$home/bin/wean" --githash)" "$(tail -c +9 "$home/$LIBRARY_INDEX" | head -c "$size")"
 }
 # what lake calls for a compiler and linker of C. A note (wean/Runtime/Note.lean) stands for the C of a module, and compiled it is
 # still that note, an archive or a library is the rows of all its notes; a program is made by the backend from the modules that the rows name, the
@@ -442,7 +449,7 @@ link() {
 package=$tree/data/lean/package
 packageName() { echo "wean-$version-$(uname | sed 's/Darwin/macos/;s/Linux/linux/')-$(uname -m)"; }
 movableLauncher() { # <file> <host from there> <name of the program there>
-	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s" run --on "$here/wean.cwasm" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$3" "$3" >"$1"
+	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\n%s\nexec "$here/%s" run --on "$here/wean.cwasm" "$here/%s.cwasm" "$here/%s" "$@"\n' "$(identityFor "$3")" "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
 }
 makePackage() {
