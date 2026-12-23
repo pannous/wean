@@ -1,0 +1,5 @@
+name = "certificates"
+defaultTargets = ["Certificates"]
+
+[[lean_lib]]
+name = "Certificates"

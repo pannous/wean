@@ -1,0 +1,7 @@
+test/statements.lean:174:4: error: stuck at solving universe constraint
+  1 =?= imax ?u.21 ?u.22
+while trying to unify
+  (x : ?m.42 c) → ?m.43 c x : Sort (imax ?u.21 ?u.22)
+with
+  (x : ?m.42 c) → ?m.43 c x : Sort (imax ?u.21 ?u.22)
+test/statements.lean:181:0: error: elaboration function for `«command#vectors»` has not been implemented

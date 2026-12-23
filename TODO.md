@@ -29,3 +29,4 @@
 - TODO the start of a program that imports Lean takes 0.14 s, Lean's own 0.02 s: what the initializers compute, and wasmtime's 118000 exports  
 - TODO `meta initialize` in a module that itself starts runs at the start of the program; in Lean's C only when the compiler loads the module  
 - TODO `interpreter.prefer_native` is declared by `Runtime.Interpreter…initFn`, in Lean by `[anonymous]`  
+- TODO `compile/rbmap_library` and `compile_bench/rbmap_library` are both compiled to `program_rbmap_library`: two runners at once may overwrite each other's program  
