@@ -14,4 +14,4 @@ Lean 4.34.1 computes `Nat.add` and its like by name and accepts files that defin
 - **A** Lean's verdict, with a loud warning line for each such constant that is not the real one (what wean does until decided)  
 - **B, recommended** (also wap-supervisor's wish): refuse it, listed as the one known difference from Lean  
 
-- **Delete my trial copies of the download?** The folders `try`, `fetched`, `fresh`, `release` and `download-*` in `/private/tmp/claude-501/-Users-me-dev-angles-wean/2bf3f7f4-a769-433c-95bd-79a4e7778b8a/scratchpad` hold unpacked packages and a second tree, all made again by a script or a download. Recommended: yes.  
+- **Delete my trial copies of the download?** The folders `try`, `fetched`, `fresh`, `release` and `download-*` in `/private/tmp/claude-501/-Users-me-dev-angles-wean/2bf3f7f4-a769-433c-95bd-79a4e7778b8a/scratchpad` hold unpacked packages and a second tree, all made again by a script or a download. The speed worker's old builds, about 17 GB, belong to it: `/Users/me/dev/angles/wean/data/lean/shared`, `/Users/me/dev/angles/wean/data/lean/self/link` (but for `design.md`) and `w` in the same scratchpad. Recommended: yes.  
