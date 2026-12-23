@@ -19,16 +19,18 @@ inductive Step where
   | stuck (left right : Term)
   deriving Inhabited
 
-/-- A call the checker makes of itself, counted. -/
+/-- A step, Lean's kernel's heartbeat: a type asked for, a head to be reduced, two terms to be compared. What is known already
+counts too (`check_system` in lean/src/kernel/type_checker.cpp). -/
+def beat (steps := 1) : KernelM Unit := do
+  let made := (← get).findings.steps + steps
+  if let some why := (← read).ends? made then giveUp why
+  modify fun state => { state with findings := { state.findings with steps := made } }
+
+/-- A call the checker makes of itself. -/
 @[inline] def deeper (call : KernelM α) : KernelM α := do
-  let { checker, findings, .. } ← get
-  let { depth, scope, .. } := checker
-  let outside ← read
-  if depth ≥ outside.deepest then giveUp .depth
-  if let some why := outside.ends? findings.steps then giveUp why
-  modify fun state => { state with
-    checker := { state.checker with depth := depth + 1 }
-    findings := { state.findings with steps := state.findings.steps + 1 } }
+  let { depth, scope, .. } := (← get).checker
+  if depth ≥ (← read).deepest then giveUp .depth
+  modifyChecker ({ · with depth := depth + 1 })
   let made ← call
   modifyChecker ({ · with depth, scope })
   return made
@@ -61,8 +63,8 @@ inductive HeadStep where
   /-- It is stuck. -/
   | none
   | moved (next : Term)
-  /-- A lambda applied, its arguments filled in. -/
-  | filled (next : Term)
+  /-- A lambda applied, its arguments filled in, `steps` of Lean's kernel later. -/
+  | filled (next : Term) (steps : Nat := 0)
   deriving Inhabited
 
 def HeadStep.ofOption : Option Term → HeadStep
@@ -99,8 +101,15 @@ def filledOrApplied (function : Term) (items : Array Term) : KernelM Term := do
     taken := taken + 1
   applied (← filled body items 0 taken) items taken
 
-/-- The head's definition unfolded. -/
-def unfolded? (term : Term) : KernelM (Option Term) := do
+/-- The two steps Lean's kernel takes to a lambda applied, where this one fills it in at once: to the application, to its head. -/
+def stepsToLambda := 2
+
+/-- What a definition or a rule of a recursor stands for, applied to the items, and the steps of Lean's kernel to there. -/
+def putInPlace (value : Term) (items : Array Term) : KernelM (Term × Nat) :=
+  return (← filledOrApplied value items, if value.isLambda && !items.isEmpty then stepsToLambda else 0)
+
+/-- The head's definition unfolded, and the steps of Lean's kernel to there. -/
+def unfolded? (term : Term) : KernelM (Option (Term × Nat)) := do
   let some (constant, _) ← unfoldable? term | return none
   let head := term.head
   let .constant _ levels := head.form | return none
@@ -111,7 +120,7 @@ def unfolded? (term : Term) : KernelM (Option Term) := do
       let made ← constant.withLevels (← valueOf constant) levels
       modifyFindings fun findings => { findings with unfolded := findings.unfolded.add (head, made) }
       pure made
-  filledOrApplied value term.arguments
+  putInPlace value term.arguments
 
 /-- A lambda applied, reduced where that only drops arguments or picks one. -/
 def betaIfCheap (term : Term) : KernelM Term := do
@@ -156,6 +165,7 @@ partial def infer (term : Term) : KernelM Term := typeOf term false
 partial def typeOf (term : Term) (checking : Bool) : KernelM Term := do
   if term.loose > 0 then
     refuse "type checker does not support loose bound variables, replace them with free variables before invoking it"
+  beat
   let { inferred, checked, .. } := (← get).findings
   if let some known := (if checking then checked else inferred).value? term then return known
   let type ← deeper (typeByForm term checking)
@@ -290,20 +300,27 @@ partial def projectionType (term : Term) (name : Name) (field : Nat) (value : Te
 
 /-- The head reduced without unfolding definitions; what a `cheap` projection projects is not unfolded either.
 `filled`: the term is a lambda applied whose arguments are filled in. What begins with a constant is remembered only then:
-Lean's `whnf_core` knows the lambda applied, but reduces each recursor anew, and each time counts as an unfolding. -/
-partial def whnfCore (term : Term) (cheap := false) (filled := false) : KernelM Term := do
+Lean's `whnf_core` knows the lambda applied, but reduces each recursor anew, and each time counts as an unfolding. It gives the
+steps Lean's kernel takes from the lambda to here, which what is known saves. -/
+partial def whnfCore (term : Term) (cheap := false) (filled : Option Nat := none) : KernelM Term := do
+  beat
   match term.form with
   | .marked _ inner => whnfCore inner cheap filled
-  | .free _ => if (← localOf term).value.isSome then remembered else return term
+  | .free _ => if (← localOf term).value.isSome then remembered else asItIs
   | .letIn .. | .projection .. => remembered
-  | .apply .. => if filled || !term.head.isConstant then remembered else further
-  | _ => return term
+  | .apply .. => if filled.isSome || !term.head.isConstant then remembered else further
+  | _ => asItIs
 where
+  stepsToHere : KernelM Unit := do if let some steps := filled then unless steps == 0 do beat steps
+  asItIs : KernelM Term := do
+    stepsToHere
+    return term
   further : KernelM Term := deeper do
+    stepsToHere
     match ← headStep term cheap with
     | .none => return term
     | .moved next => whnfCore next cheap
-    | .filled next => whnfCore next cheap (filled := true)
+    | .filled next steps => whnfCore next cheap (filled := some steps)
   remembered : KernelM Term := do
     if let some known := (← get).findings.heads.value? term then return known.inDressOf term
     let normal ← further
@@ -322,9 +339,9 @@ partial def headStep (term : Term) (cheap : Bool) : KernelM HeadStep := do
     let items := term.arguments
     if head.isLambda then return .filled (← filledOrApplied head items)
     if head != term.head then return .moved (← applied head items)
-    let some made ← recursionStep head items | return .none
+    let some (made, steps) ← recursionStep head items | return .none
     recordUnfolding head
-    return .filled made
+    return .filled made steps
 
 /-- The field of a structure's constructor applied, none if the term is no such thing. -/
 partial def fieldOf? (term : Term) (family : Name) (field : Nat) : KernelM (Option Term) := do
@@ -337,7 +354,7 @@ partial def fieldOf? (term : Term) (family : Name) (field : Nat) : KernelM (Opti
   return made.arguments[constructor.parameters + field]?
 
 /-- A quotient's or an inductive type's recursor one step on. -/
-partial def recursionStep (head : Term) (items : Array Term) : KernelM (Option Term) := do
+partial def recursionStep (head : Term) (items : Array Term) : KernelM (Option (Term × Nat)) := do
   let .constant name levels := head.form | return none
   let { hasQuotients, .. } ← get
   if hasQuotients && name == `Quot.lift then return ← quotientStep items 5
@@ -347,16 +364,16 @@ partial def recursionStep (head : Term) (items : Array Term) : KernelM (Option T
   recursorStep constant levels recursor items
 
 /-- `major`: the place of the quotient's value among the arguments. -/
-partial def quotientStep (items : Array Term) (major : Nat) : KernelM (Option Term) := do
+partial def quotientStep (items : Array Term) (major : Nat) : KernelM (Option (Term × Nat)) := do
   let functionPlace := 3
   let some value := items[major]? | return none
   let made ← whnf value
   let .apply _ represented := made.form | return none
   unless made.head.isConstantNamed `Quot.mk && made.argumentCount == 3 do return none
-  applied (← apply items[functionPlace]! represented) items (major + 1)
+  return some (← applied (← apply items[functionPlace]! represented) items (major + 1), 0)
 
 partial def recursorStep (constant : Constant) (levels : List Level) (recursor : Recursor) (items : Array Term) :
-    KernelM (Option Term) := do
+    KernelM (Option (Term × Nat)) := do
   let some major := items[recursor.majorPlace]? | return none
   let major ← if recursor.byTypeAlone then constructorByType major recursor else pure major
   let major ← whnf major
@@ -371,7 +388,7 @@ partial def recursorStep (constant : Constant) (levels : List Level) (recursor :
   let value ← constant.withLevels rule.value levels
   let before := items.extract 0 (recursor.parameters + recursor.motives + recursor.minors)
   let fields := given.extract (given.size - rule.fields) given.size
-  filledOrApplied value (before ++ fields ++ items.extract (recursor.majorPlace + 1) items.size)
+  putInPlace value (before ++ fields ++ items.extract (recursor.majorPlace + 1) items.size)
 
 /-- For a type with one possible value, equality above all: the constructor by the type alone, if the types agree. -/
 partial def constructorByType (term : Term) (recursor : Recursor) : KernelM Term := do
@@ -406,8 +423,8 @@ partial def whnf (term : Term) : KernelM Term := do
     if let some computed ← computed? normal then
       normal := computed
       break
-    let some next ← unfolded? normal | break
-    normal ← whnfCore next (filled := normal.isApply)
+    let some (next, steps) ← unfolded? normal | break
+    normal ← whnfCore next (filled := if normal.isApply then some steps else none)
   let made := normal
   modifyFindings fun findings => { findings with normals := findings.normals.add (term, made) }
   return made
@@ -442,6 +459,7 @@ partial def isSame (left right : Term) : KernelM Bool := do
   return same
 
 partial def isSameCore (left right : Term) : KernelM Bool := do
+  beat
   if left == right then return true
   deeper (compared left right)
 
@@ -533,8 +551,8 @@ partial def projectionReduced? (term : Term) : KernelM (Option Term) := do
 /-- One definition unfolded, that of the greater height. -/
 partial def unfoldingStep (left right : Term) : KernelM Step := do
   let unfolded (term : Term) : KernelM Term := do
-    let some value ← unfolded? term | return term
-    whnfCore value (cheap := true) (filled := term.isApply)
+    let some (value, steps) ← unfolded? term | return term
+    whnfCore value (cheap := true) (filled := if term.isApply then some steps else none)
   let (newLeft, newRight) ← match ← unfoldable? left, ← unfoldable? right with
     | none, none => return .stuck left right
     | some _, none =>

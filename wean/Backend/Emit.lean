@@ -254,7 +254,7 @@ def elementOf (part : Part) : Emitter Nat := do
   if let some place := (← get).elementIndex[part]? then return place
   let index ← partIndexOf part
   modifyGet fun state =>
-    let place := state.elements.size
+    let place := firstElement + state.elements.size
     (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert part place })
 
 /-! ## Static data -/

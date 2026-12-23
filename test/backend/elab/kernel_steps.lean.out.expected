@@ -1,0 +1,4 @@
+fib 10, 869 steps: false
+fib 10, 870 steps: true
+fib 100, 7349 steps: false
+fib 100, 7350 steps: true

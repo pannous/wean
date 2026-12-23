@@ -13,7 +13,7 @@ set -uo pipefail
 TREE=$(cd "$(dirname "$0")/../.." && pwd)
 SECONDS_EACH=${SECONDS_EACH:-20}
 # the Mac is shared: one at a time there, a machine of the cloud is all ours
-case $(uname) in Darwin) AT_ONCE=${AT_ONCE:-1} ;; *) AT_ONCE=${AT_ONCE:-$(nproc)} ;; esac
+case $(uname) in Darwin) RUNNERS=${RUNNERS:-1} ;; *) RUNNERS=${RUNNERS:-$(nproc)} ;; esac
 STACK_KB=65520
 # to make a program, which may hold all of Lean
 MAKING_SECONDS=600
@@ -40,7 +40,7 @@ SUITE=$TREE/lean
 copy=$made/suite
 COPIED=(tests/util.sh tests/pkg tests/lake tests/docparse tests/misc tests/misc_dir tests/server doc/examples)
 # the folders whose script is called for each of their files, and these files
-PILES='/(docparse/[^/]*\.txt|misc/[^/]*\.sh|server/[^/]*\.lean|doc/examples/[^/]*\.lean)$'
+PILES='/(tests/docparse/[^/]*\.txt|tests/misc/[^/]*\.sh|tests/server/[^/]*\.lean|doc/examples/[^/]*\.lean)$'
 isInPile() { [[ $1 =~ $PILES ]]; }
 # the script of a folder of tests, by the first of these names
 SCRIPTS=(run_test.sh test.sh)
@@ -181,5 +181,5 @@ if grep -qv '\.lean$' <<<"$files" || grep -qE "$PILES" <<<"$files"; then
 	mkdir -p "$copy"
 	(cd "$SUITE" && rsync -aR "${COPIED[@]}" "$copy/")
 fi
-xargs -P "$AT_ONCE" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
+xargs -P "$RUNNERS" -I{} bash "$0" --one {} <<<"$files" | sort >"$rows"
 summary "$rows"

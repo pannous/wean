@@ -242,10 +242,10 @@ open Lean.Kernel (Environment Exception)
 @[extern "lean_environment_quot_init"] opaque hasQuotients (env : Environment) : Bool
 @[extern "lean_environment_mark_quot_init"] opaque markQuotients (env : Environment) : Environment
 
-/-- The limits of who asks: how many objects the thread may have made in all, the depth of recursion (zero for none), and
-the token that says when to stop. -/
+/-- The limits of who asks: how many steps the check may take and how deep it may go, zero for no limit, and the
+token that says when to stop. -/
 structure Limits where
-  mostObjects : Option Nat := none
+  mostSteps : Nat := 0
   mostDepth : Nat := 0
   cancelled : Option IO.CancelToken := none
 
@@ -258,10 +258,6 @@ def depthFactor := 16
 unsafe def codeValue (α : Type) (env : Environment) (name : Name) : Except String α :=
   (elaboratorOf env).evalConst α {} name
 
-set_option compiler.extract_closed false in
-/-- The objects the thread has made up to a step. It is asked anew at each: no constant, though it seems one. -/
-@[noinline] unsafe def objectsMade (_step : Nat) : Nat := unsafeBaseIO IO.getNumHeartbeats
-
 unsafe def outsideOf (env : Environment) (limits : Limits) : Outside :=
   let outside : Outside := {
     constant? := fun name => (env.find? name).mapM fun information => (constantOf information (hasValue := false)).run {}
@@ -271,7 +267,7 @@ unsafe def outsideOf (env : Environment) (limits : Limits) : Outside :=
   { outside with
     ends? := fun step =>
       if limits.cancelled.any fun token => unsafeBaseIO token.isSet then some .interrupted
-      else if limits.mostObjects.any (objectsMade step > ·) then some .steps
+      else if limits.mostSteps != 0 && step > limits.mostSteps then some .steps
       else none
     deepest := if limits.mostDepth == 0 then outside.deepest else min outside.deepest (limits.mostDepth * depthFactor) }
 

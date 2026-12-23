@@ -78,7 +78,10 @@ structure Export where
   kind : ExportKind
   index : Nat
 
-/-- The table holds the functions of `elements` from place 0 on. The one memory is the host's, which shares it between the
+/-- Where the first function stands in the table. Place 0 is empty: it means that there is no function, and a call of it traps. -/
+def firstElement : Nat := 1
+
+/-- The table holds the functions of `elements` from `firstElement` on. The one memory is the host's, which shares it between the
 instances of the module, so the data are passive: `Instruction.copyData` brings them there. -/
 structure Module where
   types : Array FunctionType := #[]
@@ -224,12 +227,12 @@ def Module.write (module : Module) : Writer Unit := do
     for entry in module.imports do text entry.module; text entry.name; byte ExportKind.function.code; unsigned entry.type
     text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.pages
   writeSection .function <| vector module.functions (unsigned ·.type)
-  writeSection .table do unsigned 1; byte functionReference; atLeast module.elements.size
+  writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
   writeSection .global <| vector module.globals fun global => do
     byte global.type.code; byte global.mutable.toUInt8; instructions #[global.init]
   writeSection .export <| vector module.exports fun entry => do
     text entry.name; byte entry.kind.code; unsigned entry.index
-  writeSection .element do unsigned 1; unsigned 0; instructions #[.constI32 0]; vector module.elements unsigned
+  writeSection .element do unsigned 1; unsigned 0; instructions #[.constI32 firstElement.toUInt32]; vector module.elements unsigned
   writeSection .dataCount <| unsigned 1
   writeSection .code <| vector module.functions code
   writeSection .data do unsigned 1; byte 1; unsigned module.data.size; raw module.data

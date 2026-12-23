@@ -161,17 +161,18 @@ def waitFor (task use : Address) : BaseIO Unit := do
   store (later task) use
 
 /-- What a program sets for the task that runs: its streams. A new one begins with none. Its work is not the work of
-who waits for it. -/
-def withOwnState (task : Address) (act : BaseIO Address) : BaseIO Address := do
+who waits for it: its heartbeats begin at 0, unless it runs `atOnce`, as a part of the one that calls it. -/
+def withOwnState (task : Address) (atOnce : Bool) (act : BaseIO Address) : BaseIO Address := do
   let before ← load currentAt
   let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
   let heartbeats ← load64 heartbeatsAt.toUInt32
   let measured ← load measuredAt
   measure 0
   setState task 0 0 0
+  unless atOnce do store64 heartbeatsAt.toUInt32 0
   let result ← act
   measure measured
-  store64 heartbeatsAt.toUInt32 heartbeats
+  unless atOnce do store64 heartbeatsAt.toUInt32 heartbeats
   for stream in [← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2)] do
     if stream != 0 then drop stream
   setState before input output errors
@@ -210,6 +211,7 @@ partial def wake (use value canceled : Address) : BaseIO Unit := do
 partial def runUse (use : Address) : BaseIO Unit := do
   let (function, target, value) := (← functionOf use, ← targetOf use, ← load (valuePlace use))
   let kind ← tagOf use
+  let atOnce := (← load (atOncePlace use)) != 0
   release use
   if isPure kind && (← isExclusive target) && (← load (later target)) == 0 then
     drop function
@@ -218,7 +220,7 @@ partial def runUse (use : Address) : BaseIO Unit := do
     return
   store (isWaitingAt target) 0
   if kind == Use.same.code then finish target value else
-  let result ← withOwnState target do
+  let result ← withOwnState target atOnce do
     if kind == Use.run.code then runAction function
     else if isPure kind then applyOne function value
     else applyAndRun function value

@@ -1,14 +1,22 @@
 import Lean
-/-! The objects a kernel makes to check a declaration, its heartbeats: library theorems checked anew by another name. -/
+/-! The least limit of heartbeats under which a kernel accepts a declaration: the steps it counts. Library theorems checked anew by
+another name, each try in a task of its own, as a task starts at none. -/
 open Lean Meta
 
 def every := 401
+def highest := 1 <<< 24
 
-def beatsOf (env : Environment) (declaration : Declaration) : IO (Nat × Bool) := do
-  let before ← IO.getNumHeartbeats
-  let made := env.addDeclCore 0 0 declaration none
-  let isAdded := made.toOption.isSome
-  return ((← IO.getNumHeartbeats) - before, isAdded)
+def isAdded (env : Environment) (declaration : Declaration) (limit : Nat) : IO Bool :=
+  return (Task.spawn fun _ => (env.addDeclCore limit.toUSize 0 declaration none).toOption.isSome).get
+
+partial def leastBetween (accepts : Nat → IO Bool) (refused accepted : Nat) : IO Nat := do
+  if refused + 1 ≥ accepted then return accepted
+  let middle := (refused + accepted) / 2
+  if ← accepts middle then leastBetween accepts refused middle else leastBetween accepts middle accepted
+
+partial def least (accepts : Nat → IO Bool) (tried : Nat := 1) : IO Nat := do
+  if tried ≥ highest then return 0
+  if ← accepts tried then leastBetween accepts (tried / 2) tried else least accepts (tried * 2)
 
 def fib : Nat → Nat | 0 => 0 | 1 => 1 | n + 2 => fib (n + 1) + fib n
 
@@ -19,9 +27,8 @@ run_meta
     if let .thmInfo theorem_ := information then
       place := place + 1
       if place % every == 0 then
-        let (beats, isAdded) ← beatsOf env (.thmDecl { theorem_ with name := `again ++ name })
-        IO.println s!"{beats}\t{isAdded}\t{name}"
-  for (n, value) in [(100, 354224848179261915075), (10000, 100000)] do
+        IO.println s!"{← least (isAdded env (.thmDecl { theorem_ with name := `again ++ name }))}\t{name}"
+  for (n, value) in [(1, 1), (2, 1), (10, 55), (100, 354224848179261915075)] do
     let type ← mkEq (← mkAppM ``fib #[mkNatLit n]) (mkNatLit value)
-    let (beats, isAdded) ← beatsOf env (.thmDecl { name := `t, levelParams := [], type, value := ← mkEqRefl (mkNatLit value) })
-    IO.println s!"{beats}\t{isAdded}\tfib {n}"
+    let declaration := .thmDecl { name := `t, levelParams := [], type, value := ← mkEqRefl (mkNatLit value) }
+    IO.println s!"{← least (isAdded env declaration)}\tfib {n}"
