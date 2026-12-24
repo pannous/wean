@@ -7,6 +7,7 @@ QUESTIONS = {
     "type_of% @«ordered»": True,
     "type_of% @«doubles»": True,
     "(type_of% @«ordered») ∧ type_of% @«doubles»": True,
+    "∀ n m : Nat, n * n = 2 * (m * m) → n = 0": True,
     "(type_of% @«ordered») → False": False,
 }
 END = "end Wap"

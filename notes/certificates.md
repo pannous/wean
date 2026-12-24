@@ -62,10 +62,23 @@ The kernel is not changed and is told no lie. A theorem taken from a certificate
 - It is an option of the command line, off unless given: without it wean answers as Lean does, certificates or none.  
 - Only what is a proposition can come from a certificate; a definition is computed with and has to be there.  
 
+## Answers for a Wax program  
+
+```bash
+scripts/certificates.sh answer program.wax program.jsonl proof.lean   # Wax asks, wean and Lean check, wean signs
+wax verify --answers program.jsonl program.wax
+```
+
+- The questions come from Wax itself, run anew here (`--again`, so that no lemma stands in the export as an axiom because Wax has a certificate of it). A question file made elsewhere could put one law's digest over another theorem.  
+- The digest is the one of the Wax that writes it: `--wax <program>` names the Wax that is to read the answers.  
+- A proof file imports `Exported`, and `Bridge` for wap's integers as Lean's; a theorem that states the question exactly answers it, whatever its name. What no file proves is tried with Lean's tactics.  
+- The proof is checked again by each kernel in an environment that holds the export alone; nothing of the proof file runs there. Compiling the file does run its code, so one from elsewhere is read first.  
+- What a program does not define is an axiom in its export, among them `Fail : α` for every `α`, from which anything follows, and a question may name it. So each use of such an axiom has to be of a type for which a value can be built there; else the proof is refused with the place. The record names only Lean's own axioms.  
+
 ## What it does not do  
 
 A certificate answers its own statement, up to the names of variables and of definitions, not a similar one. An imported theorem is never proven again by Lean as it is. What is saved is a proof run again after a change elsewhere, the kernel's second check of a library, and the search for a statement someone has already proven under another name.  
 
 ## Checked by  
 
-`bash test/certificates/questions.sh`: a program of wap, its laws exported as open questions, answered by wean and by Lean; the true ones get a record with both checkers, the false one none.  
+`bash test/certificates/questions.sh`: a program of wap, its laws exported as open questions, answered by wean and by Lean, one of them by a proof written by hand; the true ones get a record with both checkers, the false one none, though a file proves it from `Fail`.  

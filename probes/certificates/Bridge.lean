@@ -1,8 +1,15 @@
 import Lean
 import Exported
 /-! wap's integers are Lean's: each operation of the export beside Lean's own, so that Lean's tactics read them. -/
-open Wap Lean Meta Elab Tactic
-namespace Wap.Bridge
+open Lean Meta Elab Tactic
+/-- Opens the namespace that the export's constants stand in. -/
+elab "open_exported" : command => do
+  let env ← getEnv
+  let some index := env.getModuleIdx? `Exported | throwError "no module Exported"
+  let some sum := env.header.moduleData[index]!.constNames.find? (· matches .str _ "·sum") | throwError "the export has no integers"
+  Command.elabCommand (← `(open $(mkIdent sum.getPrefix):ident))
+open_exported
+namespace Bridge
 noncomputable def toInt (x : «int») : Int := «int».rec (fun n => (n : Int)) (fun n => Int.negSucc n) x
 @[simp] theorem toInt_natural (n : Nat) : toInt (.«natural» n) = n := rfl
 @[simp] theorem toInt_negative (n : Nat) : toInt (.«negative» n) = Int.negSucc n := rfl
@@ -50,8 +57,10 @@ theorem not_above_eq (x y : «int») : («·not_above» x y = .«yes») ↔ toIn
 
 theorem below_eq (x y : «int») : («·below» x y = .«yes») ↔ toInt x < toInt y :=
   (not_above_eq _ _).trans (by rw [sum_eq]; exact Int.add_one_le_iff)
-theorem count_equals_eq (a b : Nat) : («·equals» a b = .«yes») ↔ a = b :=
-  ⟨«·count_equals_sound» a b, fun h => h ▸ «·count_equals_itself» a⟩
+theorem count_equals_eq (a b : Nat) : («·equals» a b = .«yes») ↔ a = b := by
+  induction a generalizing b with
+  | zero => cases b with | zero => exact ⟨fun _ => rfl, fun _ => rfl⟩ | succ n => exact ⟨fun h => (nomatch (show «bool».«no» = .«yes» from h)), fun h => (nomatch h)⟩
+  | succ m ih => cases b with | zero => exact ⟨fun h => (nomatch (show «bool».«no» = .«yes» from h)), fun h => (nomatch h)⟩ | succ n => exact (ih n).trans (by omega)
 theorem equal_integers_eq (x y : «int») : («·equal_integers» x y = .«yes») ↔ toInt x = toInt y := by
   have parts (z : «int») : («·ups» z : Int) - «·downs» z = toInt z := by
     cases z with
