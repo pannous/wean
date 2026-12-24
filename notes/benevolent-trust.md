@@ -1,0 +1,39 @@
+# Benevolent trust  
+
+A certificate says: this statement was checked, it need not be proven again. Whoever reads it trusts someone. How much is said openly, in three steps, and the reader chooses.  
+
+| step | who vouches | what it needs | what can go wrong |  
+|---|---|---|---|  
+| **Checked here** | nobody, the reader's own kernel | time | a fault of the kernel |  
+| **Signed by wean** | the holder of a private key, who ran wean and the official Lean | trust in that one holder | the key is stolen, or the holder errs |  
+| **Benevolent** | anyone who has the shared key and good will | trust in people | someone lies |  
+
+## The benevolent key  
+
+It is shared on purpose, and everything here holds as if all the world knew it. So its signature does not say who signed, and it does not keep a liar out. It says:  
+
+- **I ran the checkers**, and they accepted what stands here. Whoever signs without that breaks the one rule there is.  
+- **The file is whole**: damage, a mix-up or a half-written file is found.  
+
+That it can be trusted all the same does not come from the key. It comes from this: **every record can be checked again by anyone.** It names the statement by its fingerprint, the module, the axioms and the checkers with the sha256 of their files. A lie can be found by whoever looks, and one run is the proof of it.  
+
+## Rules  
+
+- **Asked for, never assumed**: without `--benevolent` only wean's signature counts.  
+- **Never mistaken**: each key has its own name, namespace and file, `<file>.sig` and `<file>.benevolent.sig`. One does not pass for the other, and the answer says which one held.  
+- **It does not climb by itself**: a record with wean's signature rests on no benevolent one. Benevolent records become wean's by being checked again here, by wean and by Lean, and signed as new ones; their old signature counts for nothing in that.  
+- **Said in the result**: what was proven with benevolent records is called that, not proven outright.  
+- **Never for falsehood's sake**: the axioms that no certificate may rest on (certificates.md) are refused at every step.  
+- **Withdrawn by content**: a record found false is withdrawn by its statement, a checker found wrong by the sha256 of its files, with all that was built on them. The shared key itself need not change: nothing rested on its secrecy.  
+
+## Use  
+
+```bash
+scripts/certificates.sh sign <file>                  # wean's private key
+scripts/certificates.sh sign --benevolent <file>     # the shared key
+scripts/certificates.sh verify <file>                # only wean's counts
+scripts/certificates.sh verify --benevolent <file>   # either counts; it says which
+bash test/certificates/signature.sh
+```
+
+The public halves of both keys are in `probes/certificates/allowed_signers`. The format of the records is in [certificates.md](certificates.md).  

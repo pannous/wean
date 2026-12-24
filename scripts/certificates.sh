@@ -1,21 +1,45 @@
 #!/usr/bin/env bash
-# certificates.sh sign <file>…     <file>.sig beside each file of records or index: wean's word that its checkers checked what stands there.
-#                                  Only for files that wean's own scripts made (test/certificates), never for one that came from elsewhere
-# certificates.sh verify <file>…   whether the signature is wean's and the file unchanged. Exit: 0 all right, 1 otherwise
-# The private key is on one Mac only and never in git; the public one is in probes/certificates/allowed_signers.
+# certificates.sh sign [--benevolent] <file>…     signs files of records or indexes that wean's own scripts made here (test/certificates),
+#                                                 never one that came from elsewhere. wean's signature goes to <file>.sig
+# certificates.sh verify [--benevolent] <file>…   says for each file whose signature holds. Without --benevolent only wean's counts.
+#                                                 Exit: 0 all right, 1 otherwise
+# Two keys, two meanings (notes/benevolent-trust.md): wean's is private, on one Mac only; the benevolent one is shared, so its signature,
+# in <file>.benevolent.sig, says that someone of good will checked, not who. The public halves are in probes/certificates/allowed_signers.
 set -euo pipefail
-KEY=$HOME/.ssh/wean_certificates
-SIGNER=wean
-NAMESPACE=wean-certificate
+WEAN=wean
+BENEVOLENT=benevolent
+KEYS=$HOME/.ssh
 signers=$(cd "$(dirname "$0")/.." && pwd)/probes/certificates/allowed_signers
+# a key, a name and a namespace each, so that neither signature passes for the other
+keyOf() { echo "$KEYS/$1_certificates"; }
+namespaceOf() { echo "$1-certificate"; }
+signatureOf() { # <file> <signer>
+	case $2 in "$WEAN") echo "$1.sig" ;; *) echo "$1.$2.sig" ;; esac
+}
+holds() { # <file> <signer>
+	local signature; signature=$(signatureOf "$1" "$2")
+	[ -f "$signature" ] && ssh-keygen -Y verify -q -f "$signers" -I "$2" -n "$(namespaceOf "$2")" -s "$signature" <"$1" 2>/dev/null
+}
 verify() { # <file>
-	ssh-keygen -Y verify -q -f "$signers" -I "$SIGNER" -n "$NAMESPACE" -s "$1.sig" <"$1" || { echo "certificates.sh: $1 has no signature of wean's, or was changed" >&2; return 1; }
+	local signer
+	for signer in "${accepted[@]}"; do
+		if holds "$1" "$signer"; then echo "$1: signed by $signer"; return; fi
+	done
+	echo "certificates.sh: $1 has no signature that counts here (${accepted[*]}), or was changed" >&2
+	if holds "$1" "$BENEVOLENT"; then echo "certificates.sh: its benevolent signature holds; --benevolent takes it" >&2; fi
+	return 1
 }
 sign() { # <file>
-	ssh-keygen -Y sign -q -f "$KEY" -n "$NAMESPACE" <"$1" >"$1.sig" && verify "$1"
+	local signature; signature=$(signatureOf "$1" "$signer")
+	ssh-keygen -Y sign -q -f "$(keyOf "$signer")" -n "$(namespaceOf "$signer")" <"$1" >"$signature.new" && mv "$signature.new" "$signature"
+	holds "$1" "$signer" || { echo "certificates.sh: the signature of $1 does not hold: the key is not the one in $signers" >&2; return 1; }
+	echo "$1: signed by $signer"
 }
 command=${1-}; shift || true
+signer=$WEAN accepted=("$WEAN")
+if [ "${1-}" = --benevolent ]; then signer=$BENEVOLENT; accepted+=("$BENEVOLENT"); shift; fi
+[ $# -gt 0 ] || command=
 case $command in
-sign | verify) for file; do "$command" "$file"; done ;;
+sign | verify) failed=0; for file; do "$command" "$file" || failed=1; done; exit $failed ;;
 *) sed -n '2,/^set /s/^# //p' "$0"; exit 2 ;;
 esac

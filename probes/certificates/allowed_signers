@@ -1,1 +1,2 @@
 wean namespaces="wean-certificate" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMQAyEvj7TeLqXBNxe37TqKhPFC1jTTNUCQ07emK4JYi
+benevolent namespaces="benevolent-certificate" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBwzk2ia6scnpeB0x4ZawSyoH5koV4CXSwdIZYGHILW4
