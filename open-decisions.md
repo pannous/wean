@@ -39,3 +39,8 @@ The cloud's boxes reach only github.com and pannous.com; Mathlib's built files l
 - Recommended: add `cache.mathlib.org` to the allowed hosts of the cloud environment "Pannous" (claude.ai/code, settings of the environment). Then the trial starts again by itself.  
 - Or a GitHub Actions workflow in pannous/wean, whose machines have an open network: a new workflow file and the repo's minutes.  
 - Or Mathlib built from its source in the cloud: no new host, but very long.  
+
+## A fault of Lean itself: report it?  
+Official Lean 4.34.1 takes its own compiled function where a file, without importing it, defines another one of the same name (`Lean.Json.isNull`). `native_decide` then proves `False`; `#print axioms` names the axiom of `native_decide`, so no proof without that axiom is touched. Six lines show it: `/Users/me/dev/angles/wean/probes/native_names/native_names.lean`. Whether it is known already was not looked up.  
+- Recommended: look for it among Lean's issues, and if it is not there, report it at github.com/leanprover/lean4 in your name, the text shown to you first.  
+- wean answers as Lean does here. Its certificates are not touched: they refuse `native_decide`.  
