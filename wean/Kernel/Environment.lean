@@ -242,10 +242,12 @@ open Lean.Kernel (Environment Exception)
 @[extern "lean_environment_quot_init"] opaque hasQuotients (env : Environment) : Bool
 @[extern "lean_environment_mark_quot_init"] opaque markQuotients (env : Environment) : Environment
 
-/-- The limits of who asks: how many steps the check may take and how deep it may go, zero for no limit, and the
-token that says when to stop. -/
+/-- The limits of who asks: how many steps the check may take with those taken before it, and how deep it may go, zero for no
+limit, and the token that says when to stop. `count` is told the steps that it took. -/
 structure Limits where
   mostSteps : Nat := 0
+  stepsBefore : Nat := 0
+  count : Nat → BaseIO Unit := fun _ => return
   mostDepth : Nat := 0
   cancelled : Option IO.CancelToken := none
 
@@ -266,7 +268,7 @@ unsafe def outsideOf (env : Environment) (limits : Limits) : Outside :=
     diagnoses := env.isDiagnosticsEnabled }
   { outside with
     isInterrupted := fun _ => limits.cancelled.any fun token => unsafeBaseIO token.isSet
-    mostSteps := if limits.mostSteps == 0 then none else some limits.mostSteps
+    mostSteps := if limits.mostSteps == 0 then none else some (limits.mostSteps - limits.stepsBefore)
     deepest := if limits.mostDepth == 0 then outside.deepest else min outside.deepest (limits.mostDepth * depthFactor) }
 
 /-- What is wrong, as Lean says it. -/
@@ -298,6 +300,11 @@ def writtenLimit : Limit → Exception
   | .interrupted => .interrupted
   | .other why => .other why
 
+/-- The answer, once its steps are counted. Not inlined, else the count may be dropped. -/
+@[noinline] unsafe def counted (limits : Limits) (steps : Nat) (answer : α) : α := unsafeBaseIO do
+  limits.count steps
+  return answer
+
 /-- The answer to a question about terms, in which the free variables of the context may occur. -/
 unsafe def answered (env : Environment) (question : List Term → KernelM α) (answer : α → WritingM β)
     (terms : List Expr := []) (context : LocalContext := {}) (declaration : Lean.Declaration := .quotDecl)
@@ -310,26 +317,27 @@ unsafe def answered (env : Environment) (question : List Term → KernelM α) (a
       | .refused why => .error <$> (writtenRefusal env declaration name why).run' writing
       | .gaveUp why => return .error (writtenLimit why)
   match whole.run (outsideOf env limits) { hasQuotients := hasQuotients env } with
-  | .ok result _ => result
-  | .error (.refused why) _ => .error (.other (toString why))
-  | .error (.gaveUp why) _ => .error (writtenLimit why)
+  | .ok result { steps, .. } => counted limits steps result
+  | .error stop { steps, .. } => counted limits steps <| .error <| match stop with
+    | .refused why => .other (toString why)
+    | .gaveUp why => writtenLimit why
 
-unsafe def isDefEq (env : Environment) (context : LocalContext) (left right : Expr) : Except Exception Bool :=
+unsafe def isDefEq (env : Environment) (context : LocalContext) (left right : Expr) (limits : Limits := {}) : Except Exception Bool :=
   let ask
     | [left, right] => isSame left right
     | _ => return false
-  answered env ask pure [left, right] context
+  answered env ask pure [left, right] context (limits := limits)
 
 /-- A question about one term. -/
-unsafe def answeredFor (env : Environment) (context : LocalContext) (term : Expr) (question : Term → KernelM Term) :
-    Except Exception Expr :=
-  answered env (fun terms => question terms.head!) written [term] context
+unsafe def answeredFor (env : Environment) (context : LocalContext) (term : Expr) (limits : Limits)
+    (question : Term → KernelM Term) : Except Exception Expr :=
+  answered env (fun terms => question terms.head!) written [term] context (limits := limits)
 
-unsafe def whnfOf (env : Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
-  answeredFor env context term whnf
+unsafe def whnfOf (env : Environment) (context : LocalContext) (term : Expr) (limits : Limits := {}) : Except Exception Expr :=
+  answeredFor env context term limits whnf
 
-unsafe def typeOfTerm (env : Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
-  answeredFor env context term (typeOf · true)
+unsafe def typeOfTerm (env : Environment) (context : LocalContext) (term : Expr) (limits : Limits := {}) : Except Exception Expr :=
+  answeredFor env context term limits (typeOf · true)
 
 /-! ### Declarations -/
 

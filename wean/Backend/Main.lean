@@ -101,8 +101,10 @@ def main (arguments : List String) : IO UInt32 := do
   let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
   let targets := if !isPlugin then [target] else if !noted.isEmpty then noted.map (·.name) else
     present.toList.filter fun module => library.all (·.modules.find? (hash module) |>.isNone)
+  -- of a module, a program starts what it does itself, not what it does for the compiler, unless it is code for the compiler
+  let isModule := !isPlugin && (← headOf (← folders.fileOf target)).isModule
   let asked ← targets.foldlM (init := {}) fun known target => do
-    withImports folders known target (starts := !isPlugin && (← headOf (← folders.fileOf target)).isModule)
+    withImports folders known target (starts := isModule)
   let imported ← if holdsAll then withImports folders asked allBuiltins else pure asked
   let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided || present.contains provided).map (·.1)
   let modules := targets ++ (if holdsAll then [allBuiltins] else []) ++ parts
@@ -110,12 +112,12 @@ def main (arguments : List String) : IO UInt32 := do
   let present := started ++ present
   let names ← importedNames folders modules.toArray (targets.toArray ++ (targets.foldl (·.erase ·) present).toArray)
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
-  -- a file that the command reads may give a name of wean's own to something else
-  let provided ← if isLibrary.isSome then withImports folders {} allBuiltins else pure (imported.erase target)
+  let provided ← if isLibrary.isSome then withImports folders {} allBuiltins else pure imported
   -- what else the command has, programs may have themselves under the same names
   let shown ← parts.foldlM (withImports folders) provided
   let { module, missing, index, dataSize } ← moduleOf names provided main
     { whole := options.contains wholeOption, unstarted := present.filter (!started.contains ·)
+      splitsPhases := isModule && (!holdsAll || library.isSome)
       foreign := valueOf? options foreignOption, library
       kind := if isPlugin then .plugin (.ofList targets) else if isLibrary.isSome then .library shown else .program }
   IO.FS.writeBinFile output module.bytes

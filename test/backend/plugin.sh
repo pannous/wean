@@ -32,6 +32,8 @@ expect "a library of another wean" "wean was made again: linking HERE/$registry 
 expect "the same library again" "$fits" "$(called wean "--plugin=$registry" Late.lean)"
 # modules by the names of wean's own: in a small program, in one on all of Lean, in a file, and of no package
 for name in small onLean; do expect "names of wean's own, $name" "$(within lean .lake/build/bin/$name)" "$(within wean .lake/build/bin/$name)"; done
+# what a program that is a module initializes at its start, and what when it loads its modules as the compiler does
+for name in phases phasesAlone; do expect "initializers of the program $name" "$(within lean lake env .lake/build/bin/$name)" "$(within wean lake env .lake/build/bin/$name)"; done
 expect "names of wean's own, in a file" "$(imported lean UseSame.lean)" "$(imported wean UseSame.lean)"
 alone() {
   within "$1" lean -R alone -o alone/Runtime/Memory.olean alone/Runtime/Memory.lean

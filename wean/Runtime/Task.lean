@@ -196,23 +196,26 @@ def waitFor (task use : Address) : BaseIO Unit := do
   store (later task) use
 
 /-- What a program sets for the task that runs: its streams. A new one begins with none. Its work is not the work of
-who waits for it: its heartbeats begin at 0, unless it runs `atOnce`, as a part of the one that calls it. -/
+who waits for it: its heartbeats, the kernel's too, begin at 0, unless it runs `atOnce`, as a part of the one that calls it. -/
 def withOwnState (task : Address) (atOnce : Bool) (act : BaseIO Address) : BaseIO Address := do
   let before ← load currentAt
   let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
-  let heartbeats ← load64 heartbeatsAt.toUInt32
+  let (heartbeats, kernelSteps) := (← load64 heartbeatsAt.toUInt32, ← load64 kernelStepsAt.toUInt32)
   let measured ← load measuredAt
   measure 0
   setState task 0 0 0
-  unless atOnce do store64 heartbeatsAt.toUInt32 0
+  unless atOnce do setWork 0 0
   let result ← act
   measure measured
-  unless atOnce do store64 heartbeatsAt.toUInt32 heartbeats
+  unless atOnce do setWork heartbeats kernelSteps
   for stream in [← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2)] do
     if stream != 0 then drop stream
   setState before input output errors
   return result
 where
+  setWork (heartbeats kernelSteps : UInt64) : BaseIO Unit := do
+    store64 heartbeatsAt.toUInt32 heartbeats
+    store64 kernelStepsAt.toUInt32 kernelSteps
   setState (task input output errors : Address) : BaseIO Unit := do
     store currentAt task
     store streamsAt input
@@ -296,7 +299,7 @@ long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def ownPlace (stack : Address) : Address := stack + word 4
 def ownWords : List Address :=
   [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUInt32,
-   heartbeatsAt.toUInt32 + word 1, measuredAt, isBusyAt]
+   heartbeatsAt.toUInt32 + word 1, kernelStepsAt.toUInt32, kernelStepsAt.toUInt32 + word 1, measuredAt, isBusyAt]
 
 /-- Enters a stack, for which nothing is kept so far. -/
 def newStack : BaseIO Address := do

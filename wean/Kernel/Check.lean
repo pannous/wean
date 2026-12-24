@@ -27,11 +27,11 @@ counts too (`check_system` in lean/src/kernel/type_checker.cpp). -/
 def beat (steps := 1) : KernelM Unit := do
   let before := (← get).steps
   let made := before + steps
+  modify ({ · with steps := made })
   if (← read).mostSteps.any (made > ·) then giveUp .steps
   -- the first step asks too
   let asked (steps : Nat) := (steps + stepsPerQuestion - 1) / stepsPerQuestion
   if asked before != asked made && (← read).isInterrupted () then giveUp .interrupted
-  modify ({ · with steps := made })
 
 /-- A call the checker makes of itself. -/
 @[inline] def deeper (call : KernelM α) : KernelM α := do
@@ -673,6 +673,7 @@ def oddSamples (name : Name) : KernelM (List (Nat × Nat)) := do
   let function ← plain name
   samples.filterM fun (left, right) => do
     newChecker
+    startSteps
     modifyChecker ({ · with computes := false })
     let computed ← operation.computed left right
     try return !(← isSame (← applied function #[← natural left, ← natural right]) computed) catch _ => return true

@@ -27,9 +27,14 @@ def objectsPerHeartbeat := 7
 @[noinline] def kernelWork {α : Type} (answer : Unit → BaseIO α) : BaseIO α :=
   countedAs (· / objectsPerHeartbeat.toUInt64) (answer ())
 
-/-- The kernel's heartbeats are its steps, others than those of who asks, which are objects made. -/
+/-- Without a limit. The kernel's heartbeats are its steps, others than those of who asks, which are objects made. A task counts them
+from one question to the next. -/
+def counting : BaseIO Kernel.Limits := do
+  let before ← load64 kernelStepsAt.toUInt32
+  return { stepsBefore := before.toNat, count := fun steps => store64 kernelStepsAt.toUInt32 (before + steps.toUInt64) }
+
 def limitsOf (mostHeartbeats deepest : USize) (cancelled : Address) : BaseIO Kernel.Limits :=
-  return { mostSteps := mostHeartbeats.toNat, mostDepth := deepest.toNat, cancelled := ← lent cancelled }
+  return { (← counting) with mostSteps := mostHeartbeats.toNat, mostDepth := deepest.toNat, cancelled := ← lent cancelled }
 
 @[export lean_add_decl]
 unsafe def add (env : Lean.Kernel.Environment) (mostHeartbeats deepest : USize) (declaration cancelled : Address) :
@@ -50,16 +55,16 @@ unsafe def elaboratorAddUnchecked (env : Lean.Environment) (declaration : Addres
   return elaboratorAdds env (← lent declaration) false
 
 @[export lean_kernel_is_def_eq]
-unsafe def isDefEq (env : Lean.Environment) (context : LocalContext) (left right : Expr) : Except Exception Bool :=
-  Kernel.isDefEq (ofElaborator env) context left right
+unsafe def isDefEq (env : Lean.Environment) (context : LocalContext) (left right : Expr) : BaseIO (Except Exception Bool) := kernelWork fun _ =>
+  return Kernel.isDefEq (ofElaborator env) context left right (← counting)
 
 @[export lean_kernel_whnf]
-unsafe def whnf (env : Lean.Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
-  Kernel.whnfOf (ofElaborator env) context term
+unsafe def whnf (env : Lean.Environment) (context : LocalContext) (term : Expr) : BaseIO (Except Exception Expr) := kernelWork fun _ =>
+  return Kernel.whnfOf (ofElaborator env) context term (← counting)
 
 @[export lean_kernel_check]
-unsafe def check (env : Lean.Environment) (context : LocalContext) (term : Expr) : Except Exception Expr :=
-  Kernel.typeOfTerm (ofElaborator env) context term
+unsafe def check (env : Lean.Environment) (context : LocalContext) (term : Expr) : BaseIO (Except Exception Expr) := kernelWork fun _ =>
+  return Kernel.typeOfTerm (ofElaborator env) context term (← counting)
 
 @[export lean_mk_cases_on]
 def casesOn (env : Lean.Kernel.Environment) (name : Address) : BaseIO (Except Exception Declaration) :=

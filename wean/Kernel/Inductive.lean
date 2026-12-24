@@ -103,7 +103,7 @@ def opened (type : Term) (given : Array Term := #[]) : KernelM Opened := do
 
 /-- Opened as far as it reduces to a function type; `compared`: the given locals have to be of the types stated. -/
 partial def openedReduced (type : Term) (given : Array Term := #[]) (compared := false) : KernelM Opened := do
-  go { result := ← whnf type }
+  go { result := ← afresh (whnf type) }
 where
   go (shape : Opened) : KernelM Opened := do
     let .binder .pi label domain body := shape.result.form | return shape
@@ -111,9 +111,9 @@ where
       | none => plainLocal domain label
       | some known =>
         if compared then
-          unless ← isSame domain (← localOf known).type do refuse "parameters of all inductive datatypes must match"
+          unless ← afresh (isSame domain (← localOf known).type) do refuse "parameters of all inductive datatypes must match"
         pure known
-    let result ← whnf (← filledWith body field)
+    let result ← afresh (whnf (← filledWith body field))
     go { locals := shape.locals.push field, domains := shape.domains.push domain, result }
 
 /-! ### The types -/
@@ -142,7 +142,7 @@ def checkedTypes (declaration : Declaration) : KernelM Block := do
     let isFirst := block.declared.isEmpty
     refuseTwice type.name
     refuseTwice (recursorName type.name)
-    discard <| check type.type declaration.levelParameters
+    discard <| afresh <| check type.type declaration.levelParameters
     let shape ← openedReduced type.type block.parameters (compared := !isFirst)
     if shape.locals.size < declaration.count then
       refuse "number of parameters mismatch in inductive datatype declaration"
@@ -179,7 +179,7 @@ def Block.occurrence? (block : Block) (term : Term) : Option Occurrence := do
 
 /-- A declared type may be what a field's function gives, never what it takes. `place` counts from 1. -/
 partial def Block.refuseNegative (block : Block) (domain : Term) (constructor : Name) (place : Nat) : KernelM Unit := do
-  let type ← whnf domain
+  let type ← afresh (whnf domain)
   unless type.names block.names do return
   let .binder .pi label domain body := type.form |
     if (block.occurrence? type).isNone then
@@ -191,15 +191,15 @@ partial def Block.refuseNegative (block : Block) (domain : Term) (constructor : 
 def Block.checkConstructor (block : Block) (constructor : StatedConstructor) (typePlace : Nat) : KernelM Unit := do
   let name := constructor.name
   refuseTwice name
-  discard <| check constructor.type block.levelParameters
+  discard <| afresh <| check constructor.type block.levelParameters
   let shape ← opened constructor.type block.parameters
   for domain in shape.domains, place in [0:shape.domains.size] do
     match block.parameters[place]? with
     | some parameter =>
-      unless ← isSame domain (← localOf parameter).type do
+      unless ← afresh (isSame domain (← localOf parameter).type) do
         refuse s!"arg #{place + 1} of '{name}' does not match inductive datatypes parameters'"
     | none =>
-      let level ← sortOf domain
+      let level ← afresh (sortOf domain)
       unless block.resultLevel.isAtLeast level || block.resultLevel.isZero do
         refuse s!"universe level of type_of(arg #{place + 1}) of '{name}' is too big for the corresponding inductive datatype"
       if block.safety != .unsafe_ then block.refuseNegative domain name (place + 1)
@@ -235,7 +235,7 @@ def Block.onlyProves (block : Block) : KernelM Bool := do
     let told := shape.result.arguments
     let mut untold := false
     for field in shape.locals.extract block.count, domain in shape.domains.extract block.count do
-      if !(← sortOf domain).isZero && !told.contains field then untold := true
+      if !(← afresh (sortOf domain)).isZero && !told.contains field then untold := true
     return untold
   | _ => return true
 
@@ -273,6 +273,8 @@ structure Case where
   recursiveFields : Array RecursiveField
   result : Occurrence
   minor : Term
+  /-- The steps that it took to find the recursive fields. -/
+  steps : Nat
 
 /-- `level`: a parameter of the recursors' own for the sort their motives give; none where they give proofs only. -/
 structure Recursors extends Block where
@@ -297,7 +299,7 @@ def addElimination (recursors : Recursors) (type : Declared) : KernelM Recursors
 
 def recursiveField? (recursors : Recursors) (field domain : Term) : KernelM (Option RecursiveField) := do
   if (recursors.occurrence? (← openedReduced domain).result).isNone then return none
-  let shape ← openedReduced (← localOf field).type
+  let shape ← openedReduced (← afresh (infer field))
   let some occurrence := recursors.occurrence? shape.result | refuse "an application of a declared type expected"
   return some { field, arguments := shape.locals, occurrence }
 
@@ -316,14 +318,16 @@ def constructed (recursors : Recursors) (constructor : Name) (fields : Array Ter
 def caseOf (recursors : Recursors) (type : StatedType) (constructor : StatedConstructor) : KernelM Case := do
   let shape ← opened constructor.type recursors.parameters
   let fields := shape.locals.extract recursors.count
+  let before := (← get).steps
   let recursiveFields ← (fields.zip (shape.domains.extract recursors.count)).filterMapM fun (field, domain) =>
     recursors.recursiveField? field domain
+  let steps := (← get).steps - before
   let some result := recursors.occurrence? shape.result | refuse "an application of a declared type expected"
   let hypotheses ← recursiveFields.mapM recursors.hypothesis
   let given ← recursors.motiveFor result (← recursors.constructed constructor.name fields)
   let minor ← plainLocal (← functionOver (fields ++ hypotheses) given)
     (withOtherStart constructor.name type.name .anonymous)
-  return { constructor := constructor.name, fields, recursiveFields, result, minor }
+  return { constructor := constructor.name, fields, recursiveFields, result, minor, steps }
 
 /-! ### The recursors -/
 
@@ -344,6 +348,8 @@ def appliedTo (recursors : Recursors) (occurrence : Occurrence) (value : Term) :
   apply (← applied (← applied recursor recursors.shared) occurrence.indices) value
 
 def ruleOf (recursors : Recursors) (case : Case) : KernelM Rule := do
+  -- Lean's kernel looks for the recursive fields again
+  beat case.steps
   let recursions ← case.recursiveFields.mapM fun { field, arguments, occurrence } => do
     bindingLocals .lambda arguments (← recursors.appliedTo occurrence (← applied field arguments))
   let value ← applied (← applied case.minor case.fields) recursions
@@ -384,8 +390,9 @@ def check (recursors : Recursors) : KernelM Unit := do
   let additions := (← get).additions
   renew additions.contains
   for type in recursors.declared, cases in recursors.cases, place in [0:recursors.cases.size] do
-    discard <| Kernel.check (← constantNamed (recursorName type.name)).type recursors.allLevelParameters
+    discard <| afresh <| Kernel.check (← constantNamed (recursorName type.name)).type recursors.allLevelParameters
     for case in cases do
+      forgetFindings
       let value ← recursors.constructed case.constructor case.fields
       let before ← recursors.appliedTo { place, indices := case.result.indices } value
       let expected ← infer before
@@ -399,10 +406,8 @@ def addPlainInductive (declaration : Declaration) : KernelM Unit := do
   refuseRepeatedLevels declaration.levelParameters
   let block ← checkedTypes declaration
   block.declareTypes
-  forgetFindings
   block.checkConstructors
   block.declareConstructors
-  forgetFindings
   let level := if ← block.onlyProves then none else some (newLevelName block.levelParameters)
   let mut recursors : Recursors := { block with level }
   for type in block.declared do
@@ -411,7 +416,6 @@ def addPlainInductive (declaration : Declaration) : KernelM Unit := do
     let cases ← type.constructors.toArray.mapM (recursors.caseOf type)
     recursors := { recursors with cases := recursors.cases.push cases }
   recursors.declare
-  forgetFindings
   recursors.check
 
 end Kernel

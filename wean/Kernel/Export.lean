@@ -126,6 +126,7 @@ def statedForm (key : String) (json : Json) : ReadM (Form Term) := do
 gives what the file states otherwise than the kernel made it, if anything. -/
 def judge (name : Name) (all : List Name) (declared : ReadM (Option String)) : ReadM String := do
   let made ← holdTerms
+  startSteps
   let verdict ←
     try
       match ← declared with

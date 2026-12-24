@@ -1018,7 +1018,7 @@ def phasesOfImport (phases : IRPhases) (imported : Lean.Import) : Option IRPhase
 
 /-- An initializer runs once, says so before it runs, and ends with the first error. -/
 def initializerOf (module : Nat) (phases : IRPhases) : Emitter Function := do
-  let { toNames := names, held, initializersIn, .. } ← read
+  let { toNames := names, held, initializersIn, atStart, .. } ← read
   let { isModule, imports, .. } := names.env.header.moduleData[module]!
   let once : Kept := { place := ← reserved Kept.bytes, type := .i32 }
   let done ← action "lean_dec_ref" #[.localGet result]
@@ -1038,6 +1038,7 @@ def initializerOf (module : Nat) (phases : IRPhases) : Emitter Function := do
   else
     for (name, initializer) in initializersIn[module]! do
       unless phases == .all || (phases == .comptime) == isMarkedMeta names.env (names.written name) do continue
+      if atStart.contains name then continue
       if initializer.isAnonymous then
         code := code ++ tried (← callOf (← calleeOf name) name #[]) ++ done
       else
@@ -1122,15 +1123,17 @@ def tableOf (rows : Array (UInt64 × Nat)) (below : Bounds → Nat) : Emitter Na
     let address := aligned state.dataEnd
     (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
 
-/-- The modules by the names that Lean gives their initializers. The start runs those of a program, so none is told; for a plugin it
-is the place in the table. -/
+/-- The modules by the names that Lean gives their initializers. For a plugin it is the place in the
+table, for a program too where the start leaves something to them; else none is told, as all has run. -/
 def modulesAsked : Emitter (Array (UInt64 × Nat)) := do
-  let { env, asked, isPlugin, .. } ← read
+  let { env, asked, isPlugin, initializersIn, atStart, .. } ← read
+  let atStart := Std.HashSet.ofArray atStart
   let mut rows := #[]
   for module in env.header.modules, index in 0...env.header.modules.size do
     unless asked.getD index false do continue
     for phases in if isPlugin then phasesOf env index else if module.irPhases == .comptime then [] else [.runtime, .comptime, .all] do
-      let place ← if isPlugin then (·.offset) <$> elementOf (.initializer index phases) else pure 0
+      let isCalled := isPlugin || phases != .runtime && initializersIn[index]!.any (!atStart.contains ·.1)
+      let place ← if isCalled then (·.offset) <$> elementOf (.initializer index phases) else pure 0
       rows := rows.push (hash (initializerName env index phases), place)
   return rows
 
@@ -1190,6 +1193,8 @@ structure Wishes where
   whole : Bool := false
   /-- The modules that are there for the compiler alone, whose initializers do not run. -/
   unstarted : NameSet := {}
+  /-- It is a `module`: what its modules initialize for the compiler (`meta initialize`) runs when the compiler loads them. -/
+  splitsPhases : Bool := false
   /-- The library with the C of its packages. -/
   foreign : Option String := none
   /-- The library that it is made on. -/
@@ -1225,12 +1230,15 @@ def programOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishe
   let initializersIn := modules.mapIdx fun index module =>
     if module.irPhases == .comptime && ofPlugin.isNone then #[] else initializersOf names index
   let isStarted (index : Nat) := ofPlugin.isNone && !isHeld index && !wishes.unstarted.contains moduleNames[index]!
+  -- a program that is code for the compiler itself starts with all
+  let isLater (name : Name) := wishes.splitsPhases && !isMarkedMeta names.env (names.written main) &&
+    isMarkedMeta names.env (names.written name)
   return { toNames := names, exports, main, foreign, library, held, asked, initializersIn
            isPlugin := ofPlugin.isSome
            elsewhere := if ofPlugin.isNone then #[] else
              moduleNames.mapIdx fun index _ => if isHeld index || asked[index]! then none else some (markOf names.env index)
            initializers := .ofList initializersIn.flatten.toList
-           atStart := (initializersIn.mapIdx fun index own => if isStarted index then own.map (·.1) else #[]).flatten }
+           atStart := (initializersIn.mapIdx fun index own => if isStarted index then own.map (·.1) |>.filter (!isLater ·) else #[]).flatten }
 
 /-- The functions of the host that the runtime declares, and those of C that nobody but a package's library can provide. -/
 def takeImports : Emitter Unit := do

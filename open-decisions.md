@@ -13,3 +13,8 @@ Not blocking: the kernel, the runtime and the backend come first and serve both.
 Lean 4.34.1 computes `Nat.add` and its like by name and accepts files that define them otherwise, so `False` can be proven there (notes.md). AGENTS.md asks for Lean's verdict.  
 - **A** Lean's verdict, with a loud warning line for each such constant that is not the real one (what wean does until decided)  
 - **B, recommended** (also wap-supervisor's wish): refuse it, listed as the one known difference from Lean  
+
+## An export file with bytes that are no text: Lean's verdict or a refusal?  
+Lean's reader puts `�` for such bytes and accepts the declaration; the kernel arena asks for a refusal (`name-invalid-byte`, `name-utf8-surrogate`, [Lean's issue 16877](https://github.com/leanprover/lean4/issues/16877)).  
+- **A, recommended** (what the kernel in Lean does): refuse the file, with the place; two known differences from Lean, both stricter  
+- **B**: read on with `�`, as Lean and the kernel in wap do  

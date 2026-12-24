@@ -195,6 +195,7 @@ def prefersCompiledOption : Name := `interpreter.prefer_native
 initialize
   registerOption prefersCompiledOption
     { name := prefersCompiledOption, defValue := true
+      declName := .anonymous
       descr := "(interpreter) whether to use precompiled code where available" }
 
 @[noinline] def Session.new (env : Environment) (options : Options) : BaseIO Session :=

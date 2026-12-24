@@ -50,6 +50,16 @@ lean_exe onLean where
   root := `OnLean
   supportInterpreter := true
 
+/-- Programs that are a `module`, on all of Lean and without it. -/
+@[default_target]
+lean_exe phases where
+  root := `Phases
+  supportInterpreter := true
+
+@[default_target]
+lean_exe phasesAlone where
+  root := `PhasesAlone
+
 lean_lib wean
 
 lean_exe taken where

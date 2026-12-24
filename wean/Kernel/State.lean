@@ -217,7 +217,7 @@ structure State where
   /-- How deep the checker has called itself. -/
   depth : Nat := 0
   findings : Findings := {}
-  /-- The steps taken since the findings were forgotten. -/
+  /-- The steps taken for the declaration under way. -/
   steps : Nat := 0
   /-- The constants unfolded so far, if `Outside.diagnoses`. -/
   unfoldings : Array Name := #[]
@@ -350,7 +350,16 @@ def refuseTwice (name : Name) : KernelM Unit := do
 def modifyChecker (change : Checker → Checker) : KernelM Unit := modify fun state =>
   { state with checker := change state.checker }
 
-def forgetFindings : KernelM Unit := modify ({ · with findings := {}, steps := 0 })
+/-- For who checks one declaration after the other: each may take as many steps as the first. -/
+def startSteps : KernelM Unit := modify ({ · with steps := 0 })
+
+def forgetFindings : KernelM Unit := modify ({ · with findings := {} })
+
+/-- A question asked of a checker that remembers nothing, as Lean's kernel asks all it has to know of an inductive type: what is known
+saves steps, and these are counted. -/
+def afresh (ask : KernelM α) : KernelM α := do
+  forgetFindings
+  ask
 
 /-- A checker that remembers nothing, for a declaration of this safety. -/
 def newChecker (safety : Safety := .safe) : KernelM Unit := do

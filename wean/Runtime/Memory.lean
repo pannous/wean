@@ -32,8 +32,10 @@ two as its size, and its class stands before the object. The runtime's own words
 @[inline] def abandonedAt : Nat := sharedAt + sharedBytes
 /-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
 @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
+/-- How many steps the kernel took: what its limit counts. 8 bytes. -/
+@[inline] def kernelStepsAt : Nat := heartbeatsAt + 8
 /-- Where the heap has to end, if something else lies above it; else zero. 8 bytes. -/
-@[inline] def ceilingAt : Nat := heartbeatsAt + 8
+@[inline] def ceilingAt : Nat := kernelStepsAt + 8
 @[inline] def sharedEnd : Nat := ceilingAt + 8
 @[inline] def largeHeader : Nat := 8
 /-- The largest object: its block is the largest power of two that an address can count. -/
