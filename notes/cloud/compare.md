@@ -115,11 +115,13 @@ bash test/backend/compare.sh lean/src/Init/Core.lean   # before `library`: 1 ali
 bash scripts/wasm.sh lake && bash test/backend/compare.sh lean/tests/pkg/homo   # before `lake` and `package`: 1 alike
 ```
 
-Before `certificates`, after wasmtime, `wasm.sh wean` and `wasm.sh lake`: the last line must be `✓ and no file`, all lines ✓:  
+Before `certificates`, after wasmtime, `wasm.sh wean` and `wasm.sh lake`: all lines up to `in the other order too` must be ✓. A ✗ below it concerns other commands of the program: put it in the report with what it says, and start the part all the same.  
 
 ```bash
 bash probes/certificates/test/run.sh
 ```
+
+Parts without Mathlib need the packages first: `bash test/backend/packages.sh`. Where the text of the run names a commit, `git checkout -q --detach <commit>` takes the place of `origin/main` for everything but this note: all parts have to be checked by the same program files.  
 
 Another answer means the box, the seed or wean differs here from the Mac: do not start the part. Push what you saw as your results file (step 4), as that is a finding of its own.  
 

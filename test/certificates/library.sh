@@ -50,7 +50,7 @@ mkdir -p "$ground/$name"
 inMathlib() { (cd "$mathlib" && PATH=$shipped:$PATH "$@"); }
 modules=
 if [[ " ${MODULES[*]} " == *" Mathlib "* ]]; then
-	[ -d "$mathlib" ] || git clone -q --depth 1 --branch "$MATHLIB_TAG" "$MATHLIB" "$mathlib" || die "Mathlib cannot be fetched"
+	[ -d "$mathlib/.git" ] || git clone -q --depth 1 --branch "$MATHLIB_TAG" "$MATHLIB" "$mathlib" || die "Mathlib cannot be fetched"
 	[ "$(git -C "$mathlib" rev-parse HEAD)" = "$MATHLIB_REVISION" ] || die "$MATHLIB_TAG is no longer $MATHLIB_REVISION"
 	[ -f "$ground/fetched" ] || { inMathlib lake exe cache get && inMathlib lake build "${PACKAGES[@]}" && touch "$ground/fetched"; } >"$ground/fetch.log" 2>&1 ||
 		{ tail -n 30 "$ground/fetch.log" >&2; die "the built modules cannot be fetched"; }

@@ -71,6 +71,22 @@ repeated() { # <part>/<parts>
 	for module in One Two Three; do [ ! -f "$folder/records/$module.records" ] || grep -qF '"name":"pick.congr_simp"' "$folder/records/$module.records" || return 1; done
 }
 
+# two modules prove the same lemma, one of them with an axiom: what each builds on it rests on the proof of its own module
+ALIKE=(Bare Resting)
+alike() { # <module>…: in this order
+	local module folder=$work/alike
+	rm -rf "$folder"
+	mkdir -p "$folder"
+	for module in "${ALIKE[@]}"; do "$oracle" -R "$here/alike" -o "$folder/$module.olean" "$here/alike/$module.lean" || return 1; done
+	LEAN_PATH=$folder write "$folder/records" --of Bare --of Resting "$@" || return 1
+	[ "$(restingOn extra "$folder/records/Bare.records")" = "" ] && [ "$(restingOn extra "$folder/records/Resting.records")" = "fromResting same" ]
+}
+restingOn() { # <axiom> <records>: the theorems that name it
+	python3 -I -c 'import json, sys
+lines = open(sys.argv[2]).read().splitlines()[:-1]
+print(*sorted(r["places"][0]["name"] for r in map(json.loads, lines) if sys.argv[1] in [a["name"] for a in r["axioms"]]))' "$@"
+}
+
 # a library that is used without its proofs
 facts() { # <folder> [<sed command>]
 	mkdir -p "$1"
@@ -126,6 +142,8 @@ check "a module with a false theorem is made" forge
 check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --runs "$certificates" --of forged forged
 check "and no file" fails test -e "$work/forged/records/forged.records"
 for part in 1/5 3/5 1/2 1/1; do check "a lemma that three modules declare is proven for each, part $part" repeated $part; done
+check "a lemma proven twice rests on what its own module says" alike Bare Resting
+check "in the other order too" alike Resting Bare
 check "a library with certificates is made" facts "$work/facts"
 check "and checked" thinned
 check "its proofs are replaced by their certificates" says "from the reader's own certificates, which nobody signed" without "$work/facts" "$work/thin/bare" --own-certificates "$work/thin/index.index"

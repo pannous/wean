@@ -89,13 +89,17 @@ structure State where
   rests : Rests := {}
   /-- of constants of other modules -/
   fact : Name → Option Fact := fun _ => none
+  /-- of the module itself: what it declares stands before what another one declares under the same name -/
+  own : Std.HashMap Name ConstantInfo := {}
 
 /-- It holds nothing of the tables, so that they have one owner and grow in place. -/
-def viewIn (env : Kernel.Environment) (fact : Name → Option Fact) : View := {
-  find := env.find?
-  declaredAs := fun c => (·.kind) <$> fact c <|> .ofConstantInfo <$> env.find? c
-  known := fun c => (·.digest) <$> fact c
-  knownAxioms := fun c => (·.axioms) <$> fact c }
+def viewIn (env : Kernel.Environment) (fact : Name → Option Fact) (own : Std.HashMap Name ConstantInfo := {}) : View :=
+  let find c := own[c]? <|> env.find? c
+  let fact c := if own.contains c then none else fact c
+  { find
+    declaredAs := fun c => (·.kind) <$> fact c <|> .ofConstantInfo <$> find c
+    known := fun c => (·.digest) <$> fact c
+    knownAxioms := fun c => (·.axioms) <$> fact c }
 
 /-- The quotient is added by the kernel, as it has to know that it is there. -/
 def lay (constants : Array ConstantInfo) (env : Kernel.Environment) : IO Kernel.Environment := do
@@ -327,10 +331,10 @@ def NATIVE_PART := "_native"
 def isNative (c : Name) : Bool := c.components.contains (.mkSimple NATIVE_PART)
 def isForbidden (c : Name) : Bool := FORBIDDEN_AXIOMS.contains c || isNative c
 
-/-- What the certificate of a theorem says, or why it has none; `proven`: the name by which its proof was checked. -/
-def certify (checker : Checker) (module : Name) (t : TheoremVal) (proven : Name := t.name) : StateT State Id (Except String Record) := fun { env, table, rests, fact } =>
-  let view := viewIn env fact
-  let (axioms, rests) := (axiomsOf proven).run.run view |>.run rests
+/-- What the certificate of a theorem says, or why it has none. -/
+def certify (checker : Checker) (module : Name) (t : TheoremVal) : StateT State Id (Except String Record) := fun { env, table, rests, fact, own } =>
+  let view := viewIn env fact own
+  let (axioms, rests) := (axiomsOf t.name).run.run view |>.run rests
   let make : ExceptT String FingerprintM Record := do
     let axioms ← axioms
     let named ← axioms.mapM fun c => return ({ name := toString c, fingerprint := toString (← constantFingerprint c) } : Axiom)
@@ -338,7 +342,7 @@ def certify (checker : Checker) (module : Name) (t : TheoremVal) (proven : Name 
     let statement ← statementFingerprint t.levelParams t.type
     return { statement := toString statement, axioms := named, checkers := #[checker], places := #[{ name := toString t.name, module := toString module }] }
   let (made, table) := (make.run.run view).run table
-  (made, { env, table, rests, fact })
+  (made, { env, table, rests, fact, own })
 
 /-- Lean writes a lemma such as `f.congr_simp` into each module that needs it, so that two that do not import one another both declare it.
 The proof here is another one than what stands under the name, and is checked by a name of its own. -/
@@ -357,16 +361,16 @@ def write (folder : FilePath) (running : Running) (states : Std.HashMap Name Dig
     IO (Kernel.Environment × Summary) := do
   let start ← IO.monoMsNow
   let mut news : Std.HashMap Name ConstantInfo := {}
-  let mut again : Std.HashMap Name TheoremVal := {}
+  let mut again := #[]
   for info in constants do
     let own? := if let .thmInfo t := info then ownProof? env m.name t else none
-    if let some own := own? then again := again.insert info.name own else news := news.insert info.name info
+    if let some own := own? then again := again.push (info.name, own) else news := news.insert info.name info
   let env ← env.replay news
   -- they may use what the module declares itself
-  let env ← again.foldM (init := env) fun env name own => given s!"the proof of {name}" (env.addDeclCore 0 0 (.thmDecl own) none)
+  let env ← again.foldlM (init := env) fun env (name, own) => given s!"the proof of {name}" (env.addDeclCore 0 0 (.thmDecl own) none)
   -- what the kernel knows by its name may come from any module before this one, also from one that it does not import
   let (kernel, _) := (assertKernel.run.run (viewIn env (factIn facts (1 <<< place - 1)))).run {}
-  let mut s : State := { env, fact := factIn facts m.below }
+  let mut s : State := { env, fact := factIn facts m.below, own := byName constants }
   IO.ofExcept (kernel.mapError fun e => IO.userError s!"{m.name}: {e}")
   let mut lines := ""
   let mut refused : Std.HashMap String Nat := {}
@@ -374,7 +378,7 @@ def write (folder : FilePath) (running : Running) (states : Std.HashMap Name Dig
   for info in constants do
     let .thmInfo t := info | continue
     theorems := theorems + 1
-    let (made, after) := (certify running.checker m.name t (again[t.name]?.elim t.name (·.name))).run s
+    let (made, after) := (certify running.checker m.name t).run s
     s := after
     match made with
     | .ok record => lines := lines ++ record.line ++ "\n"
