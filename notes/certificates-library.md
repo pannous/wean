@@ -13,7 +13,7 @@ The second one takes the packages that `test/backend/packages.sh` built. The ind
 The program is `certificates` (`probes/certificates/Main.lean`), built once by wean's lake and once by Lean's:  
 
 ```bash
-certificates find <index> --import Init "∀ a b : Nat, a + b = b + a"   # proven as Nat.add_comm, Nat.instCommutativeHAdd …
+certificates find <index> --import Init "∀ a b : Nat, a + b = b + a"   # proven as Nat.add_comm and Vector.append_reverse._proof_2
 certificates find <index> --import Init --theorem Nat.add_comm
 certificates compare <folder>…                                         # where checkers are not at one
 bash probes/certificates/test/run.sh
