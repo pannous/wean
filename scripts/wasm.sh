@@ -261,7 +261,7 @@ elaborate() { # <file.lean> <module>: into the folder of the programs
 make() { # <file.lean> [<function>]
 	local name; name=$(nameOf "$1")
 	elaborate "$1" "$name"
-	translate "«$name»" "$made/$name" "${@:2}"
+	translate "«${name}»" "$made/$name" "${@:2}"
 }
 start() { # <file.lean> <argument>…
 	local name; name=$(nameOf "$1"); shift
