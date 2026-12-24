@@ -16,6 +16,9 @@ open Certificates (Record Checker Running axiomsOf constantFingerprint statement
 namespace Certify
 
 def questionWord := "question "
+/-- The format of a record whose `question` is the digest that wap itself wrote (`wap verify --lean --questions`), over all that the question
+reaches. The records of a library have one of their own. -/
+def QUESTION_FORMAT := 2
 def heartbeats := 400000
 /-- the module that holds the export, and those that hold only what the bridge proves about it -/
 def exportModule := `Exported
@@ -39,7 +42,10 @@ def entered (records : Array Record) (new : Record) : Array Record :=
 
 def readRecords (file : System.FilePath) : IO (Array Record) := do
   unless ← file.pathExists do return #[]
-  (← IO.FS.lines file).mapM fun line => IO.ofExcept (Record.ofLine? line)
+  (← IO.FS.lines file).mapM fun line => IO.ofExcept do
+    let record : Record ← fromJson? (← Json.parse line)
+    unless record.format == QUESTION_FORMAT do throw s!"{file} has a record of format {record.format}; this writes {QUESTION_FORMAT}"
+    return record
 
 inductive Answer where
   | proved (record : Record)
@@ -108,6 +114,7 @@ def answered (base : Kernel.Environment) (checker : Checker) (exportDigest : Str
     | .error why => return .open why
     | .ok record =>
       return .proved { record with
+        format := QUESTION_FORMAT
         question? := digest, export? := exportDigest, checkers := #[checker]
         constants? := some ((constants.map wapName).toArray.qsort (· < ·)) }
   catch failure => return .open (← failure.toMessageData.toString)

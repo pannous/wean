@@ -32,7 +32,7 @@ The fingerprint's encoding is fixed byte by byte by test vectors: small statemen
 
 ## The record  
 
-`{"format": 1, "statement": <fingerprint>, "axioms": [{"name", "fingerprint"}…], "checkers": [{"name": "wean <commit>", "lean": "4.34.1", "files": [{"name": "wean.cwasm", "sha256"}, {"name": "certificates", "sha256"}]}…]}`, one line each; the axioms are all that the proof rests on, directly or not. For wap also `question`, the digest wap itself gave the statement, `export`, the sha256 of its file, and `constants`, the names it reaches.  
+`{"format": 1, "statement": <fingerprint>, "axioms": [{"name", "fingerprint"}…], "checkers": [{"name": "wean <commit>", "lean": "4.34.1", "files": [{"name": "wean.cwasm", "sha256"}, {"name": "certificates", "sha256"}]}…]}`, one line each; the axioms are all that the proof rests on, directly or not. For wap also `question`, the digest wap itself gave the statement, `export`, the sha256 of its file, and `constants`, the names it reaches; such a record has `"format": 2`: the digest covers all that the question reaches, by content.  
 
 - A proof may rest on `propext`, `Quot.sound` and `Classical.choice`, known by their fingerprints. Any other axiom is named in the record, and the certificate serves only where that axiom, by its fingerprint, stands already and the reader allows it. Never allowed: `sorryAx`, `Lean.ofReduceBool`, `Lean.ofReduceNat`, `Lean.trustCompiler` and the axioms that `native_decide` and `bv_decide` make for themselves.  
 - The axioms are those reached from the proof and from the statement, through types, values, proofs and constructors.  
