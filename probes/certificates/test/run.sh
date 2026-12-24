@@ -25,7 +25,21 @@ byLean() {
 	for module in Sha256 Fingerprint Axioms; do "$oracle" -R "$sources" -o "$work/oracle/Certificates/$module.olean" "$sources/Certificates/$module.lean" || return 1; done
 	vectors "$oracle"
 }
-write() { "$certificates" write "$@" --checker test; }
+write() { "$certificates" write "$@" --checker test --runs "$wean/wean.cwasm" --runs "$certificates"; }
+# a file of the checker becomes another one as soon as the first records are there
+changed() { # <folder>
+	local writer
+	echo one >"$work/ran"
+	"$certificates" write "$1" --checker test --runs "$work/ran" Init.Data.Nat.Lemmas &
+	writer=$!
+	while kill -0 "$writer" 2>/dev/null && [ -z "$(find "$1" -name '*.records' 2>/dev/null)" ]; do sleep 0.02; done
+	echo two >"$work/ran"
+	! wait "$writer"
+}
+named() { grep -qF "\"sha256\":\"$(shasum -a 256 "$1" | cut -d ' ' -f 1)\"" "$work/records/Init.Core.records"; }
+# records that another program wrote are not taken for this one's
+anew() { "$certificates" write "$work/anew" --checker test --runs "$work/ran" Init.Prelude && echo three >"$work/ran" && "$certificates" write "$work/anew" --checker test --runs "$work/ran" Init.Prelude && grep -qF "$(shasum -a 256 "$work/ran" | cut -d ' ' -f 1)" "$work/anew/Init.Prelude.records"; }
+none() { [ -z "$(find "$1" -name '*.records')" ]; }
 # the same records as another checker writes them
 other() { # <folder> [<sed command>]
 	mkdir -p "$1"
@@ -34,12 +48,18 @@ other() { # <folder> [<sed command>]
 forge() { "$wean/lean" -R "$here" -o "$work/forged/forged.olean" "$here/forged.lean"; }
 
 mkdir -p "$work/forged"
-rm -rf "$work"/{records,part,alike,unlike,silent,bare}
+rm -rf "$work"/{records,part,alike,unlike,silent,bare,changed,anew}
 cd "$sources" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
 check "Lean gives them the same" byLean
 check "a library is checked and written" write "$work/records" Init.Core
+check "its records name the kernel that ran by its sha256" named "$wean/wean.cwasm"
+check "and the program" named "$certificates"
+check "without such files nothing is checked" fails "$certificates" write "$work/changed" --checker test Init.Prelude
+check "a checker that changes while it runs is refused" says "changed while it ran" changed "$work/changed"
+check "and leaves no records" none "$work/changed"
+check "records of another program are made anew" anew
 check "an index is made of it" "$certificates" index "$work/index" "$work/records"
 check "a theorem is found by its name" says "And.comm" "$certificates" find "$work/index" --import Init.Core --theorem And.comm
 check "a statement is found by what it says" says "And.comm" "$certificates" find "$work/index" --import Init.Core "∀ {p q : Prop}, p ∧ q ↔ q ∧ p"
@@ -58,6 +78,6 @@ check "with the theorem" says "differs: And.comm of Init.Core" "$certificates" c
 check "a theorem that one of them left out is told" says "And.comm of Init.Core has no record of" "$certificates" compare "$work/records" "$work/silent"
 check "and a module that one of them did not check" says "differs: Init.Core was not checked by [other]" "$certificates" compare "$work/records" "$work/bare"
 check "a module with a false theorem is made" forge
-check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --of forged forged
+check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --runs "$certificates" --of forged forged
 check "and no file" fails test -e "$work/forged/records/forged.records"
 exit $failed

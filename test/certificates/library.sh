@@ -65,12 +65,14 @@ for side in wean lean; do
 	ln -sfn "$sources"/{Certificates,Certificates.lean,Main.lean,lakefile.toml,lean-toolchain} "$ground/program-$side/"
 	(cd "$ground/program-$side" && PATH=$(binOf $side):$PATH lake build) >"$ground/build-$side.log" 2>&1 || { tail -n 30 "$ground/build-$side.log" >&2; die "the program of $side was not built"; }
 done
+# the file with the kernel: wean's program runs on the one of wean, Lean's own has the kernel linked from the toolchain
+kernelOf() { case $1 in wean) echo "$(binOf wean)/wean.cwasm" ;; lean) echo "$shipped/../lib/lean/libleancpp.a" ;; esac; }
 programOf() { echo "$ground/program-$1/.lake/build/bin/certificates"; }
 
 write() { # <wean|lean> <part>/<parts> <argument>…
 	local side=$1 share=$2
 	shift 2
-	(cd "$mathlib" && PATH=$(binOf "$side"):$PATH LEAN_PATH=$modules nice "$(programOf "$side")" write "$ground/$name/$side" --checker "$(checkerOf "$side")" --part "$share" "$@")
+	(cd "$mathlib" && PATH=$(binOf "$side"):$PATH LEAN_PATH=$modules nice "$(programOf "$side")" write "$ground/$name/$side" --checker "$(checkerOf "$side")" --runs "$(kernelOf "$side")" --runs "$(programOf "$side")" --part "$share" "$@")
 }
 seconds=()
 failed=0

@@ -181,7 +181,7 @@ def certify (checker : Checker) (module : Name) (t : TheoremVal) : StateT State 
 def outOf (folder : FilePath) (module : Name) : FilePath := folder / s!"{module}.records"
 
 /-- Checks one module and writes its file, whole or not at all. -/
-def write (folder : FilePath) (checker : Checker) (states : Std.HashMap Name Digest) (m : Module) (constants : Array ConstantInfo) (s : State) : IO (State × Summary) := do
+def write (folder : FilePath) (running : Running) (states : Std.HashMap Name Digest) (m : Module) (constants : Array ConstantInfo) (s : State) : IO (State × Summary) := do
   let start ← IO.monoMsNow
   let env ← s.env.replay (constants.foldl (fun all info => all.insert info.name info) {})
   let { env := _, table, rests, kinds } := s
@@ -194,7 +194,7 @@ def write (folder : FilePath) (checker : Checker) (states : Std.HashMap Name Dig
   for info in constants do
     let .thmInfo t := info | continue
     theorems := theorems + 1
-    let (made, after) := (certify checker m.name t).run s
+    let (made, after) := (certify running.checker m.name t).run s
     s := after
     match made with
     | .ok record => lines := lines ++ record.line ++ "\n"
@@ -203,42 +203,62 @@ def write (folder : FilePath) (checker : Checker) (states : Std.HashMap Name Dig
     module := toString m.name
     state := toString m.state
     imports := m.imports.map fun i => (toString i.module, toString (states.get! i.module))
-    checker
+    checker := running.checker
     theorems
     refused := refused.toArray
     milliseconds := (← IO.monoMsNow) - start }
+  running.assertUntouched
   let file := outOf folder m.name
   let unfinished := file.addExtension "part"
   IO.FS.writeFile unfinished (lines ++ (toJson summary).compress ++ "\n")
   IO.FS.rename unfinished file
   return (s, summary)
 
-/-- One part of the modules whose names begin with one of `of`: those that have no file yet. -/
-def run (folder : FilePath) (checker : Checker) (roots of : Array Name) (part parts : Nat) : IO Unit := do
+/-- What the last line of a module's file says. -/
+def summaryOf (file : FilePath) (lines : Array String) : Except IO.Error Summary := do
+  let some last := lines.back? | throw <| .userError s!"{file} is empty"
+  (Json.parse last >>= fromJson?).mapError fun e => .userError s!"{file} is not whole: {e}"
+
+/-- Whether this module has its records already, by these very programs. -/
+def isDone (folder : FilePath) (checker : Checker) (m : Module) : IO Bool := do
+  let file := outOf folder m.name
+  unless ← file.pathExists do return false
+  match summaryOf file (← IO.FS.lines file) with
+  | .ok summary => return summary.checker == checker && summary.state == toString m.state
+  | .error _ => return false
+
+/-- One part of the modules whose names begin with one of `of`: those that have no records yet. If the checker's files are others at the
+end than at the start, none of them is left. -/
+def run (folder : FilePath) (running : Running) (roots of : Array Name) (part parts : Nat) : IO Unit := do
   let start ← IO.monoMsNow
   let seconds : IO String := return s!"{((← IO.monoMsNow) - start) / 1000} s"
   let modules ← loadAll roots
   let states : Std.HashMap Name Digest := modules.foldl (fun all m => all.insert m.name m.state) {}
   let asked := modules.filter fun m => of.isEmpty || of.any (·.isPrefixOf m.name)
   let mut mine : NameSet := {}
-  for h : i in [0:asked.size] do if i % parts == part - 1 && !(← (outOf folder asked[i].name).pathExists) then mine := mine.insert asked[i].name
+  for h : i in [0:asked.size] do if i % parts == part - 1 && !(← isDone folder running.checker asked[i]) then mine := mine.insert asked[i].name
   let open_ := opened modules mine
   -- wean holds Lean's own library in its image: it costs no memory
   let library ← getLibDir (← findSysroot)
   IO.FS.createDirAll folder
   IO.println s!"{modules.size} modules, {mine.size} of {asked.size} to check, read in {← seconds}"
-  let mut s : State := { env := (← mkEmptyEnvironment).toKernelEnv }
-  let mut passing := 0
-  for m in modules do
-    if mine.contains m.name then
-      let before := s
-      let (after, summary) ← withConstants m (stay := true) (write folder checker states m · before)
-      s := after
-      IO.println s!"{summary.module}: {summary.theorems} theorems, {summary.refused.foldl (fun n r => n + r.2) 0} refused, {summary.milliseconds} ms"
-      (← IO.getStdout).flush
-    else
-      let began ← IO.monoMsNow
-      s ← pass m (open_.contains m.name || m.files[0]!.toString.startsWith library.toString) s
-      passing := passing + (← IO.monoMsNow) - began
-  IO.println s!"done in {← seconds}, {passing / 1000} s of them for modules of others; {s.table.size} fingerprints"
+  try
+    let mut s : State := { env := (← mkEmptyEnvironment).toKernelEnv }
+    let mut passing := 0
+    for m in modules do
+      if mine.contains m.name then
+        let before := s
+        let (after, summary) ← withConstants m (stay := true) (write folder running states m · before)
+        s := after
+        IO.println s!"{summary.module}: {summary.theorems} theorems, {summary.refused.foldl (fun n r => n + r.2) 0} refused, {summary.milliseconds} ms"
+        (← IO.getStdout).flush
+      else
+        let began ← IO.monoMsNow
+        s ← pass m (open_.contains m.name || m.files[0]!.toString.startsWith library.toString) s
+        passing := passing + (← IO.monoMsNow) - began
+    IO.println s!"done in {← seconds}, {passing / 1000} s of them for modules of others; {s.table.size} fingerprints"
+  finally
+    try running.assertSame catch e =>
+      for module in mine do if ← (outOf folder module).pathExists then IO.FS.removeFile (outOf folder module)
+      throw e
 end Certificates.Library

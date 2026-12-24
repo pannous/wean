@@ -5,11 +5,13 @@ that stands there with `sorry` is tried with Lean's tactics; what they find is c
 environment that holds the export alone, and written as a record (notes/certificates.md). Records that stand in the file
 already stay; who proves a question of theirs again, as Lean does after wean, is entered as one more checker.
 
-    lean --run Certify.lean <export.lean> <name of the checker> <records.jsonl>
+    lean --run Certify.lean <export.lean> <name of the checker> <records.jsonl> <file of the checker>…
+
+The files are those that this checker consists of. Their sha256 names it in the record; if one changes meanwhile, nothing is written.
 
 Exit: 0 all questions answered, 1 some are open (named on stderr), 2 a wrong call. -/
 open Lean Meta Elab
-open Certificates (Record Checker axiomsOf constantFingerprint statementFingerprint assertKernel PLAIN_AXIOMS)
+open Certificates (Record Checker Running axiomsOf constantFingerprint statementFingerprint assertKernel PLAIN_AXIOMS)
 
 namespace Certify
 
@@ -91,7 +93,7 @@ def recordOf (kernel : Kernel.Environment) (ofExport : Name → Bool) (info : Co
     unless ofExport name || record.axioms.any fun known => PLAIN_AXIOMS.contains (name, known.fingerprint) do throw s!"it rests on {name}"
   return record
 
-def answered (base : Kernel.Environment) (checker exportDigest : String) (question : ConstantInfo) (digest : String) : CoreM Answer := do
+def answered (base : Kernel.Environment) (checker : Checker) (exportDigest : String) (question : ConstantInfo) (digest : String) : CoreM Answer := do
   let name := `Certify ++ .mkSimple digest
   try
     let proof ← (proofOf question.type).run'
@@ -106,40 +108,38 @@ def answered (base : Kernel.Environment) (checker exportDigest : String) (questi
     | .error why => return .open why
     | .ok record =>
       return .proved { record with
-        question? := digest, export? := exportDigest, checkers := #[{ name := checker }]
+        question? := digest, export? := exportDigest, checkers := #[checker]
         constants? := some ((constants.map wapName).toArray.qsort (· < ·)) }
   catch failure => return .open (← failure.toMessageData.toString)
-
-def digestOfFile (file : String) : IO String := do
-  let said ← IO.Process.run { cmd := "shasum", args := #["-a", "256", file] }
-  return (said.takeWhile (· != ' ')).toString
 
 end Certify
 
 open Certify in
 unsafe def main : List String → IO UInt32
-  | [exported, checker, file] => do
+  | exported :: checker :: file :: program@(_ :: _) => do
+    let running ← Running.start checker (program.toArray.map .mk)
     initSearchPath (← findSysroot)
     let base ← importModules #[{ module := exportModule }] {}
     enableInitializersExecution
     let env ← importModules (#[`Lean, exportModule] ++ bridgeModules |>.map ({ module := · })) {} (loadExts := true)
-    let exportDigest ← digestOfFile exported
+    let exportDigest := (← Running.digestOf exported).sha256
     let questions := env.constants.map₁.toList.filterMap fun (name, info) => if isOf env [exportModule] name then (digestOf name).map (info, ·) else none
     let mut records ← readRecords file
     let mut proved := 0
     let mut leftOpen := 0
     for (question, digest) in questions do
       let context : Core.Context := { fileName := exported, fileMap := default, maxHeartbeats := heartbeats * 1000 }
-      match (← (answered base.toKernelEnv checker exportDigest question digest).toIO context { env }).1 with
+      match (← (answered base.toKernelEnv running.checker exportDigest question digest).toIO context { env }).1 with
       | .proved record =>
         records := entered records record
         proved := proved + 1
       | .open why =>
         leftOpen := leftOpen + 1
         IO.eprintln s!"open: {digest}: {why}"
+    running.assertSame
     IO.FS.writeFile file (String.join (records.toList.map fun record => record.line ++ "\n"))
     IO.println s!"{proved} proved, {leftOpen} open"
     return if leftOpen == 0 then 0 else 1
   | _ => do
-    IO.eprintln "usage: Certify <export.lean> <name of the checker> <records.jsonl>"
+    IO.eprintln "usage: Certify <export.lean> <name of the checker> <records.jsonl> <file of the checker>…"
     return 2

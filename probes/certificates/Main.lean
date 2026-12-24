@@ -3,7 +3,9 @@ import Certificates.Search
 /-! certificates: the theorems of compiled modules as records, an index of them, and the search in it. -/
 open Lean Certificates
 
-def USAGE := "certificates write <folder> --checker <name> [--part <n>/<parts>] [--of <module>]… <module>…   records of the modules, checked by the kernel
+def USAGE := "certificates write <folder> --checker <name> [--runs <file>]… [--part <n>/<parts>] [--of <module>]… <module>…
+                                                records of the modules, checked by the kernel. `--runs` before each file that this program
+                                                consists of: records hold their sha256, and there are none if one changes meanwhile
 certificates index <index> <folder>…            one index over the records, with one entry for what several checkers say alike; exit 1 if
                                                 they are not at one. Every import has to be checked too, and be the same module
 certificates report <folder>…                   the counts of records of some modules, and why theorems have none
@@ -27,12 +29,13 @@ def partOf (text : String) : Except String (Nat × Nat) := match (text.splitOn "
 def run : List String → IO UInt32
   | "write" :: folder :: arguments => do
     let (checkers, arguments) ← IO.ofExcept (options "--checker" arguments)
+    let (files, arguments) ← IO.ofExcept (options "--runs" arguments)
     let (parts, arguments) ← IO.ofExcept (options "--part" arguments)
     let (of, roots) ← IO.ofExcept (options "--of" arguments)
     let #[checker] := checkers | throw <| .userError "one --checker names who checks"
     let (part, parts) ← IO.ofExcept (partOf (parts.back?.getD "1/1"))
     initSearchPath (← findSysroot)
-    Library.run folder { name := checker } (roots.toArray.map String.toName) (of.map String.toName) part parts
+    Library.run folder (← Running.start checker (files.map .mk)) (roots.toArray.map String.toName) (of.map String.toName) part parts
     return 0
   | "index" :: index :: folders => return if ← Search.make index folders then 0 else 1
   | "report" :: folders => do Search.report (← Search.readFolders folders).2; return 0
