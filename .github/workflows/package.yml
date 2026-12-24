@@ -79,6 +79,7 @@ jobs:
         } | tee -a "$GITHUB_OUTPUT"
 
   build:
+    name: build ${{ matrix.system }}
     needs: plan
     if: inputs.tried == ''
     strategy:
@@ -152,6 +153,7 @@ jobs:
         if-no-files-found: error
 
   trial:
+    name: trial ${{ matrix.system }} ${{ matrix.image || matrix.runner }}
     needs: [plan, build]
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.tried != '') }}
     runs-on: ${{ matrix.runner }}
