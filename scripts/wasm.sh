@@ -78,9 +78,25 @@ if [ -f "$LIBRARY_DONE" ]; then LEAN_SYSROOT=$library; else LEAN_SYSROOT=$(dirna
 export LEAN_SYSROOT
 # the oldest system of the Mac that the programs made of C run on
 OLDEST_MAC=13.0
-# and of Linux: its C library, which wasmtime's own release asks for, and the processor that host/host.c makes code for
+# and of Linux: its C library
 OLDEST_GLIBC=2.28
-OLDEST_PROCESSOR=x86-64-v2
+# the processor that host/host.c makes code for, and what wasmtime may ask of it; it notes that within the first bytes of the code
+NOTED_BYTES=65536
+case $(uname)-$(uname -m) in
+*-x86_64)
+	OLDEST_PROCESSOR='x86-64-v2 or later (since about 2009)'
+	OLDEST_PARTS=' has_cmpxchg16b has_popcnt has_sse3 has_sse41 has_sse42 has_ssse3 '
+	;;
+Darwin-arm64)
+	OLDEST_PROCESSOR='M1 or later'
+	OLDEST_PARTS=' has_lse '
+	;;
+Linux-aarch64)
+	OLDEST_PROCESSOR='armv8-a or later (all ARM processors of 64 bits, a Raspberry Pi 4 too)'
+	OLDEST_PARTS=' '
+	;;
+*) echo "wasm.sh: no processor is named for the machine code of $(uname) on $(uname -m)" >&2; exit 1 ;;
+esac
 
 # the module and the files of a program: a name of its own, for a program named init would hide Lean's Init
 givenName=
@@ -564,7 +580,9 @@ relink() { # <program>
 # A folder laid out as Lean's own; what makes programs lies below lib/wean as in this tree, so that this script serves both.
 # Nothing in it knows where it is.
 package=$tree/data/lean/package
-packageName() { echo "wean-$version-$(uname | sed 's/Darwin/macos/;s/Linux/linux/')-$(uname -m)"; }
+# Linux and the Mac have two names for the one
+processorName() { uname -m | sed s/aarch64/arm64/; }
+packageName() { echo "wean-$version-$(uname | sed 's/Darwin/macos/;s/Linux/linux/')-$(processorName)"; }
 movableLauncher() { # <file> <what makes programs, from there> <name of the program there>
 	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s/data/host/host" run --on "$here/wean.cwasm" --linker "$here/%s/scripts/wasm.sh" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
@@ -584,6 +602,18 @@ runsOnOldest() { # <program>…
 		needed=$(neededSystem "$file")
 		[ "$(printf '%s\n' "$oldest" "$needed" | sort -V | tail -n 1)" = "$oldest" ] ||
 			{ echo "wasm.sh: $file needs version $needed of the system, not only $oldest" >&2; return 1; }
+	done
+}
+# refuses machine code for a newer processor; wasmtime notes at its beginning what parts it asks for
+runsOnOldestProcessor() { # <program.cwasm>…
+	local file parts part
+	for file in "$@"; do
+		# each part's name, and behind it whether it is asked for
+		parts=$(head -c "$NOTED_BYTES" "$file" | LC_ALL=C grep -aoE $'has_[a-z0-9_]+\x02[\x01]?' | tr '\001\002' '+ ') ||
+			{ echo "wasm.sh: $file does not note what it asks of the processor" >&2; return 1; }
+		for part in $(sed -n 's/ +$//p' <<<"$parts"); do
+			[[ $OLDEST_PARTS == *" $part "* ]] || { echo "wasm.sh: $file asks for $part, which not every processor of $OLDEST_PROCESSOR has" >&2; return 1; }
+		done
 	done
 }
 # with the whole times of the files, by which the library's image knows them; the Mac's own rsync cuts them to seconds
@@ -638,6 +668,7 @@ makePackage() {
 		;;
 	esac
 	runsOnOldest "$support/data/host/host" "$support/data/host/lib/libwasmtime.$SHARED" "$folder"/bin/{cadical,leantar} || return 1
+	runsOnOldestProcessor "$folder"/bin/*.cwasm "$support/data/lean/seed/bin/backend.cwasm" || return 1
 	cp "$tree"/{LICENSE,LICENSE-APACHE,NOTICE} "$folder"
 	mkdir "$folder/licenses"
 	cp "$engine/LICENSE" "$folder/licenses/wasmtime"
@@ -657,13 +688,13 @@ systemName() {
 	case $(uname)-$(uname -m) in
 	Darwin-arm64) echo "Macs with Apple chips" ;;
 	Darwin-x86_64) echo "Macs with Intel processors" ;;
-	*) echo "$(uname) on $(uname -m)" ;;
+	*) echo "$(uname) on $(processorName)" ;;
 	esac
 }
 systemNotes() {
 	case $(uname) in
 	Darwin) echo "It needs macOS $OLDEST_MAC or later. The programs are not signed by Apple: fetched by \`curl\` they run, fetched by a browser macOS may refuse them." ;;
-	*) echo "It needs glibc $OLDEST_GLIBC or later (Debian 10, Ubuntu 18.10, RHEL 8) and a processor of $OLDEST_PROCESSOR or later (since about 2009)." ;;
+	*) echo "It needs glibc $OLDEST_GLIBC or later (Debian 10, Ubuntu 18.10, RHEL 8) and a processor of $OLDEST_PROCESSOR." ;;
 	esac
 }
 releaseNotes() { # <release> <archive> [<index>]
