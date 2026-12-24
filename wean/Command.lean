@@ -209,21 +209,25 @@ def Asked.useCertificates (asked : Asked) : IO Unit := do
   if asked.options.isRun || asked.files.size != 1 then
     throw (.userError "certificates are for one file that is read, not for --run, --stdin or --server")
   let given? ← asked.certificates.mapM (Certificates.Given.ofPath ·)
-  let artifacts ← asked.setup.mapM fun setup => return (← Lean.ModuleSetup.load setup).importArts
+  let setup? ← asked.setup.mapM (Lean.ModuleSetup.load ·)
+  let file := asked.files[0]!
+  let imports := (setup?.bind (·.imports?)).getD (← Lean.parseImports' (← IO.FS.readFile file) file).imports
   -- one file holds all that the command runs, the kernel and what calls it
   let writer? ← asked.certificatesToWrite.mapM fun _ => return ← Certificates.Running.start s!"wean {← ownStamp}" #[(← IO.appPath).addExtension "cwasm"]
-  Certificates.settings.set { given?, allowed := asked.allowed, writer?, artifacts := artifacts.getD {} }
+  Certificates.settings.set { given?, allowed := asked.allowed, writer?, imports, artifacts := (setup?.map (·.importArts)).getD {} }
 
 /-- Adds the records of what this run has proven to the file, those that are not in it. -/
 def writeCertificates (file : System.FilePath) : IO Unit := do
   let some writer := (← Certificates.settings.get).writer? | return
-  if ← Certificates.isUnchecked.get then
-    complain "wean: no certificates written: debug.skipKernelTC kept the kernel from checking"
-    return
+  let found ← match ← (Certificates.newRecords writer.checker).toBaseIO with
+    | .ok found => pure found
+    | .error fault =>
+      complain s!"wean: no certificates written, the kernel refuses the file: {fault}"
+      return
   let there ← if ← file.pathExists then Certificates.Given.ofPath file else pure #[]
   let mut written : Std.HashSet String := {}
   let mut records := #[]
-  for (name, result) in ← Certificates.newRecords writer.checker do
+  for (name, result) in found do
     match result with
     | .error reason => complain s!"wean: no certificate of {name}: {reason}"
     | .ok record =>
@@ -231,7 +235,7 @@ def writeCertificates (file : System.FilePath) : IO Unit := do
       if isThere || written.contains record.statement then continue
       written := written.insert record.statement
       records := records.push record
-  writer.assertSame
+  writer.assertStill
   let text := String.join (records.toList.map (·.line ++ "\n"))
   (← IO.FS.Handle.mk file .append).putStr text
   complain s!"wean: {records.size} certificates written to {file}"

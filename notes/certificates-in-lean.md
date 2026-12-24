@@ -47,6 +47,24 @@ A file with the `module` header sees other modules without their hidden bodies. 
 
 ## Writing  
 
-After the last declaration each theorem in the environment that the kernel checked, but Lean's internal ones, gets a record with the axioms that `#print axioms` finds. Examples are recorded when their command ends, for they are then forgotten. Nothing is written if the file has an error, if `debug.skipKernelTC` was set, or if a constant that the kernel knows by name is not Lean's. A proof built on certificates takes over their axioms and names them in `uses`; one that itself came from a certificate gets no second record.  
+A file's own elaborators can put a constant into its environment that no kernel has seen (`addDeclCore` with `doCheck := false`, `debug.skipKernelTC` for a moment). So the environment proves nothing. When the file is read, its imports, as its header names them, are loaded once more, apart from it, and the kernel checks all of the file's own constants on them (`Kernel.Environment.replay` in `Lean/Replay.lean`). What it then has as a theorem, but Lean's internal ones, gets a record, with the statement that it accepted and the axioms reached from there (`Library.certify`). If it refuses one constant, there are no records of the file, and it says which. Examples are kept when their command ends, for they are then forgotten; each is checked on the file's constants, as a theorem, and one that is refused has no record alone.  
 
-The checker is `wean <stamp>`, the stamp of the library that this wean was built with, by which `lake` knows it too. Its file is `wean.cwasm`, which holds the kernel and all else that the command runs; its sha256 is taken before the file is read and again before the records are written, and if it differs there are none. The record names the theorem and its module as its place. What the file imports was checked by whoever made these modules; the record vouches for the file's own proofs.  
+Nothing is written either if the file has an error, or if a constant that the kernel knows by name is not Lean's. A proof built on certificates takes over their axioms and names them in `uses`; one that itself came from a certificate gets no second record.  
+
+**The imports are taken as they are**: a module file with an unchecked theorem makes false records of the files that import it. So the records of a run are the reader's own, for the next run on the same machine. They are never signed and never passed on. Records for others come from the program `certificates` (`probes/certificates/Main.lean`), which replays every module down to the first.  
+
+The checker is `wean <stamp>`, the stamp of the library that this wean was built with, by which `lake` knows it too. Its file is `wean.cwasm`, which holds the kernel and all else that the command runs. Its sha256 is taken before the file is read. Before the records are written its size, date and inode are compared, and only if one differs the sha256 is taken again; if that differs too there are no records. The record names the theorem and its module as its place.  
+
+## What it saves  
+
+CPU seconds:  
+
+| file | without | writing | reading |  
+|---|---|---|---|  
+| `tests/elab/grind_omega_tests` | 7.5 | 16.6 | 0.4 |  
+| `tests/elab_bench/cbv_aes` | 6.3 | 13.5 | 1.9 |  
+| `src/Init/Data/List/Lemmas` | 8.7 | 13.9 | 3.2 |  
+| `src/Init/Data/BitVec/Lemmas` | 24.3 | 45.9 | 5.6 |  
+| `src/Std/Data/DHashMap/Internal/WF` | 3.6 | 8.1 | 1.5 |  
+
+Much where proofs are heavy: a file is read in two fifths to a twentieth of the time, whether it is the file that was certified or one whose imports have changed. Little for a whole package: the 192 modules of Batteries take 134 s in place of 152 s, for most of that time goes into starting, imports and definitions. Writing costs the kernel's second check of the file and the sha256 of `wean.cwasm`, 2 s. An error after a proof was taken costs the reading with certificates on top of the reading without: 12 to 13 s in place of 10.5 to 11.5 s for a file with 271 taken proofs.  

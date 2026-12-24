@@ -3,6 +3,7 @@ import Lean.Elab.Print
 import Lean.OriginalConstKind
 import Lean.Util.CollectAxioms
 import Certificates.Given
+import Certificates.Library
 
 /-!
 Lean's elaborator with certificates (notes/certificates-in-lean.md). Lean's own modules stay as they are: what is here
@@ -19,6 +20,8 @@ structure Settings where
   allowed : List Name := []
   /-- Who signs for the records of this run, if it is to write any. -/
   writer? : Option Running := none
+  /-- What the file imports, as it says itself or as lake says. -/
+  imports : Array Import := #[]
   /-- The files of the modules that lake names one by one. -/
   artifacts : NameMap ImportArtifacts := {}
   deriving Inhabited
@@ -30,18 +33,22 @@ initialize known : IO.Ref Table ← IO.mkRef {}
 initialize taken : IO.Ref (Array Name) ← IO.mkRef #[]
 /-- As the last declaration left it. -/
 initialize lastEnvironment : IO.Ref (Option Environment) ← IO.mkRef none
-initialize examples : IO.Ref (Array (Name × Except String Record)) ← IO.mkRef #[]
-/-- Whether the kernel was told to check nothing. -/
-initialize isUnchecked : IO.Ref Bool ← IO.mkRef false
+/-- An example is gone from the environment when its command ends: it as a theorem, and what it alone needs. -/
+structure Example where
+  itself : TheoremVal
+  helpers : Array ConstantInfo
+initialize examples : IO.Ref (Array Example) ← IO.mkRef #[]
 
 /-! ## What a statement means -/
 
-/-- A module sees other modules without their hidden bodies, which a statement means all the same. -/
+/-- What the file imports, loaded apart from it and with all that is hidden from it: a module sees other modules without their
+hidden bodies, which a statement means all the same. -/
 initialize wholeImports : IO.Ref (Option Environment) ← IO.mkRef none
 
-def importWhole (env : Environment) : IO Environment := do
+def importWhole : IO Environment := do
   if let some whole := ← wholeImports.get then return whole
-  let whole ← importModules env.header.imports {} (arts := (← settings.get).artifacts)
+  let { imports, artifacts, .. } ← settings.get
+  let whole ← importModules imports {} (arts := artifacts)
   wholeImports.set whole
   return whole
 
@@ -52,7 +59,7 @@ structure Sight extends View where
 def sightOf (env : Environment) : IO Sight := do
   let env := env.setExporting false
   let isIn (env : Environment) (name : Name) := (env.getModuleIdxFor? name).isSome
-  let whole ← if env.header.isModule then importWhole env else pure env
+  let whole ← if env.header.isModule then importWhole else pure env
   -- a name that the file gives to its own constant while an import hides another below it means nothing certain
   let holder? name : Option Environment :=
     if isIn env name then some whole
@@ -68,11 +75,13 @@ def sightOf (env : Environment) : IO Sight := do
       if constant.kind matches .thm then return .thmInfo { constant.toConstantVal with value := .sort .zero }
       return constant.toConstantInfo }
 
+/-- The constant that a key of the table is about: a block of inductive types is kept below the name of its first. -/
+def constantOf (key : Name) : Name := if key matches .num (.str _ "") _ then key.getPrefix.getPrefix else key
+
 /-- The answer in an environment whose kernel computes with Lean's own constants, else a refusal. -/
 def asking (sight : Sight) (question : ExceptT String FingerprintM Digest) : IO (Except String Digest) := do
   let (answer, table) := (do assertKernel; question : ExceptT String FingerprintM Digest).run.run sight.toView |>.run (← known.get)
-  -- a block of inductive types is kept below the name of its first
-  known.set (table.filter fun name _ => sight.isImported (if name matches .num (.str _ "") _ then name.getPrefix.getPrefix else name))
+  known.set (table.filter fun key _ => sight.isImported (constantOf key))
   return answer
 
 def fingerprintOf (sight : Sight) (statement : Expr) : IO (Except String Digest) :=
@@ -88,17 +97,11 @@ def axiomName (theoremName module : Name) (statement : Digest) : Name :=
 
 def isReserved (name : Name) : Bool := name.components.contains RESERVED
 
-/-- Lean's axioms that say what the kernel did not check. The tactics that call the compiler make some of their own. -/
-def NEVER : List Name := [``sorryAx, ``Lean.ofReduceBool, ``Lean.ofReduceNat, ``Lean.trustCompiler]
-def OF_THE_COMPILER : Name := `_native
-
-def isNever (name : Name) : Bool := NEVER.contains name || name.components.contains OF_THE_COMPILER
-
 /-- Whether a record's axiom is one of Lean's three, or one that the reader allows and that stands here as the record means it. -/
 def Axiom.isAllowed (sight : Sight) (one : Axiom) : IO Bool := do
   if PLAIN_AXIOMS.any fun (name, fingerprint) => toString name == one.name && fingerprint == one.fingerprint then return true
   let some name := (← settings.get).allowed.find? (toString · == one.name) | return false
-  unless !isNever name && sight.declaredAs name matches some .axiom do return false
+  unless !Library.isForbidden name && sight.declaredAs name matches some .axiom do return false
   return (← asking sight (constantFingerprint name)).toOption.map toString == some one.fingerprint
 
 def usable? (sight : Sight) (given : Given) (statement : Digest) : IO (Option Record) :=
@@ -204,36 +207,68 @@ def withMarkedBody (env : Environment) (stx : Syntax) : Syntax :=
 
 /-! ## Writing -/
 
-/-- The environment as a state is all that Lean asks for to collect axioms. -/
-instance : MonadEnv (StateM Environment) where
-  getEnv := get
-  modifyEnv := modify
+/-! The environment of a file is no witness: its own elaborators can put into it what no kernel has seen. The kernel checks all of the
+file's constants once more, on the imports alone, and only what it then has gets a record. -/
 
 /-- Each stands there once. -/
 def withOne [BEq α] (all : Array α) (one : α) : Array α := if all.contains one then all else all.push one
 
-/-- What this run can say of a constant that the kernel has checked. -/
-def recordOf (env : Environment) (checker : Checker) (name : Name) (type : Expr) : IO (Except String Record) := do
-  let sight ← sightOf env
-  let statement ← match ← fingerprintOf sight type with
-    | .ok statement => pure (toString statement)
-    | .error fault => return .error fault
+/-- The record of a theorem that the kernel has. For what comes from a certificate stand its axioms. -/
+def recordOf (checker : Checker) (module : Name) (isImported : Name → Bool) (t : TheoremVal) : StateT Library.State IO (Except String Record) := do
+  let made ← modifyGet (Library.certify checker module t).run
+  let .ok record := made | return made
+  let { env, rests, kinds, .. } ← get
+  let view := Library.viewIn env kinds
+  let .ok names := (axiomsOf t.name).run.run view |>.run' rests |>.run | return .error "its axioms are not known"
   let mut axioms := #[]
   let mut uses := #[]
-  for one in (collectAxioms name : StateM Environment _).run' env |>.run do
-    if isNever one then return .error s!"it rests on {one}"
-    else if isReserved one then
-      match ← vouched sight one with
-      | .error fault => return .error s!"{one}: {fault}"
-      | .ok record =>
-        if record.statement == statement then return .error "it has a certificate"
-        axioms := record.axioms.foldl withOne axioms
-        uses := withOne uses record.statement
-    else match ← asking sight (constantFingerprint one) with
-      | .error fault => return .error fault
-      | .ok fingerprint => axioms := withOne axioms { name := toString one, fingerprint := toString fingerprint }
-  let places := #[{ name := toString name, module := toString env.mainModule }]
-  return .ok { statement, axioms, uses, checkers := #[checker], places }
+  for name in names, one in record.axioms do
+    if isReserved name then
+      match ← vouched { view with isImported } name with
+      | .error fault => return .error s!"{name}: {fault}"
+      | .ok below =>
+        if below.statement == record.statement then return .error "it has a certificate"
+        axioms := below.axioms.foldl withOne axioms
+        uses := withOne uses below.statement
+    else axioms := withOne axioms one
+  return .ok { record with axioms, uses }
+
+def byName (constants : Array ConstantInfo) : Std.HashMap Name ConstantInfo := constants.foldl (fun all info => all.insert info.name info) {}
+
+/-- What a file has added to its imports. -/
+def ownConstants (env : Environment) : Array ConstantInfo := env.checked.get.constants.foldStage2 (fun found _ info => found.push info) #[]
+
+/-- Of all theorems of the file and of its examples: a record, or why there is none. Fails if the kernel refuses a constant of the file. -/
+def newRecords (checker : Checker) : IO (Array (Name × Except String Record)) := do
+  let some last := ← lastEnvironment.get | return #[]
+  let module := last.mainModule
+  -- it was filled from the file's environment
+  known.set {}
+  let base := (← importWhole).toKernelEnv
+  let isImported name := (base.find? name).isSome
+  let own := ownConstants last
+  let env ← base.replay (byName own)
+  let mut state : Library.State := { env }
+  let mut records := #[]
+  for info in own do
+    if (privateToUserName info.name).isInternalDetail then continue
+    let some (.thmInfo t) := env.find? info.name | continue
+    let (record, after) ← (recordOf checker module isImported t).run state
+    state := after
+    records := records.push (t.name, record)
+  for { itself, helpers } in ← examples.get do
+    let ofExample : IO (Except String Record × Library.State) := do
+      let env ← env.replay (byName (helpers.push (.thmInfo itself)))
+      (recordOf checker module isImported itself).run { state with env }
+    match ← ofExample.toBaseIO with
+    | .error fault => records := records.push (itself.name, .error (toString fault))
+    | .ok (record, after) =>
+      records := records.push (itself.name, record)
+      -- the next example has the same name
+      let stays name := (env.find? name).isSome
+      state := { after with
+        env, table := after.table.filter fun key _ => stays (constantOf key), rests := after.rests.filter fun name _ => stays name }
+  return records
 
 /-- The environments in which a command left its trees. -/
 partial def environmentsOf : InfoTree → List Environment
@@ -242,24 +277,14 @@ partial def environmentsOf : InfoTree → List Environment
   | .node _ children => children.toList.flatMap environmentsOf
   | .hole _ => []
 
-/-- An example is gone from the environment when its command ends. -/
-def writeExample (checker : Checker) : Command.CommandElabM Unit := do
-  let environments := (← getInfoTrees).toList.flatMap environmentsOf
-  for env in environments do
-    let found := env.checked.get.constants.foldStage2 (fun (found : Option ConstantInfo) name info =>
-      if name matches .str _ "_example" then some info else found) none
-    let some (.defnInfo info) := found | continue
+def keepExample : Command.CommandElabM Unit := do
+  let after := (← getEnv).checked.get
+  for env in (← getInfoTrees).toList.flatMap environmentsOf do
+    let own := (ownConstants env).filter fun info => (after.find? info.name).isNone
+    let some (.defnInfo info) := own.find? (·.name matches .str _ "_example") | continue
     if ← Command.liftTermElabM (withEnv env (Meta.isProp info.type)) then
-      let record ← recordOf env checker info.name info.type
-      examples.modify (·.push (info.name, record))
+      examples.modify (·.push { itself := { info with }, helpers := own.filter (·.name != info.name) })
     return
-
-/-- Of all theorems of the file that the kernel has checked, and of its examples: a record, or why there is none. -/
-def newRecords (checker : Checker) : IO (Array (Name × Except String Record)) := do
-  let some env := ← lastEnvironment.get | return #[]
-  let theorems := env.checked.get.constants.foldStage2 (fun (found : Array ConstantInfo) name info =>
-    if info matches .thmInfo _ && !(privateToUserName name).isInternalDetail then found.push info else found) #[]
-  return (← examples.get) ++ (← theorems.mapM fun info => return (info.name, ← recordOf env checker info.name info.type))
 
 /-! ## The commands -/
 
@@ -272,9 +297,7 @@ def elabDeclaration : Command.CommandElab := fun stx => do
   try Command.elabDeclaration stx
   finally
     lastEnvironment.set (← getEnv)
-    if let some writer := asked.writer? then
-      if debug.skipKernelTC.get (← getOptions) then isUnchecked.set true
-      if stx[1].isOfKind ``Parser.Command.example then writeExample writer.checker
+    if asked.writer?.isSome && stx[1].isOfKind ``Parser.Command.example then keepExample
 
 def describe (sight : Sight) (name : Name) : IO MessageData := do
   match ← vouched sight name with

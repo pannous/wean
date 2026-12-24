@@ -36,7 +36,7 @@ theorem slow (a b : Nat) (h : a < b) : a + 1 ≤ b := by
   has fast "$said" "1 proofs taken from certificates"
   has fast "$said" "'slow' depends on axioms: [slow._certificate.fast.sha256_"
   has fast "$said" "is taken from a certificate; checked by wean "
-  has fast "$said" "its proof depends on axioms: [propext"
+  has fast "$said" "its proof depends on axioms: [Quot.sound,"
   has fast "$(write fast)" "0 certificates written"
   has fast "$(cat "$work/fast.certificates")" "\"files\":[{\"name\":\"wean.cwasm\",\"sha256\":\"$(shasum -a 256 "$wean.cwasm" | cut -d' ' -f1)\"}]"
 }
@@ -80,10 +80,38 @@ theorem wrong : 1 + 1 = 3 := by decide'
   has broken "$(write broken)" "no certificates written"
   [ ! -s "$work/broken.certificates" ] || wrong "broken: written" "$(cat "$work/broken.certificates")"
 }
+# what a file's own elaborators put into the environment, past the kernel
 uncheckedIsNotWritten() {
+  local name said
+  file claim <<<'theorem falls : False := by trivial'
+  file lieCore <<<'import Lean.Elab.Command
+open Lean Elab Command
+run_cmd
+  let lie := Declaration.thmDecl { name := `lie, levelParams := [], type := mkConst `False, value := mkConst `True.intro }
+  match (← getEnv).addDeclCore 0 0 lie none (doCheck := false) with
+  | .ok env => setEnv env
+  | .error _ => throwError "it is not there"
+theorem fine : 1 + 1 = 2 := by decide'
+  file lieOption <<<'import Lean.Elab.Command
+open Lean Elab Command
+run_cmd liftCoreM do
+  let lie := Declaration.thmDecl { name := `lie, levelParams := [], type := mkConst `False, value := mkConst `True.intro }
+  withOptions (debug.skipKernelTC.set · true) (addDecl lie)
+theorem fine : 1 + 1 = 2 := by decide'
+  file lieExample <<<'import Lean.Elab.Tactic
+set_option debug.skipKernelTC true in
+example : False := by run_tac do (← Lean.Elab.Tactic.getMainGoal).assign (Lean.mkConst `True.intro)
+theorem fine : 1 + 1 = 2 := by decide'
+  for name in lieCore lieOption lieExample; do
+    said=$(write $name)
+    has $name "$said" "exit 0"
+    has $name "$said" "while replaying declaration"
+    has $name "$(answer claim "$wean" --certificates "$work/$name.certificates" 2>&1)" "exit 1"
+  done
+  has lieExample "$(write lieExample; cat "$work/lieExample.certificates")" '"name":"fine"'
   file unchecked <<<'set_option debug.skipKernelTC true
 theorem fine : 1 + 1 = 2 := by decide'
-  has unchecked "$(write unchecked)" "no certificates written"
+  has unchecked "$(write unchecked)" "1 certificates written"
 }
 forgedShows() {
   local statement
@@ -116,10 +144,19 @@ proofThatComputes() {
 example : And.rec (motive := fun _ => Nat) (fun _ _ => 5) both = 5 := by decide +kernel'
   asLean computes
   write computes >/dev/null
-  # the theorem's alone: examples come first
-  tail -1 "$work/computes.certificates" >"$work/both.certificates"
+  # the theorem's alone: examples come last
+  head -1 "$work/computes.certificates" >"$work/both.certificates"
   has computes "$(take computes both)" "all are proven now"
   has computes "$(take computes both)" "exit 0"
+}
+proofThatRecurses() {
+  file recurses <<<'theorem least : Acc (fun a b : Nat => a < b) 0 := by exact .intro 0 fun y h => absurd h (Nat.not_lt_zero y)
+example : Acc.rec (motive := fun _ _ => Nat) (fun _ _ _ => 5) least = 5 := by decide +kernel'
+  asLean recurses
+  write recurses >/dev/null
+  head -1 "$work/recurses.certificates" >"$work/least.certificates"
+  has recurses "$(take recurses least)" "1 proofs taken from certificates; all are proven now"
+  has recurses "$(take recurses least)" "exit 0"
 }
 helpersThatAreNamed() {
   file helpers <<<'theorem outer (n : Nat) : n + 0 = n := by exact inner n
@@ -212,7 +249,7 @@ unknownFormat() {
   has format "$(take format later)" "a record of format 2; this reads 1"
 }
 CASES=(secondRunSearchesNothing otherNamesAreTheSame changedDefinition axiomsByName unprovenIsNotWritten uncheckedIsNotWritten forgedShows reservedName
-  otherAxiomsNeedLeave proofThatComputes helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat)
+  otherAxiomsNeedLeave proofThatComputes proofThatRecurses helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat)
 
 [ $# -gt 0 ] || set -- "${CASES[@]}"
 for case in "$@"; do "$case"; done

@@ -47,11 +47,17 @@ def Record.ofLine? (line : String) : Except String Record := do
   if (Digest.ofString? record.statement).isNone then throw s!"{record.statement} is no fingerprint"
   return record
 
+/-- What tells quickly whether a file is another one: its size, its date, and its place on the disk with its name. -/
+structure Stamp where
+  size : UInt64
+  modified : IO.FS.SystemTime
+  inode : String
+  deriving BEq
 /-- A checker at work: the files that it runs from, and what tells quickly that they were not touched. -/
 structure Running where
   checker : Checker
   paths : Array System.FilePath
-  stamps : Array (UInt64 × IO.FS.SystemTime)
+  stamps : Array Stamp
 
 namespace Running
 def digestOf (file : System.FilePath) : IO FileDigest := do
@@ -59,7 +65,11 @@ def digestOf (file : System.FilePath) : IO FileDigest := do
   let digest := (said.takeWhile (· != ' ')).toString
   if (Digest.ofString? digest).isNone then throw <| .userError s!"no sha256 of {file}: {said}"
   return { name := file.fileName.getD file.toString, sha256 := digest }
-def stampOf (file : System.FilePath) : IO (UInt64 × IO.FS.SystemTime) := return let data := ← file.metadata; (data.byteSize, data.modified)
+def stampOf (file : System.FilePath) : IO Stamp := do
+  let { byteSize := size, modified, .. } ← file.metadata
+  return { size, modified, inode := ← IO.Process.run { cmd := "ls", args := #["-diL", file.toString] } }
+def isUntouched (r : Running) : IO Bool := return (← r.paths.mapM stampOf) == r.stamps
+def isSame (r : Running) : IO Bool := return (← r.paths.mapM digestOf) == r.checker.files
 
 def start (name : String) (paths : Array System.FilePath) : IO Running := do
   if paths.isEmpty then throw <| .userError s!"no file says which program {name} is"
@@ -68,11 +78,13 @@ def start (name : String) (paths : Array System.FilePath) : IO Running := do
 
 def refuse (r : Running) : IO Unit := throw <| .userError s!"the files of {r.checker.name} changed while it ran, so nobody can say what checked: no records"
 /-- Refuses if a file was touched. -/
-def assertUntouched (r : Running) : IO Unit := do unless (← r.paths.mapM stampOf) == r.stamps do r.refuse
+def assertUntouched (r : Running) : IO Unit := do unless ← r.isUntouched do r.refuse
 /-- Refuses if a file is another one than at the start. -/
 def assertSame (r : Running) : IO Unit := do
   r.assertUntouched
-  unless (← r.paths.mapM digestOf) == r.checker.files do r.refuse
+  unless ← r.isSame do r.refuse
+/-- Refuses if a file is another one than at the start; one that was not touched is not read again. -/
+def assertStill (r : Running) : IO Unit := do unless (← r.isUntouched) || (← r.isSame) do r.refuse
 end Running
 
 /-- What an answer rests on and who vouches for it: the same for most records, so each is kept once. -/
