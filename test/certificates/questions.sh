@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/certificates/questions.sh: a program's laws exported by wap as open questions, answered by wean and then by Lean.
+# test/certificates/questions.sh [<wax>]: a program's laws exported by that program, else by the seed's wap, as open questions, answered by wean and then by Lean.
 # The true ones, found by tactics or proven in proofs/, must have a record that names both checkers; the false one none, though proofs/
 # has a theorem of it from an axiom of the export.
 # Exit: 0 all right, 1 otherwise.
@@ -8,16 +8,22 @@ TREE=$(cd "$(dirname "$0")/../.." && pwd)
 here=$TREE/test/certificates
 made=$TREE/data/certificates/questions
 records=$made/records.jsonl
+exporter=${1:-$TREE/data/seed/wap}
 
 rm -rf "$made"
 mkdir -p "$made"
-cp "$here/sum.wap" "$made/"
-PATH=$TREE/data/seed:$PATH wap verify --lean "$made/sum.lean" "$made/sum.wap" >"$made/verify.log" 2>&1
-[ -s "$made/sum.lean" ] || { echo "wap exports nothing:"; tail -n 20 "$made/verify.log"; exit 1; }
+program=$made/sum.$(basename "$exporter")
+cp "$here/sum.wap" "$program"
+PATH=$(dirname "$exporter"):$PATH "$exporter" verify --lean "$made/sum.lean" "$program" >"$made/verify.log" 2>&1
+[ -s "$made/sum.lean" ] || { echo "$exporter exports nothing:"; tail -n 20 "$made/verify.log"; exit 1; }
 wanted=$(python3 -I "$here/questions.py" "$made/sum.lean" "$made/Exported.lean" | sort) || exit 1
+# what the program declares stands in a namespace, whose name is the exporter's
+namespace=$(sed -n 's/^namespace //p' "$made/sum.lean")
+mkdir "$made/proofs"
+for proof in "$here"/proofs/*.lean; do sed "s/Wap\./$namespace./g" "$proof" >"$made/proofs/${proof##*/}"; done
 
 failed=0
-bash "$TREE/scripts/certificates.sh" check "$made/Exported.lean" "$records" "$here"/proofs/*.lean >"$made/check.log" 2>&1
+bash "$TREE/scripts/certificates.sh" check "$made/Exported.lean" "$records" "$made"/proofs/*.lean >"$made/check.log" 2>&1
 [ $? = 1 ] || { echo "that one is open is not said:"; tail -n 20 "$made/check.log"; failed=1; }
 given=$(python3 -I - "$records" <<'PYTHON'
 import json, sys
