@@ -153,7 +153,7 @@ mkdir -p "$scratch/bin" "$scratch/compiler"
 printf '#!/usr/bin/env bash\necho start >>"%s"; sleep %s; echo end >>"%s"; touch "${@: -1}"\n' "$scratch/log" $HOLD_SECONDS "$scratch/log" >"$scratch/bin/wap" && chmod +x "$scratch/bin/wap"
 for name in A B; do WARP_COMPILER_STORE=$scratch "$job_slot" "${tools_asked[@]}" $name "$scratch/built" 0 & done
 wait
-check "two runs asking for the tools at once build two side by side" "$(head -2 "$scratch/log" | tr '\n' ' ')$(ls "$scratch/compiler" | grep -c '\.wasm$')" "start start 4"
+check "two runs asking for the tools at once build two side by side" "$(head -2 "$scratch/log" | tr '\n' ' ')$(ls "$scratch/compiler" | grep -c '\.wasm$')" "start start $(source "$(dirname "$job_slot")/lib/wap-beside.sh" && echo ${#WAP_TOOLS[@]})"
 
 # a tool that does not compile is compiled once: the runs after it fail at once with its error, a stand-in wap failing
 fresh_store 1
