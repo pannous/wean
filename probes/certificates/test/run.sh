@@ -157,7 +157,7 @@ for reader in "$oracle" "$wean/lean"; do
 done
 check "wean says what the name stands for" says "stands for certificates" with "$wean/lean"
 check "another statement of the same name is made" facts "$work/other-facts" 's/: b ∨ a := Or.inl h.2/: a ∨ b := Or.inl h.1/'
-check "it keeps its proof" says "1 because they have no certificate" without "$work/other-facts" "$work/thin/other" --own-certificates "$work/thin/index.index"
+check "it keeps its proof" says "2 because they have no certificate" without "$work/other-facts" "$work/thin/other" --own-certificates "$work/thin/index.index"
 mkdir -p "$work/foolproof/unchecked"
 "$oracle" -R "$here/foolproof" -o "$work/foolproof/Claim.olean" "$here/foolproof/Claim.lean" >/dev/null || failed=1
 check "a theorem is written with its proof" sealed "$work/foolproof" "$here/foolproof/Honest.lean"
