@@ -31,7 +31,7 @@
 - TODO the start of a program that imports Lean takes 0.14 s, Lean's own 0.02 s: what the initializers compute, and wasmtime's 118000 exports  
 - TODO `meta initialize` in a module that itself starts runs at the start of the program; in Lean's C only when the compiler loads the module  
 - TODO `interpreter.prefer_native` is declared by `Runtime.Interpreter…initFn`, in Lean by `[anonymous]`  
-- TODO `compile/rbmap_library` and `compile_bench/rbmap_library` are both compiled to `program_rbmap_library`: two runners at once may overwrite each other's program  
+- DONE (c18d62279) `compile/rbmap_library` and `compile_bench/rbmap_library` are both compiled to `program_rbmap_library`: two runners at once may overwrite each other's program  
 - DONE (12a959f3e, test/backend/foreign.sh) a program that takes a module by `meta import` and calls a function of it that the runtime provides stops with `nobody provides Lean.Level.mkData`, where Lean answers (since 2095248fd; found by `lake exe unused_transitive_imports`)  
 - DONE (leanprover/lean4#17452, reported by others; wean answers as Lean) Lean 4.34.1 takes its own compiled function for a file's definition of the same name (`probes/native_names/native_names.lean`), and `native_decide` proves `False` by it, with its axiom named; wean does the same for Lean's names, as its answers are compared with Lean's. To decide: report it to Lean, and whether wean is to be stricter  
 - DONE (test/backend/plugin.sh) a package with a module folder of the name of one of wean's own (`Runtime`, `Backend`, `Kernel`, `Certificates`) does not link: wean's folder is searched first (`Kernel/Mine.lean` gives `no such file … runtime/Kernel/Mine.olean`), where Lean builds it  
