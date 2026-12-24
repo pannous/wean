@@ -59,7 +59,7 @@ lean_home=$HOME/.elan/toolchains/leanprover--lean4---v4.34.1
 release=https://github.com/leanprover/lean4/releases/download/v4.34.1
 mkdir -p "$lean_home" data
 if command -v zstd >/dev/null; then
-	curl -fsSL --retry 3 "$release/lean-4.34.1-linux.tar.xz" -o data/lean.archive
+	curl -fsSL --retry 3 "$release/lean-4.34.1-linux.tar.zst" -o data/lean.archive
 	echo "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4  data/lean.archive" | sha256sum -c &&
 		tar --zstd -xf data/lean.archive -C "$lean_home" --strip-components=1
 else

@@ -7,6 +7,8 @@ here=$(cd "$(dirname "$0")" && pwd) sources=$(cd "$(dirname "$0")/.." && pwd)
 tree=$(git -C "$here" rev-parse --show-toplevel)
 wean=$tree/data/lean/wean/bin
 oracle=${1:-$HOME/.elan/toolchains/$(sed 's|/|--|;s|:|---|' "$tree/wean/lean-toolchain")/bin/lean}
+# the program takes the library of the first lean in PATH
+export PATH=${oracle%/*}:$PATH
 work=$tree/data/certificates/test
 certificates=$sources/.lake/build/bin/certificates
 failed=0
