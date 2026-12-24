@@ -1,0 +1,235 @@
+# wean's packages for x86_64, Linux and Macs with Intel processors (scripts/wasm.sh package): made of a commit by the seed that
+# wean-programs.lock names, without an installed Lean, tried where neither the tree nor a Lean is (test/backend/alone.sh), and kept for
+# some days as this run's artifacts. Only a named release gets them: one that is there already as further files, else a prerelease of
+# that name. By hand only.
+name: package
+run-name: package ${{ inputs.system }} ${{ inputs.commit }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: the commit to build
+        default: main
+        required: true
+      system:
+        description: the system to build for
+        type: choice
+        options: [all, linux-x86_64, macos-x86_64]
+        default: all
+      release:
+        description: the release that gets the archives; none if empty
+        default: ""
+      tried:
+        description: the number of an earlier run whose archives are tried again by the commit's trials, instead of a build
+        default: ""
+
+env:
+  LEAN: v4.34.1
+  # wasmtime's C library, which data/host/host is linked with; the hashes are with the systems
+  WASMTIME: v51.0.2
+  # a system as old as the package is to run on (scripts/wasm.sh OLDEST_GLIBC), with a compiler that knows C23
+  BUILD_IMAGE: quay.io/pypa/manylinux_2_28_x86_64@sha256:a68affc83eb85ea2d53c3ae9a72166148da53633b0a0e78b09b4ada08d958f5e
+  # where the tree is in the container: a path that is nobody's
+  TREE: /build/wean
+  DAYS_KEPT: 5
+  # one of the oldest processors that the package is to run on (host/host.c OLDEST_PROCESSOR), as qemu names it
+  OLD_PROCESSOR: Nehalem
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      builds: ${{ steps.plan.outputs.builds }}
+      trials: ${{ steps.plan.outputs.trials }}
+    env:
+      # `within` is what a command of the build begins with
+      BUILDS: |
+        [{"system": "linux-x86_64", "runner": "ubuntu-latest", "within": "docker exec old",
+          "wasmtime": "x86_64-linux", "wasmtime_sha256": "f3ba9833ebf8de262d21e1fa0c3ad584911d4525719d17c4ad912edf3efdfd72"},
+         {"system": "macos-x86_64", "runner": "macos-15-intel", "within": "",
+          "wasmtime": "x86_64-macos", "wasmtime_sha256": "ba02b2f71a1ab8029f1ab9b1004afb8c09474390a293812f73f832a020790049"}]
+      # on Linux the oldest C library, and a system of today, whose awk and shell are others; of Macs those that GitHub has
+      TRIALS: |
+        [{"system": "linux-x86_64", "runner": "ubuntu-latest", "compiler": "dnf install -q -y gcc-c++",
+          "image": "almalinux:8.10-20261114@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342"},
+         {"system": "linux-x86_64", "runner": "ubuntu-latest", "compiler": "apt-get update -q && apt-get install -q -y g++",
+          "image": "ubuntu:noble-20261120.1@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"},
+         {"system": "macos-x86_64", "runner": "macos-15-intel"},
+         {"system": "macos-x86_64", "runner": "macos-26-intel"}]
+    steps:
+    - id: plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMMIT: ${{ inputs.commit }}
+        SYSTEM: ${{ inputs.system }}
+      run: |
+        chosen() { jq -c --arg system "$SYSTEM" 'map(select($system == "all" or .system == $system))' <<<"$1"; }
+        {
+          echo "commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq .sha)"
+          echo "builds=$(chosen "$BUILDS")"
+          echo "trials=$(chosen "$TRIALS")"
+        } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: inputs.tried == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    env:
+      WITHIN: ${{ matrix.within }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ needs.plan.outputs.commit }}
+        persist-credentials: false
+    - name: the machine
+      run: |
+        df -h .
+        case $(uname) in
+        Darwin) sw_vers && sysctl hw.ncpu hw.memsize machdep.cpu.brand_string ;;
+        *) free -m && nproc && grep -m 1 'model name' /proc/cpuinfo ;;
+        esac
+    - name: Lean's source and wasmtime's library
+      env:
+        LIBRARY: ${{ matrix.wasmtime }}
+        SHA256: ${{ matrix.wasmtime_sha256 }}
+      run: |
+        git -c advice.detachedHead=false clone -q --depth 1 --branch "$LEAN" https://github.com/leanprover/lean4 lean
+        mkdir -p data/host/wasmtime
+        curl -fsSL --retry 3 "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME/wasmtime-$WASMTIME-$LIBRARY-c-api.tar.xz" -o data/wasmtime.tar.xz
+        echo "$SHA256  data/wasmtime.tar.xz" | shasum -a 256 -c
+        tar -xJf data/wasmtime.tar.xz -C data/host/wasmtime --strip-components=1
+    # the scripts ask for a newer bash than the Mac's, and for the rsync that knows all their options
+    - name: the Mac's tools
+      if: runner.os == 'macOS'
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+      run: |
+        brew install -q bash rsync
+        hash -r && bash --version | head -n 1 && rsync --version | head -n 1 && cc --version | head -n 1
+    - name: the old system
+      if: runner.os == 'Linux'
+      run: |
+        docker run -d --init --name old -v "$PWD:$TREE" -w "$TREE" "$BUILD_IMAGE" sleep infinity
+        docker exec old dnf install -q -y rsync
+        docker exec old git config --global --add safe.directory '*'
+        docker exec old bash -c 'cc --version | head -n 1; ldd --version | head -n 1; patchelf --version'
+    - name: Lean's library, by the seed
+      run: $WITHIN bash scripts/wasm.sh library
+    - name: wean
+      run: $WITHIN bash scripts/wasm.sh wean
+    - name: lake
+      run: $WITHIN bash scripts/wasm.sh lake
+    - name: the package
+      run: $WITHIN bash scripts/wasm.sh package
+    - name: the archive
+      env:
+        RELEASE: ${{ inputs.release || '<release>' }}
+      run: |
+        $WITHIN bash scripts/wasm.sh archive
+        mkdir archive
+        cp data/lean/package/*.tar.xz archive
+        $WITHIN bash scripts/wasm.sh notes "$RELEASE" | tee archive/notes.md >>"$GITHUB_STEP_SUMMARY"
+        df -h .
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: wean-${{ matrix.system }}
+        path: archive
+        compression-level: 0
+        retention-days: ${{ env.DAYS_KEPT }}
+        if-no-files-found: error
+
+  trial:
+    needs: [plan, build]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.tried != '') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.trials) }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ needs.plan.outputs.commit }}
+        persist-credentials: false
+        sparse-checkout: test/backend
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: wean-${{ matrix.system }}
+        path: archive
+        run-id: ${{ inputs.tried || github.run_id }}
+        github-token: ${{ github.token }}
+    # alone.sh itself closes the tree and the network there
+    - name: the package on a Mac, which nobody may change
+      if: runner.os == 'macOS'
+      run: |
+        sw_vers && sysctl machdep.cpu.brand_string
+        mkdir "$RUNNER_TEMP"/{package,work}
+        tar -xJf archive/*.tar.xz -C "$RUNNER_TEMP/package" --strip-components=1
+        chmod -R a-w "$RUNNER_TEMP/package"
+        bash test/backend/alone.sh "$RUNNER_TEMP"/{package,work} | tee trial.txt
+        { echo "### macOS $(sw_vers -productVersion)"; echo '```'; cat trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+    - name: the package without the tree, without a Lean, without a network, by a user who may not change it
+      if: runner.os == 'Linux'
+      env:
+        SYSTEM: ${{ matrix.image }}
+        COMPILER: ${{ matrix.compiler }}
+      run: |
+        grep -m 1 'model name' /proc/cpuinfo
+        mkdir package work
+        tar -xJf archive/*.tar.xz -C package --strip-components=1
+        # the registry refuses some calls
+        for wait in 10 30 60; do docker pull -q "$SYSTEM" && break; sleep "$wait"; done
+        docker run --name compiler "$SYSTEM" sh -c "$COMPILER" >/dev/null
+        docker commit compiler with-compiler >/dev/null
+        docker run --rm --init --network none --user "$(id -u):$(id -g)" -e HOME=/work \
+          -v "$PWD/package:/opt/wean:ro" -v "$PWD/test/backend:/trial/test/backend:ro" -v "$PWD/work:/work" \
+          with-compiler bash /trial/test/backend/alone.sh /opt/wean /work | tee trial.txt
+        { echo "### ${SYSTEM%@*}"; echo '```'; cat trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+    # with the programs and libraries of the old system, for a newer one may itself need a newer processor
+    - name: lean on an old processor
+      if: ${{ !cancelled() && startsWith(matrix.image, 'almalinux') }}
+      run: |
+        sudo apt-get update -q >/dev/null && sudo apt-get install -q -y qemu-user >/dev/null
+        mkdir system && docker export compiler | sudo tar -xf - -C system
+        qemu-x86_64 -L system -cpu "$OLD_PROCESSOR" package/lib/wean/data/host/host run --on package/bin/wean.cwasm package/bin/wean.cwasm "$PWD/package/bin/wean" work/hello/Proof.lean | tee old.txt
+        grep -q 18446744073709551616 old.txt
+        echo "✓ lean Proof.lean on $OLD_PROCESSOR" >>"$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: [plan, build, trial]
+    if: inputs.release != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE: ${{ inputs.release }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: wean-*
+        path: archive
+    - name: the archives to the release, which is never made the latest here
+      run: |
+        gh release view "$RELEASE" >/dev/null 2>&1 ||
+          gh release create "$RELEASE" --prerelease --latest=false --target "$COMMIT" --title "$RELEASE" --notes "$(cat archive/*/notes.md)"
+        gh release upload "$RELEASE" archive/*/*.tar.xz
