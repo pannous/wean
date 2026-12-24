@@ -81,8 +81,18 @@ thinned() { LEAN_PATH=$work/facts write "$work/thin/records" Facts && "$certific
 without() { LEAN_PATH=$1 "$certificates" bare "$2" "${@:3}" --of Facts Facts; } # <library> <new folder> <option>…
 with() { LEAN_PATH=$work/thin/bare "$@" "$here/bare/Use.lean"; }
 
+# a proof from someone who may lie, for a reader who states the theorem in Claim.lean
+sealed() { # <folder> <source>: its proof as text
+	"$oracle" -R "$(dirname "$2")" -o "$1/$(basename "$2" .lean).olean" "$2" && LEAN_PATH=$1 "$certificates" seal "$1/proof.ndjson" --theorem claimed "$(basename "$2" .lean)"
+}
+proves() { LEAN_PATH=$work/foolproof "$certificates" prove "$1" --theorem claimed Claim; }
+attack() { # <number> <sed command>
+	mkdir -p "$work/foolproof/$1" && sed "$2" "$here/foolproof/Honest.lean" >"$work/foolproof/$1/Attack.lean" && sealed "$work/foolproof/$1" "$work/foolproof/$1/Attack.lean" && ! proves "$work/foolproof/$1/proof.ndjson"
+}
+tampered() { python3 -I "$here/foolproof/tamper.py" "$1" "$work/foolproof/proof.ndjson" >"$work/foolproof/$1.ndjson" && ! proves "$work/foolproof/$1.ndjson"; }
+
 mkdir -p "$work/forged"
-rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew,facts,other-facts,thin}
+rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew,facts,other-facts,thin,foolproof}
 cd "$sources" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
@@ -130,4 +140,16 @@ done
 check "wean says what the name stands for" says "stands for certificates" with "$wean/lean"
 check "another statement of the same name is made" facts "$work/other-facts" 's/: b ∨ a := Or.inl h.2/: a ∨ b := Or.inl h.1/'
 check "it keeps its proof" says "1 because they have no certificate" without "$work/other-facts" "$work/thin/other" --own-certificates "$work/thin/index.index"
+mkdir -p "$work/foolproof/unchecked"
+"$oracle" -R "$here/foolproof" -o "$work/foolproof/Claim.olean" "$here/foolproof/Claim.lean" >/dev/null || failed=1
+check "a theorem is written with its proof" sealed "$work/foolproof" "$here/foolproof/Honest.lean"
+check "it proves what the reader states" says "proven: claimed, checked here by the kernel" proves "$work/foolproof/proof.ndjson"
+check "a module that no kernel has checked is written too" sealed "$work/foolproof/unchecked" "$here/foolproof/Unchecked.lean"
+check "it proves nothing" says "the kernel refuses claimed" proves "$work/foolproof/unchecked/proof.ndjson"
+number=0
+while IFS=$'\t' read -r name said change; do
+	number=$((number + 1))
+	check "refused: $name" says "$said" attack $number "$change" </dev/null
+done <"$here/foolproof/attacks.tsv"
+for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused: a file with $name" tampered "$name"; done
 exit $failed

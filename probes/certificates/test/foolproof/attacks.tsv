@@ -1,0 +1,8 @@
+sorry	rests on the axiom sorryAx	s/⟨even_double n, by decide, by decide⟩/sorry/
+own axiom	rests on the axiom trust_me	s/^theorem even_double.*/axiom trust_me (n : Nat) : Even (double n)\ntheorem even_double (n : Nat) : Even (double n) := trust_me n\ntheorem unused (n : Nat) : Even (double n) := by/
+native_decide	rests on the axiom	s/by decide, by decide/by native_decide, by decide/
+another definition	double is another one for the reader: its value	s/:= n + n/:= 2 * n/
+another inductive type	Even is another one for the reader: its block	s/| zero : Even 0/| zero : Even 0\n  | any (n : Nat) : Even n/
+a weaker statement	claimed is another one for the reader: its type	s/∧ double 21 = 42 ∧ /∧ double 21 = 42 ∨ /;s/⟨even_double n, by decide, by decide⟩/.inl ⟨even_double n, by decide⟩/
+an axiom for a definition	rests on the axiom Even	s/^inductive Even.*/axiom Even : Nat → Prop\naxiom Even.zero : Even 0\naxiom Even.more (n : Nat) : Even n → Even (n + 2)/;/^  | zero : Even 0/d;/^  | more (n : Nat)/d
+an answer by running	is answered by running a program	s/:= ⟨even_double n, by decide, by decide⟩/:= (fun (_ : Lean.reduceBool true = Lean.reduceBool true) => ⟨even_double n, by decide, by decide⟩) rfl/

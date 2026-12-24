@@ -1,6 +1,7 @@
 import Certificates.Library
 import Certificates.Search
 import Certificates.Bare
+import Certificates.Proof
 /-! certificates: the theorems of compiled modules as records, an index of them, and the search in it. -/
 open Lean Certificates
 
@@ -15,6 +16,11 @@ certificates index <index> <folder>…            one index over the records, wi
 certificates bare <folder> [--certificates <file>]… [--own-certificates <file>]… [--benevolent] [--of <module>]… <module>…
                                                 the modules once more, each proof that has a certificate replaced by it: less to hold in
                                                 memory. `--of`: only those whose names begin so are written; the others stay where they are
+certificates seal <file> --theorem <name> <module>
+                                                the theorem with its proof and all it rests on, as text: who reads it need trust nobody
+certificates prove <file> --theorem <name> <module>
+                                                whether the file proves the theorem that the reader's own module states, with `sorry` for one:
+                                                everything is checked by this kernel. Exit 0 only if so
 certificates report <folder>…                   the counts of records of some modules, and why theorems have none
 certificates compare <folder>…                  the counts of each checker, and where they are not at one: then exit 1
 certificates count <index>                      how many statements, names and axioms
@@ -74,6 +80,19 @@ def run : List String → IO UInt32
     let program ← IO.appPath
     Bare.make { folder, certificates, ownCertificates, benevolent, of := of.map String.toName } (← Running.start "bare" #[program]) (roots.toArray.map String.toName)
     return 0
+  | "seal" :: file :: arguments => do
+    let (env, theoremName) ← theoremOf arguments
+    IO.println s!"{theoremName} with {← Proof.writeTheorem file env theoremName} constants"
+    return 0
+  | "prove" :: file :: arguments => do
+    let (env, theoremName) ← theoremOf arguments
+    try
+      let { axioms, compared } ← Proof.prove file env theoremName
+      IO.println s!"proven: {theoremName}, checked here by the kernel, resting on {axioms}; {compared} constants mean what they mean to the reader"
+      return 0
+    catch why =>
+      IO.println s!"not proven: {why}"
+      return 1
   | [word, work] => do
     unless word == Bare.STEP do return ← usage
     Bare.step work
@@ -84,7 +103,13 @@ def run : List String → IO UInt32
     Library.Survey.step folder stamp (roots.toArray.map String.toName)
     return 0
   | _ => usage
-where usage : IO UInt32 := do IO.eprintln USAGE; return 2
+where
+  theoremOf (arguments : List String) : IO (Environment × Name) := do
+    let (names, modules) ← IO.ofExcept (options "--theorem" arguments)
+    let (#[name], [module]) := (names, modules) | throw <| .userError "one --theorem and one module are needed"
+    initSearchPath (← findSysroot)
+    return (← importModules #[{ module := module.toName }] {}, name.toName)
+  usage : IO UInt32 := do IO.eprintln USAGE; return 2
 
 def main (arguments : List String) : IO UInt32 := do
   try run arguments catch e => IO.eprintln s!"certificates: {e}"; return 2

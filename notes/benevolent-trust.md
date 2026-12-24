@@ -40,7 +40,7 @@ Beside a lie, which the benevolent key does not prevent, chance and purpose hard
 ### Kinds of certificate  
 
 - **By hash**: the kind described here. All certificates are of this kind, those signed with wean's private key too, so what is said above holds for both keys.  
-- **Written out**: would hold the statement with all its definitions, and the reader would compare them term by term, so that no hash is trusted. This kind does not exist. It would be a kind beside the first, with a `format` number of its own, and would change nothing in the first. Who trusts no hash can have the proof checked here instead.  
+- **Written out**: holds the statement with all its definitions and the proof too. The reader's kernel checks the proof, and the statement is compared part by part, so that neither a key nor a hash is trusted. It is meant for senders who may lie, stands beside the first kind and changes nothing in it: [foolproof-certificates.md](foolproof-certificates.md).  
 
 ## Rules  
 
