@@ -1,6 +1,6 @@
 # lake: tests/pkg tests/lake/tests tests/lake/examples tests/misc_dir, part 1 of 1
 
-Commit 1fa255a, Linux x86_64, 111 of 111 files, 2026-12-23 23:33:50.
+Commit e4f0a3f, Linux x86_64, 111 of 111 files, 2026-12-24 02:29:53.
 
 ```
 with-c	lean/tests/lake/examples/ffi	 
@@ -20,8 +20,6 @@ with-c	lean/tests/misc_dir/rc_sticky	wean: no module of Lean among rc_sticky.c, 
 | `leanc` takes no C | `tests/misc_dir/rc_sticky` | `leanc -o rc_sticky.produced rc_sticky.c` |
 
 `WORST`: none. Lean's own commands pass all three folders on this box. Under wean each ends with an error, none with a wrong answer. `alike` for a folder says only that its script ended with 0 under wean's lake; `tests/lake/tests/lock` skips itself.
-
-The counts are those of the run of 0e930f8.
 
 ### A function of C on Lean's objects
 
@@ -101,4 +99,4 @@ As Lean's suite does not run them either: `tests/pkg/signal`, `tests/pkg/test_ex
 
 ## The box
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 10 minutes for the part, 18 for the setup and its checks. Every step of `notes/cloud/compare.md` worked as written.
+`nproc` 4, 16087 MB, `RUNNERS=3`; 15 minutes for the part, after `package` on the same box, whose report has the setup. Every step of `notes/cloud/compare.md` worked as written.
