@@ -9,7 +9,7 @@ OUT=$PWD/${1:-data/lean/modules}
 lean=$PWD/data/lean/seed/bin/lean
 export LEAN_PATH=$OUT
 declare -A done=()
-build() { # a module after those it imports, if it, one of them or lean is newer than what was made of it
+build() { # a module after those it imports, if it, a text it includes, one of them or lean is newer than what was made of it
 	local module=$1 folder=wean file made=$OUT/${1//.//}.olean needed newest=no
 	[[ $module != wean.* ]] || folder=.
 	file=$folder/${module//.//}.lean
@@ -18,6 +18,9 @@ build() { # a module after those it imports, if it, one of them or lean is newer
 	for needed in $(sed -nE 's/^import ((wean|Certificates)\.[A-Za-z0-9.]*)$/\1/p' "$file"); do
 		build "$needed"
 		[ "$OUT/${needed//.//}.olean" -nt "$made" ] && newest=yes
+	done
+	for needed in $(sed -nE 's/.*include_str "([^"]*)".*/\1/p' "$file"); do
+		[ "$(dirname "$file")/$needed" -nt "$made" ] && newest=yes
 	done
 	if [ $newest = yes ] || [ "$file" -nt "$made" ]; then
 		mkdir -p "$(dirname "$made")"
