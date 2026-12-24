@@ -1,4 +1,4 @@
-import Kernel.Table
+import wean.Kernel.Table
 
 /-!
 Universe levels as Lean's kernel compares them (lean/src/kernel/level.cpp): two are the same when their normal forms are.

@@ -1,4 +1,4 @@
-import Runtime.Terms.Shared
+import wean.Runtime.Terms.Shared
 
 /-!
 Whether levels and terms are the same, and an order of them (`kernel/level.cpp`, `kernel/expr_eq_fn.cpp`,

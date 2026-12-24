@@ -1,4 +1,4 @@
-import Runtime.LongForm
+import wean.Runtime.LongForm
 import Std.Data.HashMap
 
 /-!

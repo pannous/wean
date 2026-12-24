@@ -1,4 +1,4 @@
-import Kernel.Check
+import wean.Kernel.Check
 
 /-!
 Declarations checked and added, as Lean's kernel does it (lean/src/kernel/environment.cpp, quot.cpp). A refused one adds

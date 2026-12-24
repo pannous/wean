@@ -1,4 +1,4 @@
-import Kernel.Export
+import wean.Kernel.Export
 
 /-!
 wean's kernel as a checker of export files: kernel <file.ndjson>…

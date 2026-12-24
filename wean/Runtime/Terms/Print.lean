@@ -1,4 +1,4 @@
-import Runtime.Terms.Replace
+import wean.Runtime.Terms.Replace
 
 /-!
 A term as plain text, for messages while debugging (`library/print.cpp`, `kernel/level.cpp`).

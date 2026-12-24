@@ -1,6 +1,6 @@
-import Runtime.Host
-import Runtime.Task
-import Runtime.Int
+import wean.Runtime.Host
+import wean.Runtime.Task
+import wean.Runtime.Int
 
 /-!
 What a program asks about where it runs, the time, chance, and what Lean offers for looking at a program from inside.

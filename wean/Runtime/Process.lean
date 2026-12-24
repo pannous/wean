@@ -1,5 +1,5 @@
-import Runtime.File
-import Runtime.Signals
+import wean.Runtime.File
+import wean.Runtime.Signals
 
 /-!
 Other programs that this one starts (lean/src/runtime/process.cpp).

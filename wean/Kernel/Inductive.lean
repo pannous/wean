@@ -1,4 +1,4 @@
-import Kernel.Declare
+import wean.Kernel.Declare
 
 /-!
 Inductive declarations of which no type is nested: checked, and their constructors and recursors made

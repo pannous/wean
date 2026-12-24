@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test/backend/plugin.sh: modules that a running lean loads compiled (test/backend/plugin), built and used by wean and by Lean: what they
 # compute, which initializers run and in what order, by a plain import, by --plugin and by --load-dynlib.
+# A package's modules may be named as wean's own, but for those below `wean`.
 # A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.
 set -uo pipefail
 package=plugin
@@ -29,4 +30,14 @@ makeStale "$made/wean/$registry"
 expect "lake build with a library of another wean" "Build completed successfully" "$(rebuilt wean)"
 expect "a library of another wean" "wean was made again: linking HERE/$registry anew"$'\n'"$fits" "$(called wean "--plugin=$registry" Late.lean)"
 expect "the same library again" "$fits" "$(called wean "--plugin=$registry" Late.lean)"
+# modules by the names of wean's own: in a small program, in one on all of Lean, in a file, and of no package
+for name in small onLean; do expect "names of wean's own, $name" "$(within lean .lake/build/bin/$name)" "$(within wean .lake/build/bin/$name)"; done
+expect "names of wean's own, in a file" "$(imported lean UseSame.lean)" "$(imported wean UseSame.lean)"
+alone() {
+  within "$1" lean -R alone -o alone/Runtime/Memory.olean alone/Runtime/Memory.lean
+  within "$1" env LEAN_PATH=alone lean UseAlone.lean
+}
+expect "names of wean's own, of no package" "$(alone lean)" "$(alone wean)"
+expect "a module of the name of one of the runtime" "uncaught exception: wean.Runtime.Memory: modules whose names begin with wean are wean's own" \
+  "$(within wean lake build taken | grep '^uncaught')"
 finish

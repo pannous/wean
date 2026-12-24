@@ -1,5 +1,5 @@
 import LeanIR
-import Runtime.Note
+import wean.Runtime.Note
 
 /-!
 The command `leanir`, which compiles what `lean` has put off (`lean/src/LeanIR.lean`), with the note of wean in the place

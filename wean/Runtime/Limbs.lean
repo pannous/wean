@@ -1,5 +1,5 @@
-import Runtime.Memory
-import Runtime.Scalar
+import wean.Runtime.Memory
+import wean.Runtime.Scalar
 
 /-!
 Arithmetic on rows of 32-bit limbs, the lowest first. A row is a place and a length; results are new big numbers that

@@ -1,4 +1,4 @@
-import Runtime.Terms.Shared
+import wean.Runtime.Terms.Shared
 
 /-!
 The word that every level and term carries: its hash, its depth, and what occurs in it (`kernel/level.cpp`,

@@ -1,4 +1,4 @@
-import Kernel.Terms
+import wean.Kernel.Terms
 
 /-!
 What the kernel knows: the constants declared so far (lean/src/kernel/declaration.h, environment.h), the terms, and the

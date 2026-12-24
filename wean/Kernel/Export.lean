@@ -1,5 +1,5 @@
-import Kernel.Nested
-import Kernel.Json
+import wean.Kernel.Nested
+import wean.Kernel.Json
 
 /-!
 Files of lean4export, line by line: each states one name, level or term by its number, or declares something

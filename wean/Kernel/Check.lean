@@ -1,5 +1,5 @@
-import Kernel.Substitute
-import Kernel.Numerals
+import wean.Kernel.Substitute
+import wean.Kernel.Numerals
 
 /-!
 The type checker: a term's type, its weak head normal form, and whether two terms are the same by definition

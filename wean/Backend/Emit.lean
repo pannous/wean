@@ -1,8 +1,8 @@
-import Backend.Foreign
-import Backend.Layout
-import Backend.Library
-import Backend.Names
-import Backend.Pattern
+import wean.Backend.Foreign
+import wean.Backend.Layout
+import wean.Backend.Library
+import wean.Backend.Names
+import wean.Backend.Pattern
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.InitAttr
@@ -1170,15 +1170,17 @@ def initializersOf (names : Names) (module : Nat) : Array (Name × Name) :=
   let regular := regularInitAttr.ext.getModuleEntries env module
   let others := (regularInitAttr.ext.getModuleIREntries env module).filter (!regular.contains ·)
   let own := inOrderOfFile env module (builtinInitAttr.ext.getModuleEntries env module) (regular ++ others)
-  own.map fun (name, initializer) => (names.meant module name, names.meant module initializer)
+  -- what is for the compiler comes after all else
+  let (forCompiler, forProgram) := own.partition (isMarkedMeta env ·.1)
+  (forProgram ++ forCompiler).map fun (name, initializer) => (names.meant module name, names.meant module initializer)
 
 /-- What the interpreter of the runtime is exported under. -/
 def interpreterSymbol : String := "wean_interpret"
 
 inductive Kind where
   | program
-  /-- Others are made on it. -/
-  | library
+  /-- Others are made on it, and find these modules in it; what else it has they may have themselves under the same names. -/
+  | library (shown : NameSet)
   /-- It comes into a program that runs on the library, and brings these modules. -/
   | plugin (modules : NameSet)
 
@@ -1262,13 +1264,14 @@ def dataFrom (start : Nat) (data : Array Data) : ByteArray :=
 def tableSymbol : String := "table"
 
 /-- What the index of the library says. -/
-def indexOf (bounds : Bounds) (shared : Array (Part × Nat)) : Emitter ByteArray := do
+def indexOf (bounds : Bounds) (shown : NameSet) (shared : Array (Part × Nat)) : Emitter ByteArray := do
   let { toNames := names, .. } ← read
   let { elementIndex, kept, .. } ← get
   let row (part : Part) (value : Nat) : Option (UInt64 × Nat) := do
     let (name, kind) ← partKey part
     return (mixHash kind (← names.key? name).2, value)
-  let modules := names.env.header.moduleNames.mapIdx fun index module => (hash module, (fingerprintOf names.env index).toNat)
+  let modules := names.env.header.moduleNames.mapIdx (fun index module => (module, index)) |>.filter (shown.contains ·.1)
+    |>.map fun (module, index) => (hash module, (fingerprintOf names.env index).toNat)
   let elements := elementIndex.toArray.filterMap fun (part, place) => row part place
   let mut constants := #[]
   for (name, { place, .. }) in kept do
@@ -1349,7 +1352,8 @@ def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array 
         unless initializer.isAnonymous do discard <| partIndexOf (.constant name)
   let functions ← writeParts
   if (← get).borrowed.size != borrowed.size then return .error (← get).borrowed
-  let isLibrary := wishes.kind matches .library
+  let shownModules := match wishes.kind with | .library shown => some shown | _ => none
+  let isLibrary := shownModules.isSome
   let known ← tableOf ((← get).known.toArray.filterMap fun (name, place) =>
     if isLibrary then some (hash name, place) else (program.toNames.key? name).map fun (_, key) => (key, place)) (·.functions)
   let modules ← tableOf startedModules (·.modules)
@@ -1358,7 +1362,7 @@ def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array 
   let bounds := { dataEnd := state.dataEnd, tableEnd := firstElement + state.elements.size, functions := known, modules }
   let heap := (state.dataEnd + 15) / 16 * 16
   let shared ← if isLibrary then sharedParts else pure #[]
-  let index ← if isLibrary then indexOf bounds shared else pure .empty
+  let index ← shownModules.elim (pure .empty) (indexOf bounds · shared)
   let mark := [hash data, hash state.elements, hash state.types, hash index].foldl mixHash (hash functions.code)
   let stamp := toString mark
   let value : Landmark → Nat

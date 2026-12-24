@@ -1,5 +1,5 @@
-import Runtime.File
-import Runtime.Sharing
+import wean.Runtime.File
+import wean.Runtime.Sharing
 
 /-!
 The form of Lean's module files (`.olean`, `.ir` and their parts, lean/src/runtime/compact.cpp): objects as they lie in

@@ -22,3 +22,35 @@ lean_lib Failing where
 @[default_target]
 lean_lib OnLake where
   precompileModules := true
+
+require beside from "beside"
+
+/-- Modules named as wean's own. -/
+@[default_target]
+lean_lib Runtime where
+  precompileModules := true
+
+lean_lib Kernel where
+  globs := #[.submodules `Kernel]
+
+lean_lib Certificates where
+  globs := #[.submodules `Certificates]
+
+lean_lib Shared where
+  roots := #[`Shared.Here]
+
+lean_lib Same
+
+@[default_target]
+lean_exe small where
+  root := `Small
+
+@[default_target]
+lean_exe onLean where
+  root := `OnLean
+  supportInterpreter := true
+
+lean_lib wean
+
+lean_exe taken where
+  root := `Taken

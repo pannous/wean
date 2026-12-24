@@ -1,5 +1,5 @@
 import Lean.CompactedRegion
-import Runtime.Compact
+import wean.Runtime.Compact
 
 /-!
 Makes the image of a library (`Runtime/Image.lean`): `image <folder of the library> <image>`. It is made twice, first to see

@@ -1,4 +1,4 @@
-import Runtime.Image
+import wean.Runtime.Image
 
 /-!
 Lean's module files as this machine's objects, made in one pass: each object of a file stands after those it points to

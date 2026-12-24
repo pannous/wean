@@ -1,7 +1,7 @@
-import Backend.Layout
-import Backend.Names
-import Backend.Wasm
-import Runtime.Note
+import wean.Backend.Layout
+import wean.Backend.Names
+import wean.Backend.Wasm
+import wean.Runtime.Note
 
 /-!
 A library is a module that programs are made on: they hold what it does not have, and share its memory and its table with it. Its

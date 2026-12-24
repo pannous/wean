@@ -1,5 +1,5 @@
-import Runtime.Terms.Data
-import Runtime.Terms.Replace
-import Runtime.Terms.Compare
-import Runtime.Terms.Print
-import Runtime.Terms.Metavariables
+import wean.Runtime.Terms.Data
+import wean.Runtime.Terms.Replace
+import wean.Runtime.Terms.Compare
+import wean.Runtime.Terms.Print
+import wean.Runtime.Terms.Metavariables

@@ -1,4 +1,4 @@
-import Runtime.Int
+import wean.Runtime.Int
 
 /-! Floating-point numbers as text and in parts. -/
 

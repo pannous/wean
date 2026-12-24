@@ -1,4 +1,4 @@
-import Runtime.Terms.Shared
+import wean.Runtime.Terms.Shared
 import Lean.Util.Profile
 import Std.Data.TreeMap
 

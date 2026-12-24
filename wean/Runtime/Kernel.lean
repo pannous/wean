@@ -1,6 +1,6 @@
-import Runtime.Terms.Shared
-import Kernel.Environment
-import Kernel.CasesOn
+import wean.Runtime.Terms.Shared
+import wean.Kernel.Environment
+import wean.Kernel.CasesOn
 
 /-!
 Wean's kernel behind the names Lean's elaborator calls it by (lean/src/library/elab_environment.cpp).

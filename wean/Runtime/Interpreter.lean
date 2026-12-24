@@ -1,7 +1,7 @@
-import Runtime.Terms.Shared
-import Runtime.Profile
-import Runtime.Array
-import Runtime.Foreign
+import wean.Runtime.Terms.Shared
+import wean.Runtime.Profile
+import wean.Runtime.Array
+import wean.Runtime.Foreign
 import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ExportAttr

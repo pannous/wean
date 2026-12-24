@@ -1,5 +1,5 @@
-import Runtime.Text
-import Runtime.System
+import wean.Runtime.Text
+import wean.Runtime.System
 
 /-!
 The words the parts of the runtime share, and the writing that needs no more than bytes: what the runtime itself has to

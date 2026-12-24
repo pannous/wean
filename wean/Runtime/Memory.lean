@@ -1,5 +1,5 @@
-import Runtime.Instructions
-import Backend.Layout
+import wean.Runtime.Instructions
+import wean.Backend.Layout
 
 /-!
 The heap: blocks, counts, constructors and closures. What allocates, frees or counts works on scalars only and is tail

@@ -1,4 +1,4 @@
-import Kernel.Inductive
+import wean.Kernel.Inductive
 
 /-!
 Any inductive declaration. A type that occurs inside another family's parameters (`List T` in a constructor of `T`) is

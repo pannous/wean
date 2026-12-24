@@ -1,5 +1,5 @@
-import Backend.Wasm
-import Backend.Layout
+import wean.Backend.Wasm
+import wean.Backend.Layout
 import Std.Data.HashMap
 
 /-!

@@ -1,6 +1,6 @@
-import Runtime.Terms.Shared
-import Runtime.Note
-import Runtime.Foreign
+import wean.Runtime.Terms.Shared
+import wean.Runtime.Note
+import wean.Runtime.Foreign
 import Lean.Compiler.InitAttr
 
 /-!

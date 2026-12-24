@@ -11,36 +11,64 @@ open Lean Lean.IR
 
 namespace Backend
 
+/-! ## Where modules are -/
+
+/-- The first part of the names of wean's own modules, which no other module may have. -/
+def ownRoot : Name := `wean
+
+/-- The folders of the modules that are known apart from the search path. -/
+structure Folders where
+  /-- Of the modules that the program is made of. -/
+  noted : NameMap System.FilePath := {}
+  /-- Of the runtime. -/
+  runtime : Option System.FilePath := none
+
+/-- wean's own modules are in its folder, those of the program where they were made, and the others in the first folder of the
+search path that has the file: many may have modules whose names begin alike. -/
+def Folders.fileOf (folders : Folders) (module : Name) : IO System.FilePath := do
+  let fileIn (folder : System.FilePath) := modToFilePath folder module "olean"
+  if ownRoot.isPrefixOf module then if let some folder := folders.runtime then return fileIn folder
+  if let some folder := folders.noted.find? module then return fileIn folder
+  let some folder ← (← searchPathRef.get).findM? fun folder => (fileIn folder).pathExists | findOLean module
+  return fileIn folder
+
 /-! ## Import -/
 
 /-- The files of a module's data, each a continuation of the one before. -/
-def dataFiles (module : Name) : IO (Array System.FilePath) := do
-  let file ← findOLean module
+def dataFiles (file : System.FilePath) : IO (Array System.FilePath) := do
   let files := #[file, OLeanLevel.server.adjustFileName file, OLeanLevel.private.adjustFileName file]
   let (first, _) ← readModuleData file
   return if first.isModule then files else #[file]
 
 /-- The files of a module's compiled code, if it has some apart from its data. -/
-def codeFiles (module : Name) : IO (Array System.FilePath) := do
-  let file ← findOLean module
+def codeFiles (file : System.FilePath) : IO (Array System.FilePath) :=
   #["ir.sig", "ir"].map file.withExtension |>.filterM (·.pathExists)
+
+/-- The files of the modules that Lean's search would not find. -/
+def filesApart (folders : Folders) (modules : Array Name) : IO (NameMap ImportArtifacts) :=
+  modules.foldlM (init := {}) fun apart module => do
+    let file ← folders.fileOf module
+    let found ← try some <$> findOLean module catch _ => pure none
+    if found == some file then return apart
+    return apart.insert module (.ofArrays #[← dataFiles file, ← codeFiles file])
 
 def without (held : NameSet) (data : ModuleData) : ModuleData :=
   let kept := (data.constNames.zip data.constants).filter (!held.contains ·.1)
   { data with constNames := kept.map (·.1), constants := kept.map (·.2) }
 
 /-- Copies in the folder of the modules that define what one before them defines too, without that. -/
-def copiesApart (folder : System.FilePath) (modules : Array Name) : IO (NameMap ImportArtifacts) := do
+def copiesApart (folders : Folders) (folder : System.FilePath) (modules : Array Name) : IO (NameMap ImportArtifacts) := do
   let mut held : NameSet := {}
   let mut copies := {}
   for module in modules, place in 0...modules.size do
-    let files ← dataFiles module
+    let file ← folders.fileOf module
+    let files ← dataFiles file
     let parts := (← readModuleDataParts files).map (·.1)
     let some whole := parts.back? | continue
     if whole.constNames.any held.contains then
       let own := files.mapIdx fun part _ => folder / s!"{place}.{part}"
       saveModuleDataParts module (own.zip (parts.map (without held)))
-      copies := copies.insert module (.ofArrays #[own, ← codeFiles module])
+      copies := copies.insert module (.ofArrays #[own, ← codeFiles file])
     held := whole.constNames.foldl .insert held
   return copies
 
@@ -99,7 +127,8 @@ def Names.declaration? (names : Names) (name : Name) : Option Decl :=
 /-- One package has one function of a name, as its symbols have only the package beside it. -/
 def Names.checked (names : Names) : IO Names := do
   for (name, owners) in names.owners do
-    let packages := owners.map names.env.getModulePackageByIdx?
+    let packages := owners.map fun owner =>
+      if ownRoot.isPrefixOf names.env.header.moduleNames[owner]! then some ownRoot.toString else names.env.getModulePackageByIdx? owner
     for package in packages, place in 0...packages.size do
       if (packages.extract 0 place).contains package then
         throw <| IO.userError s!"duplicate symbol: {name.mangle (mkPackageSymbolPrefix package)}"
@@ -129,12 +158,14 @@ def namesOf (env : Environment) (isApart : Bool) : IO Names := do
   Names.checked { env, owners, seen, origins }
 
 /-- The names in the modules asked for and in all that they bring with them, `modules`. -/
-def importedNames (asked : Array Name) (modules : IO (Array Name)) : IO Names := do
+def importedNames (folders : Folders) (asked modules : Array Name) : IO Names := do
   let imports := asked.map fun module => { module }
-  try namesOf (← importModules imports {}) (isApart := false)
+  let files ← filesApart folders modules
+  try namesOf (← importModules imports {} (arts := files)) (isApart := false)
   catch error => IO.FS.withTempDir fun folder => do
-    let copies ← copiesApart folder (← modules)
+    let copies ← copiesApart folders folder modules
     if copies.isEmpty then throw error
-    namesOf (← importModules imports {} (arts := copies)) (isApart := true)
+    let files := copies.foldl (init := files) (·.insert · ·)
+    namesOf (← importModules imports {} (arts := files)) (isApart := true)
 
 end Backend

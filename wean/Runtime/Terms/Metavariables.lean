@@ -1,5 +1,5 @@
-import Runtime.Terms.Replace
-import Runtime.Terms.Compare
+import wean.Runtime.Terms.Replace
+import wean.Runtime.Terms.Compare
 import Lean.MetavarContext
 
 /-!

@@ -35,7 +35,9 @@ SEED_NAME=wean-programs
 RELEASES=pannous/wean
 # what no published file may hold
 PRIVATE='/Users/|/home/[a-z]|gh[pousr]_[A-Za-z0-9]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|PRIVATE KEY-----'
-export LEAN_PATH=$tree/data/lean/runtime:$made
+# wean's own modules, elaborated
+modules=$tree/data/lean/modules
+export LEAN_PATH=$modules:$made
 # what Lean's build takes from elsewhere too, at its versions (lean/CMakeLists.txt): the solver, whose answers are proofs that wean
 # checks, and the packer of modules for lake's cache
 tools=$tree/data/lean/tools
@@ -115,10 +117,10 @@ haveSeed() {
 	ln -sfn "$LEAN_SYSROOT/lib" "$seed/lib"
 }
 # a changed backend is only taken if what it writes is a program: a broken one could not make its own successor
-TRIAL=Kernel.Main
+TRIAL=wean.Kernel.Main
 writesPrograms() {
-	[ -f "$tree/data/lean/runtime/${TRIAL/.//}.olean" ] || return 0
-	"$host" run "$seed/new.cwasm" "$seed/bin/backend" "$TRIAL" "$seed/trial.wasm" && "$host" compile "$seed/trial.wasm" "$seed/trial.cwasm" ||
+	[ -f "$modules/${TRIAL//.//}.olean" ] || return 0
+	"$host" run "$seed/new.cwasm" "$seed/bin/backend" "--runtime=$modules" "$TRIAL" "$seed/trial.wasm" && "$host" compile "$seed/trial.wasm" "$seed/trial.cwasm" ||
 		{ echo "wasm.sh: the new backend writes no program; the one before stays" >&2; return 1; }
 	rm "$seed"/trial.{wasm,cwasm}
 }
@@ -130,7 +132,28 @@ seedWith() { # <file.wasm> <program> <hash of its sources>
 	launcher "$seed/bin/$2.cwasm" "$seed/bin/$2"
 	echo "$3" >"$seed/$2.sources"
 }
-backendByItself() { "$seed/bin/backend" Backend.Main "$seed/new.wasm"; }
+backendByItself() {
+	if [[ $("$seed/bin/backend" 2>&1) != *--runtime=* ]]; then byBackendBefore; return; fi
+	backend wean.Backend.Main "$seed/new.wasm"
+}
+# TODO goes with the next seed: the backend that the lock names has no option for the runtime and looks in LEAN_PATH for the parts of the runtime, by names without `wean`
+byBackendBefore() {
+	local names=$seed/names
+	mkdir -p "$names/Runtime/Uv"
+	cat >"$names/Names.lean" <<-'LEAN'
+		import Lean
+		open Lean
+		/-- Modules that only import the parts. -/
+		def main (words : List String) : IO Unit := do
+		  let folder :: parts := words | return
+		  for part in parts do
+		    let part := part.toName
+		    saveModuleData (modToFilePath folder part "olean") part
+		      { isModule := false, imports := #[{ module := `wean ++ part }], constNames := #[], constants := #[], extraConstNames := #[], entries := #[] }
+	LEAN
+	"$seed/bin/lean" --run "$names/Names.lean" "$names" $(grep -oE '\(`wean\.Runtime[A-Za-z.]*' "$tree/wean/Backend/Main.lean" | cut -d. -f2-)
+	LEAN_PATH=$names:$LEAN_PATH "$seed/bin/backend" wean.Backend.Main "$seed/new.wasm"
+}
 build() {
 	mkdir -p "$made"
 	haveSeed
@@ -197,11 +220,11 @@ onLibrary() {
 	backendOptions+=("--on=$home/$LIBRARY_INDEX")
 }
 # whether nothing that wean was made of is newer: what is tried out is not on a library of the state before
-libraryIsCurrent() { [ -f "$home/$LIBRARY_INDEX" ] && [ -z "$(find "$tree/data/lean/runtime" "$seed/bin/backend.cwasm" -type f -newer "$home/$LIBRARY_INDEX" | head -n 1)" ]; }
+libraryIsCurrent() { [ -f "$home/$LIBRARY_INDEX" ] && [ -z "$(find "$modules" "$seed/bin/backend.cwasm" -type f -newer "$home/$LIBRARY_INDEX" | head -n 1)" ]; }
 # in the place of wean it finds the mapped library
 backend() {
-	if [ -n "$base" ]; then LEAN_SYSROOT=$home "$host" run "$seed/bin/backend.cwasm" "$home/bin/wean" "$@"
-	else "$seed/bin/backend" "$@"; fi
+	if [ -n "$base" ]; then LEAN_SYSROOT=$home "$host" run "$seed/bin/backend.cwasm" "$home/bin/wean" "--runtime=$modules" "$@"
+	else "$seed/bin/backend" "--runtime=$modules" "$@"; fi
 }
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
 	backend "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
@@ -452,7 +475,7 @@ link() {
 ofModules() { grep -E '^(module|folder)' <<<"$rows" | awk '!known[$0]++'; }
 # the backend's options for a program or a library of $rows; the modules have to be those that the rows tell of
 onModules() { # <program>
-	LEAN_PATH=$LEAN_PATH:$({ fieldOf module 4; fieldOf folder 2; } | awk '!known[$0]++' | paste -sd : -)
+	LEAN_PATH=$({ fieldOf module 4; fieldOf folder 2; } | awk '!known[$0]++' | paste -sd : -)
 	{ echo "$NOTE"; ofModules; } >"$1.notes"
 	backendOptions+=("--notes=$1.notes")
 	onLibrary
@@ -529,7 +552,7 @@ makePackage() {
 	cp "$tree/wean/lean-toolchain" "$support/wean"
 	cp "$seed/bin/backend.cwasm" "$support/data/lean/seed/bin"
 	movableLauncher "$support/data/lean/seed/bin/backend" ../../../.. backend
-	cp -R "$tree/data/lean/runtime" "$support/data/lean"
+	cp -R "$modules" "$support/data/lean"
 	ln -s ../../../../../lib "$support/data/lean/library/lib"
 	touch "$support/data/lean/library/$(basename "$LIBRARY_DONE")"
 	engine=$(engineFolder)
@@ -590,7 +613,7 @@ build) build ;;
 make) ! libraryIsCurrent || onLibrary; make "$1" ;;
 start) start "$@" ;;
 wean) build; wean; onLibrary; makeImage ;;
-kernel) build; translate Kernel.Main "$made/kernel" ;;
+kernel) build; translate wean.Kernel.Main "$made/kernel" ;;
 seed) makeSeed ;;
 lake)
 	build

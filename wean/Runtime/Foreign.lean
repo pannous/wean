@@ -1,6 +1,6 @@
-import Backend.Foreign
-import Runtime.World
-import Runtime.System
+import wean.Backend.Foreign
+import wean.Runtime.World
+import wean.Runtime.System
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.IR.Basic
 

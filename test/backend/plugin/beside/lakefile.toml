@@ -1,0 +1,6 @@
+name = "beside"
+
+[[lean_lib]]
+name = "Shared"
+roots = ["Shared.Beside"]
+precompileModules = true

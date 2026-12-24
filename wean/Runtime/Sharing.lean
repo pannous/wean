@@ -1,4 +1,4 @@
-import Runtime.Array
+import wean.Runtime.Array
 
 /-!
 Equal objects as one (lean/src/runtime/sharecommon.cpp): a value is built anew from its parts up, and of what is built
