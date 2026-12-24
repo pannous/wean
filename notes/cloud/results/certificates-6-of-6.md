@@ -1,122 +1,87 @@
-# certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 6 of 6
+# certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 6 of 6  
 
-By wean 192fcab and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1007 s lean 326 s; 0 failed. 2026-12-24 11:48:48.
+By wean c1a2233 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1119 s lean 303 s; 0 failed. 2026-12-24 19:19:21.  
 
 ```
-wean 192fcab, wean.cwasm 780b961cc11c988b53c786982f68f1044a13e9f8e7e134037ba97c3fa2397583, certificates e35cf8ae4bd44d72a072c5eb8f2324c9acce4099671488494cb8642bcf7b67ed:
-Mathlib: 1909 modules, 66216 theorems, 0 without a record, 1440 s of checking
-all: 1909 modules, 66216 theorems, 0 without a record, 1440 s of checking
-lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates 5869b92e611530b81750ba177db7e96fcf038b667eb7a41bda55735b773dd0c6:
-Mathlib: 1909 modules, 66216 theorems, 0 without a record, 342 s of checking
-all: 1909 modules, 66216 theorems, 0 without a record, 342 s of checking
+wean c1a2233, wean.cwasm 18b99244d9a11ad98cf0b6e975fcf041edf503a8e3bac2f65b95742b788dc014, certificates a73c6555ccac6a61606fbc6be6d961774979526459bf4b692fd134bff3b77212:
+Mathlib: 1909 modules, 66216 theorems, 0 without a record, 1780 s of checking
+all: 1909 modules, 66216 theorems, 0 without a record, 1780 s of checking
+lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates bf12d11e1d716a414c0073a37ed4bd67addbba3cb265cba38a2b4a906165d7c1:
+Mathlib: 1909 modules, 66216 theorems, 0 without a record, 333 s of checking
+all: 1909 modules, 66216 theorems, 0 without a record, 333 s of checking
 0 differences between the checkers
 certificates-6-of-6-wean-0.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 37303 constants in 2190 other modules, found in 5 s
-done in 332 s
-peak 1189 MB
+they reach 37303 constants in 2190 other modules, found in 4 s
+done in 397 s
+peak 1248 MB
 certificates-6-of-6-wean-1.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
 they reach 39797 constants in 2224 other modules, found in 6 s
-done in 434 s
-peak 1343 MB
+done in 525 s
+peak 1403 MB
 certificates-6-of-6-wean-2.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 45905 constants in 2640 other modules, found in 7 s
-done in 563 s
-peak 1437 MB
+done in 710 s
+peak 1497 MB
 certificates-6-of-6-wean-3.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 43386 constants in 2598 other modules, found in 5 s
-done in 251 s
-peak 1460 MB
+done in 285 s
+peak 1520 MB
 certificates-6-of-6-wean-survey.log:
-peak 2031 MB
-peak 2031 MB
+peak 2057 MB
+peak 2057 MB
 certificates-6-of-6-lean-0.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 37303 constants in 2190 other modules, found in 2 s
-done in 85 s
-peak 1080 MB
+done in 87 s
+peak 1068 MB
 certificates-6-of-6-lean-1.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 39797 constants in 2224 other modules, found in 3 s
-done in 104 s
-peak 1228 MB
+they reach 39797 constants in 2224 other modules, found in 2 s
+done in 103 s
+peak 1216 MB
 certificates-6-of-6-lean-2.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 45905 constants in 2640 other modules, found in 3 s
-done in 141 s
-peak 1325 MB
+done in 138 s
+peak 1310 MB
 certificates-6-of-6-lean-3.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 43386 constants in 2598 other modules, found in 1 s
-done in 66 s
-peak 1255 MB
+they reach 43386 constants in 2598 other modules, found in 2 s
+done in 67 s
+peak 1243 MB
 certificates-6-of-6-lean-survey.log:
-peak 1027 MB
-peak 1027 MB
-packed: 6792724 bytes
+peak 875 MB
+peak 875 MB
+packed: 6791704 bytes
 module files: 8963 olean, 1931 MB; 8943 olean.server, 107 MB; 2 olean.trace, 0 MB; 8943 olean.private, 3808 MB; 
 ```
 
-## By hand
+## By hand  
 
-66216 theorems of 1909 modules of Mathlib, 0 without a record, 0 differences, no process failed. wean 1007 s, Lean 326 s, with 4 processes; the survey is 438 s and 184 s of them.
+66216 theorems of 1909 modules of Mathlib, 0 without a record, 0 differences, no process failed.  
 
-### 49 theorems have a record that names a theorem as an axiom, by both checkers alike
+**Records that name a theorem as an axiom: 0**, by either checker. Every record of both was read: none names anything but propext, Quot.sound and Classical.choice.  
 
-It is the fault described in the results of 1/1 of the same day (`getModify.eq_1`): a lemma that several modules declare is laid from the public file of another module, where it is an axiom, and the module's own proof is checked under another name. Which records are hit depends on how the modules are dealt. Ten lemmas are named so:
+### Against the records of this part made by 192fcab  
 
-| lemma named as an axiom | theorems |
-|---|---|
-| ContinuousLinearMap.mk.congr_simp | 20 |
-| toContinuousMap.congr_simp | 15 |
-| Homeomorph.setCongr.eq_1 | 8 |
-| OpenPartialHomeomorph.mk.congr_simp | 7 |
-| TopologicalSpace.Clopens.mk.congr_simp | 7 |
-| TopCat.Presheaf.restrictOpen.congr_simp | 2 |
-| AddEquiv.mk.congr_simp | 2 |
-| Set.image2.eq_1, Multiset.pmap.congr_simp, Subring.copy.congr_simp | 1 each |
+The same 66216 theorems with the same statements, by both checkers. The axioms of 49 theorems changed, and these are the 49 that named one of ten lemmas as an axiom before: the lemma is gone from each, and nothing came to any. No other record names other axioms than before, so in this part no record had named too little for this reason.  
 
-```lean
-import Mathlib.Data.PNat.Factors
-#print axioms PNat.factorMultiset_one     -- Lean: [propext, Classical.choice, Quot.sound]; the record names Multiset.pmap.congr_simp too
-#print axioms Multiset.pmap.congr_simp    -- Lean: [propext, Quot.sound]
-```
+### Seconds and memory  
 
-Only lemmas that have a record in this part are counted, so there may be more. Besides these the records name propext, Quot.sound and Classical.choice alone. Whether a record names too little was not looked for.
+| process | wean, seconds | wean, peak MB | Lean, seconds | Lean, peak MB |  
+|---|---|---|---|---|  
+| survey | about 400 | 2057 | about 165 | 875 |  
+| 21/24 | 397 | 1248 | 87 | 1068 |  
+| 22/24 | 525 | 1403 | 103 | 1216 |  
+| 23/24 | 710 | 1497 | 138 | 1310 |  
+| 24/24 | 285 | 1520 | 67 | 1243 |  
 
-### Memory, in MB
+Seconds of checking, all processes together: wean 1780, Lean 333.  
 
-Resident is what the log says; addresses is the size of the WebAssembly memory, which never shrinks, read from `/proc/<pid>/maps` once a second. Lean's own program is native and has none.
+### The box  
 
-| process | wean, resident | wean, addresses of 4096 | Lean, resident |
-|---|---|---|---|
-| survey | 2031 | 1797 | 1027 |
-| part 21/24 | 1189 | 1005 | 1080 |
-| part 22/24 | 1343 | 1287 | 1228 |
-| part 23/24 | 1437 | 1373 | 1325 |
-| part 24/24 | 1460 | 1333 | 1255 |
-
-The highest use of the addresses is the survey's first step, `modules`, which reads the public file of all 11459 modules and gives none back; every step after it that was measured stays at 730 or less. The first steps were over before the measuring worked, so the first four were run again in a folder of their own: 1797, 649, 609, 578, with 1992 resident for the first. At least 10 GB of the box's memory were free all the time.
-
-### The box
-
-`nproc` 4, 16087 MB, 4 processes. cache.mathlib.org answers. Setup and checks 26 minutes (steps in the results of 1/1; `test/backend/packages.sh` is not needed with Mathlib), this part 24. The other parts can be planned with 50 minutes and 23 GB beyond the bare box, or less if one box does several: fetching and surveys are then done once.
-
-| step | seconds | disk after it, MB used |
-|---|---|---|
-| before | | 21684 |
-| clone and `lake exe cache get`, 8908 files, and lake build of the packages | about 70 | 29466 |
-| survey by wean, 13 files | 438 | |
-| four parts by wean, the longest | 569 | |
-| survey by Lean | 184 | |
-| four parts by Lean, the longest | 142 | |
-| compare and pack | about 23 | 30005 |
-
-`df -h .`: 30G used, 40G free. `du -sh data/certificates/mathlib`: 7.3G.
-
-### What did not work as written
-
-`library.sh` without Mathlib makes an empty `data/certificates/mathlib`. A run with Mathlib after it takes the folder for the clone, and from reading the script would stop with "is no longer". The empty folder was removed by hand between the two runs.
+The one of part 5, whose report has the steps of the setup and what did not work as written. `nproc` 4, 16087 MB. This part took 1444 s, with a survey of its own by each checker, and 0.5 GB of disk: 29347 MB used after it. `df -h .`: 29G used, 41G free. `du -sh data/certificates/mathlib`: 7.3G.  
