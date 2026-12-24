@@ -17,7 +17,7 @@
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 #   wasm.sh package                      all that wean needs in one folder below data/lean/package, for machines without
 #                                        this tree and without an installed Lean
-#   wasm.sh publish                      that folder as a release
+#   wasm.sh publish [<index>]            that folder as a release, with an index of certificates that wean signed, if one is named
 set -eo pipefail
 # the Mac's own bash takes an empty list for a name without a value
 [ "${BASH_VERSINFO[0]}" -lt 5 ] || set -u
@@ -594,7 +594,7 @@ somethingPrivate() { # <folder>
 		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -HoaE -e '/Users/[A-Za-z0-9._-]+' -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" |
 		grep -vE ":$PUBLIC_BUILDERS\$" | sort -u || true
 }
-releaseNotes() { # <release> <archive>
+releaseNotes() { # <release> <archive> [<index>]
 	cat <<NOTES
 wean's \`lean\`, \`lake\`, \`leanc\` and \`leanchecker\` for $(uname | sed 's/Darwin/macOS/') on $(uname -m), with Lean's library as wean built it from its source. It needs no installed Lean.
 
@@ -607,17 +607,39 @@ On the Mac it needs macOS $OLDEST_MAC or later. The programs are not signed by A
 
 SHA-256: \`$(hashOf "$2")\`
 NOTES
+	[ -z "${3-}" ] || certificateNotes "$1" "$(basename "$3")"
 }
-publishPackage() {
-	local name found release archive
+certificateNotes() { # <release> <index>
+	local from=https://github.com/$RELEASES/releases/download/$1
+	cat <<NOTES
+
+## Certificates
+
+\`$2\` names the theorems that wean's kernel and Lean's own have both checked already, those of Lean's library and of some packages. A proof of one of these statements need not be run again:
+
+\`\`\`bash
+curl -fLO $from/$2 -fLO $from/$2.sig
+$(packageName)/bin/lean --certificates=$2 <file.lean>
+\`\`\`
+
+\`lean\` takes it only with its signature, made with wean's private key, and says how many proofs came from it; \`#print axioms\` names each. Without the option every proof is checked as usual. What a certificate says and whom it asks you to trust: [benevolent trust](https://github.com/$RELEASES/blob/main/notes/benevolent-trust.md).
+NOTES
+}
+publishPackage() { # [<index>]
+	local name found release archive index=
 	name=$(packageName)
 	archive=$package/$name.tar.xz
 	found=$(somethingPrivate "$package/$name")
 	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in it: $found" >&2; return 1; }
+	if [ $# -gt 0 ]; then
+		"$tree/scripts/certificates.sh" verify "$1" || return 1
+		index=$package/certificates-$version.index
+		cp "$1" "$index" && cp "$1.sig" "$index.sig"
+	fi
 	# a stock Mac unpacks no zstd
 	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$archive"
 	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$archive" | cut -c1-8)
-	gh release create "$release" "$archive" -R "$RELEASES" --target "$(cat "$package/$name/lib/wean/commit")" --title "wean for Lean $version" --latest --notes "$(releaseNotes "$release" "$archive")"
+	gh release create "$release" "$archive" ${index:+"$index" "$index.sig"} -R "$RELEASES" --target "$(cat "$package/$name/lib/wean/commit")" --title "wean for Lean $version" --latest --notes "$(releaseNotes "$release" "$archive" "$index")"
 	ls -l "$archive"
 }
 command=$1; shift
@@ -642,7 +664,7 @@ lake)
 	;;
 library) makeLibrary "$@" ;;
 package) makePackage ;;
-publish) publishPackage ;;
+publish) publishPackage "$@" ;;
 link) link "$@" ;;
 relink) relink "$1" ;;
 ar) archive "$@" ;;
