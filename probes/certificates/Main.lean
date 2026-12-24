@@ -6,6 +6,9 @@ open Lean Certificates
 def USAGE := "certificates write <folder> --checker <name> [--runs <file>]… [--part <n>/<parts>] [--of <module>]… <module>…
                                                 records of the modules, checked by the kernel. `--runs` before each file that this program
                                                 consists of: records hold their sha256, and there are none if one changes meanwhile
+                                                They need a survey of all modules, <folder>.survey, which is made first if it is not there:
+certificates survey <folder> --checker <name> [--runs <file>]… <module>…
+                                                it alone, before several parts are written at the same time
 certificates index <index> <folder>…            one index over the records, with one entry for what several checkers say alike; exit 1 if
                                                 they are not at one. Every import has to be checked too, and be the same module
 certificates report <folder>…                   the counts of records of some modules, and why theorems have none
@@ -26,16 +29,25 @@ def partOf (text : String) : Except String (Nat × Nat) := match (text.splitOn "
   | [some part, some parts] => if 0 < part && part ≤ parts then return (part, parts) else throw s!"{text} is no part"
   | _ => throw s!"{text} is no part"
 
+/-- Who checks, by which files, and the other arguments. -/
+def checkerOf (arguments : List String) : IO (Running × List String) := do
+  let (checkers, arguments) ← IO.ofExcept (options "--checker" arguments)
+  let (files, arguments) ← IO.ofExcept (options "--runs" arguments)
+  let #[checker] := checkers | throw <| .userError "one --checker names who checks"
+  initSearchPath (← findSysroot)
+  return (← Running.start checker (files.map .mk), arguments)
+
 def run : List String → IO UInt32
+  | "survey" :: folder :: arguments => do
+    let (running, roots) ← checkerOf arguments
+    discard <| Library.Survey.make (Library.surveyOf folder) running.checker (roots.toArray.map String.toName)
+    return 0
   | "write" :: folder :: arguments => do
-    let (checkers, arguments) ← IO.ofExcept (options "--checker" arguments)
-    let (files, arguments) ← IO.ofExcept (options "--runs" arguments)
+    let (running, arguments) ← checkerOf arguments
     let (parts, arguments) ← IO.ofExcept (options "--part" arguments)
     let (of, roots) ← IO.ofExcept (options "--of" arguments)
-    let #[checker] := checkers | throw <| .userError "one --checker names who checks"
     let (part, parts) ← IO.ofExcept (partOf (parts.back?.getD "1/1"))
-    initSearchPath (← findSysroot)
-    Library.run folder (← Running.start checker (files.map .mk)) (roots.toArray.map String.toName) (of.map String.toName) part parts
+    Library.run folder running (roots.toArray.map String.toName) (of.map String.toName) part parts
     return 0
   | "index" :: index :: folders => return if ← Search.make index folders then 0 else 1
   | "report" :: folders => do Search.report (← Search.readFolders folders).2; return 0
@@ -48,7 +60,13 @@ def run : List String → IO UInt32
     let (theorems, words) ← IO.ofExcept (options "--theorem" arguments)
     initSearchPath (← findSysroot)
     Search.find index (imports.map String.toName) (theorems.map String.toName) (" ".intercalate words)
-  | _ => do IO.eprintln USAGE; return 2
+  | word :: folder :: stamp :: roots => do
+    unless word == Library.Survey.STEP do return ← usage
+    initSearchPath (← findSysroot)
+    Library.Survey.step folder stamp (roots.toArray.map String.toName)
+    return 0
+  | _ => usage
+where usage : IO UInt32 := do IO.eprintln USAGE; return 2
 
 def main (arguments : List String) : IO UInt32 := do
   try run arguments catch e => IO.eprintln s!"certificates: {e}"; return 2

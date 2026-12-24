@@ -72,15 +72,30 @@ done
 kernelOf() { case $1 in wean) echo "$(binOf wean)/wean.cwasm" ;; lean) echo "$shipped/../lib/lean/libleancpp.a" ;; esac; }
 programOf() { echo "$ground/program-$1/.lake/build/bin/certificates"; }
 
+# says at the end what the largest process of a command took of the machine
+measured() {
+	python3 -c 'import resource, subprocess, sys
+code = subprocess.call(sys.argv[1:])
+unit = 1 << 20 if sys.platform == "darwin" else 1 << 10
+print("peak", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // unit, "MB", flush=True)
+sys.exit(code if code >= 0 else 128 - code)' "$@"
+}
+certify() { # <wean|lean> <write|survey> <argument>…
+	local side=$1 what=$2
+	shift 2
+	(cd "$mathlib" && PATH=$(binOf "$side"):$PATH LEAN_PATH=$modules measured nice "$(programOf "$side")" "$what" "$ground/$name/$side" --checker "$(checkerOf "$side")" --runs "$(kernelOf "$side")" --runs "$(programOf "$side")" "$@")
+}
 write() { # <wean|lean> <part>/<parts> <argument>…
 	local side=$1 share=$2
 	shift 2
-	(cd "$mathlib" && PATH=$(binOf "$side"):$PATH LEAN_PATH=$modules nice "$(programOf "$side")" write "$ground/$name/$side" --checker "$(checkerOf "$side")" --runs "$(kernelOf "$side")" --runs "$(programOf "$side")" --part "$share" "$@")
+	certify "$side" write --part "$share" "$@"
 }
 seconds=()
 failed=0
 for side in wean lean; do
 	start=$(date +%s)
+	# once, for all processes that follow
+	certify $side survey "${MODULES[@]}" >"$ground/$name-$side-survey.log" 2>&1 || failed=$((failed + 1))
 	running=()
 	for ((i = 0; i < runners; i++)); do
 		write $side $(((number - 1) * runners + i + 1))/$((parts * runners)) "${MODULES[@]}" >"$ground/$name-$side-$i.log" 2>&1 &
@@ -98,7 +113,7 @@ if [ "$parts" = 1 ]; then
 else task=(compare); fi
 "$(programOf lean)" "${task[@]}" "$ground/$name/wean" "$ground/$name/lean" >"$ground/$name-findings.log" 2>&1 || failed=$((failed + 1))
 [ "$parts" != 1 ] || "$(programOf lean)" count "$ground/$name.index" >>"$ground/$name-findings.log" 2>&1 || failed=$((failed + 1))
-tar -C "$ground" -cJf "$ground/$name.tar.xz" "$name"
+tar -C "$ground" --exclude="*.survey" -cJf "$ground/$name.tar.xz" "$name"
 {
 	echo "# certificates: ${MODULES[*]}, part $number of $parts"
 	echo
@@ -106,7 +121,7 @@ tar -C "$ground" -cJf "$ground/$name.tar.xz" "$name"
 	echo
 	echo '```'
 	head -n $CAUSES_SHOWN "$ground/$name-findings.log"
-	for log in "$ground/$name"-{wean,lean}-*.log; do echo "${log##*/}:"; head -n 1 "$log"; tail -n 1 "$log"; done
+	for log in "$ground/$name"-{wean,lean}-*.log; do echo "${log##*/}:"; head -n 2 "$log"; tail -n 2 "$log"; done
 	echo "packed: $(wc -c <"$ground/$name.tar.xz") bytes"
 	[ ! -d "$mathlib/.lake" ] || echo "module files: $(find -L "$mathlib" -name '*.olean*' ! -name '*.hash' -printf '%f %s\n' | awk '{ kind = $1; sub(/.*\.olean/, "olean", kind); sum[kind] += $2; n[kind]++ } END { for (kind in sum) printf "%d %s, %d MB; ", n[kind], kind, sum[kind] / 1000000 }')"
 	echo '```'

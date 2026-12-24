@@ -222,8 +222,8 @@ def withOne [BEq α] (all : Array α) (one : α) : Array α := if all.contains o
 def recordOf (checker : Checker) (module : Name) (isImported : Name → Bool) (t : TheoremVal) : StateT Library.State IO (Except String Record) := do
   let made ← modifyGet (Library.certify checker module t).run
   let .ok record := made | return made
-  let { env, rests, kinds, .. } ← get
-  let view := Library.viewIn env kinds
+  let { env, rests, fact, .. } ← get
+  let view := Library.viewIn env fact
   let .ok names := (axiomsOf t.name).run.run view |>.run' rests |>.run | return .error "its axioms are not known"
   let mut axioms := #[]
   let mut uses := #[]
@@ -239,8 +239,6 @@ def recordOf (checker : Checker) (module : Name) (isImported : Name → Bool) (t
     else axioms := withOne axioms one
   return .ok { record with axioms, uses }
 
-def byName (constants : Array ConstantInfo) : Std.HashMap Name ConstantInfo := constants.foldl (fun all info => all.insert info.name info) {}
-
 /-- What a file has added to its imports. -/
 def ownConstants (env : Environment) : Array ConstantInfo := env.checked.get.constants.foldStage2 (fun found _ info => found.push info) #[]
 
@@ -253,7 +251,7 @@ def newRecords (checker : Checker) : IO (Array (Name × Except String Record)) :
   let base := (← importWhole).toKernelEnv
   let isImported name := (base.find? name).isSome
   let own := ownConstants last
-  let env ← base.replay (byName own)
+  let env ← base.replay (Library.byName own)
   let mut state : Library.State := { env }
   let mut records := #[]
   for info in own do
@@ -264,7 +262,7 @@ def newRecords (checker : Checker) : IO (Array (Name × Except String Record)) :
     records := records.push (t.name, record)
   for { itself, helpers } in ← examples.get do
     let ofExample : IO (Except String Record × Library.State) := do
-      let env ← env.replay (byName (helpers.push (.thmInfo itself)))
+      let env ← env.replay (Library.byName (helpers.push (.thmInfo itself)))
       (recordOf checker module isImported itself).run { state with env }
     match ← ofExample.toBaseIO with
     | .error fault => records := records.push (itself.name, .error (toString fault))

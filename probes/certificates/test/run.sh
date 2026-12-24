@@ -38,6 +38,17 @@ changed() { # <folder>
 	echo two >"$work/ran"
 	! wait "$writer"
 }
+PARTS=5
+# modules with hidden bodies, `import all`, and some that do not import what the kernel knows by name and another of their part has
+STACK=Init.Data.List.Lemmas
+# but for the time that each module took
+inParts() {
+	local part
+	write "$work/whole" $STACK || return 1
+	for ((part = 1; part <= PARTS; part++)); do write "$work/parts" --part "$part/$PARTS" $STACK || return 1; done
+	diff <(timeless "$work/whole") <(timeless "$work/parts")
+}
+timeless() { cat "$1"/*.records | sed 's/"milliseconds":[0-9]*//'; } # <folder>
 named() { grep -qF "\"sha256\":\"$(shasum -a 256 "$1" | cut -d ' ' -f 1)\"" "$work/records/Init.Core.records"; }
 # records that another program wrote are not taken for this one's
 anew() { "$certificates" write "$work/anew" --checker test --runs "$work/ran" Init.Prelude && echo three >"$work/ran" && "$certificates" write "$work/anew" --checker test --runs "$work/ran" Init.Prelude && grep -qF "$(shasum -a 256 "$work/ran" | cut -d ' ' -f 1)" "$work/anew/Init.Prelude.records"; }
@@ -61,7 +72,7 @@ repeated() { # <part>/<parts>
 }
 
 mkdir -p "$work/forged"
-rm -rf "$work"/{records,part,alike,unlike,silent,bare,changed,anew}
+rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew}
 cd "$sources" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
@@ -69,6 +80,7 @@ check "Lean gives them the same" byLean
 check "a library is checked and written" write "$work/records" Init.Core
 check "its records name the kernel that ran by its sha256" named "$wean/wean.cwasm"
 check "and the program" named "$certificates"
+check "in parts, each checked with what it reaches of the others, it gets the same records" inParts
 check "without such files nothing is checked" fails "$certificates" write "$work/changed" --checker test Init.Prelude
 check "a checker that changes while it runs is refused" says "changed while it ran" changed "$work/changed"
 check "and leaves no records" none "$work/changed"
