@@ -1,6 +1,6 @@
 # lake: tests/pkg tests/lake/tests tests/lake/examples tests/misc_dir, part 1 of 1
 
-Commit 9a9767b, Linux x86_64, 111 of 111 files, 2026-12-24 08:30:59.
+Commit 192fcab, Linux x86_64, 111 of 111 files, 2026-12-24 11:21:14.
 
 ```
 with-c	lean/tests/lake/examples/ffi	 
@@ -20,24 +20,6 @@ with-c	lean/tests/misc_dir/rc_sticky	wean: no module of Lean among rc_sticky.c, 
 | `leanc` takes no C | `tests/misc_dir/rc_sticky` | `leanc -o rc_sticky.produced rc_sticky.c` |
 
 `WORST`: none, and no row `differs`. In these three folders wean fails where Lean succeeds. Under wean each ends with an error, none with a wrong answer. `alike` for a folder says only that its script ended with 0 under wean's lake; `tests/lake/tests/lock` skips itself. The answers below are of this commit.
-
-## The four scripts after the parts
-
-| script | last line | exit | lines that are not right |
-|---|---|---|---|
-| `bash test/backend/plugin.sh` | `22 alike` | 0 | none |
-| `bash test/backend/foreign.sh` | `16 alike` | 0 | none |
-| `bash test/backend/certificates.sh` | the second of the lines below | 1 | the case `signedByWean`, as expected |
-| `bash test/certificates/signature.sh` | `signed by wean, a change and another's key refused` | 0 | none |
-
-All that `certificates.sh` said, for the index is not in git; its other 28 cases are right:
-
-```
-wrong: signedByWean
-no signed index here: <tree>/data/certificates/certificates-Init-Std-Lean-Lake.All-Batteries-Plausible-Qq-Cli-LeanSearchClient-Aesop-ImportGraph-ProofWidgets-1-of-1.index
-```
-
-Each was run once, as it is, all four at the same time.
 
 ## The reproducers
 
@@ -119,4 +101,4 @@ As Lean's suite does not run them either: `tests/pkg/signal`, `tests/pkg/test_ex
 
 ## The box
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 10 minutes for the part, after `package` on the same box, whose report has the setup; 4 minutes for the four scripts. Every step of `notes/cloud/compare.md` worked as written.
+`nproc` 4, 16087 MB, `RUNNERS=3`; 10 minutes for the part, after `package` on the same box, whose report has the setup. The reproducers were run again on this commit, by both sides. Every step of `notes/cloud/compare.md` worked as written.
