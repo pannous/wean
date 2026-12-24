@@ -35,6 +35,10 @@ extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
+#if defined __linux__ && defined __x86_64__
+// Machine code is made for these processors, not for the one that it is made on, so that a program may be carried to another machine
+static const char *const TARGET = "x86_64-unknown-linux-gnu", *const OLDEST_PROCESSOR = "x86-64-v2";
+#endif
 static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on", *const LINKER = "--linker";
 
 static void stop(const char* what, const char* why) {
@@ -439,6 +443,10 @@ static void make_engine(void) {
 	wasmtime_config_async_stack_size_set(config, (size_t)WASM_STACK_BYTES + HOST_STACK_BYTES);
 	// the system takes half a minute to clear it away for a program of 100000 functions
 	wasmtime_config_native_unwind_info_set(config, false);
+#if defined __linux__ && defined __x86_64__
+	check(wasmtime_config_target_set(config, TARGET), TARGET);
+	wasmtime_config_cranelift_flag_enable(config, OLDEST_PROCESSOR);
+#endif
 	engine = wasm_engine_new_with_config(config);
 	if (!engine) stop("wasmtime refuses the host's configuration", "");
 }
