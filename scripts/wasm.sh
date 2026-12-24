@@ -17,7 +17,9 @@
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 #   wasm.sh package                      all that wean needs in one folder below data/lean/package, for machines without
 #                                        this tree and without an installed Lean
-#   wasm.sh publish [<index>]            that folder as a release, with an index of certificates that wean signed, if one is named
+#   wasm.sh archive                      that folder as one file beside it, if nothing private is in it
+#   wasm.sh notes <release>              what a release of that file says of it
+#   wasm.sh publish [<index>]            the folder as a release, with an index of certificates that wean signed, if one is named
 set -eo pipefail
 # the Mac's own bash takes an empty list for a name without a value
 [ "${BASH_VERSINFO[0]}" -lt 5 ] || set -u
@@ -34,7 +36,7 @@ LOCK=$tree/wean-programs.lock
 SEED_NAME=wean-programs
 RELEASES=pannous/wean
 # what no published file may hold
-PRIVATE='/Users/|/home/[a-z]|gh[pousr]_[A-Za-z0-9]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|PRIVATE KEY-----'
+PRIVATE='/Users/|/home/[a-z][A-Za-z0-9._-]*|gh[pousr]_[A-Za-z0-9]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|PRIVATE KEY-----'
 # wean's own modules, elaborated
 modules=$tree/data/lean/modules
 export LEAN_PATH=$modules:$made
@@ -74,6 +76,9 @@ if [ -f "$LIBRARY_DONE" ]; then LEAN_SYSROOT=$library; else LEAN_SYSROOT=$(dirna
 export LEAN_SYSROOT
 # the oldest system of the Mac that the programs made of C run on
 OLDEST_MAC=13.0
+# and of Linux: its C library, which wasmtime's own release asks for, and the processor that host/host.c makes code for
+OLDEST_GLIBC=2.28
+OLDEST_PROCESSOR=x86-64-v2
 
 # the module and the files of a program: a name of its own, for a program named init would hide Lean's Init
 nameOf() { echo "program_$(basename "$1" .lean)"; }
@@ -94,11 +99,13 @@ makeHost() {
 	library=$(engineFolder) || exit 1
 	MACOSX_DEPLOYMENT_TARGET=$OLDEST_MAC cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-cast-function-type -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -o "$host"
 }
-hashOf() { cat "$@" | shasum -a 256 | cut -d' ' -f1; }
+# Linux has the one, the Mac the other
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+hashOf() { cat "$@" | sha256; }
 sourcesOf() { # <program>
 	case $1 in
 	backend) hashOf "$tree"/wean/{Backend/*,Runtime/Note}.lean ;;
-	lean | lake) find "$tree/wean" -name '*.lean' | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -d' ' -f1 ;;
+	lean | lake) find "$tree/wean" -name '*.lean' | LC_ALL=C sort | xargs cat | sha256 ;;
 	esac
 }
 fetchSeed() {
@@ -161,6 +168,10 @@ build() {
 	local sources; sources=$(sourcesOf backend)
 	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself && seedWith "$seed/new.wasm" backend "$sources" || exit 1; }
 }
+private() { # what is private anywhere, and the address of who builds, if git knows one
+	local address; address=$(git -C "$tree" config user.email || true)
+	echo "$PRIVATE${address:+|$address}"
+}
 MOST_ROUNDS=4
 # each round makes both programs with those of the round before
 makeSeed() {
@@ -178,7 +189,7 @@ makeSeed() {
 	done
 	translate LakeMain "$made/lake"
 	seedWith "$made/lake.wasm" lake "$(sourcesOf lake)"
-	! LC_ALL=C grep -aqE -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" "$seed"/{lean,backend,lake}.wasm || { echo "wasm.sh: not published, something private is in it" >&2; return 1; }
+	! LC_ALL=C grep -aqE "$(private)" "$seed"/{lean,backend,lake}.wasm || { echo "wasm.sh: not published, something private is in it" >&2; return 1; }
 	release=$SEED_NAME-$(date +%Y-%m-%d)-$(hashOf "$seed"/{lean,backend,lake}.wasm | cut -c1-8)
 	for program in lean backend lake; do
 		gzip -9 -n -c "$seed/$program.wasm" >"$seed/$program.wasm.gz"
@@ -251,12 +262,14 @@ makeCommand() {
 	make "$tree/wean/Command.lean"
 }
 makeSolver() {
-	local folder=$tools/source/cadical
+	local folder=$tools/source/cadical own=
 	[ ! -x "$tools/cadical" ] || return 0
 	[ -d "$folder" ] || git -c advice.detachedHead=false clone -q --depth 1 -b "$SOLVER_RELEASE" "$SOLVER_SOURCE" "$folder"
 	[ "$(git -C "$folder" rev-parse HEAD)" = "$SOLVER_COMMIT" ] || { echo "wasm.sh: $folder is not $SOLVER_COMMIT" >&2; return 1; }
+	# not every Linux has a library of C++
+	[ "$(uname)" = Darwin ] || own='-static-libstdc++ -static-libgcc'
 	# its rules put the program two folders up
-	MACOSX_DEPLOYMENT_TARGET=$OLDEST_MAC command make -C "$folder" -j "$BUILDERS" -f "$source/cadical.mk" CXXFLAGS=-DNCLOSEFROM >"$tools/cadical.log" 2>&1 || { tail "$tools/cadical.log" >&2; return 1; }
+	MACOSX_DEPLOYMENT_TARGET=$OLDEST_MAC command make -C "$folder" -j "$BUILDERS" -f "$source/cadical.mk" CXXFLAGS=-DNCLOSEFROM LDFLAGS="$own" >"$tools/cadical.log" 2>&1 || { tail "$tools/cadical.log" >&2; return 1; }
 }
 makePacker() {
 	local machine name hash
@@ -535,6 +548,15 @@ movableLauncher() { # <file> <what makes programs, from there> <name of the prog
 	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s/data/host/host" run --on "$here/wean.cwasm" --linker "$here/%s/scripts/wasm.sh" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
 }
+# refuses programs that ask for a newer C library than the one named
+runsOnOldest() { # <program>…
+	local file needed
+	for file in "$@"; do
+		needed=$(LC_ALL=C grep -aoE 'GLIBC_[0-9.]+' "$file" | cut -d_ -f2 | sort -V | tail -n 1)
+		[ "$(printf '%s\n' "$OLDEST_GLIBC" "$needed" | sort -V | tail -n 1)" = "$OLDEST_GLIBC" ] ||
+			{ echo "wasm.sh: $file needs glibc $needed, not only $OLDEST_GLIBC" >&2; return 1; }
+	done
+}
 makePackage() {
 	local folder support file name engine
 	[ -f "$LIBRARY_DONE" ] || { echo "wasm.sh: the library is not whole (wasm.sh library)" >&2; return 1; }
@@ -577,7 +599,10 @@ makePackage() {
 		install_name_tool -change "$(otool -L "$host" | awk '/libwasmtime/ { print $1 }')" @loader_path/lib/libwasmtime.dylib "$support/data/host/host" 2>/dev/null
 		codesign -f -s - "$support/data/host/host" 2>/dev/null
 		;;
-	*) patchelf --set-rpath '$ORIGIN/lib' "$support/data/host/host" ;;
+	*)
+		patchelf --set-rpath '$ORIGIN/lib' "$support/data/host/host"
+		runsOnOldest "$support"/data/host/{host,lib/libwasmtime.so} "$folder"/bin/{cadical,leantar} || return 1
+		;;
 	esac
 	cp "$tree"/{LICENSE,LICENSE-APACHE,NOTICE} "$folder"
 	mkdir "$folder/licenses"
@@ -587,12 +612,18 @@ makePackage() {
 	du -sh "$folder"
 }
 # the public machines that built what others give: their folders are nobody's
-PUBLIC_BUILDERS='/Users/(runner|brew)'
+PUBLIC_BUILDERS='/(Users|home)/(runner|brew)'
 # what no release may hold, with its file; this script itself names it
 somethingPrivate() { # <folder>
 	find "$1" -type f ! -path '*/lib/wean/scripts/wasm.sh' -print0 |
-		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -HoaE -e '/Users/[A-Za-z0-9._-]+' -e "$PRIVATE" -e "$(git -C "$tree" config user.email)" |
+		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -HoaE -e '/Users/[A-Za-z0-9._-]+' -e "$(private)" |
 		grep -vE ":$PUBLIC_BUILDERS\$" | sort -u || true
+}
+systemNotes() {
+	case $(uname) in
+	Darwin) echo "It needs macOS $OLDEST_MAC or later. The programs are not signed by Apple: fetched by \`curl\` they run, fetched by a browser macOS may refuse them." ;;
+	*) echo "It needs glibc $OLDEST_GLIBC or later (Debian 10, Ubuntu 18.10, RHEL 8) and a processor of $OLDEST_PROCESSOR or later (since about 2009)." ;;
+	esac
 }
 releaseNotes() { # <release> <archive> [<index>]
 	cat <<NOTES
@@ -603,7 +634,7 @@ curl -fL https://github.com/$RELEASES/releases/download/$1/$(basename "$2") | ta
 $(packageName)/bin/lean --version
 \`\`\`
 
-On the Mac it needs macOS $OLDEST_MAC or later. The programs are not signed by Apple: fetched by \`curl\` they run, fetched by a browser macOS may refuse them. They are native code, compiled through WebAssembly; packages with C code of their own also need the system's C compiler.
+$(systemNotes) The programs are native code, compiled through WebAssembly; packages with C code of their own also need the system's C compiler.
 
 SHA-256: \`$(hashOf "$2")\`
 NOTES
@@ -625,22 +656,26 @@ $(packageName)/bin/lean --certificates=$2 <file.lean>
 \`lean\` takes it only with its signature, made with wean's private key, and says how many proofs came from it; \`#print axioms\` names each. Without the option every proof is checked as usual. What a certificate says and whom it asks you to trust: [benevolent trust](https://github.com/$RELEASES/blob/main/notes/benevolent-trust.md).
 NOTES
 }
-publishPackage() { # [<index>]
-	local name found release archive index=
+packed=$package/$(packageName).tar.xz
+archivePackage() {
+	local name found
 	name=$(packageName)
-	archive=$package/$name.tar.xz
+	found=$(somethingPrivate "$package/$name")
+	[ -z "$found" ] || { echo "wasm.sh: not packed, something private is in it: $found" >&2; return 1; }
+	# a stock Mac unpacks no zstd
+	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$packed"
+	ls -l "$packed"
+}
+publishPackage() { # [<index>]
+	local release index=
 	if [ $# -gt 0 ]; then
 		bash "$tree/scripts/certificates.sh" verify "$1" || return 1
 		index=$package/certificates-$version.index
 		cp "$1" "$index" && cp "$1.sig" "$index.sig"
 	fi
-	found=$(somethingPrivate "$package/$name")
-	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in it: $found" >&2; return 1; }
-	# a stock Mac unpacks no zstd
-	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$archive"
-	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$archive" | cut -c1-8)
-	gh release create "$release" "$archive" ${index:+"$index" "$index.sig"} -R "$RELEASES" --target "$(cat "$package/$name/lib/wean/commit")" --title "wean for Lean $version" --latest --notes "$(releaseNotes "$release" "$archive" "$index")"
-	ls -l "$archive"
+	archivePackage || return 1
+	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$packed" | cut -c1-8)
+	gh release create "$release" "$packed" ${index:+"$index" "$index.sig"} -R "$RELEASES" --target "$(cat "$package/$(packageName)/lib/wean/commit")" --title "wean for Lean $version" --latest --notes "$(releaseNotes "$release" "$packed" "$index")"
 }
 command=$1; shift
 case $command in
@@ -664,11 +699,13 @@ lake)
 	;;
 library) makeLibrary "$@" ;;
 package) makePackage ;;
+archive) archivePackage ;;
+notes) releaseNotes "$1" "$packed" ;;
 publish) publishPackage "$@" ;;
 link) link "$@" ;;
 relink) relink "$1" ;;
 ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; ! libraryIsCurrent || onLibrary; make "$1"; start "$@" ;;
-*) sed -n '2,19p' "$0" >&2; exit 2 ;;
+*) sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac
