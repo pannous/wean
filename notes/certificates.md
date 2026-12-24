@@ -47,6 +47,10 @@ The fingerprint's encoding is fixed byte by byte by test vectors: small statemen
 - Each checker writes only its own entry, after it has checked the proof in an environment that holds nothing but what it checked.  
 - A checker found wrong is withdrawn by the sha256 of its files, with all it alone vouched for and all that was built on that by `uses`.  
 
+## The signature  
+
+One for a whole file of records or an index, beside it as `<file>.sig`: `scripts/certificates.sh sign <file>` and `verify <file>`, by `ssh-keygen -Y` with an ed25519 key, the name `wean` and the namespace `wean-certificate`. The private key is `~/.ssh/wean_certificates` on one Mac, never in git; the public one is `probes/certificates/allowed_signers`. Only what wean's own scripts made here is signed. The first signed records are `probes/certificates/records.jsonl`; `bash test/certificates/signature.sh` checks them.  
+
 ## What a certificate does in Lean  
 
 The kernel is not changed and is told no lie. A theorem taken from a certificate enters as an axiom of a reserved name that holds the fingerprint, and the theorem is defined as that axiom. The kernel checks that its type is the statement.  
