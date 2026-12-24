@@ -16,6 +16,7 @@
 // the second one. An import of the module `c:<library>` is a function of that library, where an i32 is a number too, as an f32
 // is a `float` and an f64 a `double`: the C that a package brings.
 #define _GNU_SOURCE // without it Linux hides asprintf and RTLD_DEFAULT
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -36,9 +37,14 @@ extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
-#if defined __linux__ && defined __x86_64__
+#ifdef __x86_64__
 // Machine code is made for these processors, not for the one that it is made on, so that a program may be carried to another machine
-static const char *const TARGET = "x86_64-unknown-linux-gnu", *const OLDEST_PROCESSOR = "x86-64-v2";
+static const char* const OLDEST_PROCESSOR = "x86-64-v2";
+#ifdef __APPLE__
+static const char* const TARGET = "x86_64-apple-darwin";
+#else
+static const char* const TARGET = "x86_64-unknown-linux-gnu";
+#endif
 #endif
 static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on", *const LINKER = "--linker";
 
@@ -300,10 +306,10 @@ static int last_error;
 static int64_t error_number(void) { return last_error; }
 static int64_t argument_places(void) { return (intptr_t)arguments; }
 static int64_t environment_place(void) { return (intptr_t)&environ; }
-enum { MAC_ARM = 1, LINUX_ARM, LINUX_X86 }; // as wean/Runtime/System.lean counts them
+enum { MAC = 1, LINUX_ARM, LINUX_X86 }; // as wean/Runtime/System.lean counts them; a Mac has the same numbers with either processor
 static int64_t system_kind(void) {
-#if defined __APPLE__ && defined __aarch64__
-	return MAC_ARM;
+#ifdef __APPLE__
+	return MAC;
 #elif defined __linux__ && defined __aarch64__
 	return LINUX_ARM;
 #elif defined __linux__ && defined __x86_64__
@@ -342,16 +348,19 @@ static const Named OWN_WORDS[] = {
 	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
 	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found},
 	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)lacking_place}};
-// what glibc before 2.33 has only for its linker, where dlsym does not look
-static const Named LINKED_WORDS[] = {{"stat", (Function)stat}, {"lstat", (Function)lstat}};
+// What C's headers mean by these names, dlsym does not find: glibc before 2.33 has `stat` and `lstat` only for its linker, and on
+// an Intel Mac the plain names are of functions with an older layout.
+static const Named LINKED_WORDS[] = {
+	{"stat", (Function)stat}, {"lstat", (Function)lstat}, {"opendir", (Function)opendir}, {"readdir", (Function)readdir},
+	{"realpath", (Function)realpath}};
 #define FIND(table, name) find(table, sizeof table / sizeof *table, name)
 static Function find(const Named* table, size_t count, const char* name) {
 	for (size_t i = 0; i < count; i++) if (!strcmp(table[i].name, name)) return table[i].function;
 	return NULL;
 }
 static Function function_of_c(const char* name) {
-	Function function = (Function)dlsym(RTLD_DEFAULT, name);
-	return function ? function : FIND(LINKED_WORDS, name);
+	Function function = FIND(LINKED_WORDS, name);
+	return function ? function : (Function)dlsym(RTLD_DEFAULT, name);
 }
 static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
 static const char ANY_NUMBER_MARK = '/'; // before how many arguments a function has at least, if it takes any number
@@ -455,7 +464,7 @@ static void make_engine(void) {
 	wasmtime_config_async_stack_size_set(config, (size_t)WASM_STACK_BYTES + HOST_STACK_BYTES);
 	// the system takes half a minute to clear it away for a program of 100000 functions
 	wasmtime_config_native_unwind_info_set(config, false);
-#if defined __linux__ && defined __x86_64__
+#ifdef __x86_64__
 	check(wasmtime_config_target_set(config, TARGET), TARGET);
 	wasmtime_config_cranelift_flag_enable(config, OLDEST_PROCESSOR);
 #endif

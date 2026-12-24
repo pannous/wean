@@ -569,13 +569,21 @@ movableLauncher() { # <file> <what makes programs, from there> <name of the prog
 	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s/data/host/host" run --on "$here/wean.cwasm" --linker "$here/%s/scripts/wasm.sh" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
 }
-# refuses programs that ask for a newer C library than the one named
+# the version of macOS, or of Linux's C library, that a program asks for
+neededSystem() { # <program>
+	case $(uname) in
+	Darwin) otool -l "$1" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/ { here = 1 } here && /^ *(minos|version) / { needed = $2; here = 0 } END { print needed ? needed : "unknown" }' ;;
+	*) LC_ALL=C grep -aoE 'GLIBC_[0-9.]+' "$1" | cut -d_ -f2 | sort -V | tail -n 1 ;;
+	esac
+}
+# refuses programs that ask for a newer system than the one named
 runsOnOldest() { # <program>…
-	local file needed
+	local file needed oldest=$OLDEST_GLIBC
+	[ "$(uname)" != Darwin ] || oldest=$OLDEST_MAC
 	for file in "$@"; do
-		needed=$(LC_ALL=C grep -aoE 'GLIBC_[0-9.]+' "$file" | cut -d_ -f2 | sort -V | tail -n 1)
-		[ "$(printf '%s\n' "$OLDEST_GLIBC" "$needed" | sort -V | tail -n 1)" = "$OLDEST_GLIBC" ] ||
-			{ echo "wasm.sh: $file needs glibc $needed, not only $OLDEST_GLIBC" >&2; return 1; }
+		needed=$(neededSystem "$file")
+		[ "$(printf '%s\n' "$oldest" "$needed" | sort -V | tail -n 1)" = "$oldest" ] ||
+			{ echo "wasm.sh: $file needs version $needed of the system, not only $oldest" >&2; return 1; }
 	done
 }
 makePackage() {
@@ -622,9 +630,9 @@ makePackage() {
 		;;
 	*)
 		patchelf --set-rpath '$ORIGIN/lib' "$support/data/host/host"
-		runsOnOldest "$support"/data/host/{host,lib/libwasmtime.so} "$folder"/bin/{cadical,leantar} || return 1
 		;;
 	esac
+	runsOnOldest "$support/data/host/host" "$support/data/host/lib/libwasmtime.$SHARED" "$folder"/bin/{cadical,leantar} || return 1
 	cp "$tree"/{LICENSE,LICENSE-APACHE,NOTICE} "$folder"
 	mkdir "$folder/licenses"
 	cp "$engine/LICENSE" "$folder/licenses/wasmtime"
@@ -640,6 +648,13 @@ somethingPrivate() { # <folder>
 		LC_ALL=C xargs -0 -n 200 -P "$BUILDERS" grep -HoaE -e '/Users/[A-Za-z0-9._-]+' -e "$(private)" |
 		grep -vE ":$PUBLIC_BUILDERS\$" | sort -u || true
 }
+systemName() {
+	case $(uname)-$(uname -m) in
+	Darwin-arm64) echo "Macs with Apple chips" ;;
+	Darwin-x86_64) echo "Macs with Intel processors" ;;
+	*) echo "$(uname) on $(uname -m)" ;;
+	esac
+}
 systemNotes() {
 	case $(uname) in
 	Darwin) echo "It needs macOS $OLDEST_MAC or later. The programs are not signed by Apple: fetched by \`curl\` they run, fetched by a browser macOS may refuse them." ;;
@@ -648,7 +663,7 @@ systemNotes() {
 }
 releaseNotes() { # <release> <archive> [<index>]
 	cat <<NOTES
-wean's \`lean\`, \`lake\`, \`leanc\` and \`leanchecker\` for $(uname | sed 's/Darwin/macOS/') on $(uname -m), with Lean's library as wean built it from its source. It needs no installed Lean.
+wean's \`lean\`, \`lake\`, \`leanc\` and \`leanchecker\` for $(systemName), with Lean's library as wean built it from its source. It needs no installed Lean.
 
 \`\`\`bash
 curl -fL https://github.com/$RELEASES/releases/download/$1/$(basename "$2") | tar -xJf -
