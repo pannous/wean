@@ -21,16 +21,15 @@ It starts as a copy of [wap](https://github.com/pannous/wap), a self-hosted lang
 - **No shortcuts to a verdict.** The installed `lean` is only the oracle that tests compare with. An unsupported form is refused loudly, never skipped or taken as proven.  
 
 ## Status  
-Just begun: wean does not run Lean programs yet.  
-1. **Kernel**, in progress ([kernel](kernel)): a checker of the declarations Lean exports ([lean4export](https://github.com/leanprover/lean4export)), its verdicts compared with those of Lean's own kernel  
-2. Runtime and WebAssembly backend for Lean's core  
-3. Parser, with Lean's extensible syntax and macros  
-4. Elaborator  
-5. The compiler's own source moves to Lean's syntax, piece by piece  
+wean runs Lean: Lean 4.34.1's own frontend, unchanged, compiled by wean to WebAssembly, on a kernel and runtime of wean's own.  
+1. **Kernel**: the verdict of Lean on all 4.8 million declarations of Lean's library  
+2. **Compiler and runtime**: no C is emitted; the only C is the host, [host.c](host/host.c)  
+3. **Lean's tests**: 3734 of 3749 files answer as Lean's; five differ, four of them for the machine they ran on, ten are left out as Lean leaves them out  
+4. **Packages**: batteries, aesop, proofwidgets and five others build with wean's `lake`; 671 of 674 files alike, three left out  
+5. **Not done**: C code that works on Lean's own objects is refused; one program holds at most 4 GB; elaborating with tactics takes 1.5 to 1.7 times as long as Lean  
+6. **In progress**: wean's own parser, which reads all of Init, Std and Lean, and [certificates](notes/certificates.md)  
 
-The steps and why they come in this order: [notes/plan.md](notes/plan.md). The counts of Lean's files that parse, elaborate and run alike: [notes/progress.md](notes/progress.md).  
-
-Until step 5 the compiler's source ([wap](wap)), its library ([lib](lib)) and its tests ([test](test)) are those of wap, described in [wap's wiki](https://github.com/pannous/wap/wiki).  
+Download: [releases](https://github.com/pannous/wean/releases). The counts: [notes/progress.md](notes/progress.md).  
 
 ## License  
 What comes from wap is under the GNU AGPL v3 or later, as [wap](https://github.com/pannous/wap) is. The kernel follows the sources of [Lean 4](https://github.com/leanprover/lean4), which are under the Apache License 2.0. wean is a project of its own, not affiliated with the Lean FRO.  
