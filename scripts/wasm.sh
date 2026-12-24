@@ -629,13 +629,13 @@ publishPackage() { # [<index>]
 	local name found release archive index=
 	name=$(packageName)
 	archive=$package/$name.tar.xz
-	found=$(somethingPrivate "$package/$name")
-	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in it: $found" >&2; return 1; }
 	if [ $# -gt 0 ]; then
-		"$tree/scripts/certificates.sh" verify "$1" || return 1
+		bash "$tree/scripts/certificates.sh" verify "$1" || return 1
 		index=$package/certificates-$version.index
 		cp "$1" "$index" && cp "$1.sig" "$index.sig"
 	fi
+	found=$(somethingPrivate "$package/$name")
+	[ -z "$found" ] || { echo "wasm.sh: not published, something private is in it: $found" >&2; return 1; }
 	# a stock Mac unpacks no zstd
 	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$archive"
 	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$archive" | cut -c1-8)
