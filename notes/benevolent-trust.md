@@ -17,6 +17,31 @@ It is public on purpose: `probes/certificates/benevolent_key`, a private key tha
 
 That it can be trusted all the same does not come from the key. It comes from this: **every record can be checked again by anyone.** It names the statement by its fingerprint, the module, the axioms and the checkers with the sha256 of their files. A lie can be found by whoever looks, and one run is the proof of it.  
 
+## Known by its hash  
+
+A certificate does not write out what it proves. It holds no types, no definitions and no list of what the statement depends on, only one hash, the fingerprint:  
+
+- Each constant in the statement stands there by its own hash. That one is taken of the constant's type, of its value where it can be unfolded, and of the hashes of all that these mention, down to the axioms and inductive types.  
+- So one sha256 of 32 bytes stands for the statement with everything it means. If anything below it changes, the hash changes too.  
+- The axioms and the certificates that a proof rests on are named by hashes as well. Names of theorems and modules are there for people; nothing rests on them.  
+
+Whoever uses a certificate has the statement and its definitions at hand, computes the hash from them and looks it up. The certificate never says what the statement is.  
+
+**Proving the wrong thing is very unlikely, not impossible.** If two different statements had the same hash, the certificate of one would be taken for the other, and no check of the reader's would notice.  
+
+| how it could happen | how likely |  
+|---|---|  
+| by chance | among 10¹² different statements about 4 · 10⁻⁵⁴ |  
+| on purpose: a true and a false statement made to share a hash | about 2¹²⁸ attempts, as long as nobody breaks sha256 |  
+| by a fault in the program: two meanings written as the same bytes before they are hashed | no number can be given; this is the likeliest of the three. The rules and test vectors in [certificates.md](certificates.md) guard against it |  
+
+Beside a lie, which the benevolent key does not prevent, chance and purpose hardly count. The hash says nothing about whether the checkers ran: that is what the signature is for.  
+
+### Kinds of certificate  
+
+- **By hash**: the kind described here. All certificates are of this kind, those signed with wean's private key too, so what is said above holds for both keys.  
+- **Written out**: would hold the statement with all its definitions, and the reader would compare them term by term, so that no hash is trusted. This kind does not exist. It would be a kind beside the first, with a `format` number of its own, and would change nothing in the first. Who trusts no hash can have the proof checked here instead.  
+
 ## Rules  
 
 - **Asked for, never assumed**: the private key is the default. Without `--benevolent` only wean's signature counts, and where a file has both, wean's is the one used and named.  
