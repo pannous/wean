@@ -36,6 +36,9 @@ expect "a program of another wean whose module is gone" "$anew
 uncaught exception: $built/lib/lean/Importing.olean is gone
 $refused
 exit 134" "$(import)"
+# such as one for another processor
+head -c 100000 "$built/bin/importing" >"$built/cut" && cat "$built/cut" >"$built/bin/importing"
+expect "a program that this host cannot run" "Error: this host cannot run $built/bin/importing: failed deserialization" "$(import | grep -o '^Error: .* failed deserialization')"
 mv "$built/Importing.olean" "$built/lib/lean"
 expect "the interpreter" "$(interpreted lean Interpreted.lean)" "$(interpreted wean Interpreted.lean)"
 expect "a text, compiled" "nobody provides sameText, $OBJECTS" "$(compiled wean text)"

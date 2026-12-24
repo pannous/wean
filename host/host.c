@@ -91,6 +91,22 @@ static Stack** stacks;
 static int stack_count;
 static int running; // the stack whose turn it is; the others wait
 
+// why the last code that did not fit is no code for this host, in wasmtime's words, or the module that it lacked
+static char* misfit;
+static void set_misfit(const wasm_name_t* text) {
+	free(misfit);
+	misfit = NULL;
+	if (text && asprintf(&misfit, "%.*s", (int)text->size, text->data) < 0) stop("the host has no memory left", "");
+}
+static bool is_unreadable(wasmtime_error_t* error) {
+	if (!error) return false;
+	wasm_name_t message;
+	wasmtime_error_message(error, &message);
+	set_misfit(&message);
+	wasm_name_delete(&message);
+	wasmtime_error_delete(error);
+	return true;
+}
 static void check(wasmtime_error_t* error, const char* what) {
 	if (!error) return;
 	wasm_name_t message;
@@ -136,7 +152,8 @@ static _Noreturn void make_anew(void) {
 	do word[0] = word[2]; while (*word++);
 	execvp(call.words[0], call.words);
 refused:
-	fprintf(stderr, "Error: the program was made on another wean than this one: remove %s and make it again\n", program);
+	if (misfit) fprintf(stderr, "Error: this host cannot run %s: %s\n", program, misfit);
+	else fprintf(stderr, "Error: the program was made on another wean than this one: remove %s and make it again\n", program);
 	_exit(TRAPPED);
 }
 
@@ -205,7 +222,7 @@ static void take_layers(Stack* stack) {
 	while (stack->instance_count < layer_count) {
 		const Layer* layer = &layers[stack->instance_count];
 		wasmtime_extern_t* items = room_for_imports(layer);
-		if (find_imports(stack, layer, items)) make_anew();
+		if (find_imports(stack, layer, items)) set_misfit(NULL), make_anew();
 		instantiate(stack, layer, items);
 		free(items);
 	}
@@ -264,10 +281,9 @@ static int64_t goes_on_with(int64_t next) {
 
 // --- plugins ---
 
-enum { LOADED, OTHER_WEAN, LACKING }; // as wean/Runtime/System.lean counts them
+enum { LOADED, OTHER_WEAN, LACKING, UNREADABLE }; // as wean/Runtime/System.lean counts them
 static const char* const BEGIN = "begin";
-static char* lacking_module; // of the last one that lacked something
-static int64_t lacking_place(void) { return (intptr_t)lacking_module; }
+static int64_t misfit_place(void) { return (intptr_t)misfit; }
 static int64_t link_plugin_anew(const char* path) { return link_anew(path); }
 static bool provide(const Layer* layer);
 static uint8_t* content(const char* path, size_t* size);
@@ -280,7 +296,7 @@ static int64_t load_plugin(const char* path, int64_t code_begins, int64_t data) 
 	Layer layer = {.data = data};
 	wasmtime_error_t* error = wasmtime_module_deserialize(engine, bytes + code_begins, size - code_begins, &layer.module);
 	free(bytes);
-	if (error) return wasmtime_error_delete(error), OTHER_WEAN;
+	if (is_unreadable(error)) return UNREADABLE;
 	wasmtime_module_imports(layer.module, &layer.imports);
 	provide(&layer);
 	Stack* stack = stacks[running];
@@ -289,8 +305,7 @@ static int64_t load_plugin(const char* path, int64_t code_begins, int64_t data) 
 	if (lacking) {
 		const wasm_name_t* from = wasm_importtype_module(lacking);
 		int refusal = is_number(lacking) ? LACKING : OTHER_WEAN;
-		free(lacking_module);
-		if (asprintf(&lacking_module, "%.*s", (int)from->size, from->data) < 0) stop("the host has no memory left", "");
+		set_misfit(from);
 		free(items);
 		wasm_importtype_vec_delete(&layer.imports);
 		wasmtime_module_delete(layer.module);
@@ -351,7 +366,7 @@ typedef struct { const char* name; Function function; } Named;
 static const Named OWN_WORDS[] = {
 	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
 	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found},
-	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)lacking_place}};
+	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)misfit_place}};
 // What C's headers mean by these names, dlsym does not find: glibc before 2.33 has `stat` and `lstat` only for its linker, and on
 // an Intel Mac the plain names are of functions with an older layout.
 static const Named LINKED_WORDS[] = {
@@ -542,7 +557,7 @@ static void run(void) {
 	make_engine();
 	linker = wasmtime_linker_new(engine);
 	Layer own;
-	if (take_layer(call.program, &own)) make_anew();
+	if (is_unreadable(take_layer(call.program, &own))) make_anew();
 	// the memory is as the program asks for it, whose data are behind the library's
 	if (provide(&own) && call.library) {
 		if (access(call.library, R_OK) != 0) call.linker = NULL, make_anew();

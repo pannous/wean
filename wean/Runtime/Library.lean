@@ -57,6 +57,9 @@ partial def takeCode (path : System.FilePath) (code : Note.Code) (mayLink : Bool
     refuse s!"it was made with {mark}, which no library loaded before it has"
   if mayLink && (← placed path.toString fun path => hostRelink (textBytes path)) != 0 then
     if let some code := (← Note.read path).code then return ← takeCode path code (mayLink := false)
+  if outcome == Loading.unreadable.ctorIdx.toUInt64 then
+    let why : String := valueAt (← textOfC (← hostLacking))
+    refuse s!"this host cannot run it: {why}"
   refuse "it was made on another wean than this one, remove it and make it again"
 where
   refuse {α : Type} (reason : String) : IO α := throw (.userError s!"error loading library, {path}: {reason}")

@@ -31,6 +31,8 @@ inductive Loading where
   | otherWean
   /-- A module that it was made with is in no library loaded before: that of `hostLacking`. -/
   | lacking
+  /-- The host cannot run it, and `hostLacking` says why. -/
+  | unreadable
   deriving BEq
 @[extern wasm "wean.lacking"] opaque hostLacking : BaseIO Wide
 /-- Makes a library of modules anew, for the wean that runs; gives whether that went well. -/
