@@ -38,6 +38,7 @@ theorem slow (a b : Nat) (h : a < b) : a + 1 ≤ b := by
   has fast "$said" "is taken from a certificate; checked by wean "
   has fast "$said" "its proof depends on axioms: [propext"
   has fast "$(write fast)" "0 certificates written"
+  has fast "$(cat "$work/fast.certificates")" "\"files\":[{\"name\":\"wean.cwasm\",\"sha256\":\"$(shasum -a 256 "$wean.cwasm" | cut -d' ' -f1)\"}]"
 }
 otherNamesAreTheSame() {
   file named <<<'def twice (n : Nat) := n + n

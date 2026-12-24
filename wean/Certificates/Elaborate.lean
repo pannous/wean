@@ -17,7 +17,8 @@ structure Settings where
   given? : Option Given := none
   /-- Axioms besides Lean's three that a certificate may rest on. -/
   allowed : List Name := []
-  writes : Bool := false
+  /-- Who signs for the records of this run, if it is to write any. -/
+  writer? : Option Running := none
   /-- The files of the modules that lake names one by one. -/
   artifacts : NameMap ImportArtifacts := {}
   deriving Inhabited
@@ -234,9 +235,6 @@ def recordOf (env : Environment) (checker : Checker) (name : Name) (type : Expr)
   let places := #[{ name := toString name, module := toString env.mainModule }]
   return .ok { statement, axioms, uses, checkers := #[checker], places }
 
-/-- The checker that signs for this run. -/
-initialize ownChecker : IO.Ref Checker ← IO.mkRef { name := "wean" }
-
 /-- The environments in which a command left its trees. -/
 partial def environmentsOf : InfoTree → List Environment
   | .context (.commandCtx context) tree => context.env :: environmentsOf tree
@@ -245,23 +243,22 @@ partial def environmentsOf : InfoTree → List Environment
   | .hole _ => []
 
 /-- An example is gone from the environment when its command ends. -/
-def writeExample : Command.CommandElabM Unit := do
+def writeExample (checker : Checker) : Command.CommandElabM Unit := do
   let environments := (← getInfoTrees).toList.flatMap environmentsOf
   for env in environments do
     let found := env.checked.get.constants.foldStage2 (fun (found : Option ConstantInfo) name info =>
       if name matches .str _ "_example" then some info else found) none
     let some (.defnInfo info) := found | continue
     if ← Command.liftTermElabM (withEnv env (Meta.isProp info.type)) then
-      let record ← recordOf env (← ownChecker.get) info.name info.type
+      let record ← recordOf env checker info.name info.type
       examples.modify (·.push (info.name, record))
     return
 
 /-- Of all theorems of the file that the kernel has checked, and of its examples: a record, or why there is none. -/
-def newRecords : IO (Array (Name × Except String Record)) := do
+def newRecords (checker : Checker) : IO (Array (Name × Except String Record)) := do
   let some env := ← lastEnvironment.get | return #[]
   let theorems := env.checked.get.constants.foldStage2 (fun (found : Array ConstantInfo) name info =>
     if info matches .thmInfo _ && !(privateToUserName name).isInternalDetail then found.push info else found) #[]
-  let checker ← ownChecker.get
   return (← examples.get) ++ (← theorems.mapM fun info => return (info.name, ← recordOf env checker info.name info.type))
 
 /-! ## The commands -/
@@ -275,9 +272,9 @@ def elabDeclaration : Command.CommandElab := fun stx => do
   try Command.elabDeclaration stx
   finally
     lastEnvironment.set (← getEnv)
-    if asked.writes then
+    if let some writer := asked.writer? then
       if debug.skipKernelTC.get (← getOptions) then isUnchecked.set true
-      if stx[1].isOfKind ``Parser.Command.example then writeExample
+      if stx[1].isOfKind ``Parser.Command.example then writeExample writer.checker
 
 def describe (sight : Sight) (name : Name) : IO MessageData := do
   match ← vouched sight name with
