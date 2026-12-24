@@ -270,6 +270,8 @@ start() { # <file.lean> <argument>…
 }
 # a folder as Lean's own, where the command finds the library from its own place
 home=$tree/data/lean/wean
+# by its true place, for by that the library's image knows its files; in a package it is a link
+[ ! -d "$home" ] || home=$(cd "$home" && pwd -P)
 # the command that compiles and runs everything holds the whole library
 makeCommand() {
 	local backendOptions=(--whole "--library=$made/$LIBRARY_INDEX")
@@ -513,9 +515,14 @@ link() {
 }
 # of $rows: those of the modules, and of the folders where their imports are
 ofModules() { grep -E '^(module|folder)' <<<"$rows" | awk '!known[$0]++'; }
+# the folders of $rows where imports are, but for a library of Lean: this wean has its own, the other may be of one before it
+foldersOfImports() {
+	local folder
+	while IFS= read -r folder; do [ -e "$folder/Init.olean" ] || printf '%s\n' "$folder"; done < <(fieldOf folder 2)
+}
 # the backend's options for a program or a library of $rows; the modules have to be those that the rows tell of
 onModules() { # <program>
-	LEAN_PATH=$({ fieldOf module 4; fieldOf folder 2; } | awk '!known[$0]++' | paste -sd : -)
+	LEAN_PATH=$({ fieldOf module 4; foldersOfImports; } | awk '!known[$0]++' | paste -sd : -)
 	{ echo "$NOTE"; ofModules; } >"$1.notes"
 	backendOptions+=("--notes=$1.notes")
 	onLibrary
