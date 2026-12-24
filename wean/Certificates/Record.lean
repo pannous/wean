@@ -92,7 +92,7 @@ structure Index where
   deriving Inhabited
 
 namespace Index
-def FORMAT := "wean index 1"
+def FORMAT := "wean index 2"
 def DIGEST_BYTES := 32
 /-- the number of the ground and where the places begin -/
 def NUMBER_BYTES := 8
