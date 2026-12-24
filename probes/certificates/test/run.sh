@@ -22,7 +22,7 @@ byLean() {
 	local module
 	mkdir -p "$work/oracle/Certificates"
 	export LEAN_PATH=$work/oracle
-	for module in Sha256 Fingerprint Axioms; do "$oracle" -R "$sources" -o "$work/oracle/Certificates/$module.olean" "$sources/Certificates/$module.lean" || return 1; done
+	for module in Sha256 Fingerprint Axioms; do "$oracle" -R "$tree/wean" -o "$work/oracle/Certificates/$module.olean" "$tree/wean/Certificates/$module.lean" || return 1; done
 	vectors "$oracle"
 }
 write() { "$certificates" write "$@" --checker test --runs "$wean/wean.cwasm" --runs "$certificates"; }
