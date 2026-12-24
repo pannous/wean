@@ -71,8 +71,18 @@ repeated() { # <part>/<parts>
 	for module in One Two Three; do [ ! -f "$folder/records/$module.records" ] || grep -qF '"name":"pick.congr_simp"' "$folder/records/$module.records" || return 1; done
 }
 
+# a library that is used without its proofs
+facts() { # <folder> [<sed command>]
+	mkdir -p "$1"
+	sed -e "${2:-}" "$here/bare/Facts.lean" >"$1/Facts.lean"
+	"$oracle" -R "$1" -o "$1/Facts.olean" "$1/Facts.lean"
+}
+thinned() { LEAN_PATH=$work/facts write "$work/thin/records" Facts && "$certificates" index "$work/thin/index.index" "$work/thin/records"; }
+without() { LEAN_PATH=$1 "$certificates" bare "$2" "${@:3}" --of Facts Facts; } # <library> <new folder> <option>…
+with() { LEAN_PATH=$work/thin/bare "$@" "$here/bare/Use.lean"; }
+
 mkdir -p "$work/forged"
-rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew}
+rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew,facts,other-facts,thin}
 cd "$sources" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
@@ -106,4 +116,18 @@ check "a module with a false theorem is made" forge
 check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --runs "$certificates" --of forged forged
 check "and no file" fails test -e "$work/forged/records/forged.records"
 for part in 1/5 3/5 1/2 1/1; do check "a lemma that three modules declare is proven for each, part $part" repeated $part; done
+check "a library with certificates is made" facts "$work/facts"
+check "and checked" thinned
+check "its proofs are replaced by their certificates" says "from the reader's own certificates, which nobody signed" without "$work/facts" "$work/thin/bare" --own-certificates "$work/thin/index.index"
+check "a folder that is there is not written into" fails without "$work/facts" "$work/thin/bare" --own-certificates "$work/thin/index.index"
+check "an index that nobody signed is refused" says "has no signature" without "$work/facts" "$work/thin/unsigned" --certificates "$work/thin/index.index"
+for reader in "$oracle" "$wean/lean"; do
+	check "${reader#"$HOME/"} computes with the proofs that stay" with "$reader"
+	check "it names the certificates among the axioms" says "'used' depends on axioms: [_certificate.unsigned]" with "$reader"
+	check "a proof that rests on another axiom stays" says "'byExtra' depends on axioms: [extra]" with "$reader"
+	check "the others are gone" says "swapped._certificate.Facts.sha256_" with "$reader"
+done
+check "wean says what the name stands for" says "stands for certificates" with "$wean/lean"
+check "another statement of the same name is made" facts "$work/other-facts" 's/: b ∨ a := Or.inl h.2/: a ∨ b := Or.inl h.1/'
+check "it keeps its proof" says "1 because they have no certificate" without "$work/other-facts" "$work/thin/other" --own-certificates "$work/thin/index.index"
 exit $failed

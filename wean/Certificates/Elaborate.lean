@@ -95,6 +95,10 @@ def RESERVED : Name := `_certificate
 def axiomName (theoremName module : Name) (statement : Digest) (voucher : Voucher) : Name :=
   .str (.str (theoremName ++ RESERVED ++ module) s!"sha256_{statement}") voucher.part
 
+/-- In what Lean keeps of a constant's axioms this name stands for all certificates of one voucher that took the place of proofs in a library
+written without them (Bare.lean): there may be thousands. -/
+def marker (voucher : Voucher) : Name := .str RESERVED voucher.part
+
 /-- Whose word it is by its name. -/
 def claimedVoucher? : Name → Option Voucher
   | .str _ last => Voucher.all.find? (·.part == last)
@@ -304,6 +308,8 @@ def elabDeclaration : Command.CommandElab := fun stx => do
     if asked.writer?.isSome && stx[1].isOfKind ``Parser.Command.example then keepExample
 
 def describe (sight : Sight) (name : Name) : IO MessageData := do
+  if let some voucher := Voucher.all.find? (marker · == name) then
+    return m!"'{.ofConstName name}' stands for certificates, {voucher.says}, in place of proofs in imported modules; who wrote these modules has looked them up"
   match ← vouched sight name with
   | .error fault =>
     let claim := (claimedVoucher? name).elim "" fun voucher => s!"; by its name it is {voucher.says}"

@@ -91,3 +91,5 @@ CPU seconds:
 | `src/Std/Data/DHashMap/Internal/WF` | 3.6 | 8.1 | 1.5 |  
 
 Much where proofs are heavy: a file is read in two fifths to a twentieth of the time, whether it is the file that was certified or one whose imports have changed. Little for a whole package: the 192 modules of Batteries take 134 s in place of 152 s, for most of that time goes into starting, imports and definitions. Writing costs the kernel's second check of the file and the sha256 of `wean.cwasm`, 2 s. An error after a proof was taken costs the reading with certificates on top of the reading without: 12 to 13 s in place of 10.5 to 11.5 s for a file with 271 taken proofs.  
+
+A library whose proofs are left out altogether: /Users/me/dev/angles/wean/notes/certificates-bare.md  

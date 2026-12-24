@@ -270,12 +270,6 @@ partial def withoutCertificates : List String → List String
     | ([.own ..], rest) => withoutCertificates rest
     | _ => word :: withoutCertificates rest
 
-/-- How many proofs rest on whose word. -/
-def wordsOf (taken : Array Certificates.Voucher) : String :=
-  ", ".intercalate <| Certificates.Voucher.all.filterMap fun voucher =>
-    let count := taken.count voucher
-    if count == 0 then none else some s!"{count} of them {voucher.says}"
-
 /-- Runs Lean's shell. What it says with certificates is kept until it has succeeded: a proof that is an axiom does not
 compute, and names nothing that its proof has named, so an error may be the certificates' fault. The file is then read once
 more by a wean without them, whose answer is Lean's. -/
@@ -290,18 +284,21 @@ def Asked.elaborate (asked : Asked) (arguments : List String) : IO UInt32 := do
   if code == 0 || count == 0 then
     before.write (← output.get).data
     before.flush
-    complain s!"wean: {count} proofs taken from certificates{if count == 0 then "" else ", "}{wordsOf taken}"
+    complain s!"wean: {count} proofs taken from certificates{if count == 0 then "" else ", "}{Certificates.Voucher.wordsOf taken}"
     return code
-  complain s!"wean: errors with {count} proofs taken from certificates; all are proven now. As taken: {wordsOf taken}"
+  complain s!"wean: errors with {count} proofs taken from certificates; all are proven now. As taken: {Certificates.Voucher.wordsOf taken}"
   let child ← IO.Process.spawn { cmd := (← IO.appPath).toString, args := (withoutCertificates arguments).toArray }
   -- it has written all that was asked for
   IO.Process.exit (← child.wait).toUInt8
+
+/-- So many modules are named; a library without its proofs has thousands. -/
+def NAMED := 5
 
 /-- A file that fails on imported theorems from certificates cannot prove these itself. -/
 def tellOfImports : IO Unit := do
   let modules ← Certificates.importedReserved
   unless modules.isEmpty do
-    complain s!"wean: theorems from certificates, whose proofs do not compute, are in {", ".intercalate (modules.map toString)}"
+    complain s!"wean: theorems from certificates, whose proofs do not compute, are in {", ".intercalate ((modules.take NAMED).map toString)}{if modules.length > NAMED then s!" and {modules.length - NAMED} more" else ""}"
 
 end Command
 

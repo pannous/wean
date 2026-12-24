@@ -29,7 +29,7 @@ inductive Voucher where
   | own
   /-- Anyone, by the key that is public. -/
   | benevolent
-  deriving BEq
+  deriving BEq, Inhabited
 
 namespace Voucher
 
@@ -47,6 +47,12 @@ def says : Voucher → String
   | .wean => "signed by wean with its private key"
   | .own => "from the reader's own certificates, which nobody signed"
   | .benevolent => "signed with the benevolent key, which is public"
+
+/-- How many proofs rest on whose word. -/
+def wordsOf (taken : Array Voucher) : String :=
+  ", ".intercalate <| all.filterMap fun voucher =>
+    let count := taken.count voucher
+    if count == 0 then none else some s!"{count} of them {voucher.says}"
 
 /-- As `scripts/certificates.sh` names it. -/
 def signature (signer : Voucher) (file : FilePath) : FilePath :=
@@ -104,9 +110,10 @@ def ofPath (isOwn takesBenevolent : Bool) (place : FilePath) : IO Given := do
   if files.isEmpty then throw (.userError s!"{place} holds no file that ends with .certificates or .index")
   files.mapM vouched
 
+/-- By whose word they are, and of the same word first what rests on the fewest axioms: a statement may have several proofs. -/
 def find (given : Given) (statement : Digest) : Array (Voucher × Record) :=
   Voucher.all.toArray.flatMap fun voucher => given.flatMap fun (its, index) =>
-    if its == voucher then (index.find statement).map (voucher, ·) else #[]
+    if its == voucher then ((index.find statement).insertionSort (·.axioms.size < ·.axioms.size)).map (voucher, ·) else #[]
 
 /-- Fails if records cannot be added to a file, which may not be there. -/
 def assertWritable (file : FilePath) : IO Unit := do

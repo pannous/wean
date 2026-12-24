@@ -1,5 +1,6 @@
 import Certificates.Library
 import Certificates.Search
+import Certificates.Bare
 /-! certificates: the theorems of compiled modules as records, an index of them, and the search in it. -/
 open Lean Certificates
 
@@ -11,6 +12,9 @@ certificates survey <folder> --checker <name> [--runs <file>]… <module>…
                                                 it alone, before several parts are written at the same time
 certificates index <index> <folder>…            one index over the records, with one entry for what several checkers say alike; exit 1 if
                                                 they are not at one. Every import has to be checked too, and be the same module
+certificates bare <folder> [--certificates <file>]… [--own-certificates <file>]… [--benevolent] [--of <module>]… <module>…
+                                                the modules once more, each proof that has a certificate replaced by it: less to hold in
+                                                memory. `--of`: only those whose names begin so are written; the others stay where they are
 certificates report <folder>…                   the counts of records of some modules, and why theorems have none
 certificates compare <folder>…                  the counts of each checker, and where they are not at one: then exit 1
 certificates count <index>                      how many statements, names and axioms
@@ -60,6 +64,20 @@ def run : List String → IO UInt32
     let (theorems, words) ← IO.ofExcept (options "--theorem" arguments)
     initSearchPath (← findSysroot)
     Search.find index (imports.map String.toName) (theorems.map String.toName) (" ".intercalate words)
+  | "bare" :: folder :: arguments => do
+    let benevolent := arguments.contains "--benevolent"
+    let (certificates, arguments) ← IO.ofExcept (options "--certificates" (arguments.filter (· != "--benevolent")))
+    let (ownCertificates, arguments) ← IO.ofExcept (options "--own-certificates" arguments)
+    let (of, roots) ← IO.ofExcept (options "--of" arguments)
+    if roots.isEmpty || certificates.isEmpty && ownCertificates.isEmpty then return ← usage
+    initSearchPath (← findSysroot)
+    let program ← IO.appPath
+    Bare.make { folder, certificates, ownCertificates, benevolent, of := of.map String.toName } (← Running.start "bare" #[program]) (roots.toArray.map String.toName)
+    return 0
+  | [word, work] => do
+    unless word == Bare.STEP do return ← usage
+    Bare.step work
+    return 0
   | word :: folder :: stamp :: roots => do
     unless word == Library.Survey.STEP do return ← usage
     initSearchPath (← findSysroot)
