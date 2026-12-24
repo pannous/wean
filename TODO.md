@@ -51,3 +51,4 @@
 - TODO `certificates prove`: limits, both kernels by one command, small files, the statement for people (notes/foolproof-certificates.md)  
 - DONE (`alike` in probes/certificates/test/run.sh) a record's axioms were those of another module's proof where both declare the same lemma: too many in 54 records of the cloud, and too few where the other proof needs less  
 - TODO the published `certificates-4.34.1.index` was made before that: compare its axioms with those of the new records, and publish the new index if any differ  
+- TODO the host says "made on another wean" for every program that wasmtime refuses, also where the processor lacks a part that the code asks for: pass on the reason of wasmtime (`make_anew` in host/host.c)  

@@ -1,12 +1,13 @@
-# The packages for x86_64  
+# The packages of a release  
 
-`.github/workflows/package.yml` builds wean for x86_64, for Linux and for Macs with Intel processors, and tries it. It is started by hand:  
+`.github/workflows/package.yml` builds wean for Linux and for Macs, on x86_64 and on arm64, and tries it. It is started by hand:  
 
 ```bash
 gh workflow run package.yml -f commit=<commit>                         # the archives stay with the run for 5 days
 gh workflow run package.yml -f commit=<commit> -f system=macos-x86_64  # for one system alone
 gh workflow run package.yml -f commit=<commit> -f release=<release>    # and they go to that release, if every trial is right
 gh workflow run package.yml -f commit=<commit> -f tried=<run>          # an earlier run's archives, tried again without a build
+gh workflow run package.yml -f commit=<commit> -f tried=<release>      # those of a release
 ```
 
 A release that exists gets the archives as further files; another becomes a prerelease. None is made the latest. The systems are rows of two tables in the job `plan`: on what each is built and with which library of wasmtime, and where it is tried.  
@@ -15,9 +16,9 @@ A release that exists gets the archives as further files; another becomes a prer
 
 - **Linux: glibc 2.28 or later** (Debian 10, Ubuntu 18.10, RHEL 8), as wasmtime's own library asks for. All is built in a container of that age. The solver holds its C++ library itself.  
 - **Macs: macOS 13 or later**, by the deployment target of what is compiled.  
-- **x86-64-v2**, the processors since about 2009. wasmtime else makes code for the processor that it runs on, and refuses it on one that lacks a part of it. `host/host.c` names the target instead, for what users build as well.  
+- **Processors**: x86-64-v2, those since about 2009; on Linux with ARM armv8-a, all of 64 bits, a Raspberry Pi 4 too; on Macs with Apple chips M1. wasmtime else makes code for the processor that it runs on, and refuses it on one that lacks a part of it: what an M2 makes for itself does not run on an M1. `host/host.c` names the target instead, for what users build as well, and does not compile for a system that has none.  
 
-`scripts/wasm.sh package` refuses a program that asks for a newer system (`OLDEST_GLIBC`, `OLDEST_MAC`).  
+`scripts/wasm.sh package` refuses a program that asks for a newer system (`OLDEST_GLIBC`, `OLDEST_MAC`), and code that asks for more of the processor (`OLDEST_PARTS`): wasmtime notes in each `.cwasm` what it asks for.  
 
 ## How they are made  
 
@@ -29,8 +30,8 @@ GitHub's Intel Macs (4 cores, 14 GB of memory, about 100 GB of disk free) take t
 
 `test/backend/alone.sh <package> <empty folder>` holds the trials for all systems, without the tree, without a Lean, without a network, by a user who may not write into the package.  
 
-- On Linux it runs in containers of the oldest C library and of a system of today. lean also runs on an emulated processor of 2008, with the old system's libraries, as those of a new one may need a newer processor themselves.  
-- On Macs it runs on another machine than the build's, on each system that GitHub has for Intel, and closes the tree, Homebrew and the network itself.  
+- On Linux it runs in containers of the oldest C library and of a system of today. lean, cadical and leantar also run on an emulated old processor (Nehalem of 2008, and the Cortex-A72 of a Raspberry Pi 4), with the old system's libraries, as those of a new one may need a newer processor themselves.  
+- On Macs it runs on another machine than the build's, on each system that GitHub has, and closes the tree, Homebrew and the network itself.  
 
 ## What to know of the systems  
 
