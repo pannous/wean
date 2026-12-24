@@ -17,8 +17,10 @@ prepare() { # <who> <its lean>: the export and the bridge compiled in a folder o
     LEAN_PATH=$PWD "$2" -R "$source" -o Bridge.olean "$source/Bridge.lean" >>compiled.log 2>&1 ||
     { echo "the export is not compiled by $1:"; tail -n 20 compiled.log; return 1; }
 }
-answer() { # <who> <its lean>: 0 with all answered, 1 with some open
-  LEAN_PATH=$made/$1:$source/.lake/build/lib/lean "$2" --run "$source/Certify.lean" "$made/$1/Exported.lean" "$1" "$records" >"$made/$1.log" 2>&1
+answer() { # <who> <its lean> <the file with its kernel>: 0 with all answered, 1 with some open
+  local modules=$source/.lake/build/lib/lean
+  LEAN_PATH=$made/$1:$modules "$2" --run "$source/Certify.lean" "$made/$1/Exported.lean" "$1" "$records" \
+    "$3" "$source/Certify.lean" "$modules"/Certificates/{Sha256,Fingerprint,Axioms,Record}.olean >"$made/$1.log" 2>&1
 }
 
 (cd "$source" && "$(dirname "$wean")/lake" build Certificates) >"$TREE/data/certificates/build.log" 2>&1 || { tail -n 20 "$TREE/data/certificates/build.log"; exit 1; }
@@ -34,7 +36,7 @@ wait $! || exit 1
 
 failed=0
 for who in wean lean; do
-  if [ "$who" = wean ]; then answer wean "$wean"; else answer lean "$shipped"; fi
+  if [ "$who" = wean ]; then answer wean "$wean" "$(dirname "$wean")/wean.cwasm"; else answer lean "$shipped" "$(ls "$(dirname "$shipped")"/../lib/lean/libleanshared.{dylib,so} 2>/dev/null)"; fi
   [ $? = 1 ] || { echo "$who does not say that one is open:"; tail -n 5 "$made/$who.log"; failed=1; }
 done
 given=$(python3 -I - "$records" <<'PYTHON'

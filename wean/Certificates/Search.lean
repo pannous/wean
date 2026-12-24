@@ -6,8 +6,7 @@ namespace Certificates.Search
 /-- The records of a module's file, and its summary. -/
 def readModule (file : FilePath) : IO (Array Record × Library.Summary) := do
   let lines ← IO.FS.lines file
-  let some last := lines.back? | throw <| .userError s!"{file} is empty"
-  let summary : Library.Summary ← IO.ofExcept ((Json.parse last >>= fromJson?).mapError fun e => s!"{file} is not whole: {e}")
+  let summary ← IO.ofExcept (Library.summaryOf file lines)
   return (← lines.pop.mapM fun line => IO.ofExcept ((Record.ofLine? line).mapError fun e => s!"{file}: {e}"), summary)
 
 def readFolders (folders : List String) : IO (Array Record × Array Library.Summary) := do
@@ -60,7 +59,7 @@ def joined (records : Array Record) (summaries : Array Library.Summary) : Array 
   return (result, findings.qsort (· < ·))
 
 /-- The modules whose own files are not the same to each checker: a compiler may share the parts of a proof otherwise. That is no
-difference in what is proven, as the records are compared one by one. Of a module on top of them only the imports differ. -/
+difference in what is proven, as the records are compared one by one. A module on top of such a one is not named: its imports differ already. -/
 def ofOtherFiles (summaries : Array Library.Summary) : Array String :=
   (byModule summaries).fold (init := #[]) (fun found module all =>
     if all.all (·.state == all[0]!.state) || !all.all (·.imports == all[0]!.imports) then found else found.push module) |>.qsort (· < ·)
@@ -68,10 +67,10 @@ def ofOtherFiles (summaries : Array Library.Summary) : Array String :=
 /-- The counts of each checker, and where they are not at one; whether they are. -/
 def compare (summaries : Array Library.Summary) (findings : Array String) : IO Bool := do
   for checker in (summaries.map (·.checker)).toList.eraseDups do
-    IO.println s!"{checker.name}:"
+    IO.println s!"{checker.name}, {", ".intercalate (checker.files.toList.map fun f => s!"{f.name} {f.sha256}")}:"
     report (summaries.filter (·.checker == checker))
   let others := ofOtherFiles summaries
-  unless others.isEmpty do IO.println s!"{others.size} modules in other files to each checker: {", ".intercalate others.toList}"
+  unless others.isEmpty do IO.println s!"{others.size} modules in other files to each checker, beside what is built on them: {", ".intercalate others.toList}"
   IO.println s!"{findings.size} differences between the checkers"
   for f in findings do IO.println s!"differs: {f}"
   return findings.isEmpty

@@ -32,18 +32,20 @@ The fingerprint's encoding is fixed byte by byte by test vectors: small statemen
 
 ## The record  
 
-`{"format": 1, "statement": <fingerprint>, "axioms": [{"name", "fingerprint"}…], "checkers": [{"name": "wean <commit>", "lean": "4.34.1"}…]}`, one line each; the axioms are all that the proof rests on, directly or not. For wap also `question`, the digest wap itself gave the statement, `export`, the sha256 of its file, and `constants`, the names it reaches.  
+`{"format": 1, "statement": <fingerprint>, "axioms": [{"name", "fingerprint"}…], "checkers": [{"name": "wean <commit>", "lean": "4.34.1", "files": [{"name": "wean.cwasm", "sha256"}, {"name": "certificates", "sha256"}]}…]}`, one line each; the axioms are all that the proof rests on, directly or not. For wap also `question`, the digest wap itself gave the statement, `export`, the sha256 of its file, and `constants`, the names it reaches.  
 
 - A proof may rest on `propext`, `Quot.sound` and `Classical.choice`, known by their fingerprints. Any other axiom is named in the record, and the certificate serves only where that axiom, by its fingerprint, stands already and the reader allows it. Never allowed: `sorryAx`, `Lean.ofReduceBool`, `Lean.ofReduceNat`, `Lean.trustCompiler` and the axioms that `native_decide` and `bv_decide` make for themselves.  
 - The axioms are those reached from the proof and from the statement, through types, values, proofs and constructors.  
 - `uses` names the fingerprints of the certificates a proof itself was built on; their axioms are taken over.  
 - Of two records for one statement each stands for itself: either may be used, their axioms are never mixed. A format that is not known is refused aloud.  
 - A signature covers every byte of a record, `axioms`, `uses` and `checkers` included: nothing in it can be changed alone.  
-- Any change of the fields raises `format`, and who reads a number it does not know refuses the record.  
+- **A checker is what its `files` say**: the sha256 of the file with the kernel and of the program that called it. For wean the kernel is in `wean.cwasm`, for Lean in the toolchain's `libleancpp.a`, from which it is linked into the program, or in `libleanshared` where `lean --run` runs it; a program run from source is its file and its compiled modules. The files are read when the checker starts and again at its end: if one is another by then, there are no records, and it says why. `name`, with a commit, is for people alone. The host that runs the WebAssembly, the system and the processor are not named.  
+- Two checkers with other files are two checkers, whatever their names: a library is indexed only if each module and its imports were checked by the same files.  
+- Once a signed record exists, any change of the fields raises `format`, and who reads a number it does not know refuses the record.  
 - A record is believed only from a place the reader chose: the folder given on the command line, or a file with a signature of a key the reader trusts. Never from the source that is being checked.  
 - **All checking is done when the record is made.** wean checks, the official Lean checks after it, each is entered under `checkers`. Who reads a record proves nothing and runs no checker: it looks up the fingerprint and compares the signature.  
 - Each checker writes only its own entry, after it has checked the proof in an environment that holds nothing but what it checked.  
-- A checker found wrong is withdrawn by its name, with all it alone vouched for and all that was built on that by `uses`.  
+- A checker found wrong is withdrawn by the sha256 of its files, with all it alone vouched for and all that was built on that by `uses`.  
 
 ## What a certificate does in Lean  
 

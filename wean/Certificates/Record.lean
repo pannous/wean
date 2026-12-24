@@ -9,9 +9,16 @@ structure Axiom where
   name : String
   fingerprint : String
   deriving ToJson, FromJson, BEq, Hashable, Inhabited
+/-- A file by its content. -/
+structure FileDigest where
+  name : String
+  sha256 : String
+  deriving ToJson, FromJson, BEq, Hashable, Inhabited
+/-- Who checked: `files` are the programs that ran, the one with the kernel among them. The name is for people. -/
 structure Checker where
   name : String
   lean : String := Lean.versionString
+  files : Array FileDigest
   deriving ToJson, FromJson, BEq, Hashable, Inhabited
 /-- Where a statement is proven, for people and for search; nothing rests on it. -/
 structure Place where
@@ -39,6 +46,34 @@ def Record.ofLine? (line : String) : Except String Record := do
   let record : Record ← fromJson? json
   if (Digest.ofString? record.statement).isNone then throw s!"{record.statement} is no fingerprint"
   return record
+
+/-- A checker at work: the files that it runs from, and what tells quickly that they were not touched. -/
+structure Running where
+  checker : Checker
+  paths : Array System.FilePath
+  stamps : Array (UInt64 × IO.FS.SystemTime)
+
+namespace Running
+def digestOf (file : System.FilePath) : IO FileDigest := do
+  let said ← IO.Process.run { cmd := "shasum", args := #["-a", "256", file.toString] }
+  let digest := (said.takeWhile (· != ' ')).toString
+  if (Digest.ofString? digest).isNone then throw <| .userError s!"no sha256 of {file}: {said}"
+  return { name := file.fileName.getD file.toString, sha256 := digest }
+def stampOf (file : System.FilePath) : IO (UInt64 × IO.FS.SystemTime) := return let data := ← file.metadata; (data.byteSize, data.modified)
+
+def start (name : String) (paths : Array System.FilePath) : IO Running := do
+  if paths.isEmpty then throw <| .userError s!"no file says which program {name} is"
+  let stamps ← paths.mapM stampOf
+  return { checker := { name, files := ← paths.mapM digestOf }, paths, stamps }
+
+def refuse (r : Running) : IO Unit := throw <| .userError s!"the files of {r.checker.name} changed while it ran, so nobody can say what checked: no records"
+/-- Refuses if a file was touched. -/
+def assertUntouched (r : Running) : IO Unit := do unless (← r.paths.mapM stampOf) == r.stamps do r.refuse
+/-- Refuses if a file is another one than at the start. -/
+def assertSame (r : Running) : IO Unit := do
+  r.assertUntouched
+  unless (← r.paths.mapM digestOf) == r.checker.files do r.refuse
+end Running
 
 /-- What an answer rests on and who vouches for it: the same for most records, so each is kept once. -/
 structure Ground where
