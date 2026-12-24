@@ -30,8 +30,6 @@ env:
   DAYS_KEPT: 5
   # one of the oldest processors that the package is to run on (host/host.c OLDEST_PROCESSOR), as qemu names it
   OLD_PROCESSOR: Nehalem
-  # what fills a runner's disk and is not needed here
-  UNNEEDED: /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache
 
 permissions:
   contents: read
@@ -52,11 +50,9 @@ jobs:
       with:
         ref: ${{ inputs.commit }}
         persist-credentials: false
-    - name: room on the disk
+    - name: the machine
       run: |
-        df -h . | tail -n 1
-        sudo rm -rf $UNNEEDED
-        df -h . | tail -n 1 && free -m && nproc && grep -m 1 'model name' /proc/cpuinfo
+        df -h . && free -m && nproc && grep -m 1 'model name' /proc/cpuinfo
     - name: Lean's source and wasmtime's library
       id: source
       run: |
