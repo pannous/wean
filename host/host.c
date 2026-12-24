@@ -337,10 +337,22 @@ static int64_t call_of_c(Function function, const Row whole, const Floats floats
 static int64_t call_found(Function function, const int64_t* whole, const double* floats, int64_t gives_float) {
 	return call_of_c(function, whole, floats, (Row){0}, gives_float);
 }
-static const struct { const char* name; Function function; } OWN_WORDS[] = {
+typedef struct { const char* name; Function function; } Named;
+static const Named OWN_WORDS[] = {
 	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
 	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found},
 	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)lacking_place}};
+// what glibc before 2.33 has only for its linker, where dlsym does not look
+static const Named LINKED_WORDS[] = {{"stat", (Function)stat}, {"lstat", (Function)lstat}};
+#define FIND(table, name) find(table, sizeof table / sizeof *table, name)
+static Function find(const Named* table, size_t count, const char* name) {
+	for (size_t i = 0; i < count; i++) if (!strcmp(table[i].name, name)) return table[i].function;
+	return NULL;
+}
+static Function function_of_c(const char* name) {
+	Function function = (Function)dlsym(RTLD_DEFAULT, name);
+	return function ? function : FIND(LINKED_WORDS, name);
+}
 static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
 static const char ANY_NUMBER_MARK = '/'; // before how many arguments a function has at least, if it takes any number
 
@@ -426,9 +438,8 @@ static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const was
 	if (mark) *mark = 0, word->fixed = atoi(mark + 1);
 	if (library) word->function = (Function)dlsym(library, word->name);
 	else if (of_package) word->function = NULL;
-	else if (same(from, OF_C)) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
-	else for (size_t i = 0; i < sizeof OWN_WORDS / sizeof *OWN_WORDS; i++)
-		if (!strcmp(OWN_WORDS[i].name, word->name)) word->function = OWN_WORDS[i].function;
+	else if (same(from, OF_C)) word->function = function_of_c(word->name);
+	else word->function = FIND(OWN_WORDS, word->name);
 	return word;
 }
 
