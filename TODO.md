@@ -50,7 +50,7 @@
 - TODO an index is mapped into memory as it is once its signature holds (`Index.load`), and with `--benevolent` anyone can sign: a damaged one made on purpose is not found. It is also opened twice, for the signature and for reading, so it could be exchanged between  
 - TODO `certificates prove`: limits, both kernels by one command, small files, the statement for people (notes/foolproof-certificates.md)  
 - DONE (`alike` in probes/certificates/test/run.sh) a record's axioms were those of another module's proof where both declare the same lemma: too many in 54 records of the cloud, and too few where the other proof needs less  
-- TODO the published `certificates-4.34.1.index` was made before that: compare its axioms with those of the new records, and publish the new index if any differ  
+- DONE (none of the 196,712 records differs) the published `certificates-4.34.1.index` was made before that: compare its axioms with those of the new records, and publish the new index if any differ  
 - TODO the host says "made on another wean" for every program that wasmtime refuses, also where the processor lacks a part that the code asks for: pass on the reason of wasmtime (`make_anew` in host/host.c)  
 - TODO `Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor` (58 theorems) and `Mathlib.CategoryTheory.Abelian.Indization` (4) end wean's kernel at 4 GB: the table of terms keeps every term until the declaration ends, where Lean frees them. Wanted: before the table widens, drop the terms that only the table holds  
 - TODO a module that ends the checker's process takes all modules behind it along (`test/certificates/library.sh`): go on after it, and name it  
