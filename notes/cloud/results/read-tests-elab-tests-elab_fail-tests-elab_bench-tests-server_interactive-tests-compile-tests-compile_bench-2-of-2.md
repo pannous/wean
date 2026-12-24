@@ -1,6 +1,6 @@
 # read: tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench, part 2 of 2
 
-Commit e4f0a3f, Linux x86_64, 1874 of 1874 files, 2026-12-24 01:58:14.
+Commit ab1dcad, Linux x86_64, 1874 of 1874 files, 2026-12-24 03:37:52.
 
 ```
 differs	lean/tests/elab/async_dns.lean	exit 1: 0a1,2 > async_dns.lean:65:0-65:5: error: unknown node or service (error code: 3008) > async_dns.lean:72:0-72:5: error: expected 'dns.google', got '8.8.8.8' 
@@ -10,7 +10,7 @@ differs	lean/tests/elab/async_tcp_server_client.lean	exit 1: 0a1 > async_tcp_ser
       7 left-out
 ```
 
-This job has no `WORST`; no row shows wean accepting what Lean refuses. No program failed to be made, stopped, was too slow or lacks a function. The counts and the two files that differ are those of the report at 1fa255a.  
+This job has no `WORST`; no row shows wean accepting what Lean refuses. No program failed to be made, stopped, was too slow or lacks a function. The counts and the two files that differ are those of the report at e4f0a3f.  
 
 ## The two that differ: the box  
 
@@ -48,4 +48,4 @@ Lean's suite does not compile them either: `compile/compactor_chain`, `compile/d
 
 ## The box  
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 17 minutes for the part, with the second call of `scripts/wasm.sh wean` that `test/part.sh` makes. In the setup that command took 14 minutes. The seed has no archive for Linux (404), as the note says. Of the checks in section 2 those for `read` and `library` were run, at once and each with its own `--results`, both `1 alike`; the one for `lake` and `package` was not. Every other step worked as written.  
+`nproc` 4, 16087 MB, `RUNNERS=3`; 19 minutes for the part, with the second call of `scripts/wasm.sh wean` that `test/part.sh` makes. In the setup that command took about 19 minutes in two calls: the first was cut off by a limit of 580 s that the session itself had set, the second went on from what was made. The seed has no archive for Linux (404), as the note says. The checks for `read` gave `2` and `1 alike`; those for `library`, `lake` and `package` were not run. Every step worked as written.  
