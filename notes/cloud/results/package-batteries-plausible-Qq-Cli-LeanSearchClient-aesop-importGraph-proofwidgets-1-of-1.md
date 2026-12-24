@@ -1,6 +1,6 @@
 # package: batteries plausible Qq Cli LeanSearchClient aesop importGraph proofwidgets, part 1 of 1
 
-Commit ab1dcad, Linux x86_64, 674 of 674 files, 2026-12-24 03:26:38.
+Commit 9980142, Linux x86_64, 674 of 674 files, 2026-12-24 04:16:41.
 
 ```
     671 alike
@@ -37,4 +37,4 @@ Lean: exit 139. wean: `3`, exit 0. The row that is left out crashes with the sam
 
 ## The box
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 13 minutes for the part, 17 for the setup and its checks, 14 of them `scripts/wasm.sh wean`. All checks of section 2 answered as written, and every step of `notes/cloud/compare.md` worked as written.
+`nproc` 4, 16087 MB, `RUNNERS=3`; 14 minutes for the part, 16 for the setup and its checks, 13 of them `scripts/wasm.sh wean` and `lake`. The checks of section 2 answered as written; its last three ran at the same time, each with rows of its own (`--results`). Every step of `notes/cloud/compare.md` worked as written.

@@ -1,14 +1,12 @@
 # lake: tests/pkg tests/lake/tests tests/lake/examples tests/misc_dir, part 1 of 1
 
-Commit ab1dcad, Linux x86_64, 111 of 111 files, 2026-12-24 03:35:13.
+Commit 9980142, Linux x86_64, 111 of 111 files, 2026-12-24 04:26:37.
 
 ```
-differs	lean/tests/lake/tests/precompileModules-importLake	exit 1: - Foo error: build failed Lake exited with code 1 
 with-c	lean/tests/lake/examples/ffi	 
 with-c	lean/tests/lake/examples/reverse-ffi	 
 with-c	lean/tests/misc_dir/rc_sticky	wean: no module of Lean among rc_sticky.c, and wean has no part in C 
-    101 alike
-      1 differs
+    102 alike
       6 left-out
       3 with-c
 ```
@@ -17,38 +15,24 @@ with-c	lean/tests/misc_dir/rc_sticky	wean: no module of Lean among rc_sticky.c, 
 
 | cause | folder | first command that failed |
 |---|---|---|
-| no `libLake_shared` of wean's on a box without `wasm.sh library` | `tests/lake/tests/precompileModules-importLake` | `lake -v build Foo` |
 | a function of the package's C works on Lean's objects | `tests/lake/examples/ffi` | `lake exe -d lib standalone` |
 | a shared library of wean's is no library for C's linker | `tests/lake/examples/reverse-ffi` | `make run`, there `cc -o out/main main.c … -lrffi_RFFI` |
 | `leanc` takes no C | `tests/misc_dir/rc_sticky` | `leanc -o rc_sticky.produced rc_sticky.c` |
 
-`WORST`: none. In all four folders wean fails where Lean succeeds. Under wean each ends with an error, none with a wrong answer. `alike` for a folder says only that its script ended with 0 under wean's lake; `tests/lake/tests/lock` skips itself.
+`WORST`: none, and no row `differs`. In these three folders wean fails where Lean succeeds. Under wean each ends with an error, none with a wrong answer. `alike` for a folder says only that its script ended with 0 under wean's lake; `tests/lake/tests/lock` skips itself. The answers below are of this commit.
 
-### A precompiled module that imports Lake
+`tests/lake/tests/precompileModules-importLake`, which differed at `ab1dcad`, is alike.
 
-It differs since `ab1dcad`; at `e4f0a3f` the folder was alike.
+## The two scripts after the parts
 
-`lakefile.toml`:
+| script | last line | exit | lines that are not alike |
+|---|---|---|---|
+| `bash test/backend/plugin.sh` | `22 alike` | 0 | none |
+| `bash test/backend/foreign.sh` | `16 alike` | 0 | none |
 
-```toml
-name = "p"
-precompileModules = true
-defaultTargets = ["Foo"]
-[[lean_lib]]
-name = "Foo"
-```
+Each was run once, as it is, both at the same time.
 
-`Foo/ImportLake.lean`: `import Lake.Util.Casing`, `Foo.lean`: `import Foo.ImportLake`
-
-`lake build`. Lean: exit 0. wean: exit 1 and
-
-```
-error: Foo.lean:1:0: error loading library, …/precompileModules_x2dimportLake_Foo_ImportLake.so: it was made with Lake.Util.Casing@8148612035202897048, which no library loaded before it has
-```
-
-Cause: `makeLoadedLake` in `scripts/wasm.sh` makes `libLake_shared` with wean's code only if `data/lean/library/whole` is there, and `notes/cloud/compare.md` never runs `wasm.sh library`. So `data/lean/wean/lib` is the installed Lean's, whose `libLake_shared.so` is C's and has none of wean's modules. Tried: a second home of the same programs, with a `libLake_shared.so` that `packPlugin Lake` made in 15 seconds, builds the folder with exit 0.
-
-`test/backend/plugin.sh` meets the same: `UseLake.lean` is its only line that differs here. As written it does not start on Linux, as `cp -R <folder>/ <target>` in `test/backend/beside.sh` puts the folder itself into the target with GNU's `cp`; it was run from a copy with `<folder>/.`.
+## The reproducers
 
 ### A function of C on Lean's objects
 
@@ -128,4 +112,4 @@ As Lean's suite does not run them either: `tests/pkg/signal`, `tests/pkg/test_ex
 
 ## The box
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 9 minutes for the part, after `package` on the same box, whose report has the setup. Every step of `notes/cloud/compare.md` worked as written.
+`nproc` 4, 16087 MB, `RUNNERS=3`; 10 minutes for the part, after `package` on the same box, whose report has the setup; 1 minute for the two scripts. Every step of `notes/cloud/compare.md` worked as written.
