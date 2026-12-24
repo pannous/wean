@@ -62,10 +62,15 @@ def switches : List Switch := [
 
 /-- wean's own, of which the shell never hears. They have to be written in full: what Lean takes for short still is. -/
 inductive Own where
-  | certificates | allowAxiom | writeCertificates
+  | certificates | ownCertificates | benevolent | allowAxiom | writeCertificates
 
 def ownSwitches : List (String × Own) :=
-  [("certificates", .certificates), ("allow-axiom", .allowAxiom), ("write-certificates", .writeCertificates)]
+  [("certificates", .certificates), ("own-certificates", .ownCertificates), ("benevolent", .benevolent), ("allow-axiom", .allowAxiom),
+    ("write-certificates", .writeCertificates)]
+
+def Own.takes : Own → Takes
+  | .benevolent => .nothing
+  | _ => .value
 
 /-- Those whose long form may stand without a value. -/
 def optionalWhenLong : List Char := ['o', 'i', 'T', 'c', 'b']
@@ -82,7 +87,7 @@ def unknown : Char := '?'
 
 inductive Given where
   | switch (letter : Char) (value : Option String := none)
-  | own (switch : Own) (value : String)
+  | own (switch : Own) (value : Option String := none)
   | wrong (fault : String)
 
 /-- The switches of a word, and what is left of the words after it. A value stands in the same word or in the next one. -/
@@ -93,20 +98,24 @@ def ofWord (word : String) (rest : List String) : List Given × List String := I
       | name :: values => (name, some ("=".intercalate values))
       | [] => ("", none)
     if let some switch := ownSwitches.lookup name then
-      return match value, rest with
-        | some value, _ => ([.own switch value], rest)
-        | none, value :: rest => ([.own switch value], rest)
-        | none, [] => ([.wrong s!"option `--{name}' requires an argument"], [])
+      return match switch.takes, value, rest with
+        | .nothing, none, _ => ([.own switch], rest)
+        | .nothing, some _, _ => ([.wrong (needless name)], rest)
+        | _, some value, _ => ([.own switch value], rest)
+        | _, none, value :: rest => ([.own switch value], rest)
+        | _, none, [] => ([.wrong (needed name)], [])
     match ofName name, value with
     | .error fault, _ => ([.wrong fault], rest)
     | .ok { letter, takes := .nothing, .. }, none => ([.switch letter], rest)
-    | .ok { takes := .nothing, .. }, some _ => ([.wrong s!"option `--{name}' doesn't allow an argument"], rest)
+    | .ok { takes := .nothing, .. }, some _ => ([.wrong (needless name)], rest)
     | .ok { letter, .. }, some value => ([.switch letter value], rest)
     | .ok { letter, .. }, none =>
       if optionalWhenLong.contains letter then ([.switch letter], rest)
-      else fromNext letter s!"option `--{name}' requires an argument"
+      else fromNext letter (needed name)
   else letters (word.drop 1).toString.toList
 where
+  needed (name : String) := s!"option `--{name}' requires an argument"
+  needless (name : String) := s!"option `--{name}' doesn't allow an argument"
   fromNext (letter : Char) (fault : String) : List Given × List String :=
     match rest with
     | value :: rest => ([.switch letter value], rest)
@@ -131,6 +140,9 @@ structure Asked where
   setup : Option String := none
   root : Option String := none
   certificates : Option String := none
+  /-- Those that the reader has written, which need no signature. -/
+  ownCertificates : Option String := none
+  takesBenevolent : Bool := false
   allowed : List Lean.Name := []
   certificatesToWrite : Option String := none
 
@@ -148,7 +160,9 @@ def Asked.process (asked : Asked) (letter : Char) (value : Option String) : EIO 
 def Asked.take (asked : Asked) : Given → EIO UInt32 Asked
   | .switch letter value => asked.process letter value
   | .own .certificates value => return { asked with certificates := value }
-  | .own .allowAxiom value => return { asked with allowed := value.toName :: asked.allowed }
+  | .own .ownCertificates value => return { asked with ownCertificates := value }
+  | .own .benevolent _ => return { asked with takesBenevolent := true }
+  | .own .allowAxiom value => return { asked with allowed := (value.map (·.toName)).toList ++ asked.allowed }
   | .own .writeCertificates value => return { asked with certificatesToWrite := value }
   | .wrong fault => do
     complain s!"lean: {fault}"
@@ -204,11 +218,18 @@ def ownStamp : IO String := do
   let size := (← index.read 8).toUInt64LE!
   return String.fromUTF8! (← index.read size.toUSize)
 
+/-- The places of certificates, each with whether they are the reader's own. -/
+def Asked.places (asked : Asked) : List (Bool × String) :=
+  asked.certificates.toList.map (false, ·) ++ asked.ownCertificates.toList.map (true, ·)
+
 def Asked.useCertificates (asked : Asked) : IO Unit := do
-  if asked.certificates.isNone && asked.certificatesToWrite.isNone then return
+  let places := asked.places
+  if places.isEmpty && asked.certificatesToWrite.isNone then return
   if asked.options.isRun || asked.files.size != 1 then
     throw (.userError "certificates are for one file that is read, not for --run, --stdin or --server")
-  let given? ← asked.certificates.mapM (Certificates.Given.ofPath ·)
+  asked.certificatesToWrite.forM (Certificates.Given.assertWritable ·)
+  let given ← places.mapM fun (isOwn, place) => Certificates.Given.ofPath isOwn asked.takesBenevolent place
+  let given? := if places.isEmpty then none else some given.toArray.flatten
   let setup? ← asked.setup.mapM (Lean.ModuleSetup.load ·)
   let file := asked.files[0]!
   let imports := (setup?.bind (·.imports?)).getD (← Lean.parseImports' (← IO.FS.readFile file) file).imports
@@ -224,14 +245,14 @@ def writeCertificates (file : System.FilePath) : IO Unit := do
     | .error fault =>
       complain s!"wean: no certificates written, the kernel refuses the file: {fault}"
       return
-  let there ← if ← file.pathExists then Certificates.Given.ofPath file else pure #[]
+  let there? ← if ← file.pathExists then some <$> Certificates.Given.ofFile file else pure none
   let mut written : Std.HashSet String := {}
   let mut records := #[]
   for (name, result) in found do
     match result with
     | .error reason => complain s!"wean: no certificate of {name}: {reason}"
     | .ok record =>
-      let isThere := (Certificates.Digest.ofString? record.statement).any fun statement => !(there.find statement).isEmpty
+      let isThere := (Certificates.Digest.ofString? record.statement).any fun statement => there?.any fun there => !(there.find statement).isEmpty
       if isThere || written.contains record.statement then continue
       written := written.insert record.statement
       records := records.push record
@@ -245,26 +266,33 @@ partial def withoutCertificates : List String → List String
   | [] => []
   | "--" :: rest => "--" :: rest
   | word :: rest => match ofWord word rest with
-    | ([.own .writeCertificates value], rest) => s!"--write-certificates={value}" :: withoutCertificates rest
+    | ([.own .writeCertificates (some value)], rest) => s!"--write-certificates={value}" :: withoutCertificates rest
     | ([.own ..], rest) => withoutCertificates rest
     | _ => word :: withoutCertificates rest
+
+/-- How many proofs rest on whose word. -/
+def wordsOf (taken : Array Certificates.Voucher) : String :=
+  ", ".intercalate <| Certificates.Voucher.all.filterMap fun voucher =>
+    let count := taken.count voucher
+    if count == 0 then none else some s!"{count} of them {voucher.says}"
 
 /-- Runs Lean's shell. What it says with certificates is kept until it has succeeded: a proof that is an axiom does not
 compute, and names nothing that its proof has named, so an error may be the certificates' fault. The file is then read once
 more by a wean without them, whose answer is Lean's. -/
 def Asked.elaborate (asked : Asked) (arguments : List String) : IO UInt32 := do
   let shell := Command.shell asked.files.toList asked.options
-  if asked.certificates.isNone then return ← shell
+  if asked.places.isEmpty then return ← shell
   let output ← IO.mkRef {}
   let before ← IO.setStdout (.ofBuffer output)
   let code ← try shell finally discard (IO.setStdout before)
-  let count := (← Certificates.taken.get).size
+  let taken ← Certificates.taken.get
+  let count := taken.size
   if code == 0 || count == 0 then
     before.write (← output.get).data
     before.flush
-    complain s!"wean: {count} proofs taken from certificates"
+    complain s!"wean: {count} proofs taken from certificates{if count == 0 then "" else ", "}{wordsOf taken}"
     return code
-  complain s!"wean: errors with {count} proofs taken from certificates; all are proven now"
+  complain s!"wean: errors with {count} proofs taken from certificates; all are proven now. As taken: {wordsOf taken}"
   let child ← IO.Process.spawn { cmd := (← IO.appPath).toString, args := (withoutCertificates arguments).toArray }
   -- it has written all that was asked for
   IO.Process.exit (← child.wait).toUInt8

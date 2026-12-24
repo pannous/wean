@@ -33,7 +33,10 @@ scripts/certificates.sh sign <file>                  # wean's private key
 scripts/certificates.sh sign --benevolent <file>     # the shared key
 scripts/certificates.sh verify <file>                # only wean's counts
 scripts/certificates.sh verify --benevolent <file>   # either counts; it says which
+lean --certificates <file> <file.lean>               # proofs taken from what wean signed
+lean --certificates <file> --benevolent <file.lean>  # and from what the benevolent key signed
+lean --own-certificates <file> <file.lean>           # from what the reader wrote, unsigned
 bash test/certificates/signature.sh
 ```
 
-The public halves of both keys are in `probes/certificates/allowed_signers`. The format of the records is in [certificates.md](certificates.md).  
+The public halves of both keys are in `probes/certificates/allowed_signers`. The format of the records is in [certificates.md](certificates.md), what `lean` takes in [certificates-in-lean.md](certificates-in-lean.md).  

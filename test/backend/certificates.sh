@@ -17,7 +17,10 @@ file() { cat >"$work/$1.lean"; }
 # what is said on both channels, then the exit code
 answer() { local name=$1; shift; (cd "$work" && "$@" "$name.lean" 2>&1; echo "exit $?"); }
 write() { answer "$1" "$wean" --write-certificates "$work/$1.certificates"; }
-take() { local name=$1 from=$2; shift 2; answer "$name" "$wean" --certificates "$work/$from.certificates" "$@"; }
+# with the reader's own, and with those that need a signature
+take() { local name=$1 from=$2; shift 2; answer "$name" "$wean" --own-certificates "$work/$from.certificates" "$@"; }
+takeSigned() { local name=$1 from=$2; shift 2; answer "$name" "$wean" --certificates "$work/$from" "$@"; }
+signBenevolent() { bash "$TREE/scripts/certificates.sh" sign --benevolent "$@" >/dev/null || wrong "sign" "$*"; }
 # Lean's answer, wean's without the switches, and they are alike
 asLean() { local theirs ours; theirs=$(answer "$1" "$shipped"); ours=$(answer "$1" "$wean"); [ "$theirs" = "$ours" ] || wrong "$1 without certificates" "$(diff <(echo "$theirs") <(echo "$ours"))"; }
 
@@ -106,7 +109,7 @@ theorem fine : 1 + 1 = 2 := by decide'
     said=$(write $name)
     has $name "$said" "exit 0"
     has $name "$said" "while replaying declaration"
-    has $name "$(answer claim "$wean" --certificates "$work/$name.certificates" 2>&1)" "exit 1"
+    has $name "$(take claim $name)" "exit 1"
   done
   has lieExample "$(write lieExample; cat "$work/lieExample.certificates")" '"name":"fine"'
   file unchecked <<<'set_option debug.skipKernelTC true
@@ -248,8 +251,154 @@ unknownFormat() {
   sed 's/"format":1/"format":2/' "$work/format.certificates" >"$work/later.certificates"
   has format "$(take format later)" "a record of format 2; this reads 1"
 }
+# whose word counts, and that it is said (notes/benevolent-trust.md)
+BENEVOLENT="signed with the benevolent key, which is public"
+WEANS="signed by wean with its private key"
+OWN="from the reader's own certificates, which nobody signed"
+SIGNED_INDEX=$TREE/data/certificates/certificates-Init-Std-Lean-Lake.All-Batteries-Plausible-Qq-Cli-LeanSearchClient-Aesop-ImportGraph-ProofWidgets-1-of-1.index
+refused() { # <case> <what is said> <why>
+  has "$1" "$2" "$3"
+  has "$1" "$2" "exit 1"
+  lacks "$1" "$2" "proofs taken"
+}
+# a theorem with a certificate that has the benevolent signature: <name>
+benevolentOne() {
+  file "$1" <<<"theorem $1 (n : Nat) : n < n + 1 := by omega
+#print axioms $1"
+  write "$1" >/dev/null
+  signBenevolent "$work/$1.certificates"
+}
+signedByWean() {
+  local said
+  [ -f "$SIGNED_INDEX.sig" ] || { wrong signedByWean "no signed index here: $SIGNED_INDEX"; return; }
+  cp "$SIGNED_INDEX" "$work/library.index"; cp "$SIGNED_INDEX.sig" "$work/library.index.sig"
+  file library <<<'theorem swap (p q : Prop) : p ∧ q ↔ q ∧ p := by exact ⟨fun h => ⟨h.2, h.1⟩, fun h => ⟨h.2, h.1⟩⟩
+#print axioms swap'
+  said=$(takeSigned library library.index)
+  has library "$said" "1 proofs taken from certificates, 1 of them $WEANS"
+  has library "$said" "._certificate.library.sha256_"
+  has library "$said" ".wean]"
+  # with both signatures it is wean's that is used and named
+  signBenevolent "$work/library.index"
+  said=$(takeSigned library library.index --benevolent)
+  has library "$said" "1 of them $WEANS"
+  lacks library "$said" benevolent
+  # one byte more
+  printf x >>"$work/library.index"
+  refused library "$(takeSigned library library.index)" "does not hold"
+}
+signedBenevolent() {
+  local said
+  benevolentOne shared
+  refused shared "$(takeSigned shared shared.certificates)" "--benevolent"
+  refused shared "$(take shared shared)" "--benevolent"
+  said=$(takeSigned shared shared.certificates --benevolent)
+  has shared "$said" "1 proofs taken from certificates, 1 of them $BENEVOLENT"
+  has shared "$said" ".benevolent]"
+  has shared "$said" "propext]; $BENEVOLENT"
+  has shared "$said" "exit 0"
+  # the message with errors says it too
+  echo 'example : 1 = 2 := by decide' >>"$work/shared.lean"
+  has shared "$(takeSigned shared shared.certificates --benevolent)" "all are proven now. As taken: 1 of them $BENEVOLENT"
+}
+unsignedIsNotTaken() {
+  file plain <<<'theorem plain (n : Nat) : n < n + 1 := by omega
+#print axioms plain'
+  write plain >/dev/null
+  refused plain "$(takeSigned plain plain.certificates)" "--own-certificates"
+  refused plain "$(takeSigned plain plain.certificates --benevolent)" "has no signature"
+  has plain "$(take plain plain)" "1 of them $OWN"
+  has plain "$(take plain plain)" ".unsigned]"
+  # in a folder each file for itself
+  mkdir "$work/mixed"
+  cp "$work/plain.certificates" "$work/mixed/one.certificates"; cp "$work/plain.certificates" "$work/mixed/two.certificates"
+  signBenevolent "$work/mixed/one.certificates"
+  refused plain "$(takeSigned plain mixed --benevolent)" "two.certificates has no signature"
+}
+brokenSignature() {
+  local signature switches
+  file torn <<<'theorem torn (n : Nat) : n < n + 1 := by omega'
+  write torn >/dev/null
+  ssh-keygen -q -t ed25519 -N '' -f "$work/stranger"
+  for signature in torn.certificates.sig torn.certificates.benevolent.sig; do
+    ssh-keygen -Y sign -q -f "$work/stranger" -n wean-certificate <"$work/torn.certificates" >"$work/$signature"
+    for switches in "" --benevolent; do
+      refused torn "$(takeSigned torn torn.certificates $switches)" "$signature does not hold"
+      refused torn "$(take torn torn $switches)" "$signature does not hold"
+    done
+    rm "$work/$signature"
+  done
+  # the benevolent key's in the place of wean's
+  signBenevolent "$work/torn.certificates"
+  cp "$work/torn.certificates.benevolent.sig" "$work/torn.certificates.sig"
+  refused torn "$(takeSigned torn torn.certificates --benevolent)" "torn.certificates.sig does not hold"
+}
+nobodyToAsk() {
+  local tool
+  benevolentOne alone
+  mkdir "$work/tools"
+  for tool in dirname readlink; do ln -s "$(command -v $tool)" "$work/tools/$tool"; done
+  refused alone "$(PATH=$work/tools takeSigned alone alone.certificates --benevolent)" "ssh-keygen"
+}
+# it is in the axiom's name, so whoever reads the module sees it
+benevolentPassesOn() {
+  local lean said
+  benevolentOne Passed
+  takeSigned Passed Passed.certificates --benevolent -R "$work" -o "$work/Passed.olean" >/dev/null
+  file onward <<<'import Passed
+theorem onward : 3 < 4 := Passed 3
+#print axioms onward'
+  for lean in "$wean" "$shipped"; do
+    said=$(answer onward "$lean")
+    has "onward by $lean" "$said" "Passed._certificate.Passed.sha256_"
+    has "onward by $lean" "$said" ".benevolent]"
+  done
+  has onward "$(answer onward "$wean")" "$BENEVOLENT"
+}
+# the same statement on the word of two, in one file
+signersStayApart() {
+  local said
+  benevolentOne first
+  file second <<<'theorem second (n : Nat) : n < n + 2 := by omega'
+  write second >/dev/null
+  file apart <<<'theorem first (n : Nat) : n < n + 1 := by omega
+theorem second (n : Nat) : n < n + 2 := by omega
+theorem both : 1 < 2 ∧ 1 < 3 := ⟨first 1, second 1⟩
+#print axioms both'
+  said=$(take apart second --certificates "$work/first.certificates" --benevolent)
+  has apart "$said" "2 proofs taken from certificates, "
+  has apart "$said" "1 of them $BENEVOLENT"
+  has apart "$said" "1 of them $OWN"
+  has apart "$(tr '\n' ' ' <<<"$said")" ".benevolent,"
+  has apart "$said" ".unsigned]"
+}
+# what rests on the benevolent key gets no record in which that is no longer said
+benevolentDoesNotClimb() {
+  benevolentOne ground
+  file climbs <<<'theorem ground (n : Nat) : n < n + 1 := by omega
+theorem climbs : 3 < 4 := by exact ground 3
+theorem free : 1 + 1 = 2 := by decide'
+  local said; said=$(takeSigned climbs ground.certificates --benevolent --write-certificates "$work/climbs.certificates")
+  has climbs "$said" "no certificate of climbs: "
+  has climbs "$said" "$BENEVOLENT"
+  has climbs "$said" "1 certificates written"
+  lacks climbs "$(cat "$work/climbs.certificates")" '"name":"climbs"'
+}
+signedFilesStayWhole() {
+  benevolentOne whole
+  local before; before=$(cat "$work/whole.certificates")
+  has whole "$(write whole)" "exit 1"
+  [ "$before" = "$(cat "$work/whole.certificates")" ] || wrong "whole: a signed file was changed" ""
+}
+lakePassesItOn() {
+  benevolentOne Lakes
+  mkdir "$work/package"; cp "$work/Lakes.lean" "$TREE/wean/lean-toolchain" "$work/package"
+  printf 'name = "lakes"\n[[lean_lib]]\nname = "Lakes"\nmoreLeanArgs = ["--certificates", "%s", "--benevolent"]\n' "$work/Lakes.certificates" >"$work/package/lakefile.toml"
+  has lake "$(cd "$work/package" && "$TREE/data/lean/wean/bin/lake" build Lakes 2>&1)" "1 of them $BENEVOLENT"
+}
 CASES=(secondRunSearchesNothing otherNamesAreTheSame changedDefinition axiomsByName unprovenIsNotWritten uncheckedIsNotWritten forgedShows reservedName
-  otherAxiomsNeedLeave proofThatComputes proofThatRecurses helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat)
+  otherAxiomsNeedLeave proofThatComputes proofThatRecurses helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat
+  signedByWean signedBenevolent unsignedIsNotTaken brokenSignature nobodyToAsk benevolentPassesOn signersStayApart benevolentDoesNotClimb signedFilesStayWhole lakePassesItOn)
 
 [ $# -gt 0 ] || set -- "${CASES[@]}"
 for case in "$@"; do "$case"; done

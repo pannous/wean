@@ -6,11 +6,34 @@ How wean's Lean takes proofs from certificates and writes them. What a certifica
 
 | switch | |  
 |---|---|  
-| `--certificates <file or folder>` | theorems and examples with a certificate there are not proven. A file ends with `.certificates`, a record a line, or with `.index`, an index over many (`wean/Certificates/Record.lean`), which is mapped as it is. Of a folder all such files count, in the folders below it too. |  
+| `--certificates <file or folder>` | theorems and examples with a certificate there are not proven. A file ends with `.certificates`, a record a line, or with `.index`, an index over many (`wean/Certificates/Record.lean`), which is mapped as it is. Of a folder all such files count, in the folders below it too. Each file needs wean's signature beside it, `<file>.sig`. |  
+| `--benevolent` | a file with only the benevolent signature, `<file>.benevolent.sig`, is taken as well ([benevolent-trust.md](benevolent-trust.md)). |  
+| `--own-certificates <file or folder>` | as `--certificates`, for what the reader has written: a file without a signature is taken. |  
 | `--allow-axiom <name>` | certificates may rest on this axiom besides `propext`, `Quot.sound` and `Classical.choice`; it has to stand in the environment as the record means it. |  
-| `--write-certificates <file>` | adds a record for each theorem and example of the file that the kernel checked in this run and that has none there. |  
+| `--write-certificates <file>` | adds a record for each theorem and example of the file that the kernel checked in this run and that has none there. The file ends with `.certificates` and has no signature. |  
 
 They are for one file that is read, not for `--run`, `--stdin` or `--server`. A record of another format or a line that is none is an error before the file is read. Without the switches wean answers as Lean does; only `#print axioms` says more, where a certificate was used.  
+
+## Whose word it is  
+
+| the file has | `--certificates` | `--own-certificates` |  
+|---|---|---|  
+| wean's signature, with the benevolent one or without | wean's word | wean's word |  
+| only the benevolent signature | refused; with `--benevolent` taken as that | the same |  
+| no signature | refused | the reader's own word |  
+| a signature that does not hold, of either kind | refused | refused |  
+
+Refused means an error that names the file and the way out, before anything is read; the exit code is 1. So nothing unsigned passes silently for the reader's own: they say that it is.  
+
+Where several vouch for a statement, wean's word counts before the reader's own, and that before the benevolent one. It is said in three places:  
+
+- wean's line: `wean: 937 proofs taken from certificates, 925 of them signed by wean with its private key, 12 of them signed with the benevolent key, which is public`. The line for a file with errors has the same words, and lake shows both.  
+- the name of the axiom, whose last part is `wean`, `unsigned` or `benevolent`. So every reader of a module made with certificates sees it by `#print axioms`, in Lean too, and in all that is built on it. The name is a claim, as all in a module file is.  
+- wean's own line below `#print axioms`: by the record, if it is given, else by the name.  
+
+What rests on a benevolent certificate gets no record by `--write-certificates`: a record has no place to say so.  
+
+`ssh-keygen` checks the signatures, as a process of its own; without it nothing signed is taken. The public keys are those of `probes/certificates/allowed_signers`, compiled into wean, so no file beside the program can replace them; other keys need another build of `wean/Certificates/Given.lean`. The file is read after its signature was checked, so who can change it in between can deceive the reader.  
 
 ## Where a proof is skipped  
 
@@ -22,7 +45,7 @@ No module of Lean is changed. Lean finds its elaborators in tables by the kind o
 
 So the certificate cannot change a statement: at most it does not fit. Two closed statements are tried: over all variables that are there, as a theorem has it, and over those that the statement needs, as an example has it.  
 
-The kernel's check runs as for every theorem, async or not (`Lean/AddDecl.lean`). The axiom's name begins with the theorem's, `<theorem>._certificate.<module>.sha256_<fingerprint>`, for a theorem elaborated async may only add names below its own. The part `_certificate` is refused in the names that a source declares.  
+The kernel's check runs as for every theorem, async or not (`Lean/AddDecl.lean`). The axiom's name begins with the theorem's, `<theorem>._certificate.<module>.sha256_<fingerprint>.<whose word>`, for a theorem elaborated async may only add names below its own. The part `_certificate` is refused in the names that a source declares.  
 
 ## What is always proven  
 

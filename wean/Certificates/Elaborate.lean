@@ -29,8 +29,8 @@ structure Settings where
 initialize settings : IO.Ref Settings ← IO.mkRef {}
 /-- The fingerprints of imported constants, whose meaning cannot change while a file is read. -/
 initialize known : IO.Ref Table ← IO.mkRef {}
-/-- The theorems and examples that got their proof from a certificate. -/
-initialize taken : IO.Ref (Array Name) ← IO.mkRef #[]
+/-- For each theorem and example that got its proof from a certificate, whose word that is. -/
+initialize taken : IO.Ref (Array Voucher) ← IO.mkRef #[]
 /-- As the last declaration left it. -/
 initialize lastEnvironment : IO.Ref (Option Environment) ← IO.mkRef none
 /-- An example is gone from the environment when its command ends: it as a theorem, and what it alone needs. -/
@@ -89,11 +89,16 @@ def fingerprintOf (sight : Sight) (statement : Expr) : IO (Except String Digest)
 
 /-! ## The axiom that stands for a certificate -/
 
-/-- The part of a name that no source may write: before it the theorem, behind it the module and the fingerprint. -/
+/-- The part of a name that no source may write: before it the theorem, behind it the module, the fingerprint and whose word it is. -/
 def RESERVED : Name := `_certificate
 
-def axiomName (theoremName module : Name) (statement : Digest) : Name :=
-  .str (theoremName ++ RESERVED ++ module) s!"sha256_{statement}"
+def axiomName (theoremName module : Name) (statement : Digest) (voucher : Voucher) : Name :=
+  .str (.str (theoremName ++ RESERVED ++ module) s!"sha256_{statement}") voucher.part
+
+/-- Whose word it is by its name. -/
+def claimedVoucher? : Name → Option Voucher
+  | .str _ last => Voucher.all.find? (·.part == last)
+  | _ => none
 
 def isReserved (name : Name) : Bool := name.components.contains RESERVED
 
@@ -104,18 +109,18 @@ def Axiom.isAllowed (sight : Sight) (one : Axiom) : IO Bool := do
   unless !Library.isForbidden name && sight.declaredAs name matches some .axiom do return false
   return (← asking sight (constantFingerprint name)).toOption.map toString == some one.fingerprint
 
-def usable? (sight : Sight) (given : Given) (statement : Digest) : IO (Option Record) :=
-  (given.find statement).findM? fun record => return !record.checkers.isEmpty && (← record.axioms.allM (·.isAllowed sight))
+def usable? (sight : Sight) (given : Given) (statement : Digest) : IO (Option (Voucher × Record)) :=
+  (given.find statement).findM? fun (_, record) => return !record.checkers.isEmpty && (← record.axioms.allM (·.isAllowed sight))
 
 /-- The record that vouches for a reserved axiom, or why none does. Its type counts, not what its name claims. -/
-def vouched (sight : Sight) (name : Name) : IO (Except String Record) := do
+def vouched (sight : Sight) (name : Name) : IO (Except String (Voucher × Record)) := do
   let some info := sight.find name | return .error "it is not there"
   match ← fingerprintOf sight info.type with
   | .error fault => return .error fault
   | .ok statement =>
     let some given := (← settings.get).given? | return .error "no certificates were given to look it up"
-    let some record ← usable? sight given statement | return .error "there is no certificate of its statement"
-    return .ok record
+    let some found ← usable? sight given statement | return .error "there is no certificate of its statement"
+    return .ok found
 
 /-! ## Taking -/
 
@@ -147,11 +152,11 @@ def certified? (type : Expr) : TermElabM (Option Expr) := do
   let sight ← sightOf (← getEnv)
   for (variables, statement) in ← statementsOf type do
     let .ok found ← fingerprintOf sight statement | continue
-    let some _ ← usable? sight given found | continue
-    let name := axiomName theoremName (← getMainModule) found
+    let some (voucher, _) ← usable? sight given found | continue
+    let name := axiomName theoremName (← getMainModule) found voucher
     let levelParams := (collectLevelParams {} statement).params.toList
     addDecl (.axiomDecl { name, levelParams, type := statement, isUnsafe := false })
-    taken.modify (·.push theoremName)
+    taken.modify (·.push voucher)
     return mkAppN (.const name (levelParams.map .param)) variables
   return none
 
@@ -226,7 +231,8 @@ def recordOf (checker : Checker) (module : Name) (isImported : Name → Bool) (t
     if isReserved name then
       match ← vouched { view with isImported } name with
       | .error fault => return .error s!"{name}: {fault}"
-      | .ok below =>
+      | .ok (.benevolent, _) => return .error s!"it rests on what is {Voucher.benevolent.says}, which its own record could not say"
+      | .ok (_, below) =>
         if below.statement == record.statement then return .error "it has a certificate"
         axioms := below.axioms.foldl withOne axioms
         uses := withOne uses below.statement
@@ -301,11 +307,13 @@ def elabDeclaration : Command.CommandElab := fun stx => do
 
 def describe (sight : Sight) (name : Name) : IO MessageData := do
   match ← vouched sight name with
-  | .error fault => return m!"'{.ofConstName name}' claims a certificate that nothing here vouches for: {fault}"
-  | .ok record =>
+  | .error fault =>
+    let claim := (claimedVoucher? name).elim "" fun voucher => s!"; by its name it is {voucher.says}"
+    return m!"'{.ofConstName name}' claims a certificate that nothing here vouches for: {fault}{claim}"
+  | .ok (voucher, record) =>
     let axioms := record.axioms.toList.map (·.name)
     let checkers := ", ".intercalate (record.checkers.toList.map fun checker => s!"{checker.name} with Lean {checker.lean}")
-    return m!"'{.ofConstName name}' is taken from a certificate; checked by {checkers}; its proof depends on axioms: {axioms}"
+    return m!"'{.ofConstName name}' is taken from a certificate; checked by {checkers}; its proof depends on axioms: {axioms}; {voucher.says}"
 
 def elabPrintAxioms : Command.CommandElab := fun stx => do
   Command.elabPrintAxioms stx
