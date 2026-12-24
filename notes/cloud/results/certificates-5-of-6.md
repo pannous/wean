@@ -1,160 +1,133 @@
 # certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 5 of 6
 
-By wean c1a2233 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1211 s lean 487 s; 3 failed. 2026-12-24 18:41:18.
+By wean c1a2233 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 76 s lean 3 s; 3 failed. 2026-12-24 18:54:40.
 
 ```
 wean c1a2233, wean.cwasm 18b99244d9a11ad98cf0b6e975fcf041edf503a8e3bac2f65b95742b788dc014, certificates a73c6555ccac6a61606fbc6be6d961774979526459bf4b692fd134bff3b77212:
-Mathlib: 1329 modules, 58833 theorems, 0 without a record, 2136 s of checking
-all: 1329 modules, 58833 theorems, 0 without a record, 2136 s of checking
+Mathlib: 1908 modules, 80855 theorems, 0 without a record, 2954 s of checking
+all: 1908 modules, 80855 theorems, 0 without a record, 2954 s of checking
 lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates bf12d11e1d716a414c0073a37ed4bd67addbba3cb265cba38a2b4a906165d7c1:
 Mathlib: 1910 modules, 80917 theorems, 0 without a record, 775 s of checking
 all: 1910 modules, 80917 theorems, 0 without a record, 775 s of checking
-581 differences between the checkers
+2 differences between the checkers
 differs: Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Proper was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.RationalMap was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.Affine was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.AffineEtale was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.ConstantSheaf was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.ElladicCohomology was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.Etale was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.EtalePoint was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.Fpqc was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.Proetale was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.QuasiCompact was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.Representability was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.SheafQuasiCompact was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.Sites.Small was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicGeometry.ValuativeCriterion was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Compatibility was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Decomposition was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Degeneracies was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Equivalence was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.EquivalenceAdditive was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.EquivalencePseudoabelian was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Faces was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.FunctorGamma was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.FunctorN was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.GammaCompN was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Homotopies was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.HomotopyEquivalence was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.NCompGamma was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.NReflectsIso was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Normalized was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Notations was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.PInfty was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.Projections was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.DoldKan.SplitSimplicialObject was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.EilenbergSteenrod was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.FundamentalGroupoid.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.FundamentalGroupoid.FundamentalGroup was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.FundamentalGroupoid.InducedMaps was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.FundamentalGroupoid.PUnit was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.FundamentalGroupoid.Product was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.FundamentalGroupoid.SimplyConnected was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.BifibrantObjectHomotopy was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.CofibrantObjectHomotopy was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.DerivabilityStructureCofibrant was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.FundamentalLemma was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.JoyalTrick was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.Opposite was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.Over was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.ModelCategory.Transport was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.InnerFibration was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.Nerve was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.StrictBicategory was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.StrictSegal was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.TwoTruncated was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Quasicategory.TwoTruncatedQuasicategory was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.Reedy.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.RelativeCellComplex.AttachCells was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.RelativeCellComplex.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.Augmented.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.Augmented.Monoidal was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.GeneratorsRelations.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.GeneratorsRelations.EpiMono was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.GeneratorsRelations.NormalForms was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.MorphismProperty was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.SemiSimplexCategory was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplexCategory.ToMkOne was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialCategory.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialCategory.SimplicialObject was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialComplex.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialNerve was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialObject.ChainHomotopy was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialObject.Coskeletal was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialObject.II was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialObject.Split was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.Inner.Basic was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.Inner.PushoutProduct was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.IsUniquelyCodimOneFace was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.Op was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.Pairing was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.PairingCore was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.PushoutProduct was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.Rank was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.RankNat was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.RelativeCellComplex was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.AnodyneExtensions.UnionProd was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.Boundary was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.CategoryWithFibrations was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.CoherentIso was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.Coskeletal was not checked by [wean c1a2233]
-differs: Mathlib.AlgebraicTopology.SimplicialSet.FiniteColimits was not checked by [wean c1a2233]
+differs: Mathlib.CategoryTheory.Abelian.Indization was not checked by [wean c1a2233]
 certificates-5-of-6-wean-0.log:
-11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 46224 constants in 2385 other modules, found in 5 s
+11459 modules, 1 of 11459 to check, surveyed in 0 s
+they reach 4163 constants in 295 other modules, found in 1 s
 
-peak 2999 MB
+peak 2270 MB
 certificates-5-of-6-wean-1.log:
-11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 37566 constants in 1969 other modules, found in 7 s
-done in 779 s
-peak 1313 MB
+11459 modules, 0 of 11459 to check, surveyed in 0 s
+they reach 0 constants in 0 other modules, found in 0 s
+done in 0 s
+peak 560 MB
 certificates-5-of-6-wean-2.log:
-11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 42004 constants in 2380 other modules, found in 6 s
+11459 modules, 1 of 11459 to check, surveyed in 0 s
+they reach 2507 constants in 143 other modules, found in 0 s
 
-peak 2897 MB
+peak 2201 MB
 certificates-5-of-6-wean-3.log:
-11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 33141 constants in 1797 other modules, found in 6 s
-done in 730 s
-peak 2493 MB
+11459 modules, 0 of 11459 to check, surveyed in 0 s
+they reach 0 constants in 0 other modules, found in 0 s
+done in 0 s
+peak 560 MB
 certificates-5-of-6-wean-survey.log:
-peak 2060 MB
-peak 2060 MB
+peak 559 MB
+peak 559 MB
 certificates-5-of-6-lean-0.log:
-11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 46224 constants in 2385 other modules, found in 2 s
-done in 326 s
-peak 2536 MB
+11459 modules, 0 of 11459 to check, surveyed in 0 s
+they reach 0 constants in 0 other modules, found in 0 s
+done in 0 s
+peak 260 MB
 certificates-5-of-6-lean-1.log:
-11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 37566 constants in 1969 other modules, found in 3 s
-done in 162 s
-peak 1180 MB
+11459 modules, 0 of 11459 to check, surveyed in 0 s
+they reach 0 constants in 0 other modules, found in 0 s
+done in 0 s
+peak 259 MB
 certificates-5-of-6-lean-2.log:
-11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 42004 constants in 2380 other modules, found in 2 s
-done in 139 s
-peak 2608 MB
+11459 modules, 0 of 11459 to check, surveyed in 0 s
+they reach 0 constants in 0 other modules, found in 0 s
+done in 0 s
+peak 261 MB
 certificates-5-of-6-lean-3.log:
-11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 33141 constants in 1797 other modules, found in 2 s
-done in 215 s
-peak 1687 MB
+11459 modules, 0 of 11459 to check, surveyed in 0 s
+they reach 0 constants in 0 other modules, found in 0 s
+done in 0 s
+peak 261 MB
 certificates-5-of-6-lean-survey.log:
-peak 874 MB
-peak 874 MB
-packed: 6442072 bytes
+peak 240 MB
+peak 240 MB
+packed: 7508896 bytes
 module files: 8963 olean, 1931 MB; 8943 olean.server, 107 MB; 2 olean.trace, 0 MB; 8943 olean.private, 3808 MB; 
 ```
 
 ## By hand
 
-An interim report: it is being continued.
+The part is not whole: wean has no records of 2 of 1910 modules (62 of 80917 theorems), as its memory does not suffice for them. Of the 80855 theorems that both checked, 0 differ and 0 are without a record.
 
-Two of wean's four processes ended early, out of the 4 GB of addresses of their WebAssembly memory (`Runtime.extend`, called for a wider `Kernel.Table`): at `Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor` and at `Mathlib.CategoryTheory.Abelian.Indization`. So 581 of 1910 modules have no records of wean. All 581 lines of `differs:` are these modules; no theorem that both checked differs. Lean's own checker took all 1910.
+**Records that name a theorem as an axiom: 0**, by either checker. Every record of both was read: none names anything but propext, Quot.sound and Classical.choice. The same count, over the records of part 6 made by 192fcab, finds the ten lemmas of that report, so it does see the fault.
+
+### Two modules exceed 4 GB of WebAssembly memory
+
+`Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor` (58 theorems) and `Mathlib.CategoryTheory.Abelian.Indization` (4 theorems) end the process that checks them: `wasm trap: unreachable`, in `Runtime.extend`, called by `Kernel.apply` or for a wider `Kernel.Table`, below `Kernel.filled` and `Kernel.isSameCore`. It happens in the full run, with each module alone in a process, and with single proofs. Lean's own checker accepts them in 40 s and 35 s. It is no wrong verdict: nothing was recorded.
+
+```lean
+import Mathlib.CategoryTheory.Abelian.Indization
+open Lean
+run_cmd Elab.Command.liftCoreM do
+  let .thmInfo t ← getConstInfo `CategoryTheory.instIsIsoIndCoimageImageComparison | throwError "no theorem"
+  addDecl (.thmDecl { t with name := `again })
+```
+
+| proof added again so | Lean's `lean`, with the import | wean's `lean` |
+|---|---|---|
+| CategoryTheory.instIsIsoIndCoimageImageComparison | accepted, 31 s | out of memory after 48 s |
+| AlgebraicGeometry.Proj.awayι_comp_map (import Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor) | accepted, 24 s | out of memory after 29 s |
+| AlgebraicGeometry.Proj.sheafedSpaceMap._proof_1 | accepted, 10 s | out of memory after 27 s |
+| AlgebraicGeometry.Proj.localRingHom_comp_stalkIso, for comparison | accepted, 4 s | accepted, 14 s |
+
+wean's `lean` holds the imports in the same memory, so there a proof has less room than in the checker. Of the other proofs of the two modules, three more were tried with wean and accepted, the rest were not tried.
+
+### How this part was made: three runs
+
+The block above is of the last run, so its seconds are not those of the part.
+
+1. `library.sh 5/6`: wean 1211 s, Lean 487 s, 1329 modules by wean. A process ends at such a module, and what stood behind it in its share, 579 modules, was left out. Started again it would stop at the same place.
+2. By hand, those 579 modules with the same program, checker name, folder and survey, named by `--of`, in four processes: 403 s, all done. `--of` takes beginnings of names, so four modules of another part were checked too (below `Mathlib.CategoryTheory.Limits.Shapes.BinaryProducts`); their records were taken out again.
+3. `library.sh 5/6` again: it tries the two modules once more, compares and packs, 106 s. "3 failed" are the two processes and the comparison, which says 2 differences.
+
+| process of run 1 | wean, seconds | wean, peak MB | Lean, seconds | Lean, peak MB |
+|---|---|---|---|---|
+| survey | about 430 | 2060 | about 160 | 874 |
+| 17/24 | stopped after 91 modules | 2999 | 326 | 2536 |
+| 18/24 | 779 | 1313 | 162 | 1180 |
+| 19/24 | stopped after 282 modules | 2897 | 139 | 2608 |
+| 20/24 | 730 | 2493 | 215 | 1687 |
+
+Seconds of checking, all processes together: wean 2954 (without the two modules), Lean 775. The slowest for wean are three modules below `Mathlib.CategoryTheory.Sites.SheafCohomology`: `Basic` 202 s, `MayerVietoris` 200 s, `ExactSequences` 176 s, by Lean 58 s, 69 s and 62 s.
+
+### The box
+
+`nproc` 4, 16087 MB, no swap. cache.mathlib.org answers. Mathlib was fetched beside the build of wean, by the same commands as in `library.sh`.
+
+| step | seconds | disk after it, MB used |
+|---|---|---|
+| toolchain | 14 | |
+| seed | 27 | 10706 |
+| Lean, as zip, and its source | 89 | 14665 |
+| wasmtime | 2 | 14765 |
+| Mathlib: clone, cache, packages | 123 | 22913 |
+| `wasm.sh wean` | 1080 | 27651 |
+| `wasm.sh lake` | 24 | 27688 |
+| `probes/certificates/test/run.sh` | 478 | 28039 |
+| part 5, run 1 | 1758 | 28689 |
+| part 5, runs 2 and 3 | 509 | 28850 |
+
+`df -h .` after run 1: 29G used, 41G free. `du -sh data/certificates/mathlib`: 7.3G.
+
+### What did not work as written
+
+- `probes/certificates/test/run.sh`: 63 ✓, 1 ✗, below the line that has to hold: `it keeps its proof`. It says "0 of 4 proofs are certificates now; 2 stay because the kernel may compute with them, 2 because they have no certificate that rests on Lean's axioms alone", where the test expects "1 because they have no certificate".
+- `zstd` is not on the box and apt has no package of that name to give. The zip was taken for Lean; nothing else needed it.
+- A module that ends the process takes all that stand behind it along (run 1).
