@@ -676,8 +676,8 @@ archivePackage() {
 	name=$(packageName)
 	found=$(somethingPrivate "$package/$name")
 	[ -z "$found" ] || { echo "wasm.sh: not packed, something private is in it: $found" >&2; return 1; }
-	# a stock Mac unpacks no zstd
-	tar -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$packed"
+	# a stock Mac unpacks no zstd. The library's image knows a file by its time (wean/Runtime/Image.lean), of which GNU's own format has only the seconds
+	tar --format=pax -C "$package" -cf - "$name" | xz -T "$BUILDERS" -3 >"$packed"
 	ls -l "$packed"
 }
 publishPackage() { # [<index>]

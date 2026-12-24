@@ -145,7 +145,14 @@ jobs:
       run: |
         sudo apt-get update -q && sudo apt-get install -q -y qemu-user >/dev/null
         qemu-x86_64 -cpu "$OLD_PROCESSOR" package/lib/wean/data/host/host run --on package/bin/wean.cwasm package/bin/wean.cwasm "$PWD/package/bin/wean" work/hello/Proof.lean | tee old.txt
-        grep -q 18446744073709551616 old.txt
+        grep -q 18446744073709551616 old.txt || {
+          for processor in max Haswell Westmere "$OLD_PROCESSOR"; do
+            echo "$processor: $(qemu-x86_64 -cpu $processor package/lib/wean/data/host/host 2>&1 | tail -n 1)"
+            echo "$processor: $(qemu-x86_64 -cpu $processor package/lib/wean/data/host/host run package/lib/wean/data/lean/seed/bin/backend.cwasm backend 2>&1 | tail -n 1)"
+          done
+          qemu-x86_64 -cpu "$OLD_PROCESSOR" -d in_asm,page -D blocks.txt package/lib/wean/data/host/host run package/lib/wean/data/lean/seed/bin/backend.cwasm backend || true
+          tail -n 25 blocks.txt; exit 1
+        }
         echo "✓ lean Proof.lean on $OLD_PROCESSOR" >>"$GITHUB_STEP_SUMMARY"
 
   release:
