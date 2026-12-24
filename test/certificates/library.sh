@@ -55,6 +55,8 @@ if [[ " ${MODULES[*]} " == *" Mathlib "* ]]; then
 	[ -f "$ground/fetched" ] || { inMathlib lake exe cache get && inMathlib lake build "${PACKAGES[@]}" && touch "$ground/fetched"; } >"$ground/fetch.log" 2>&1 ||
 		{ tail -n 30 "$ground/fetch.log" >&2; die "the built modules cannot be fetched"; }
 	modules=$(inMathlib lake env printenv LEAN_PATH) || die "no LEAN_PATH"
+	# each checker finds Lean's own library beside itself
+	modules=$(tr : '\n' <<<"$modules" | grep -v "^${shipped%/bin}/" | paste -sd : -)
 else
 	mkdir -p "$mathlib"
 	for built in "$tree"/data/packages/lean/*/.lake/build/lib/lean; do [ ! -d "$built" ] || modules+=${modules:+:}$built; done

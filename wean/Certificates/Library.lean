@@ -165,10 +165,10 @@ def NATIVE_PART := "_native"
 def isNative (c : Name) : Bool := c.components.contains (.mkSimple NATIVE_PART)
 def isForbidden (c : Name) : Bool := FORBIDDEN_AXIOMS.contains c || isNative c
 
-/-- What the certificate of a theorem says, or why it has none. -/
-def certify (checker : Checker) (module : Name) (t : TheoremVal) : StateT State Id (Except String Record) := fun { env, table, rests, kinds } =>
+/-- What the certificate of a theorem says, or why it has none; `proven`: the name by which its proof was checked. -/
+def certify (checker : Checker) (module : Name) (t : TheoremVal) (proven : Name) : StateT State Id (Except String Record) := fun { env, table, rests, kinds } =>
   let view := viewIn env kinds
-  let (axioms, rests) := (axiomsOf t.name).run.run view |>.run rests
+  let (axioms, rests) := (axiomsOf proven).run.run view |>.run rests
   let make : ExceptT String FingerprintM Record := do
     let axioms ← axioms
     let named ← axioms.mapM fun c => return ({ name := toString c, fingerprint := toString (← constantFingerprint c) } : Axiom)
@@ -178,12 +178,29 @@ def certify (checker : Checker) (module : Name) (t : TheoremVal) : StateT State 
   let (made, table) := (make.run.run view).run table
   (made, { env, table, rests, kinds })
 
+/-- Lean writes a lemma such as `f.congr_simp` into each module that needs it, so that two that do not import one another both declare it.
+The proof here is another one than what stands under the name, and is checked by a name of its own. -/
+def OWN_PROOF := `_own
+def ownProof? (env : Kernel.Environment) (module : Name) (t : TheoremVal) : Option TheoremVal := do
+  let standing ← env.find? t.name
+  guard <| standing matches .thmInfo _ | .axiomInfo _
+  guard <| standing.type == t.type && standing.levelParams == t.levelParams
+  let name := OWN_PROOF ++ module ++ t.name
+  return { t with name, all := [name] }
+
 def outOf (folder : FilePath) (module : Name) : FilePath := folder / s!"{module}.records"
 
 /-- Checks one module and writes its file, whole or not at all. -/
 def write (folder : FilePath) (running : Running) (states : Std.HashMap Name Digest) (m : Module) (constants : Array ConstantInfo) (s : State) : IO (State × Summary) := do
   let start ← IO.monoMsNow
-  let env ← s.env.replay (constants.foldl (fun all info => all.insert info.name info) {})
+  let mut news : Std.HashMap Name ConstantInfo := {}
+  let mut again : Std.HashMap Name TheoremVal := {}
+  for info in constants do
+    let own? := if let .thmInfo t := info then ownProof? s.env m.name t else none
+    if let some own := own? then again := again.insert info.name own else news := news.insert info.name info
+  let env ← s.env.replay news
+  -- they may use what the module declares itself
+  let env ← again.foldM (init := env) fun env name own => given s!"the proof of {name}" (env.addDeclCore 0 0 (.thmDecl own) none)
   let { env := _, table, rests, kinds } := s
   let (kernel, table) := (assertKernel.run.run (viewIn env kinds)).run table
   let mut s : State := { env, table, rests, kinds }
@@ -194,7 +211,7 @@ def write (folder : FilePath) (running : Running) (states : Std.HashMap Name Dig
   for info in constants do
     let .thmInfo t := info | continue
     theorems := theorems + 1
-    let (made, after) := (certify running.checker m.name t).run s
+    let (made, after) := (certify running.checker m.name t (again[t.name]?.elim t.name (·.name))).run s
     s := after
     match made with
     | .ok record => lines := lines ++ record.line ++ "\n"

@@ -49,6 +49,17 @@ other() { # <folder> [<sed command>]
 }
 forge() { "$wean/lean" -R "$here" -o "$work/forged/forged.olean" "$here/forged.lean"; }
 
+# one part of five modules, of which three that do not know of one another declare the same lemma
+REPEATED=(Base One Two Three All)
+repeated() { # <part>/<parts>
+	local module folder=$work/repeated of=()
+	rm -rf "$folder"
+	mkdir -p "$folder"
+	for module in "${REPEATED[@]}"; do LEAN_PATH=$folder "$wean/lean" -R "$here/repeated" -o "$folder/$module.olean" "$here/repeated/$module.lean" || return 1; of+=(--of "$module"); done
+	LEAN_PATH=$folder write "$folder/records" "${of[@]}" --part "$1" All || return 1
+	for module in One Two Three; do [ ! -f "$folder/records/$module.records" ] || grep -qF '"name":"pick.congr_simp"' "$folder/records/$module.records" || return 1; done
+}
+
 mkdir -p "$work/forged"
 rm -rf "$work"/{records,part,alike,unlike,silent,bare,changed,anew}
 cd "$sources" || exit 2
@@ -82,4 +93,5 @@ check "and a module that one of them did not check" says "differs: Init.Core was
 check "a module with a false theorem is made" forge
 check "it is refused by the kernel" says "while replaying declaration" env LEAN_PATH="$work/forged" "$certificates" write "$work/forged/records" --checker test --runs "$certificates" --of forged forged
 check "and no file" fails test -e "$work/forged/records/forged.records"
+for part in 1/5 3/5 1/2 1/1; do check "a lemma that three modules declare is proven for each, part $part" repeated $part; done
 exit $failed
