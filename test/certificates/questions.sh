@@ -14,7 +14,8 @@ rm -rf "$made"
 mkdir -p "$made"
 program=$made/sum.$(basename "$exporter")
 cp "$here/sum.wap" "$program"
-PATH=$(dirname "$exporter"):$PATH "$exporter" verify --lean "$made/sum.lean" "$program" >"$made/verify.log" 2>&1
+# --again: a law that the exporter has a certificate for would stand in the export as an axiom
+PATH=$(dirname "$exporter"):$PATH "$exporter" verify --again --lean "$made/sum.lean" "$program" >"$made/verify.log" 2>&1
 [ -s "$made/sum.lean" ] || { echo "$exporter exports nothing:"; tail -n 20 "$made/verify.log"; exit 1; }
 wanted=$(python3 -I "$here/questions.py" "$made/sum.lean" "$made/Exported.lean" | sort) || exit 1
 # what the program declares stands in a namespace, whose name is the exporter's

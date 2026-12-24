@@ -82,13 +82,15 @@ leanOf() { case $1 in "$WEAN") echo "$wean" ;; *) echo "$shipped" ;; esac; }
 kernelOf() { # <checker>: the file that holds its kernel
 	case $1 in "$WEAN") echo "$(dirname "$wean")/wean.cwasm" ;; *) ls "$(dirname "$shipped")"/../lib/lean/libleanshared.{dylib,so} 2>/dev/null ;; esac
 }
-prepare() { # <folder> <checker> <proof.lean>…: the export, the bridge and the proofs, compiled by that checker in a folder of its own
+compiled() { # <lean> <proof.lean>…: the export, the bridge and the proofs, in the folder they are in
+	local lean=$1 proof name; shift
+	LEAN_PATH=$PWD "$lean" -o Exported.olean Exported.lean && LEAN_PATH=$PWD "$lean" -R "$program" -o Bridge.olean "$program/Bridge.lean" || return
+	for proof; do name=$(basename "$proof" .lean); LEAN_PATH=$PWD$library "$lean" -o "Proofs/$name.olean" "Proofs/$name.lean" || return; done
+}
+prepare() { # <folder> <checker> <proof.lean>…: all that is to be checked, compiled by that checker in a folder of its own
 	local folder=$1/$2 lean; lean=$(leanOf "$2"); shift 2
 	mkdir -p "$folder/Proofs" && cp "$folder/../Exported.lean" "$folder/" && { [ $# = 0 ] || cp "$@" "$folder/Proofs/"; } && cd "$folder" || return 1
-	{
-		LEAN_PATH=$PWD "$lean" -o Exported.olean Exported.lean && LEAN_PATH=$PWD "$lean" -R "$program" -o Bridge.olean "$program/Bridge.lean" &&
-			for proof; do name=$(basename "$proof" .lean); LEAN_PATH=$PWD$library "$lean" -o "Proofs/$name.olean" "Proofs/$name.lean" || return; done
-	} >compiled.log 2>&1 || { tail -n 40 compiled.log >&2; fail "$lean does not compile this"; }
+	compiled "$lean" "$@" >compiled.log 2>&1 || { tail -n 40 compiled.log >&2; fail "$lean does not compile this"; }
 }
 certify() { # <folder> <checker> [--proofs <module>]…: 0 with all questions answered, by the proofs or else by tactics
 	local folder=$1 who=$2 status=0; shift 2
