@@ -25,13 +25,13 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
   - Lean's whole library, in the cloud (`notes/cloud/results/kernel-*.md`): 4808929 declarations of all 2356 modules of `Init`, `Std` and `Lean`, every verdict as Lean's  
   - the same library by the kernel written in Lean, run as WebAssembly: the same 4808929 declarations, every verdict as Lean's  
   - the kernel written in Lean, run as WebAssembly (`WEAN_KERNEL=wean`): 298490 declarations in 2057 files (Lean's modules, crafted and mutated ones), every verdict as Lean's  
-- Limits: numerals over 65536 bits and `Lean.reduceBool` give up; both are said aloud.  
+- Limits: `Lean.reduceBool` and `Lean.reduceNat` give up, said aloud. Numerals over 128 MB are refused, as Lean does.  
 - **wean's parser** (`wap parser/main.wap <file.lean>`), its syntax trees beside Lean's, command by command (`test/parser/compare.sh`):  
   - `Init`: 648 of 648 files whole, 39309 commands  
   - `Std`: 488 of 488 files whole, 34078 commands  
   - `Lean`: 1217 of 1217 files whole, 28566 commands  
   - `tests/elab`: 3130 of 3133 files whole, 51214 of 51296 commands; the other three (`newdo`, `1039`, `frontend_meeting_2022_09_13`) are refused aloud  
-  - in no file of these, found by a probe: where a file replaces the elaborator of `open` or `end`, wean reads on by Lean's own effect  
+  - where a file replaces what a command of Lean's does to scopes or grammar, wean refuses it aloud (`test/parser/test_replaced.sh`)  
 - **Lean's own frontend as WebAssembly** (`bash scripts/wasm.sh wean`): Lean's parser, elaborator, tactics and interpreter, unchanged, compiled by wean's backend, on wean's runtime in Lean; only the start, the stacks and the calls of C's functions are C (`host/host.c`). `data/lean/wean/bin/lean <args>` is called as `lean` is. Its output beside Lean's (`test/backend/compare.sh`):  
   - all of `tests/elab`, `elab_fail`, `elab_bench`, `server_interactive`, `compile` and `compile_bench` in the cloud (`notes/cloud/results/read-*.md`): of 3749 files 3734 alike, 5 differ, 10 are left out as Lean leaves them out  
   - of the five, four fail in the cloud's box with Lean too (no IPv6, no name server, root), and one is the version of OpenSSL, of which wean has none  
