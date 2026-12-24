@@ -1,6 +1,6 @@
 # Progress  
 
-`bash scripts/progress.sh` adds up the reports of the comparisons in the cloud (`notes/cloud/results`). Of Lean's `.lean` files on 2026-12-23:  
+`bash scripts/progress.sh` adds up the reports of the comparisons in the cloud (`notes/cloud/results`). Of Lean's `.lean` files on 2026-12-24:  
 
 | | files | alike |  
 |---|---|---|  
@@ -10,6 +10,7 @@
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | library modules compiled (`Init`, `Std`, `Lean`, `Lake`) to the content of Lean's | 2512 | 2511 |  
 | modules of eight packages (Batteries, Aesop, ProofWidgets …) built and tested | 674 | 671 |  
+| theorems with a certificate of both kernels (Lean's library, eight packages) | 98356 | 98356 |  
 | parse (`Init`, `Std`, `Lean`, `tests/elab`) by the parser in wap | 5486 | 5483 |  
 
 The tests are the measure; that a module file has Lean's very bytes is only a sharp and cheap check.  
@@ -39,7 +40,22 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
   - its command line answers wrong switches and files as Lean's (`test/backend/command.sh`)  
   - a single object holds at most 2 GB, all of a program 4 GB, for addresses have 32 bits; what needs more ends the program  
 - **Module files**: `lean -o`, `--incr-save` and `--incr-load` work; wean writes and reads Lean's files (`Runtime/Compact.lean`, `Region.lean`), byte for byte as Lean, given the options of its release (`COMPILING` in test/backend/compare.sh), but in one case: equal big numbers of a proof may lie in the file once where Lean has them twice, which `compare.sh` calls `same-content` (test/backend/same_content.py). Of the library's 2512 modules 2507 are byte for byte Lean's, 4 of the same content, and one (`Lean.Elab.App`) differs from the release's file as the file that the installed `lean` makes does.  
-- **Speed**: `import Lean` takes 0.85 s, as Lean does; interpreted code 1.1 times Lean's instructions (`probes/interpret/calls.lean`); elaborating with tactics 1.5 to 1.7 times (`grind_omega_tests`, `doLogicTests`, `cbv_aes`), of which the kernel alone 1.8 to 2.6 times.  
+- **Speed** beside Lean, the least of three runs on a shared Mac, in seconds:  
+
+  | file | wean, computing | Lean, computing | wean, waiting | Lean, waiting |  
+  |---|---|---|---|---|  
+  | `import Lean` | 0.70 | 0.45 | 0.88 | 0.90 |  
+  | `cbv_aes` | 4.9 | 3.9 | 5.1 | 3.8 |  
+  | `grind_omega_tests` | 7.3 | 5.3 | 7.5 | 5.5 |  
+  | `doLogicTests` | 6.9 | 7.5 | 7.1 | 2.8 |  
+  | `Init/Data/BitVec/Lemmas` | 21.8 | 23.8 | 22.2 | 5.9 |  
+  | `Init/Data/List/Lemmas` | 6.2 | 8.2 | 6.4 | 2.2 |  
+  | `Std/Data/DHashMap/Internal/WF` | 2.8 | 3.6 | 2.9 | 0.8 |  
+
+  The computing is about the same; Lean proves the theorems of a file on several cores, wean runs one task at a time (notes/backend.md). Interpreted code takes 1.1 times Lean's instructions (`probes/interpret/calls.lean`).  
 - **Without an installed Lean**: wean builds itself, `lake` and the whole library from its seed and Lean's source; of the library's 15112 files 15105 are Lean's byte for byte. Its commands run on that library, and Lean's package and Lake tests there: 90 alike, none differs, 18 not compared (9 fail on the Mac with Lean's `lake` too, 7 are not run by Lean's suite, 2 need C on Lean's objects).  
 - **Linking**: a program holds its own modules only and shares `wean.wasm`: 0.8 s in place of 53 s, 56 KB in place of 377 MB, with the same results in all comparisons above.  
-- Next: dynamic libraries; compiled code for a file's own functions.  
+- **Plugins**: precompiled modules, `--plugin` and `--load-dynlib` run compiled, with their initializers in Lean's order (`test/backend/plugin.sh`, 22 alike).  
+- **Certificates**: `lean --certificates` takes a theorem's proof from a signed index (notes/certificates-in-lean.md); `Init/Data/BitVec/Lemmas.lean` in 4.5 s in place of 22.  
+- **Release**: a package for Macs on arm64 with the signed index beside it, tried in a sandbox without this tree and without an installed Lean (14 of 14).  
+- Next: certificates for Mathlib; a file's tasks on several cores; a package for Linux; compiled code for a file's own functions.  
