@@ -25,6 +25,8 @@ env:
   TREE: /build/wean
   ARTIFACT: wean-linux-x86_64
   DAYS_KEPT: 5
+  # one of the oldest processors that the package is to run on (host/host.c OLDEST_PROCESSOR), as qemu names it
+  OLD_PROCESSOR: Nehalem
   # what fills a runner's disk and is not needed here
   UNNEEDED: /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache
 
@@ -48,8 +50,9 @@ jobs:
         persist-credentials: false
     - name: room on the disk
       run: |
+        df -h . | tail -n 1
         sudo rm -rf $UNNEEDED
-        df -h . && free -m && nproc && grep -m 1 'model name' /proc/cpuinfo
+        df -h . | tail -n 1 && free -m && nproc && grep -m 1 'model name' /proc/cpuinfo
     - name: Lean's source and wasmtime's library
       id: source
       run: |
@@ -127,6 +130,13 @@ jobs:
           -v "$PWD/package:/opt/wean:ro" -v "$PWD/test/backend:/trial/test/backend:ro" -v "$PWD/work:/work" \
           with-compiler bash /trial/test/backend/alone.sh /opt/wean /work | tee trial.txt
         { echo "### ${SYSTEM%@*}"; echo '```'; cat trial.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+    - name: lean on an old processor
+      if: startsWith(matrix.system, 'ubuntu')
+      run: |
+        sudo apt-get update -q && sudo apt-get install -q -y qemu-user >/dev/null
+        qemu-x86_64 -cpu "$OLD_PROCESSOR" package/lib/wean/data/host/host run --on package/bin/wean.cwasm package/bin/wean.cwasm "$PWD/package/bin/wean" work/hello/Proof.lean | tee old.txt
+        grep -q 18446744073709551616 old.txt
+        echo "✓ lean Proof.lean on $OLD_PROCESSOR" >>"$GITHUB_STEP_SUMMARY"
 
   release:
     needs: [build, trial]
