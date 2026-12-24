@@ -1,0 +1,12 @@
+count: 160000
+numbers: ⟨1263272867, 1930221363⟩
+array: 16000 1135992000
+list: (some 0)
+mutex: (16000, 32000)
+thunks: 1329336000
+constant: 100000
+promises: 20100
+chain: 2001
+shared: 1068000
+sleepers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+canceled

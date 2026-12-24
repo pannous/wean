@@ -1,0 +1,2234 @@
+diff --git a/host/host.c b/host/host.c
+index 6249f2c43..dfcef8996 100644
+--- a/host/host.c
++++ b/host/host.c
+@@ -51,7 +51,7 @@ static void* room(size_t bytes) {
+ 
+ typedef struct {
+ 	int number;
+-	pthread_cond_t goes_on;
++	uint32_t own; // where the memory has what is this stack's alone
+ 	wasmtime_context_t* context;
+ 	wasmtime_instance_t* instances; // of the first layers
+ 	int instance_count;
+@@ -71,10 +71,9 @@ static wasmtime_sharedmemory_t* memory;
+ static char** arguments;
+ static int argument_count;
+ 
+-static pthread_mutex_t turn = PTHREAD_MUTEX_INITIALIZER;
+-static Stack** stacks;
++static pthread_mutex_t beginning = PTHREAD_MUTEX_INITIALIZER; // one stack at a time comes to be
+ static int stack_count;
+-static int running; // the stack whose turn it is; the others wait
++static _Thread_local Stack* self; // each runs on a thread of its own, all at once
+ 
+ static void check(wasmtime_error_t* error, const char* what) {
+ 	if (!error) return;
+@@ -125,10 +124,6 @@ refused:
+ 	_exit(TRAPPED);
+ }
+ 
+-static void wait_for_turn(Stack* stack) {
+-	while (running != stack->number) pthread_cond_wait(&stack->goes_on, &turn);
+-}
+-
+ static void* grown(void* row, size_t count, size_t bytes) {
+ 	void* place = realloc(row, count * bytes);
+ 	if (!place) stop("the host has no memory left", "");
+@@ -146,7 +141,7 @@ static int layer_with(const Stack* stack, const wasm_name_t* name, wasmtime_exte
+ 	return layer;
+ }
+ static bool is_number(const wasm_importtype_t* import) { return wasm_externtype_kind(wasm_importtype_type(import)) == WASM_EXTERN_GLOBAL; }
+-static const char *const START = "start", *const DATA = "data", *const TABLE = "table";
++static const char *const START = "start", *const DATA = "data", *const TABLE = "table", *const OWN_PLACE = "own";
+ static wasmtime_extern_t number_of(const Stack* stack, uint32_t value) {
+ 	wasm_globaltype_t* type = wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_CONST);
+ 	wasmtime_val_t number = {.kind = WASMTIME_I32, .of.i32 = value};
+@@ -167,6 +162,7 @@ static const wasm_importtype_t* find_imports(const Stack* stack, const Layer* la
+ 		if (same(from, START)) {
+ 			wasmtime_extern_t table;
+ 			if (same(name, DATA)) items[i] = number_of(stack, layer->data);
++			else if (same(name, OWN_PLACE)) items[i] = number_of(stack, stack->own);
+ 			else if (layer_with(stack, &(wasm_name_t){strlen(TABLE), (char*)TABLE}, &table) >= 0) items[i] = number_of(stack, wasmtime_table_size(context, &table.of.table));
+ 			else return import;
+ 			continue;
+@@ -209,41 +205,27 @@ static void call_entry(const Stack* stack, const char* entry) {
+ }
+ 
+ static void* stack_begins(void* given) {
+-	Stack* stack = given;
+-	pthread_mutex_lock(&turn);
+-	wait_for_turn(stack);
+-	pthread_mutex_unlock(&turn);
++	Stack* stack = self = given;
++	pthread_mutex_lock(&beginning);
+ 	stack->context = wasmtime_store_context(wasmtime_store_new(engine, NULL, NULL));
+ 	take_layers(stack);
++	pthread_mutex_unlock(&beginning);
+ 	call_entry(stack, stack->number ? WORKER_ENTRY : MAIN_ENTRY);
+ 	if (stack->number) stop("a worker has ended", "");
+ 	_exit(EXIT_SUCCESS);
+ }
+ 
+-// under the lock, or before there is a second thread
+-static void new_stack(void) {
+-	stacks = grown(stacks, stack_count + 1, sizeof *stacks);
+-	Stack* stack = stacks[stack_count] = room(sizeof *stack);
++// one at a time: the runtime asks for it under its lock
++static int64_t new_stack(int64_t own) {
++	Stack* stack = room(sizeof *stack);
+ 	stack->number = stack_count++;
+-	pthread_cond_init(&stack->goes_on, NULL);
++	stack->own = own;
+ 	pthread_attr_t attributes;
+ 	pthread_t thread;
+ 	pthread_attr_init(&attributes);
+ 	pthread_attr_setstacksize(&attributes, (size_t)WASM_STACK_BYTES + HOST_STACK_BYTES);
+ 	int error = pthread_create(&thread, &attributes, stack_begins, stack);
+ 	if (error) stop("the host has no room for another stack", strerror(error));
+-}
+-
+-static int64_t goes_on_with(int64_t next) {
+-	pthread_mutex_lock(&turn);
+-	if (next < 0 || next > stack_count) stop("there is no such stack", "");
+-	Stack* stack = stacks[running];
+-	if (next == stack_count) new_stack();
+-	running = next;
+-	pthread_cond_signal(&stacks[next]->goes_on);
+-	wait_for_turn(stack);
+-	pthread_mutex_unlock(&turn);
+-	take_layers(stack);
+ 	return 0;
+ }
+ 
+@@ -268,7 +250,8 @@ static int64_t load_plugin(const char* path, int64_t code_begins, int64_t data)
+ 	if (error) return wasmtime_error_delete(error), OTHER_WEAN;
+ 	wasmtime_module_imports(layer.module, &layer.imports);
+ 	provide(&layer);
+-	Stack* stack = stacks[running];
++	if (stack_count > 1) stop("a library is loaded while several stacks run, which this prototype cannot", path);
++	Stack* stack = self;
+ 	wasmtime_extern_t* items = room_for_imports(&layer);
+ 	const wasm_importtype_t* lacking = find_imports(stack, &layer, items);
+ 	if (lacking) {
+@@ -291,7 +274,7 @@ static int64_t load_plugin(const char* path, int64_t code_begins, int64_t data)
+ 
+ // --- what the program calls ---
+ 
+-static int last_error;
++static _Thread_local int last_error;
+ static int64_t error_number(void) { return last_error; }
+ static int64_t argument_places(void) { return (intptr_t)arguments; }
+ static int64_t environment_place(void) { return (intptr_t)&environ; }
+@@ -333,7 +316,7 @@ static int64_t call_found(Function function, const int64_t* whole, const double*
+ 	return call_of_c(function, whole, floats, (Row){0}, gives_float);
+ }
+ static const struct { const char* name; Function function; } OWN_WORDS[] = {
+-	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
++	{"begin", (Function)new_stack}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
+ 	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found},
+ 	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)lacking_place}};
+ static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
+@@ -353,7 +336,7 @@ static void* place(uint32_t address) {
+ }
+ 
+ static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_raw_t* values, size_t room_for) {
+-	stacks[running]->context = wasmtime_caller_context(caller);
++	self->context = wasmtime_caller_context(caller);
+ 	Word* word = given;
+ 	// it may be in a library that was loaded later
+ 	if (!word->function && word->of_package) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
+@@ -522,7 +505,7 @@ static void run(void) {
+ 	layers = grown(layers, layer_count + 1, sizeof *layers);
+ 	layers[layer_count++] = own;
+ 	if (!memory) stop("the program imports no memory", "");
+-	new_stack();
++	new_stack(0);
+ 	for (;;) pause();
+ }
+ 
+diff --git a/wean/Backend/Emit.lean b/wean/Backend/Emit.lean
+index b05e090cb..f687adf82 100644
+--- a/wean/Backend/Emit.lean
++++ b/wean/Backend/Emit.lean
+@@ -503,6 +503,8 @@ def small (value : Nat) : Instruction := constant (2 * value + 1)
+ /-- What stands for a value that does not exist. -/
+ def nothing : Instruction := small 0
+ def giveBack : Instruction := .plain #[0x0f]
++/-- Where the stack that runs has its own words: the first of the module's own numbers, behind the one that is given. -/
++def ownWords : Instruction := .plain #[0x23, 1]
+ 
+ /-! ## Constants, computed once -/
+ 
+@@ -511,8 +513,10 @@ def ofType (type : ValueType) (action : String) : Instruction :=
+   let name := match type with | .i32 => "i32" | .i64 => "i64" | .f32 => "f32" | .f64 => "f64"
+   onMemory s!"{name}.{action}" 0
+ 
+-def Kept.isReady (kept : Kept) : Code := #[kept.place.code, onMemory "i32.load" valueBytes]
+-def Kept.setReady (kept : Kept) : Code := #[kept.place.code, constant 1, onMemory "i32.store" valueBytes]
++def Kept.readyPlace (kept : Kept) : Instruction := Place.code { kept.place with offset := kept.place.offset + valueBytes }
++/-- Two stacks may compute a constant at once: both get the same value, and whichever is stored last stays. Who finds it ready finds all of it. -/
++def Kept.isReady (kept : Kept) : Code := #[kept.readyPlace, named "i32.atomic.load"]
++def Kept.setReady (kept : Kept) : Code := #[kept.readyPlace, constant 1, named "i32.atomic.store"]
+ def Kept.load (kept : Kept) : Code := #[kept.place.code, ofType kept.type "load"]
+ def Kept.store (kept : Kept) (value : Code) : Code := #[kept.place.code] ++ value ++ #[ofType kept.type "store"]
+ 
+@@ -656,6 +660,7 @@ def inlined (pattern : Pattern) (given : Code) : Emitter Code := do
+       code := code.push value
+     | .instruction instruction => code := code.push instruction
+     | .landmark landmark => code := code ++ #[constant landmark.address, onMemory "i32.load" 0]
++    | .own => code := code.push ownWords
+     | .place symbol =>
+       let some name := (← read).exports[symbol]? | refuse s!"the runtime has no {symbol}"
+       unless (← functionTypeOf (← declarationOf name)) == entryType do refuse s!"{symbol} takes no address of arguments"
+@@ -715,7 +720,7 @@ def application (f : VarId) (given : Array Arg) : Body Code := do
+     refuse s!"{(← read).name}: a call with {given.size} arguments"
+   let mut code := #[]
+   for value in given, at_ in 0...given.size do
+-    code := code ++ #[constant argumentsAt, ← argument value, onMemory "i32.store" (at_ * wordBytes)]
++    code := code ++ #[ownWords, ← argument value, onMemory "i32.store" (argumentsAt + at_ * wordBytes)]
+   return code ++ #[← valueIn f, constant given.size, ← runtime "lean_apply"]
+ 
+ /-- The value of an expression that needs no place of its own. -/
+@@ -1335,6 +1340,9 @@ def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array
+   discard <| typeIndexOf entryType
+   takeImports
+   let below ← library.mapM fun { stamp, .. } => importLibrary ⟨stamp, stamp⟩ ⟨#[], #[]⟩
++  -- the prototype makes whole programs only
++  unless library.isNone && !isPlugin do refuse "no program on a library knows its stack's own words"
++  discard <| give ⟨"start", "own"⟩
+   if isPlugin then
+     starts.forM (discard <| give ·.symbol)
+     elsewhere.forM (·.forM fun mark => discard <| give ⟨mark, mark⟩)
+@@ -1385,7 +1393,7 @@ def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array
+   let enter := Instruction.growTable elementCount ++ #[table.code, named "i32.ne", .branchIf none #[named "unreachable"] #[],
+     table.code, constant 0, elementCount, .copyElements]
+   let last := begins ++ if library.isSome then #[own "enter" enter] else #[]
+-  let (shown, numbers) ← if isPlugin then shows else pure (#[], #[])
++  let (shown, numbers) ← if isPlugin then shows else pure (#[], #[(0, 0)])
+   let shares := if isLibrary then
+     #[⟨stamp, .function, numberOfFirst⟩, ⟨tableSymbol, .table, 0⟩] ++ shared.map fun (_, index) => ⟨toString index, .function, index⟩ else shown
+   let module := {
+diff --git a/wean/Backend/Pattern.lean b/wean/Backend/Pattern.lean
+index 31ba4ecd6..951757055 100644
+--- a/wean/Backend/Pattern.lean
++++ b/wean/Backend/Pattern.lean
+@@ -19,6 +19,8 @@ inductive Word where
+   | landmark (landmark : Layout.Landmark)
+   /-- Where the function exported under a name stands in the table. -/
+   | place (symbol : String)
++  /-- Where the stack that runs has its own words: a number that each instance is given. -/
++  | own
+   deriving Inhabited
+ 
+ private def comparisons := ["eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u"]
+@@ -57,13 +59,21 @@ private def saturating : List String :=
+   allOf "i64" (signs "trunc_sat_f32" ++ signs "trunc_sat_f64")
+ private def prefixed : UInt8 := 0xfc
+ 
++private def atomic : UInt8 := 0xfe
++/-- A power of 2, which has to be the word's own. -/
++private def wordAlignment : UInt8 := 2
++private def atomics : List (String × UInt8) :=
++  [("memory.atomic.notify", 0x00), ("memory.atomic.wait32", 0x01), ("i32.atomic.load", 0x10), ("i32.atomic.store", 0x17),
++   ("i32.atomic.rmw.add", 0x1e), ("i32.atomic.rmw.sub", 0x25), ("i32.atomic.rmw.xchg", 0x41), ("i32.atomic.rmw.cmpxchg", 0x48)]
++
+ private def codes : Std.HashMap String (Array UInt8) :=
+   .ofList <|
+     plainNames.zipIdx.map (fun (name, at_) => (name, #[(firstPlain + at_).toUInt8])) ++
+     saturating.zipIdx.map (fun (name, at_) => (name, #[prefixed, at_.toUInt8])) ++
+     [("unreachable", #[0x00]), ("drop", #[0x1a]), ("select", #[0x1b]), ("memory.size", #[0x3f, 0]),
+      ("memory.grow", #[0x40, 0]), ("memory.copy", #[prefixed, 10, 0, 0]), ("memory.fill", #[prefixed, 11, 0]),
+-     ("table.size", #[prefixed, 16, 0])]
++     ("table.size", #[prefixed, 16, 0])] ++
++    atomics.map (fun (name, code) => (name, #[atomic, code, wordAlignment, 0])) ++ [("atomic.fence", #[atomic, 3, 0])]
+ 
+ private def memoryCodes : Std.HashMap String UInt8 :=
+   .ofList <| memoryNames.zipIdx.map fun (name, at_) => (name, (firstMemory + at_).toUInt8)
+@@ -116,6 +126,7 @@ private partial def wordsOf : List String → Except String (List Word)
+ where
+   single (word : String) : Except String Word := do
+     if let some landmark := landmarkNames.lookup word then return .landmark landmark
++    if word == "own" then return .own
+     if let some index := numberAfter "#" word then return .argument (index - 1)
+     if let some code := codes[word]? then return .instruction (.plain code)
+     if let some code := memoryCodes[word]? then return .instruction (.memory code 0 0)
+diff --git a/wean/Runtime/Event.lean b/wean/Runtime/Event.lean
+index 26c0a2266..ed9728cd6 100644
+--- a/wean/Runtime/Event.lean
++++ b/wean/Runtime/Event.lean
+@@ -41,7 +41,9 @@ partial def enter (file asked : Address) (time : UInt64) (action : Address := 0)
+   store (eventRow event + 4) asked
+   store64 (eventTime event) time
+   store (eventAction event) action
++  takeLock schedulingAt
+   insert event eventsAt
++  giveLockChanged
+   return event
+ where
+   insert (event place : Address) : BaseIO Unit := do
+@@ -50,37 +52,51 @@ where
+       store event other
+       store place event
+ 
+-/-- Takes an event out of the list that begins in the word at `place`, with an action that has not begun. -/
+-partial def leave (event : Address) (place : Address := eventsAt) : BaseIO Unit := do
+-  let entered ← load place
+-  if entered != event then leave event entered else
+-    store place (← load event)
+-    let action ← load (eventAction event)
+-    release (event - fieldsAt.toUInt32)
+-    if action != 0 then dropValue action
++/-- Takes an event out of the list, with an action that has not begun. -/
++partial def leave (event : Address) : BaseIO Unit := do
++  takeLock schedulingAt
++  takeOut eventsAt
++  giveLock schedulingAt
++  let action ← load (eventAction event)
++  release (event - fieldsAt.toUInt32)
++  if action != 0 then dropValue action
++where
++  takeOut (place : Address) : BaseIO Unit := do
++    let entered ← load place
++    if entered != event then takeOut entered else store place (← load event)
+ 
+ /-- What `poll` finds of one file now. -/
+ def isReady (file : Address) (direction : Direction) : BaseIO Bool := do
+-  store rowAt file
+-  store (rowAt + 4) direction.code
+-  return (← C.poll rowAt 1 0) != 0
++  store (← rowAt) file
++  store ((← rowAt) + 4) direction.code
++  return (← C.poll (← rowAt) 1 0) != 0
++
++/-- So long one stack waits for what comes from outside, before it sees what was entered meanwhile. A pipe that ends the waiting would do without. -/
++def mostPatience : UInt64 := 2
+ 
+-/-- Finds out what has come, and gives the actions of that to `start`; with `waits`, not before something has. -/
+-partial def look (waits : Bool) (start : Address → BaseIO Unit) : BaseIO Unit := do
+-  let first ← load eventsAt
+-  let count ← countFrom first 0
+-  if count == 0 then return
+-  let room ← allocate (fieldsAt.toUInt32 + count * rowBytes) 0 0
+-  let rows := room.past fieldsAt
+-  let time ← ask first rows forever
+-  let patience ← if !waits then pure 0 else if time == forever then pure forever else do
++/-- Finds out what has come, waits for it a while, and gives the actions of it to `start`. Under the lock, which is given back while it
++waits; the list may change then, so it is asked anew at once what of it is so. -/
++partial def look (start : Address → BaseIO Unit) : BaseIO Bool := do
++  if (← load eventsAt) == 0 then return false
++  discard <| askAll fun rows count time => do
+     let now ← nanoseconds .steady
+-    pure (if time <= now then 0 else (time - now + nanosecondsOfMillisecond - 1) / nanosecondsOfMillisecond)
+-  discard <| C.poll rows count.toUInt64 patience
+-  let some_ ← answer first rows (← nanoseconds .steady) false
+-  release room
+-  if waits && !some_ then look waits start
++    let patience := if time <= now then 0 else min mostPatience ((time - now + nanosecondsOfMillisecond - 1) / nanosecondsOfMillisecond)
++    giveLock schedulingAt
++    discard <| C.poll rows count.toUInt64 patience
++    takeLock schedulingAt
++    return false
++  askAll fun rows count _ => do
++    discard <| C.poll rows count.toUInt64 0
++    answer (← load eventsAt) rows (← nanoseconds .steady) false
+ where
++  askAll (use : Address → Address → UInt64 → BaseIO Bool) : BaseIO Bool := do
++    let first ← load eventsAt
++    let count ← countFrom first 0
++    let room ← allocate (fieldsAt.toUInt32 + count * rowBytes) 0 0
++    let rows := room.past fieldsAt
++    let result ← use rows count (← ask first rows forever)
++    release room
++    return result
+   countFrom (event count : Address) : BaseIO Address := do
+     if event == 0 then return count else countFrom (← load event) (count + 1)
+   /-- Fills the rows, that of an event which has come with no file, and gives the earliest time. -/
+diff --git a/wean/Runtime/Host.lean b/wean/Runtime/Host.lean
+index bb9425d96..7af862dce 100644
+--- a/wean/Runtime/Host.lean
++++ b/wean/Runtime/Host.lean
+@@ -79,7 +79,7 @@ def getLine (handle : Address) : IO String := do
+ 
+ /-- The stream a program has set for one of the three standard files, else the file's own. -/
+ unsafe def streamOf (file : Address) : BaseIO IO.FS.Stream := do
+-  let known ← load (streamsAt + word file)
++  let known ← load ((← streamsAt) + word file)
+   if known != 0 then
+     keep known
+     return valueAt known
+@@ -87,9 +87,9 @@ unsafe def streamOf (file : Address) : BaseIO IO.FS.Stream := do
+ 
+ unsafe def setStream (file : Address) (stream : IO.FS.Stream) : BaseIO IO.FS.Stream := do
+   let before ← streamOf file
+-  let known ← load (streamsAt + word file)
++  let known ← load ((← streamsAt) + word file)
+   if known != 0 then drop known
+-  store (streamsAt + word file) (addressOf stream)
++  store ((← streamsAt) + word file) (addressOf stream)
+   return before
+ 
+ @[export lean_get_stdin] unsafe def getStdin : BaseIO IO.FS.Stream := streamOf 0
+@@ -141,9 +141,9 @@ def textGetOrPanic (x position : Address) : BaseIO UInt32 := do
+ 
+ /-- A number of C's memory that has so many bytes, at most 8. -/
+ def numberAt (place size : Wide) : BaseIO Wide := do
+-  store64 rowAt 0
+-  discard <| C.memcpy rowAt place size
+-  load64 rowAt
++  store64 (← rowAt) 0
++  discard <| C.memcpy (← rowAt) place size
++  load64 (← rowAt)
+ 
+ def pointerBytes : Wide := 8
+ /-- A pointer of C's memory. -/
+diff --git a/wean/Runtime/Instructions.lean b/wean/Runtime/Instructions.lean
+index 3683ffb87..37e589f27 100644
+--- a/wean/Runtime/Instructions.lean
++++ b/wean/Runtime/Instructions.lean
+@@ -42,4 +42,26 @@ instruction leadingZeros : Address → Address := "i32.clz"
+ /-- Calls the function at a place of the table, which takes the address of its arguments. -/
+ instruction callAt : Address Address → BaseIO Address := "call_indirect 0"
+ 
++/-! ## Several stacks at once
++
++Where the words lie that are one stack's alone (Memory.lean), and the instructions that several stacks may use on one word: what was
++written before one of them is there for who sees its effect. -/
++
++instruction ownWords : → BaseIO Address := "own"
++instruction loadShared : Address → BaseIO Address := "i32.atomic.load"
++instruction storeShared : Address Address → BaseIO Unit := "i32.atomic.store"
++/-! These give what was there before. -/
++instruction addShared : Address Address → BaseIO Address := "i32.atomic.rmw.add"
++instruction takeShared : Address Address → BaseIO Address := "i32.atomic.rmw.sub"
++instruction exchange : Address Address → BaseIO Address := "i32.atomic.rmw.xchg"
++/-- `exchangeIf place expected value` -/
++instruction exchangeIf : Address Address Address → BaseIO Address := "i32.atomic.rmw.cmpxchg"
++/-- `waitAt place expected nanoseconds`: until somebody wakes who waits there, unless another value is there already. -/
++instruction waitAt : Address Address UInt64 → BaseIO Address := "memory.atomic.wait32"
++/-- `wakeAt place count` -/
++instruction wakeAt : Address Address → BaseIO Address := "memory.atomic.notify"
++/-- Whether a count says that one stack alone has the object; and that there are several owners there. -/
++instruction isOfOneStack : Address → Bool := "i32.const 0 i32.gt_s"
++instruction hasSeveral : Address → Bool := "i32.const 1 i32.gt_s"
++
+ end Runtime
+diff --git a/wean/Runtime/Int.lean b/wean/Runtime/Int.lean
+index 01f6d716d..8e1279b27 100644
+--- a/wean/Runtime/Int.lean
++++ b/wean/Runtime/Int.lean
+@@ -86,7 +86,7 @@ def intOfNat (n : Address) : BaseIO Address := do
+ /-- The magnitude as an integer with a given sign. -/
+ def withSign (x : Address) (negative : Bool) : BaseIO Address := do
+   let count ← rowLength x
+-  let row ← magnitude x firstPlace
++  let row ← magnitude x (← firstPlace)
+   let big ← newBig count
+   copy (limbsOf big) row (word count)
+   intOf big negative
+@@ -102,7 +102,7 @@ def intMagnitude (x : Address) : BaseIO Address := do
+     return small (if isNegativeWord value then negated value else value)
+   let count ← limbCount x
+   let big ← newBig count
+-  copy (limbsOf big) (← magnitude x firstPlace) (word count)
++  copy (limbsOf big) (← magnitude x (← firstPlace)) (word count)
+   natOf big
+ 
+ @[export lean_int_neg_succ_of_nat]
+@@ -117,7 +117,7 @@ def intOfPredecessor (n : Address) : BaseIO Address := do
+ /-- The sum, the second number's sign changed if `flips`. -/
+ def bigIntAdd (a b : Address) (flips : Bool) : BaseIO Address := do
+   let (n, m) := (← rowLength a, ← rowLength b)
+-  let (first, second) := (← magnitude a firstPlace, ← magnitude b secondPlace)
++  let (first, second) := (← magnitude a (← firstPlace), ← magnitude b (← secondPlace))
+   let (negative, other) := (← isNegative a, (← isNegative b) != flips)
+   if negative == other then
+     intOf (← if n < m then addLimbs second m first n else addLimbs first n second m) negative
+@@ -135,12 +135,12 @@ def intSubtract (a b : Address) : BaseIO Address := do
+ @[export lean_int_mul]
+ def intMultiply (a b : Address) : BaseIO Address := do
+   let negative := (← isNegative a) != (← isNegative b)
+-  intOf (← multiplyLimbs (← magnitude a firstPlace) (← rowLength a) (← magnitude b secondPlace) (← rowLength b)) negative
++  intOf (← multiplyLimbs (← magnitude a (← firstPlace)) (← rowLength a) (← magnitude b (← secondPlace)) (← rowLength b)) negative
+ 
+ /-- The quotient, rounded towards zero, or the remainder, which has the sign of `a`. -/
+ def intDivision (a b : Address) (wantsRemainder : Bool) : BaseIO Address := do
+   let (n, m) := (← rowLength a, ← rowLength b)
+-  let (first, second) := (← magnitude a firstPlace, ← magnitude b secondPlace)
++  let (first, second) := (← magnitude a (← firstPlace), ← magnitude b (← secondPlace))
+   if m == 0 || (← compareLimbs first n second m) == 0 then
+     if !wantsRemainder then return nothing
+     keepValue a
+@@ -186,7 +186,7 @@ def intDivideDown (a b : Address) : BaseIO Address := do
+ def intCompare (a b : Address) : BaseIO Address := do
+   let (negative, other) := (← isNegative a, ← isNegative b)
+   if negative != other then return if negative then 0 else 2
+-  let order ← compareLimbs (← magnitude a firstPlace) (← rowLength a) (← magnitude b secondPlace) (← rowLength b)
++  let order ← compareLimbs (← magnitude a (← firstPlace)) (← rowLength a) (← magnitude b (← secondPlace)) (← rowLength b)
+   return if negative then 2 - order else order
+ 
+ @[export lean_int_dec_eq]
+@@ -207,11 +207,11 @@ def intAtMost (a b : Address) : BaseIO Bool := do
+ 
+ def intWord (a : Address) : BaseIO Address := do
+   if isSmall a then return halfSigned a
+-  let value ← load (← magnitude a firstPlace)
++  let value ← load (← magnitude a (← firstPlace))
+   return if ← isNegative a then negated value else value
+ 
+ def intLong (a : Address) : BaseIO UInt64 := do
+-  let row ← magnitude a firstPlace
++  let row ← magnitude a (← firstPlace)
+   let value ← if (← rowLength a) <= 1 then pure (← load row).toUInt64 else load64 row
+   return if ← isNegative a then 0 - value else value
+ 
+diff --git a/wean/Runtime/Interpreter.lean b/wean/Runtime/Interpreter.lean
+index 2d0a8a7b0..a756ece46 100644
+--- a/wean/Runtime/Interpreter.lean
++++ b/wean/Runtime/Interpreter.lean
+@@ -70,13 +70,13 @@ def compiledPlace (env : Environment) (name : Name) : BaseIO Address := do
+ 
+ /-- Where the next frame begins. -/
+ def nextFrame : BaseIO Address := do
+-  let known ← load framesAt
++  let known ← load (← framesAt)
+   if known != 0 then return known
+-  let isFirst := (← load (← stackNow)) == 0
++  let isFirst := (← ownWords) == 0
+   let room := if isFirst then firstFrameRoom else workerFrameRoom
+   let first ← extend room
+-  store framesAt first
+-  store framesEndAt (first + room)
++  store (← framesAt) first
++  store (← framesEndAt) (first + room)
+   return first
+ 
+ /-- Numbers of variables and fields are small. -/
+@@ -87,9 +87,9 @@ def nextFrame : BaseIO Address := do
+ def setSlot (frame : Address) (index : @& Nat) (value : UInt64) : BaseIO Unit := do
+   let slot := slotOf frame index
+   let stop := slot + slotBytes
+-  if stop > (← load framesAt) then
+-    if stop > (← load framesEndAt) then stopWith "(interpreter) deep recursion"
+-    store framesAt stop
++  if stop > (← load (← framesAt)) then
++    if stop > (← load (← framesEndAt)) then stopWith "(interpreter) deep recursion"
++    store (← framesAt) stop
+   store64 slot value
+ 
+ @[inline] def valueIn (frame : Address) (x : @& VarId) : BaseIO UInt64 := load64 (slotOf frame x.idx)
+@@ -183,7 +183,6 @@ structure Session where
+   constants : IO.Ref (Std.HashMap Name NonScalar)
+   deriving Nonempty
+ 
+-initialize current : IO.Ref (Option Session) ← IO.mkRef none
+ /-- The constants that `[init]` declarations gave a value; they last. -/
+ initialize initialized : IO.Ref (Std.HashMap Name NonScalar) ← IO.mkRef {}
+ 
+@@ -195,6 +194,7 @@ def prefersCompiledOption : Name := `interpreter.prefer_native
+ initialize
+   registerOption prefersCompiledOption
+     { name := prefersCompiledOption, defValue := true
++      declName := .anonymous
+       descr := "(interpreter) whether to use precompiled code where available" }
+ 
+ @[noinline] def Session.new (env : Environment) (options : Options) : BaseIO Session :=
+@@ -205,13 +205,16 @@ initialize
+ /-- Runs `name` with what is known of an environment, which is forgotten at the end unless it was known before. -/
+ @[inline] def within {α : Type} (env : Environment) (options : Options) (name : Name) (use : Session → BaseIO α) :
+     BaseIO α := do
+-  let before ← current.get
+-  if let some session := before then
++  let before ← load (← sessionAt)
++  if before != 0 then
++    let session : Session ← lent before
+     if samePlace session.env env && samePlace session.options options then return ← use session
+   let session ← uncountedCall (Session.new env options)
+-  current.set (some session)
+-  let result ← Profile.measured "interpretation" options name (use session)
+-  current.set before
++  let place := addressOf session
++  store (← sessionAt) place
++  let result ← Profile.measured "interpretation" options name (do use (← lent place))
++  store (← sessionAt) before
++  dropValue place
+   return result
+ 
+ /-- The declaration that others know by a name of C. -/
+@@ -363,7 +366,7 @@ mutual
+ partial def Session.constant (session : @& Session) (name : @& Name) (type : @& IRType) : BaseIO UInt64 := do
+   if let some known ← session.knownConstant name then return ← unboxed type (placeOf known)
+   let symbol : Symbol ← lent (← session.placeOfSymbol name)
+-  if symbol.compiled != noPlace then return ← takenOut type (← callAt argumentsAt.toUInt32 symbol.compiled)
++  if symbol.compiled != noPlace then return ← takenOut type (← callAt (← own argumentsAt) symbol.compiled)
+   let .fdecl (body := body) .. := symbol.declaration
+     | lacking name
+       return 0
+@@ -371,7 +374,7 @@ partial def Session.constant (session : @& Session) (name : @& Name) (type : @&
+     stopWith s!"cannot evaluate `[init]` declaration '{name}' in the same module"
+   let frame ← nextFrame
+   let value ← session.runWhole name frame #[] body
+-  store framesAt frame
++  store (← framesAt) frame
+   let kept ← boxed type value
+   session.keepConstant name (← valueNow kept)
+   return value
+@@ -379,14 +382,14 @@ partial def Session.constant (session : @& Session) (name : @& Name) (type : @&
+ partial def Session.callSymbol (session : @& Session) (symbol : @& Symbol) (frame : Address) (values : @& Array Arg) :
+     BaseIO UInt64 := do
+   if symbol.compiled != noPlace then
+-    giveBoxed frame symbol.declaration.params values 0 argumentsAt.toUInt32
+-    return ← takenOut symbol.declaration.resultType (← callAt argumentsAt.toUInt32 symbol.compiled)
++    giveBoxed frame symbol.declaration.params values 0 (← own argumentsAt)
++    return ← takenOut symbol.declaration.resultType (← callAt (← own argumentsAt) symbol.compiled)
+   match symbol.declaration with
+   | .fdecl name params _ body _ =>
+     let next ← nextFrame
+     setParameters frame next params values 0
+     let value ← session.runWhole name next params body
+-    store framesAt next
++    store (← framesAt) next
+     return value
+   | .extern name params type data =>
+     let some function ← Foreign.function? data
+@@ -431,7 +434,7 @@ partial def Session.evaluate (session : @& Session) (frame : Address) (type : @&
+     giveArguments frame values 0 ((x + word held.toUInt32).past closureValuesAt)
+     return x.toUInt64
+   | .ap f values =>
+-    giveArguments frame values 0 argumentsAt.toUInt32
++    giveArguments frame values 0 (← own argumentsAt)
+     return (← apply (← object f) values.size.toUInt32).toUInt64
+   | .box type x => return (← boxed type (← valueIn frame x)).toUInt64
+   | .unbox x => unboxed type (← object x)
+@@ -479,7 +482,7 @@ partial def Session.walk (session : @& Session) (name : @& Name) (frame : Addres
+   | .case _ x type alternatives =>
+     chosen alternatives (← caseTag type (← valueIn frame x)) 0
+   | .ret value =>
+-    store64 resultAt (← argumentIn frame value)
++    store64 (← resultAt) (← argumentIn frame value)
+     return noPlace
+   | .jmp join values =>
+     let .jdecl _ joinParams body _ := (← lent (← load64 (slotOf frame join.idx)).toUInt32 : FnBody)
+@@ -494,7 +497,7 @@ partial def Session.walk (session : @& Session) (name : @& Name) (frame : Addres
+ partial def Session.run (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
+     (start place : Address) : BaseIO UInt64 := do
+   let place ← walkAt session name frame params start place
+-  if place == noPlace then load64 resultAt else session.run name frame params start place
++  if place == noPlace then load64 (← resultAt) else session.run name frame params start place
+ 
+ /-- Runs a function's whole body. -/
+ partial def Session.runWhole (session : @& Session) (name : @& Name) (frame : Address) (params : @& Array Param)
+@@ -526,7 +529,7 @@ unsafe def interpret (arguments : Address) : BaseIO Address := do
+   let frame ← nextFrame
+   takeParameters frame (arguments + word heldByClosure.toUInt32) params 0
+   let value ← within env options name fun session => session.runWhole name frame params body
+-  store framesAt frame
++  store (← framesAt) frame
+   return value.toUInt32
+ 
+ /-- The value of a constant, or a function as a closure; `none` if there is no such declaration. -/
+@@ -563,7 +566,7 @@ def givesError (result : Address) : BaseIO Bool := return (← tagOf result) !=
+ unsafe def runInit (env options constant action : Address) : BaseIO Address := do
+   let result ← within (← lent env) (← lent options) (← lent action) fun session => do
+     session.runNamed (← lent action) do
+-      store argumentsAt.toUInt32 nothing
++      store (← own argumentsAt) nothing
+       return 1
+   if ← givesError result then return result
+   let value ← fieldOf result 0
+@@ -601,8 +604,8 @@ unsafe def runMain (env options arguments : Address) : BaseIO UInt32 := do
+     let takesArguments := (findDeclaration env `main).any (·.params.size == 2)
+     session.runNamed `main do
+       if takesArguments then keepValue arguments
+-      store argumentsAt.toUInt32 (if takesArguments then arguments else nothing)
+-      store (argumentsAt.toUInt32.past wordBytes) nothing
++      store (← own argumentsAt) (if takesArguments then arguments else nothing)
++      store (← own (argumentsAt + wordBytes)) nothing
+       return if takesArguments then 2 else 1
+   let value ← fieldOf result 0
+   if ← givesError result then
+diff --git a/wean/Runtime/Low.lean b/wean/Runtime/Low.lean
+index 35e0341c1..63597b63e 100644
+--- a/wean/Runtime/Low.lean
++++ b/wean/Runtime/Low.lean
+@@ -38,38 +38,72 @@ private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := un
+ 
+ /-! ## Bytes -/
+ 
+-/-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/
+-@[inline] def rowAt : Address := sharedAt.toUInt32 + 8
+-@[inline] def streamsAt : Address := rowAt + 12
+-@[inline] def runningAt : Address := streamsAt + word 3
++/-! The words of all stacks, and those that each has for itself (`own`). -/
++@[inline] def wordOfAll (index : Nat) : Address := (sharedAt + index * wordBytes).toUInt32
++@[inline] def runningAt : Address := wordOfAll 0
+ /-- What the stacks wait for that comes from outside. -/
+-@[inline] def eventsAt : Address := runningAt + 4
+-@[inline] def panicEndsAt : Address := eventsAt + 4
+-/-- Where the next object of the region that is made now goes. -/
+-@[inline] def regionEndAt : Address := panicEndsAt + 4
+-@[inline] def framesAt : Address := regionEndAt + 4
+-@[inline] def framesEndAt : Address := framesAt + 4
+-@[inline] def queueAt : Address := framesEndAt + 4
+-@[inline] def tasksMadeAt : Address := queueAt + 4
+-@[inline] def currentAt : Address := tasksMadeAt + 4
++@[inline] def eventsAt : Address := wordOfAll 1
++@[inline] def panicEndsAt : Address := wordOfAll 2
++@[inline] def queueAt : Address := wordOfAll 3
++@[inline] def tasksMadeAt : Address := wordOfAll 4
+ /-- How many values were given. -/
+-@[inline] def givenAt : Address := currentAt + 4
+-@[inline] def stackAt : Address := givenAt + 4
+-@[inline] def stacksAt : Address := stackAt + 4
++@[inline] def givenAt : Address := wordOfAll 5
++/-- How many stacks there are, how many of them wait for a change, and how many of those for work. -/
++@[inline] def stacksAt : Address := wordOfAll 6
++@[inline] def waitingAt : Address := wordOfAll 7
++@[inline] def idleAt : Address := wordOfAll 8
++/-- How many changes there were that somebody may wait for. -/
++@[inline] def changedAt : Address := wordOfAll 9
++/-- How many stacks run or hold up a task of those whose number is limited. -/
++@[inline] def busyAt : Address := wordOfAll 10
++/-- How many may; zero before it is asked. -/
++@[inline] def mostBusyAt : Address := wordOfAll 11
++/-- The lock of all of these. -/
++@[inline] def schedulingAt : Address := wordOfAll 12
++/-- Whether a stack asks for what comes from outside, whether the program ends, and whether nothing can go on any more. -/
++@[inline] def looksAt : Address := wordOfAll 13
++@[inline] def endsAt : Address := wordOfAll 14
++@[inline] def endedAt : Address := wordOfAll 15
++
++/-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/
++@[inline] def rowAt : BaseIO Address := ownWord 0
++@[inline] def streamsAt : BaseIO Address := ownWord 3
++/-- Where the next object of the region that is made now goes. -/
++@[inline] def regionEndAt : BaseIO Address := ownWord 6
++@[inline] def framesAt : BaseIO Address := ownWord 7
++@[inline] def framesEndAt : BaseIO Address := ownWord 8
++@[inline] def currentAt : BaseIO Address := ownWord 9
+ /-- Seconds and nanoseconds, 8 bytes each. -/
+-@[inline] def timeAt : Address := stacksAt + 4
++@[inline] def timeAt : BaseIO Address := ownWord 10
+ /-- Where the nanoseconds of what is measured now are added up; zero if nothing is. -/
+-@[inline] def measuredAt : Address := timeAt + 16
++@[inline] def measuredAt : BaseIO Address := ownWord 14
++/-- Whether this stack is one of those that are counted as busy. -/
++@[inline] def isBusyAt : BaseIO Address := ownWord 15
+ /-- Up to when they are. 8 bytes. -/
+-@[inline] def chargedAt : Address := measuredAt + 4
++@[inline] def chargedAt : BaseIO Address := ownWord 16
+ /-- What the interpreted function that ended last gave. 8 bytes. -/
+-@[inline] def resultAt : Address := chargedAt + 8
+-/-- How many stacks run or hold up a task of those whose number is limited. -/
+-@[inline] def busyAt : Address := resultAt + 8
+-/-- How many may; zero before it is asked. -/
+-@[inline] def mostBusyAt : Address := busyAt + 4
+-/-- Whether the stack that runs is one of them. -/
+-@[inline] def isBusyAt : Address := mostBusyAt + 4
++@[inline] def resultAt : BaseIO Address := ownWord 18
++/-- What the interpreter knows of the environment that it runs in. -/
++@[inline] def sessionAt : BaseIO Address := ownWord 20
++
++/-! ## Changes
++
++A stack that waits sleeps until something changes that anybody may wait for, and looks again. Whoever waits has read `changedAt` before
++it looked: so no change is missed, and those that `waitingAt` counts have looked since the last one. -/
++
++@[inline] def allOfThem : Address := 0xffffffff
++
++/-- Lets all who wait look again. Under the lock, which it gives back. -/
++def giveLockChanged : BaseIO Unit := do
++  storeShared changedAt ((← load changedAt) + 1)
++  let waiting ← load waitingAt
++  store waitingAt 0
++  giveLock schedulingAt
++  if waiting != 0 then discard <| wakeAt changedAt allOfThem
++
++def tellChange : BaseIO Unit := do
++  takeLock schedulingAt
++  giveLockChanged
+ 
+ /-- Writes what the runtime has to say; an error of that is nobody's. -/
+ partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do
+@@ -113,8 +147,8 @@ def nanoseconds (clock : Clock) : BaseIO UInt64 := do
+   let code ← match clock with
+     | .real => pure 0
+     | .steady => do pure (← numbers).steadyClock
+-  discard <| C.clockGettime code timeAt
+-  return (← load64 timeAt) * nanosecondsOfSecond + (← load64 (timeAt + 8))
++  discard <| C.clockGettime code (← timeAt)
++  return (← load64 (← timeAt)) * nanosecondsOfSecond + (← load64 ((← timeAt) + 8))
+ 
+ /-- A number of units of `10 ^ -point`, with three digits, as `std::setprecision(3)` writes them. -/
+ def threeDigits (value point : Nat) : String :=
+@@ -133,16 +167,16 @@ One runs at a time, so all time is that of one measure: when another begins or g
+ is added to the one that ran. -/
+ 
+ def chargeMeasure : BaseIO Unit := do
+-  let measured ← load measuredAt
+-  if measured != 0 then store64 measured ((← load64 measured) + ((← nanoseconds .steady) - (← load64 chargedAt)))
++  let measured ← load (← measuredAt)
++  if measured != 0 then store64 measured ((← load64 measured) + ((← nanoseconds .steady) - (← load64 (← chargedAt))))
+ 
+ def goOnMeasuring : BaseIO Unit := do
+-  if (← load measuredAt) != 0 then store64 chargedAt (← nanoseconds .steady)
++  if (← load (← measuredAt)) != 0 then store64 (← chargedAt) (← nanoseconds .steady)
+ 
+ /-- What is measured from now on, or zero. -/
+ def measure (place : Address) : BaseIO Unit := do
+   chargeMeasure
+-  store measuredAt place
++  store (← measuredAt) place
+   goOnMeasuring
+ 
+ end Runtime
+diff --git a/wean/Runtime/Memory.lean b/wean/Runtime/Memory.lean
+index 0fa3c11a6..8bc0441d6 100644
+--- a/wean/Runtime/Memory.lean
++++ b/wean/Runtime/Memory.lean
+@@ -27,14 +27,30 @@ two as its size, and its class stands before the object. The runtime's own words
+ @[inline] def topAt : Nat := largeListsAt + 32 * wordBytes
+ /-- Free for the other parts of the runtime. -/
+ @[inline] def sharedAt : Nat := topAt + wordBytes
+-@[inline] def sharedBytes : Nat := 136
++@[inline] def sharedBytes : Nat := 152
+ /-- Promises that nobody can keep. -/
+ @[inline] def abandonedAt : Nat := sharedAt + sharedBytes
+ /-- How many objects were made: Lean's measure of work, for limits that do not depend on the machine. 8 bytes. -/
+ @[inline] def heartbeatsAt : Nat := abandonedAt + 2 * wordBytes
++/-- How many steps the kernel took: what its limit counts. 8 bytes. -/
++@[inline] def kernelStepsAt : Nat := heartbeatsAt + 8
+ /-- Where the heap has to end, if something else lies above it; else zero. 8 bytes. -/
+-@[inline] def ceilingAt : Nat := heartbeatsAt + 8
+-@[inline] def sharedEnd : Nat := ceilingAt + 8
++@[inline] def ceilingAt : Nat := kernelStepsAt + 8
++/-- What is left of the piece of memory that a stack takes its new blocks from. -/
++@[inline] def pieceAt : Nat := ceilingAt + 8
++@[inline] def pieceEndAt : Nat := pieceAt + wordBytes
++/-- The lock of the memory's growth. -/
++@[inline] def growingAt : Nat := pieceEndAt + wordBytes
++@[inline] def sharedEnd : Nat := growingAt + wordBytes
++/-- Of one stack: its lists of free blocks, its heartbeats, its arguments, and what else is not said to be of all. The first stack's lie
++where those of all do. -/
++@[inline] def own (offset : Nat) : BaseIO Address := return (← ownWords).past offset
++@[inline] def ownRoom : Nat := dataAt
++/-- The words that the other parts of the runtime have for one stack each lie behind those of all. -/
++@[inline] def wordsOfAll : Nat := 16
++@[inline] def ownWord (index : Nat) : BaseIO Address := own (sharedAt + (wordsOfAll + index) * wordBytes)
++/-- So much a stack takes at once. -/
++@[inline] def pieceBytes : Address := 0x100000
+ @[inline] def largeHeader : Nat := 8
+ /-- The largest object: its block is the largest power of two that an address can count. -/
+ @[inline] def largestObject : Nat := 1 <<< 31 - largeHeader
+@@ -56,16 +72,40 @@ two as its size, and its class stands before the object. The runtime's own words
+   let both := count + spare
+   if both < count || bytesWith header both width > largestObject.toUInt64 then count else both
+ 
++/-! A lock is 0 while it is free, 1 while it is held, 2 if somebody may wait for it. -/
++partial def waitForLock (lock : Address) : BaseIO Unit := do
++  if (← exchange lock 2) == 0 then return
++  discard <| waitAt lock 2 0xffffffffffffffff
++  waitForLock lock
++@[inline] def takeLock (lock : Address) : BaseIO Unit := do
++  if (← exchangeIf lock 0 1) != 0 then waitForLock lock
++@[inline] def giveLock (lock : Address) : BaseIO Unit := do
++  if (← exchange lock 0) == 2 then discard <| wakeAt lock 1
++
++/-- For the search after an object that is still of one stack alone while another one counts it: a byte for each place where an object may
++begin says whose it is, and the first who counts one of another stack ends the program. -/
++@[inline] def isOwnerChecked : Bool := false
++/-- The bytes that say it lie above the half of the memory that the heap has then. -/
++@[inline] def ownersAt : Nat := 0x80000000
++@[inline] def ownerPlace (x : Address) : Address := (x >>> 3).past ownersAt
++/-- Of all stacks the first has the number 0. -/
++@[inline] def stackNumberAt : Nat := sharedAt + (wordsOfAll + 21) * wordBytes
++@[inline] def noteOwner (x : Address) : BaseIO Unit := do
++  if isOwnerChecked then store8 (ownerPlace x) (← load (← own stackNumberAt))
++@[inline] def checkOwner (x : Address) : BaseIO Unit := do
++  if isOwnerChecked && (← load8 (ownerPlace x)) != ((← load (← own stackNumberAt)) &&& 0xff) then discard trap
++
+ /-- New memory after all that is in use. It ends at a multiple of 8, as each object has to begin. -/
+-def extend (bytes : Address) : BaseIO Address := do
++def extendAlone (bytes : Address) : BaseIO Address := do
+   let bytes := aligned bytes
+   let known ← load topAt.toUInt32
+   let start ← if known == 0 then heapStart else pure known
+   let stop := start + bytes
+-  let ceiling ← load ceilingAt.toUInt32
++  let ceiling ← if isOwnerChecked then pure ownersAt.toUInt32 else load ceilingAt.toUInt32
+   if stop < start || ceiling != 0 && stop > ceiling then trap else
+   let pages ← memoryPages
+-  let needed := (stop - 1) >>> pageShift.toUInt32 + 1
++  let highest := if isOwnerChecked then ownerPlace ownersAt.toUInt32 else stop
++  let needed := (highest - 1) >>> pageShift.toUInt32 + 1
+   if needed > pages then
+     -- an eighth more than asked for, so that growing stays rare
+     let more := needed - pages
+@@ -74,30 +114,54 @@ def extend (bytes : Address) : BaseIO Address := do
+   store topAt.toUInt32 stop
+   return start
+ 
+-/-- Takes the first block of a list, or new memory. -/
+-@[inline] def takeFrom (list bytes : Address) : BaseIO Address := do
+-  let first ← load list
+-  if first == 0 then extend bytes else
+-  store list (← load first)
+-  return first
++def extend (bytes : Address) : BaseIO Address := do
++  takeLock growingAt.toUInt32
++  let start ← extendAlone bytes
++  giveLock growingAt.toUInt32
++  return start
+ 
+ @[inline] def putInto (list block : Address) : BaseIO Unit := do
+   store block (← load list)
+   store list block
+ 
+-@[inline] def smallList (bytes : Address) : Address := (bytes >>> 1).past smallListsAt
+-@[inline] def largeList (power : Address) : Address := (word power).past largeListsAt
++@[inline] def smallList (bytes : Address) : BaseIO Address := return (← own smallListsAt) + bytes >>> 1
++@[inline] def largeList (power : Address) : BaseIO Address := return (← own largeListsAt) + word power
+ 
+ partial def giveBlocks (start stop : Address) : BaseIO Unit := do
+   let rest := stop - start
+   if rest <= mostSmall.toUInt32 then return
+   let power := 31 - leadingZeros rest
+-  putInto (largeList power) start
++  putInto (← largeList power) start
+   giveBlocks (start + 1 <<< power) stop
+ 
+ /-- Gives memory back that `extend` took: the end of what is in use, or else in blocks. -/
+ def giveBack (start stop : Address) : BaseIO Unit := do
+-  if stop == (← extend 0) then store topAt.toUInt32 start else giveBlocks start stop
++  takeLock growingAt.toUInt32
++  let isLast := stop == (← extendAlone 0)
++  if isLast then store topAt.toUInt32 start
++  giveLock growingAt.toUInt32
++  unless isLast do giveBlocks start stop
++
++/-- New memory for one stack: of its own piece, or a new piece. -/
++def extendOwn (bytes : Address) : BaseIO Address := do
++  let bytes := aligned bytes
++  let (top, stop) := (← load (← own pieceAt), ← load (← own pieceEndAt))
++  if stop - top >= bytes then
++    store (← own pieceAt) (top + bytes)
++    return top
++  if bytes > pieceBytes >>> 3 then return ← extend bytes
++  giveBlocks top stop
++  let start ← extend pieceBytes
++  store (← own pieceAt) (start + bytes)
++  store (← own pieceEndAt) (start + pieceBytes)
++  return start
++
++/-- Takes the first block of a list, or new memory. -/
++@[inline] def takeFrom (list bytes : Address) : BaseIO Address := do
++  let first ← load list
++  if first == 0 then extendOwn bytes else
++  store list (← load first)
++  return first
+ 
+ /-- What an object's header says of its bytes: zero for more than it can say. -/
+ @[inline] def headerBytes (bytes : Address) : Address := if bytes < 0x10000 then bytes else 0
+@@ -108,16 +172,18 @@ at the last of them, and the way there is shown. -/
+ @[inline] def lastBeat : UInt64 := 0x10000000000
+ 
+ @[inline] def countBeat : BaseIO Unit := do
+-  let beats := (← load64 heartbeatsAt.toUInt32) + 1
++  let place ← own heartbeatsAt
++  let beats := (← load64 place) + 1
+   if isTraced && beats == lastBeat then discard trap
+-  store64 heartbeatsAt.toUInt32 beats
++  store64 place beats
+ 
+-@[inline] def takeSmall (bytes : Address) : BaseIO Address :=
++@[inline] def takeSmall (bytes : Address) : BaseIO Address := do
+   let room := aligned bytes
+-  takeFrom (smallList room) room
++  takeFrom (← smallList room) room
+ 
+ /-- Makes the memory at `x` an object with one owner. -/
+ @[inline] def asObject (x header : Address) : BaseIO Address := do
++  noteOwner x
+   store x 1
+   store (x.past sizeAt) header
+   return x
+@@ -129,7 +195,7 @@ def allocate (bytes other tag : Address) : BaseIO Address := do
+   if bytes <= mostSmall.toUInt32 then asObject (← takeSmall bytes) (header bytes other tag)
+   else if bytes > largestObject.toUInt32 then trap else
+     let power := 32 - leadingZeros (bytes + largeHeader.toUInt32 - 1)
+-    let block ← takeFrom (largeList power) (1 <<< power)
++    let block ← takeFrom (← largeList power) (1 <<< power)
+     store block power
+     asObject (block.past largeHeader) (header (headerBytes bytes) other tag)
+ 
+@@ -153,9 +219,9 @@ def roomOf (x : Address) : BaseIO Address := do
+ /-- Gives an object's own memory back, whatever its fields hold; `bytes` as its header says them. -/
+ @[inline] def releaseSaid (x bytes : Address) : BaseIO Unit := do
+   if isGuarded then store x freed.toUInt32 else
+-  if isFromSmallList bytes then putInto (smallList (aligned bytes)) x else
++  if isFromSmallList bytes then putInto (← smallList (aligned bytes)) x else
+   let block := x - largeHeader.toUInt32
+-  putInto (largeList (← load block)) block
++  putInto (← largeList (← load block)) block
+ 
+ def release (x : Address) : BaseIO Unit := do releaseSaid x (← saidBytes x)
+ 
+@@ -194,6 +260,14 @@ def fieldCount (x tag : Address) : BaseIO Address := do
+ 
+ /-! ## Counts -/
+ 
++/-! 0 for what lasts, the number of owners as long as one stack alone has the object, and that number below zero once several may:
++those count it in one step that nothing comes between. Of what several have, nothing is of one stack alone. -/
++@[inline] def lastShared : Address := 0xffffffff
++
++/-- Takes one owner from what is not of one stack, and tells whether that was the last. -/
++@[inline] def dropsShared (x count : Address) : BaseIO Bool := do
++  if count == lasting.toUInt32 then return false else return (← addShared x 1) == lastShared
++
+ /-- Takes one owner from each field and puts what nobody owns any more before `waiting`, which is linked by the
+ counts. A thunk's field may be empty. -/
+ partial def dropFields (field stop waiting : Address) : BaseIO Address := do
+@@ -202,13 +276,14 @@ partial def dropFields (field stop waiting : Address) : BaseIO Address := do
+   let next := field.past wordBytes
+   if isSmall x || x == 0 then dropFields next stop waiting else
+   let count ← load x
+-  guardCount count
+-  if count == 1 then
++  if isOwnerChecked && isOfOneStack count then checkOwner x
++  if hasSeveral count then
++    store x (count - 1)
++    dropFields next stop waiting
++  else if ← pure (count == 1) <||> dropsShared x count then
+     store x waiting
+     dropFields next stop x
+-  else
+-    if count != lasting.toUInt32 then store x (count - 1)
+-    dropFields next stop waiting
++  else dropFields next stop waiting
+ 
+ @[extern wasm "c.close"] opaque C.close (file : UInt64) : BaseIO Address
+ 
+@@ -226,7 +301,7 @@ def closeHandle (x : Address) : BaseIO Unit := do
+ /-- Ends an object that is no constructor: what waits then. -/
+ def freeSpecial (x tag waiting : Address) : BaseIO Address := do
+   if ← isBroken x tag then
+-    putInto abandonedAt.toUInt32 x
++    putInto (← own abandonedAt) x
+     return waiting
+   let start := x + fieldsStart tag
+   let waiting ← dropFields start (start + word (← fieldCount x tag)) waiting
+@@ -250,23 +325,27 @@ def free (x : Address) : BaseIO Unit := do
+   store x 0
+   freeAll x
+ 
+-/-- In place, as all that counts: only the end of an object is worth a call. -/
++def dropLast (x count : Address) : BaseIO Unit := do
++  if ← pure (count == 1) <||> dropsShared x count then free x
++
++/-- In place, as all that counts: only the end of an object is worth a call, and what several stacks have. -/
+ @[inline, export lean_dec_ref]
+ def drop (x : Address) : BaseIO Unit := do
+   let count ← load x
+-  guardCount count
+-  if count == 1 then free x
+-  else if count != lasting.toUInt32 then store x (count - 1)
++  if isOwnerChecked && isOfOneStack count then checkOwner x
++  if hasSeveral count then store x (count - 1) else if count != lasting.toUInt32 then dropLast x count
+ 
+ @[inline, export lean_dec]
+ def dropValue (x : Address) : BaseIO Unit := do
+   unless isSmall x do drop x
+ 
++def keepShared (x more : Address) : BaseIO Unit := do discard <| takeShared x more
++
+ @[inline, export lean_inc_ref_n]
+ def keepMany (x : Address) (more : Address) : BaseIO Unit := do
+   let count ← load x
+-  guardCount count
+-  if count != lasting.toUInt32 then store x (count + more)
++  if isOwnerChecked && isOfOneStack count then checkOwner x
++  if isOfOneStack count then store x (count + more) else if count != lasting.toUInt32 then keepShared x more
+ 
+ @[inline, export lean_inc_n]
+ def keepValueMany (x : Address) (more : Address) : BaseIO Unit := do
+@@ -286,6 +365,9 @@ While an object waits for its fields to be marked, its count is a link to the ne
+ count and no address is that large once shifted. -/
+ 
+ @[inline] def linkBit : Address := 0x80000000
++/-! Counts of what several stacks have: so many owners that they never all go, and from where on that is so. -/
++@[inline] def forEver : Address := 0x8000000
++@[inline] def neverGone : Address := (0 : Address) - (forEver >>> 1)
+ @[inline] def linkTo (x : Address) : Address := linkBit ||| x >>> 3
+ @[inline] def linked (link : Address) : Address := link <<< 3
+ 
+@@ -311,10 +393,53 @@ partial def markAll (waiting : Address) : BaseIO Unit := do
+ @[export lean_mark_persistent]
+ def markLasting (x : Address) : BaseIO Unit := do
+   if isSmall x then return
+-  if (← load x) == lasting.toUInt32 then return
++  let count ← load x
++  if count == lasting.toUInt32 then return
++  if !isOfOneStack count then
++    -- others may count it at this moment: so many owners more never go
++    if count > neverGone then discard <| takeShared x forEver
++    return
+   store x (linkTo 0)
+   markAll x
+ 
++/-! ## Objects of several stacks -/
++
++/-- Notes the fields that are still of this stack alone, as pairs of an object and the next pair. -/
++partial def markFieldsForOthers (field stop waiting : Address) : BaseIO Address := do
++  if field == stop then return waiting
++  let x ← load field
++  let next := field.past wordBytes
++  if isSmall x || x == 0 then markFieldsForOthers next stop waiting else
++  let count ← load x
++  if !isOfOneStack count then markFieldsForOthers next stop waiting else
++  checkOwner x
++  store x (0 - count)
++  if (← fieldCount x (← tagOf x)) == 0 then markFieldsForOthers next stop waiting else
++  let pair ← takeSmall 8
++  store pair x
++  store (pair.past wordBytes) waiting
++  markFieldsForOthers next stop pair
++
++partial def markAllForOthers (waiting : Address) : BaseIO Unit := do
++  if waiting == 0 then return
++  let (x, next) := (← load waiting, ← load (waiting.past wordBytes))
++  putInto (← smallList 8) waiting
++  let tag ← tagOf x
++  let start := x + fieldsStart tag
++  markAllForOthers (← markFieldsForOthers start (start + word (← fieldCount x tag)) next)
++
++/-- Makes a value one that several stacks may have, with all that can be reached from it: before another stack can see it. -/
++@[export lean_mark_mt]
++def markForOthers (x : Address) : BaseIO Unit := do
++  if isSmall x then return
++  let count ← load x
++  unless isOfOneStack count do return
++  checkOwner x
++  store x (0 - count)
++  let tag ← tagOf x
++  let start := x + fieldsStart tag
++  markAllForOthers (← markFieldsForOthers start (start + word (← fieldCount x tag)) 0)
++
+ /-! ## Constructors -/
+ 
+ /-- What is no pointer takes a multiple of 8 bytes as in Lean's module files, and is zero where nothing is written: so
+@@ -435,7 +560,7 @@ partial def dropEach (field stop : Address) : BaseIO Unit := do
+ arguments than it takes, the rest is kept aside and goes to its result. What stands for a proof or a type is applied too, and stays what it is. -/
+ @[export lean_apply]
+ partial def apply (closure count : Address) : BaseIO Address := do
+-  let arguments := argumentsAt.toUInt32
++  let arguments ← own argumentsAt
+   if isSmall closure then
+     dropEach arguments (arguments + word count)
+     return closure
+@@ -450,7 +575,7 @@ partial def apply (closure count : Address) : BaseIO Address := do
+     return longer
+   let function ← load (closure.past functionAt)
+   let start := arguments - word fixed
+-  if start < sharedEnd.toUInt32 then trap else
++  if start < (← own sharedEnd) then trap else
+   if count == wanted then
+     takeFixed closure fixed start
+     callAt start function
+@@ -466,13 +591,13 @@ partial def apply (closure count : Address) : BaseIO Address := do
+ 
+ /-- Calls a closure with one value. -/
+ def applyOne (closure value : Address) : BaseIO Address := do
+-  store argumentsAt.toUInt32 value
++  store (← own argumentsAt) value
+   apply closure 1
+ 
+ /-- Calls a closure with two values. -/
+ def applyTwo (closure first second : Address) : BaseIO Address := do
+-  store argumentsAt.toUInt32 first
+-  store (argumentsAt.toUInt32.past wordBytes) second
++  store (← own argumentsAt) first
++  store (← own (argumentsAt + wordBytes)) second
+   apply closure 2
+ 
+ /-- Runs an action; its argument is the world, which does not exist. -/
+diff --git a/wean/Runtime/Nat.lean b/wean/Runtime/Nat.lean
+index 2fd467eeb..4df57e255 100644
+--- a/wean/Runtime/Nat.lean
++++ b/wean/Runtime/Nat.lean
+@@ -35,8 +35,8 @@ def anyOfLong (value : UInt64) : BaseIO Address := do
+   if value < smallLimit.toUInt64 then return small value.toUInt32 else anyOfLong value
+ 
+ /-! A small number is a row of one limb in one of these two places. -/
+-@[inline] def firstPlace : Address := sharedAt.toUInt32
+-@[inline] def secondPlace : Address := firstPlace + 4
++@[inline] def firstPlace : BaseIO Address := ownWord 0
++@[inline] def secondPlace : BaseIO Address := ownWord 1
+ 
+ @[inline] def rowOf (x place : Address) : BaseIO Address := do
+   if isSmall x then
+@@ -51,7 +51,7 @@ def anyOfLong (value : UInt64) : BaseIO Address := do
+ @[inline] def bothSmall (a b : Address) : Bool := a &&& b &&& 1 != 0
+ 
+ @[noinline] def natCompare (a b : Address) : BaseIO Address := do
+-  compareLimbs (← rowOf a firstPlace) (← rowLength a) (← rowOf b secondPlace) (← rowLength b)
++  compareLimbs (← rowOf a (← firstPlace)) (← rowLength a) (← rowOf b (← secondPlace)) (← rowLength b)
+ 
+ @[inline, export lean_nat_dec_eq]
+ def natEqual (a b : Address) : BaseIO Bool := do
+@@ -70,7 +70,7 @@ def natAtMost (a b : Address) : BaseIO Bool := do
+ 
+ @[noinline] def bigAdd (a b : Address) : BaseIO Address := do
+   let (n, m) := (← rowLength a, ← rowLength b)
+-  let (first, second) := (← rowOf a firstPlace, ← rowOf b secondPlace)
++  let (first, second) := (← rowOf a (← firstPlace), ← rowOf b (← secondPlace))
+   if n < m then natOf (← addLimbs second m first n) else natOf (← addLimbs first n second m)
+ 
+ @[inline, export lean_nat_add]
+@@ -79,7 +79,7 @@ def natAdd (a b : Address) : BaseIO Address :=
+ 
+ @[noinline] def bigSubtract (a b : Address) : BaseIO Address := do
+   if (← natCompare a b) != 2 then return nothing
+-  natOf (← subtractLimbs (← rowOf a firstPlace) (← rowLength a) (← rowOf b secondPlace) (← rowLength b))
++  natOf (← subtractLimbs (← rowOf a (← firstPlace)) (← rowLength a) (← rowOf b (← secondPlace)) (← rowLength b))
+ 
+ @[inline, export lean_nat_sub]
+ def natSubtract (a b : Address) : BaseIO Address := do
+@@ -91,7 +91,7 @@ def natPredecessor (a : Address) : BaseIO Address := natSubtract a (small 1)
+ @[export lean_nat_mul]
+ def natMultiply (a b : Address) : BaseIO Address := do
+   if bothSmall a b then natOfLong ((smallValue a).toUInt64 * (smallValue b).toUInt64) else
+-  natOf (← multiplyLimbs (← rowOf a firstPlace) (← rowLength a) (← rowOf b secondPlace) (← rowLength b))
++  natOf (← multiplyLimbs (← rowOf a (← firstPlace)) (← rowLength a) (← rowOf b (← secondPlace)) (← rowLength b))
+ 
+ /-- Division by zero gives zero, and its remainder is the number itself. -/
+ def natDivision (a b : Address) (wantsRemainder : Bool) : BaseIO Address := do
+@@ -103,7 +103,7 @@ def natDivision (a b : Address) (wantsRemainder : Bool) : BaseIO Address := do
+     if !wantsRemainder then return nothing
+     keepValue a
+     return a
+-  natOf (← divideLimbs (← rowOf a firstPlace) (← rowLength a) (← rowOf b secondPlace) (← rowLength b) wantsRemainder)
++  natOf (← divideLimbs (← rowOf a (← firstPlace)) (← rowLength a) (← rowOf b (← secondPlace)) (← rowLength b) wantsRemainder)
+ 
+ @[export lean_nat_div]
+ def natDivide (a b : Address) : BaseIO Address :=
+@@ -150,7 +150,7 @@ def natBits (operation : BitOperation) (a b : Address) : BaseIO Address := do
+   let (n, m) := (← rowLength a, ← rowLength b)
+   let count := if n < m then m else n
+   let result ← newBig count
+-  bitsFrom operation (← rowOf a firstPlace) n (← rowOf b secondPlace) m (limbsOf result) count
++  bitsFrom operation (← rowOf a (← firstPlace)) n (← rowOf b (← secondPlace)) m (limbsOf result) count
+   natOf result
+ 
+ @[export lean_nat_land]
+@@ -170,7 +170,7 @@ def natShiftUp (a by_ : Address) : BaseIO Address := do
+   let count ← rowLength a
+   let result ← newBig (limbs + count + 1)
+   fill (limbsOf result) 0 (word limbs)
+-  shiftUpFrom (← rowOf a firstPlace) count bits.toUInt64 (limbsOf result + word limbs) 0 0
++  shiftUpFrom (← rowOf a (← firstPlace)) count bits.toUInt64 (limbsOf result + word limbs) 0 0
+   natOf result
+ 
+ @[export lean_nat_shiftr]
+@@ -189,7 +189,7 @@ def natShiftDown (a by_ : Address) : BaseIO Address := do
+ def natLog2 (a : Address) : BaseIO Address := do
+   let count ← rowLength a
+   if count == 0 then return nothing
+-  let top ← load ((← rowOf a firstPlace) + word (count - 1))
++  let top ← load ((← rowOf a (← firstPlace)) + word (count - 1))
+   natOfWord (count * 32 - 1 - leadingZeros top)
+ 
+ /-- `result * base ^ exponent`; takes `base` and `result`. -/
+diff --git a/wean/Runtime/Process.lean b/wean/Runtime/Process.lean
+index ae03c784b..c6718e313 100644
+--- a/wean/Runtime/Process.lean
++++ b/wean/Runtime/Process.lean
+@@ -41,8 +41,8 @@ def Side.opened (side : Side) : IO Side := do
+   if side.mode matches .inherit then return side
+   if side.mode matches .null then
+     return { side with theirs := ← openFile "/dev/null" (if side.direction matches .reading then .read else .write) }
+-  finished (← C.pipe rowAt)
+-  let (readEnd, writeEnd) := (← load rowAt, ← load (rowAt + 4))
++  finished (← C.pipe (← rowAt))
++  let (readEnd, writeEnd) := (← load (← rowAt), ← load ((← rowAt) + 4))
+   let side := match side.direction with
+     | .reading => { side with theirs := readEnd, ours := writeEnd }
+     | .writing => { side with theirs := writeEnd, ours := readEnd }
+@@ -126,9 +126,9 @@ def exitCode (status : Address) : UInt32 :=
+   if signal == 0 then ((status >>> 8) &&& 0xff) else 128 + signal
+ 
+ def endOf (child : Address) : IO (Option UInt32) := do
+-  let process ← C.waitpid (← load (processPlace child)).toUInt64 rowAt waitAtOnce
++  let process ← C.waitpid (← load (processPlace child)).toUInt64 (← rowAt) waitAtOnce
+   finished process
+-  if process == 0 then return none else return some (exitCode (← load rowAt))
++  if process == 0 then return none else return some (exitCode (← load (← rowAt)))
+ 
+ @[export lean_io_process_child_try_wait]
+ def tryWait (_config child : Address) : IO (Option UInt32) := endOf child
+diff --git a/wean/Runtime/Profile.lean b/wean/Runtime/Profile.lean
+index 1d73fd57a..6758f764f 100644
+--- a/wean/Runtime/Profile.lean
++++ b/wean/Runtime/Profile.lean
+@@ -22,7 +22,7 @@ structure Measure where
+ 
+ def Measure.start (options : @& Options) : BaseIO Measure := do
+   if !profiler.get options then return { place := 0, before := 0 }
+-  let before ← load measuredAt
++  let before ← load (← measuredAt)
+   let place ← uncounted fun _ => allocate (fieldsAt.toUInt32 + 8) 0 Tag.bigNumber.code.toUInt32
+   store64 (place.past fieldsAt) 0
+   measure (place.past fieldsAt)
+diff --git a/wean/Runtime/Region.lean b/wean/Runtime/Region.lean
+index 5a5bac415..7568aabac 100644
+--- a/wean/Runtime/Region.lean
++++ b/wean/Runtime/Region.lean
+@@ -44,8 +44,8 @@ def placeOf (own holder regions : Address) (pointer : UInt64) : BaseIO Address :
+ /-- Room for an object that lasts, right after the one made before, in what is taken for the whole region. Its header
+ says how large it is where it can, as for every constructor. -/
+ @[inline] def newLasting (bytes other tag : Address) : BaseIO Address := do
+-  let x ← load regionEndAt
+-  store regionEndAt (x + aligned bytes)
++  let x ← load (← regionEndAt)
++  store (← regionEndAt) (x + aligned bytes)
+   store x lasting.toUInt32
+   store (x.past sizeAt) (header (headerBytes bytes) other tag)
+   return x
+@@ -86,7 +86,7 @@ partial def takeValues (own holder regions source place stop : Address) : BaseIO
+ def takeObject (own holder regions source : Address) : BaseIO Address := do
+   let tag ← tagOf source
+   let other ← otherOf source
+-  let ends (bytes : Address) : BaseIO Unit := store rowAt (aligned bytes)
++  let ends (bytes : Address) : BaseIO Unit := do store (← rowAt) (aligned bytes)
+   if tag < Tag.closure.code.toUInt32 then
+     let bytes ← saidBytes source
+     let scalars := (source + longWord other).past fieldsAt
+@@ -155,7 +155,7 @@ partial def takeObjects (own map holder regions file offset stop : Address) : Ba
+   let x ← takeObject own holder regions (file + offset)
+   store (placeRow own offset) x
+   noteObject .here map 0 x offset
+-  takeObjects own map holder regions file (offset + (← load rowAt)) stop
++  takeObjects own map holder regions file (offset + (← load (← rowAt))) stop
+ 
+ /-! ## Reading -/
+ 
+@@ -254,10 +254,10 @@ def takeRegion (name : String) (regions : Address) (goes : Room := .heap) : IO (
+     | .heap => extend room
+     | .after start => pure start
+   store (map.past mapStartAt) start
+-  store regionEndAt start
++  store (← regionEndAt) start
+   takeObjects own map holder regions file form.objectsAt.toUInt32 stop
+   let root ← valueOf own holder regions (← load64 (file.past form.rootAt))
+-  let end_ ← load regionEndAt
++  let end_ ← load (← regionEndAt)
+   store (map.past mapStopAt) end_
+   if goes matches .heap then giveBack end_ (start + room)
+   release own
+diff --git a/wean/Runtime/Sharing.lean b/wean/Runtime/Sharing.lean
+index e5f3fd0d7..55d90ad67 100644
+--- a/wean/Runtime/Sharing.lean
++++ b/wean/Runtime/Sharing.lean
+@@ -233,9 +233,9 @@ def madeOf (factory state x : Address) : BaseIO Address := do
+ def addMade (factory state x made : Address) : BaseIO Unit := do
+   let step ← TableStep.addMade.function factory
+   changeTable state madeTable fun table => do
+-    store (argumentsAt.toUInt32.past (2 * wordBytes)) made
+-    store (argumentsAt.toUInt32.past wordBytes) x
+-    store argumentsAt.toUInt32 table
++    store (← own (argumentsAt + 2 * wordBytes)) made
++    store (← own (argumentsAt + wordBytes)) x
++    store (← own argumentsAt) table
+     apply step 3
+ 
+ /-- Remembers the object that stands for `x`, which is `made` if nothing equal was there before. Takes `made`. -/
+diff --git a/wean/Runtime/System.lean b/wean/Runtime/System.lean
+index 063901d1b..af08cdd31 100644
+--- a/wean/Runtime/System.lean
++++ b/wean/Runtime/System.lean
+@@ -21,7 +21,7 @@ abbrev Wide := UInt64
+ @[extern wasm "wean.environment"] opaque environmentPlace : BaseIO Wide
+ @[extern wasm "wean.system"] opaque systemKind : BaseIO Address
+ /-- Goes on with the stack of this number, which begins with `worker` if it is the next new one. -/
+-@[extern wasm "wean.switch"] opaque hostSwitch (number : Wide) : BaseIO Unit
++@[extern wasm "wean.begin"] opaque hostBegin (own : Wide) : BaseIO Unit
+ /-- Brings the code that begins there in the file into the program, for its data to lie at `data`. -/
+ @[extern wasm "wean.load"] opaque hostLoad (path : Address) (codeBegins data : Wide) : BaseIO Wide
+ /-- What `hostLoad` gives, in the order in which the host counts it. -/
+diff --git a/wean/Runtime/Task.lean b/wean/Runtime/Task.lean
+index 9b90dca04..8297aa865 100644
+--- a/wean/Runtime/Task.lean
++++ b/wean/Runtime/Task.lean
+@@ -13,6 +13,9 @@ open Backend.Layout
+ /-- What a thunk computes, and what waits for a task. -/
+ @[inline] def later (x : Address) : Address := held x + wordBytes.toUInt32
+ 
++/-- Waits until something changes after the change number `seen`; the program ends if nothing can. -/
++@[extern "wean_wait_for_change"] opaque waitForChange (seen : Address) : BaseIO Unit
++
+ def newHolder (tag : Tag) (value : Address) : BaseIO Address := do
+   let x ← allocate (fieldsAt.toUInt32 + word 2) 0 tag.code.toUInt32
+   store (held x) value
+@@ -22,21 +25,63 @@ def newHolder (tag : Tag) (value : Address) : BaseIO Address := do
+ /-! ## References -/
+ 
+ @[export lean_st_mk_ref] def newReference (value : Address) : BaseIO Address := newHolder .reference value
+-@[export lean_st_ref_get] def referenceGet (x : Address) : BaseIO Address := loadKept (held x)
++/-- Whether a holder may be used by several stacks: one that lasts may too. Then nobody may see in it what one stack alone has. -/
++@[inline] def isOfOthers (x : Address) : BaseIO Bool := return !isOfOneStack (← load x)
++
++/-- So long who finds a reference empty sleeps before it looks again: whoever took the value is about to put one back. -/
++def shortPause : UInt64 := 20000
++
++/-- Takes the value out of a reference of several stacks, as soon as there is one. -/
++partial def takeFromAll (place : Address) : BaseIO Address := do
++  let value ← exchange place 0
++  if value != 0 then return value
++  discard <| waitAt place 0 shortPause
++  takeFromAll place
++
++/-- Puts a value where several stacks look; what another put there meanwhile goes. -/
++@[inline] def putForAll (place value : Address) : BaseIO Unit := do
++  let before ← exchange place value
++  if before != 0 then dropValue before
++
++/-- One can only count a value's owners while one is an owner: so it is taken out for that moment. -/
++def getFromAll (place : Address) : BaseIO Address := do
++  let value ← takeFromAll place
++  keepValue value
++  putForAll place value
++  return value
++
++@[export lean_st_ref_get]
++def referenceGet (x : Address) : BaseIO Address := do
++  if ← isOfOthers x then getFromAll (held x) else loadKept (held x)
+ 
+ @[export lean_st_ref_swap]
+ def referenceSwap (x value : Address) : BaseIO Address := do
++  if ← isOfOthers x then
++    markForOthers value
++    let before ← takeFromAll (held x)
++    putForAll (held x) value
++    return before
+   let before ← load (held x)
+   store (held x) value
+   return before
+ 
+ /-- Leaves the reference empty until it is set again. -/
+-@[export lean_st_ref_take] def referenceTake (x : Address) : BaseIO Address := referenceSwap x 0
++@[export lean_st_ref_take]
++def referenceTake (x : Address) : BaseIO Address := do
++  if ← isOfOthers x then return ← takeFromAll (held x)
++  let before ← load (held x)
++  store (held x) 0
++  return before
+ 
+ @[export lean_st_ref_set]
+ def referenceSet (x value : Address) : BaseIO Unit := do
+-  let before ← referenceSwap x value
+-  if before != 0 then dropValue before
++  if ← isOfOthers x then
++    markForOthers value
++    putForAll (held x) value
++  else
++    let before ← load (held x)
++    store (held x) value
++    if before != 0 then dropValue before
+ 
+ @[export lean_st_ref_ptr_eq]
+ def isSameReference (a b : Address) : Bool := a == b
+@@ -51,18 +96,26 @@ def newThunk (closure : Address) : BaseIO Address := do
+   store (later x) closure
+   return x
+ 
++/-- Whoever takes the function computes the value, and the others wait for it. -/
+ @[export lean_thunk_get_own]
+-def thunkGet (x : Address) : BaseIO Address := do
+-  if (← load (held x)) == 0 then
+-    let closure ← load (later x)
+-    if closure == 0 then stopWith "a thunk needs its own value"
+-    store (later x) 0
+-    store (held x) (← applyOne closure nothing)
++partial def thunkGet (x : Address) : BaseIO Address := do
++  if (← loadShared (held x)) != 0 then return ← loadKept (held x)
++  let isOfOthers ← isOfOthers x
++  let seen ← loadShared changedAt
++  let closure ← exchange (later x) 0
++  if closure == 0 then
++    if !isOfOthers then stopWith "a thunk needs its own value"
++    if (← loadShared (held x)) == 0 then waitForChange seen
++    return ← thunkGet x
++  let value ← applyOne closure nothing
++  if isOfOthers then markForOthers value
++  storeShared (held x) value
++  if isOfOthers then tellChange
+   loadKept (held x)
+ 
+ /-! ## Tasks
+ 
+-One runs at a time. A task waits in the queue, the oldest first, until somebody needs a value that is not there. A task that
++Several run at once, each on a stack of its own (host/host.c). A task waits in the queue, the oldest first, until somebody needs a value that is not there. A task that
+ waits for something outside, a process it began or a point in time, lets others begin, but not more than Lean has threads
+ for (`lean/src/runtime/object.cpp`): so many as the machine has processors or the variable `LEAN_NUM_THREADS` says. One that
+ waits for another task is not counted meanwhile, and those of a priority above all others have threads of their own. What
+@@ -98,6 +151,7 @@ def isPure (use : Address) : Bool := use == Use.map.code || use == Use.bind.code
+ /-- Whether its function has still to begin. What a promise holds has none, so it counts as running. -/
+ @[inline] def isWaitingAt (task : Address) : Address := held task + word 5
+ 
++/-- One without a value may at once be of several stacks; one that is made with its value is of the one that made it. -/
+ def newTask (value : Address) : BaseIO Address := do
+   let x ← allocate (fieldsAt.toUInt32 + word 6) 0 Tag.task.code.toUInt32
+   store (held x) value
+@@ -105,14 +159,13 @@ def newTask (value : Address) : BaseIO Address := do
+   store (source x) 0
+   store (isCanceledAt x) 0
+   store (isWaitingAt x) 0
+-  let made ← load tasksMadeAt
+-  store (agePlace x) made
+-  store tasksMadeAt (made + 1)
++  store (agePlace x) (← addShared tasksMadeAt 1)
++  if value == 0 then store x lastShared
+   return x
+ 
+ @[export lean_task_pure] def taskOf (value : Address) : BaseIO Address := newTask value
+ 
+-@[inline] def hasValue (task : Address) : BaseIO Bool := return (← load (held task)) != 0
++@[inline] def hasValue (task : Address) : BaseIO Bool := return (← loadShared (held task)) != 0
+ 
+ /-- When the use of a value runs that is there. -/
+ inductive Turn where
+@@ -153,6 +206,8 @@ def newUse (use : Use) (function target : Address) (turn : Turn) : BaseIO Addres
+ 
+ def ageOf (use : Address) : BaseIO Address := do load (agePlace (← targetOf use))
+ 
++/-! The queue, what waits for a task's value, and the counts of stacks are changed under the lock at `schedulingAt` only. -/
++
+ /-- Puts a use into the queue, which begins at `queueAt` with the oldest target. -/
+ partial def enqueue (use : Address) : BaseIO Unit := do
+   before (← ageOf use) queueAt
+@@ -196,51 +251,97 @@ def waitFor (task use : Address) : BaseIO Unit := do
+   store (later task) use
+ 
+ /-- What a program sets for the task that runs: its streams. A new one begins with none. Its work is not the work of
+-who waits for it: its heartbeats begin at 0, unless it runs `atOnce`, as a part of the one that calls it. -/
++who waits for it: its heartbeats, the kernel's too, begin at 0, unless it runs `atOnce`, as a part of the one that calls it. -/
+ def withOwnState (task : Address) (atOnce : Bool) (act : BaseIO Address) : BaseIO Address := do
+-  let before ← load currentAt
+-  let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
+-  let heartbeats ← load64 heartbeatsAt.toUInt32
+-  let measured ← load measuredAt
++  let before ← load (← currentAt)
++  let (input, output, errors) := (← load (← streamsAt), ← load ((← streamsAt) + word 1), ← load ((← streamsAt) + word 2))
++  let (heartbeats, kernelSteps) := (← load64 (← own heartbeatsAt), ← load64 (← own kernelStepsAt))
++  let measured ← load (← measuredAt)
+   measure 0
+   setState task 0 0 0
+-  unless atOnce do store64 heartbeatsAt.toUInt32 0
++  unless atOnce do setWork 0 0
+   let result ← act
+   measure measured
+-  unless atOnce do store64 heartbeatsAt.toUInt32 heartbeats
+-  for stream in [← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2)] do
++  unless atOnce do setWork heartbeats kernelSteps
++  for stream in [← load (← streamsAt), ← load ((← streamsAt) + word 1), ← load ((← streamsAt) + word 2)] do
+     if stream != 0 then drop stream
+   setState before input output errors
+   return result
+ where
++  setWork (heartbeats kernelSteps : UInt64) : BaseIO Unit := do
++    store64 (← own heartbeatsAt) heartbeats
++    store64 (← own kernelStepsAt) kernelSteps
+   setState (task input output errors : Address) : BaseIO Unit := do
+-    store currentAt task
+-    store streamsAt input
+-    store (streamsAt + word 1) output
+-    store (streamsAt + word 2) errors
++    store (← currentAt) task
++    store (← streamsAt) input
++    store ((← streamsAt) + word 1) output
++    store ((← streamsAt) + word 2) errors
++
++/-- Whether the queue has something that may begin. -/
++partial def hasWork : BaseIO Bool := do
++  let first ← load queueAt
++  if isEnd first then return false
++  return (← load busyAt) < (← mostBusy) || (← hasUnlimited first)
++where
++  hasUnlimited (use : Address) : BaseIO Bool := do
++    if isEnd use then return false
++    pure (← hasTurn use .unlimited) <||> do hasUnlimited (← load (nextPlace use))
++
++/-- A new stack for what may begin, if there is none without work. It counts as one without until it has looked for some. -/
++def callForWork : BaseIO Unit := do
++  if (← load idleAt) == 0 && (← hasWork) then
++    let own ← extend ownRoom.toUInt32
++    fill own 0 ownRoom.toUInt32
++    store idleAt 1
++    store stacksAt ((← load stacksAt) + 1)
++    store (own.past stackNumberAt) (← load stacksAt)
++    hostBegin own.toUInt64
++
++/-- Lets uses run that have their value, and gives the lock back. -/
++def giveLockWithWork : BaseIO Unit := do
++  callForWork
++  giveLockChanged
+ 
+ mutual
+ 
+-/-- Gives a task its value, which it takes. -/
++/-- Gives a task its value, which it takes; one that has a value keeps it. -/
+ partial def giveValue (task value : Address) : BaseIO Unit := do
++  markForOthers value
++  takeLock schedulingAt
++  if (← load (held task)) != 0 then
++    giveLock schedulingAt
++    return ← dropValue value
+   let uses ← load (later task)
+-  store (held task) value
+-  store givenAt ((← load givenAt) + 1)
+   store (later task) 0
+-  if uses != 0 then wake uses value (← load (isCanceledAt task))
++  storeShared (held task) value
++  store givenAt ((← load givenAt) + 1)
++  let atOnce ← if uses == 0 then pure 0 else wake uses value (← load (isCanceledAt task)) 0
++  giveLockWithWork
++  runEach atOnce
+ 
+-/-- What waited for a value can run now. -/
+-partial def wake (use value canceled : Address) : BaseIO Unit := do
+-  if isSmall use then return
++/-- What waited for a value can run now: it goes into the queue, or before `atOnce`. Under the lock. -/
++partial def wake (use value canceled atOnce : Address) : BaseIO Address := do
++  if isEnd use then return atOnce
+   let next ← load (nextPlace use)
+-  store (nextPlace use) nothing
+   let target ← targetOf use
+   store (source target) 0
+   if canceled != 0 then store (isCanceledAt target) canceled
+   keepValue value
+   store (valuePlace use) value
+-  if ← hasTurn use .atOnce then runUse use else enqueue use
+-  wake next value canceled
++  if ← hasTurn use .atOnce then
++    store (nextPlace use) atOnce
++    wake next value canceled use
++  else
++    store (nextPlace use) nothing
++    enqueue use
++    wake next value canceled atOnce
++
++partial def runEach (use : Address) : BaseIO Unit := do
++  if use == 0 then return
++  let next ← load (nextPlace use)
++  store (nextPlace use) nothing
++  runUse use
++  runEach next
+ 
+ /-- Makes the value of a use's target; takes the use. -/
+ partial def runUse (use : Address) : BaseIO Unit := do
+@@ -248,7 +349,7 @@ partial def runUse (use : Address) : BaseIO Unit := do
+   let kind ← tagOf use
+   let atOnce ← hasTurn use .atOnce
+   release use
+-  if isPure kind && (← isExclusive target) && (← load (later target)) == 0 then
++  if isPure kind && (← loadShared target) == lastShared && (← load (later target)) == 0 then
+     drop function
+     dropValue value
+     drop target
+@@ -267,11 +368,20 @@ where
+ 
+ /-- Lets a use have the value of a task, now or once it is there; takes both. -/
+ partial def follow (task use : Address) : BaseIO Unit := do
++  takeLock schedulingAt
+   let value ← load (held task)
+-  if value == 0 then waitFor task use else
++  if value == 0 then
++    waitFor task use
++    giveLock schedulingAt
++  else
+     keepValue value
+     store (valuePlace use) value
+-    if ← hasTurn use .atOnce then runUse use else enqueue use
++    if ← hasTurn use .atOnce then
++      giveLock schedulingAt
++      runUse use
++    else
++      enqueue use
++      giveLockWithWork
+   drop task
+ 
+ end
+@@ -280,138 +390,65 @@ end
+ def giveUp (promise : Address) : BaseIO Unit := do
+   let task ← load (promise.past fieldsAt)
+   release promise
+-  if !(← hasValue task) then giveValue task nothing
++  giveValue task nothing
+   drop task
+ 
+ /-! ## Stacks
+ 
+-Who waits keeps its stack and leaves the turn to another (host/host.c). A stack waits until a word of the memory has
+-another value than one it knows; those without a task are workers, which wait at the queue until something in it may begin. -/
+-
+-/-! What is known of a stack: its number, the one made before it, the word it waits for with the value that this has as
+-long as it waits, and then what the runtime keeps for the stack that runs. -/
+-@[inline] def stackBefore (stack : Address) : Address := stack + word 1
+-@[inline] def awaitedPlace (stack : Address) : Address := stack + word 2
+-@[inline] def awaitedValue (stack : Address) : Address := stack + word 3
+-@[inline] def ownPlace (stack : Address) : Address := stack + word 4
+-def ownWords : List Address :=
+-  [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUInt32,
+-   heartbeatsAt.toUInt32 + word 1, measuredAt, isBusyAt]
+-
+-/-- Enters a stack, for which nothing is kept so far. -/
+-def newStack : BaseIO Address := do
+-  let before ← load stacksAt
+-  let stack ← extend (word (4 + ownWords.length.toUInt32))
+-  let made ← if before == 0 then pure 0 else do pure ((← load before) + 1)
+-  store stack made
+-  store (stackBefore stack) before
+-  clear (ownPlace stack) ownWords
+-  store stacksAt stack
+-  return stack
+-where
+-  clear (place : Address) : List Address → BaseIO Unit
+-    | [] => pure ()
+-    | _ :: rest => do store place 0; clear (place + word 1) rest
+-
+-def stackNow : BaseIO Address := do
+-  let known ← load stackAt
+-  if known != 0 then return known
+-  let first ← newStack
+-  store stackAt first
+-  return first
+-
+-/-- Goes on with another stack until somebody goes on with this one. -/
+-def goOnWith (next : Address) : BaseIO Unit := do
+-  let stack ← stackNow
+-  chargeMeasure
+-  put stack ownWords 0
+-  take next ownWords 0
+-  goOnMeasuring
+-  store stackAt next
+-  hostSwitch (← load next).toUInt64
+-where
+-  put (stack : Address) : List Address → Address → BaseIO Unit
+-    | [], _ => pure ()
+-    | place :: rest, index => do store (ownPlace stack + word index) (← load place); put stack rest (index + 1)
+-  take (stack : Address) : List Address → Address → BaseIO Unit
+-    | [], _ => pure ()
+-    | place :: rest, index => do store place (← load (ownPlace stack + word index)); take stack rest (index + 1)
+-
+-/-- Puts an action into the queue that comes from outside; takes it. -/
+-def enqueueAction (action : Address) : BaseIO Unit := do enqueue (← newUse .run action (← newTask 0) .unlimited)
+-
+-/-- Whether the queue has something that may begin. -/
+-partial def hasWork : BaseIO Bool := do
+-  let first ← load queueAt
+-  if isEnd first then return false
+-  return (← load busyAt) < (← mostBusy) || (← hasUnlimited first)
+-where
+-  hasUnlimited (use : Address) : BaseIO Bool := do
+-    if isEnd use then return false
+-    pure (← hasTurn use .unlimited) <||> do hasUnlimited (← load (nextPlace use))
+-
+-/-- Another stack that can go on, with a new worker if nobody else takes what may begin; zero if there is none. -/
+-partial def another : BaseIO Address := do
+-  let hasWork ← hasWork
+-  let ready ← readyFrom hasWork (← stackNow) (← load stacksAt)
+-  if ready != 0 || !hasWork then return ready
+-  newStack
+-where
+-  readyFrom (hasWork : Bool) (self stack : Address) : BaseIO Address := do
+-    if stack == 0 then return 0
+-    if stack != self then
+-      let place ← load (awaitedPlace stack)
+-      let canGoOn ← if place == queueAt then pure hasWork else pure ((← load place) != (← load (awaitedValue stack)))
+-      if canGoOn then return stack
+-    readyFrom hasWork self (← load (stackBefore stack))
+-
+-/-- Finds out what has come from outside so far. -/
+-def lookOutside : BaseIO Unit := look false enqueueAction
+-
+-/-- Leaves the turn to another stack that can go on; if there is none, waits for something from outside. Gives whether
+-there was either. What has come so far has been looked at, and is not what this stack waits for. -/
+-def leaveTurn (place value : Address) : BaseIO Bool := do
+-  let stack ← stackNow
+-  store (awaitedPlace stack) place
+-  store (awaitedValue stack) value
+-  let next ← another
+-  if next != 0 then
+-    goOnWith next
+-    return true
+-  if (← load eventsAt) == 0 then return false
+-  look true enqueueAction
+-  return true
++Who waits keeps its stack, on a thread of its own that sleeps meanwhile. -/
+ 
+-/-- Leaves the turn once to each who can go on. -/
+-def letOthers : BaseIO Bool := do
+-  lookOutside
+-  -- its own number and one more is a word that never has the value
+-  let stack ← stackNow
+-  leaveTurn stack ((← load stack) + 1)
++/-- Puts an action into the queue that comes from outside; takes it. Under the lock. -/
++def enqueueAction (action : Address) : BaseIO Unit := do
++  markForOthers action
++  enqueue (← newUse .run action (← newTask 0) .unlimited)
+ 
+ /-- Nobody else can go on, so what is waited for would never come. -/
+ def deadlock : BaseIO Unit := do
+   complain "deadlock: the program waits for a value that nobody will give"
+   discard trap
+ 
+-/-- Whether there was a promise that nobody can keep. -/
+-def giveUpAbandoned : BaseIO Bool := do
+-  let promise ← load abandonedAt.toUInt32
+-  if promise == 0 then return false
+-  store abandonedAt.toUInt32 (← load promise)
++/-- Sleeps until something changes after the change number `seen`. One of those who wait asks what comes from outside, if anything may.
++When all wait and nothing can come, the program is at its end, or stopped for good. -/
++partial def sleepUntilChange (seen : Address) : BaseIO Unit := do
++  takeLock schedulingAt
++  if (← load changedAt) != seen then return ← giveLock schedulingAt
++  if (← load eventsAt) != 0 && (← load looksAt) == 0 then
++    store looksAt 1
++    let some_ ← look enqueueAction
++    store looksAt 0
++    return ← if some_ then giveLockWithWork else giveLock schedulingAt
++  let waiting := (← load waitingAt) + 1
++  store waitingAt waiting
++  if waiting == (← load stacksAt) + 1 then
++    if (← load endsAt) == 0 then deadlock
++    store endedAt 1
++    return ← giveLockChanged
++  giveLock schedulingAt
++  stay
++where
++  /-- A change may wake one who has seen it already: that one is counted, and must not look again. -/
++  stay : BaseIO Unit := do
++    discard <| waitAt changedAt seen forever
++    if (← loadShared changedAt) == seen then stay
++
++/-- Gives up the promises that this stack was the last to have. -/
++partial def giveUpAbandoned : BaseIO Unit := do
++  let place ← own abandonedAt
++  let promise ← load place
++  if promise == 0 then return
++  store place (← load promise)
+   giveUp promise
+-  return true
++  giveUpAbandoned
+ 
+-/-- Lets others go on, of whom one may give the word at `place` another value than `value`. -/
+-def waitOnce (place value : Address) : BaseIO Unit := do
+-  unless ← giveUpAbandoned <||> leaveTurn place value do deadlock
++@[export wean_wait_for_change] def waitUntilChange (seen : Address) : BaseIO Unit := do
++  giveUpAbandoned
++  sleepUntilChange seen
+ 
+ /-- Waits until the word at `place` is no longer `value`. -/
+ partial def waitWhile (place value : Address) : BaseIO Unit := do
+-  if (← load place) != value then return
+-  lookOutside
+-  if (← load place) != value then return
+-  waitOnce place value
++  let seen ← loadShared changedAt
++  if (← loadShared place) != value then return
++  waitForChange seen
+   waitWhile place value
+ 
+ /-- Waits for an event that is entered, and takes it out. -/
+@@ -433,56 +470,77 @@ def sleep (milliseconds : UInt64) : BaseIO Unit := do
+   askUntil asked (min longestPause (2 * pause))
+ where longestPause : UInt64 := 16
+ 
+-@[inline] def countBusy (change : Address) : BaseIO Unit := do store busyAt ((← load busyAt) + change)
++/-- Counts this stack as busy, or no longer. Under the lock. -/
++@[inline] def setBusy (busy : Address) : BaseIO Unit := do
++  store busyAt ((← load busyAt) + busy - (← load (← isBusyAt)))
++  store (← isBusyAt) busy
+ 
+-/-- What a stack beside the first does. -/
++/-- What a stack beside the first does. It counts as one without work while it looks for some. -/
+ @[export wean_worker]
+ partial def worker : BaseIO Unit := do
+-  lookOutside
++  takeLock schedulingAt
++  setBusy 0
+   let use ← dequeue 0
+-  if use == 0 then waitOnce queueAt 0
+-  else if ← hasTurn use .limited then
+-    store isBusyAt 1
+-    countBusy 1
++  if use == 0 then
++    let seen ← load changedAt
++    giveLock schedulingAt
++    waitForChange seen
++  else
++    store idleAt ((← load idleAt) - 1)
++    if ← hasTurn use .limited then setBusy 1
++    callForWork
++    giveLock schedulingAt
+     runUse use
+-    countBusy (0 - 1)
+-    store isBusyAt 0
+-  else runUse use
++    giveUpAbandoned
++    takeLock schedulingAt
++    store idleAt ((← load idleAt) + 1)
++    giveLock schedulingAt
+   worker
+ 
+ partial def sourceOf (task : Address) : BaseIO Address := do
+   let other ← load (source task)
+   if other == 0 then return task else sourceOf other
+ 
+-/-- What the task depends on runs right here if it is in the queue, for it can never need the one who waits. -/
++/-- What the task depends on runs right here if it is in the queue, for it can never need the one who waits. Who waits is not busy: another
++may begin meanwhile. -/
+ partial def waitUntil (task : Address) : BaseIO Unit := do
+   if ← hasValue task then return
+-  let use ← dequeue (← sourceOf task)
+-  if use == 0 then
+-    let counted ← load isBusyAt
+-    countBusy (0 - counted)
+-    waitWhile (held task) 0
+-    countBusy counted
+-  else runUse use
++  takeLock schedulingAt
++  let use ← if ← hasValue task then pure 0 else dequeue (← sourceOf task)
++  let seen ← load changedAt
++  let counted ← load (← isBusyAt)
++  if use != 0 || (← hasValue task) then
++    giveLock schedulingAt
++    if use != 0 then runUse use
++  else if counted != 0 then
++    setBusy 0
++    if ← hasWork then giveLockWithWork else giveLock schedulingAt
++    waitUntil task
++    takeLock schedulingAt
++    setBusy counted
++    return ← giveLock schedulingAt
++  else
++    giveLock schedulingAt
++    waitForChange seen
+   waitUntil task
+ 
+-/-- Whether a task is in the queue, or began on another stack and waits there. -/
+-partial def isAtWork : BaseIO Bool := do
+-  let queue ← load queueAt
+-  if !isEnd queue then return true
+-  waitsFrom (← stackNow) (← load stacksAt)
+-where
+-  waitsFrom (self stack : Address) : BaseIO Bool := do
+-    if stack == 0 then return false
+-    if stack != self && (← load (awaitedPlace stack)) != queueAt then return true
+-    waitsFrom self (← load (stackBefore stack))
+-
+ /-- At the end of the program: all that can still run does, however much at once. What only comes from outside begins nothing
+ any more. -/
+ @[export wean_finish_tasks]
+ partial def finishTasks : BaseIO Unit := do
++  giveUpAbandoned
++  takeLock schedulingAt
+   store mostBusyAt 0xffffffff
+-  if ← giveUpAbandoned <||> (isAtWork <&&> letOthers) then finishTasks
++  store endsAt 1
++  let use ← dequeue 0
++  let seen ← load changedAt
++  let isOver := (← load endedAt) != 0
++  if !isOver then callForWork
++  giveLock schedulingAt
++  if use != 0 then runUse use
++  else if isOver then return
++  else waitForChange seen
++  finishTasks
+ 
+ /-- A task for what a use makes of another's value; takes all. Before the program runs there is no queue. -/
+ def newTaskOf (use : Use) (function task priority : Address) (atOnce : Bool) : BaseIO Address := do
+@@ -492,8 +550,12 @@ def newTaskOf (use : Use) (function task priority : Address) (atOnce : Bool) : B
+   let target ← newTask 0
+   store (isWaitingAt target) 1
+   keep target
++  markForOthers function
+   let use ← newUse use function target turn
+-  if task != 0 then follow task use else if ← hasTurn use .atOnce then runUse use else enqueue use
++  if task != 0 then follow task use else if ← hasTurn use .atOnce then runUse use else
++    takeLock schedulingAt
++    enqueue use
++    giveLockWithWork
+   return target
+ 
+ @[export lean_task_spawn]
+@@ -523,9 +585,10 @@ def taskGet (task : Address) : BaseIO Address := do
+ /-- The value of the first task that has one. -/
+ @[export lean_io_wait_any]
+ partial def waitAny (tasks : Address) : BaseIO Address := do
++  let given ← loadShared givenAt
+   let value ← firstValue tasks
+   if value != 0 then return value
+-  waitWhile givenAt (← load givenAt)
++  waitWhile givenAt given
+   waitAny tasks
+ where
+   firstValue (tasks : Address) : BaseIO Address := do
+@@ -535,10 +598,10 @@ where
+     firstValue (← fieldOf tasks 1)
+ 
+ @[export lean_io_cancel] def taskCancel (task : Address) : BaseIO Unit := do
+-  unless ← hasValue task do store (isCanceledAt task) 1
++  unless ← hasValue task do storeShared (isCanceledAt task) 1
+ 
+ @[export lean_io_check_canceled] def isCanceled : BaseIO Bool := do
+-  let task ← load currentAt
++  let task ← load (← currentAt)
+   return task != 0 && (← load (isCanceledAt task)) != 0
+ 
+ /-- As `IO.TaskState` counts them: 0 waits, 2 has its value. -/
+@@ -562,7 +625,7 @@ def sleepFirst (milliseconds : UInt32) (closure : Address) : BaseIO Address := d
+ @[export lean_io_promise_resolve]
+ def promiseResolve (value promise : Address) : BaseIO Unit := do
+   let task ← load (promise.past fieldsAt)
+-  if ← hasValue task then dropValue value else giveValue task (← newWith 1 value)
++  giveValue task (← newWith 1 value)
+ 
+ @[export lean_io_promise_result_opt]
+ def promiseResult (promise : Address) : BaseIO Address := loadKept (promise.past fieldsAt)
+@@ -586,7 +649,7 @@ def newLock : BaseIO Address := do
+ 
+ /-- Each task counts as a thread, the program itself as the first. -/
+ def threadNumber : BaseIO Address := do
+-  let task ← load currentAt
++  let task ← load (← currentAt)
+   if task == 0 then return 1
+   return (← load (agePlace task)) + 2
+ 
+@@ -595,19 +658,21 @@ def threadNumber : BaseIO Address := do
+ @[inline] def writing : Address := 0x10000
+ 
+ /-- Adds `step` if the lock's state is one of `free` to `most`. -/
+-@[inline] def tryStep (lock most step : Address) : BaseIO Bool := do
+-  let count ← load (lockCount lock)
++partial def tryStep (lock most step : Address) : BaseIO Bool := do
++  let count ← loadShared (lockCount lock)
+   if count > most then return false
+-  store (lockCount lock) (count + step)
+-  return true
++  if (← exchangeIf (lockCount lock) count (count + step)) == count then return true
++  tryStep lock most step
+ 
+ partial def waitStep (lock most step : Address) : BaseIO Unit := do
++  let seen ← loadShared changedAt
+   unless ← tryStep lock most step do
+-    waitWhile (lockCount lock) (← load (lockCount lock))
++    waitForChange seen
+     waitStep lock most step
+ 
+-@[inline] def stepBack (lock step : Address) : BaseIO Unit := do
+-  store (lockCount lock) ((← load (lockCount lock)) - step)
++def stepBack (lock step : Address) : BaseIO Unit := do
++  discard <| takeShared (lockCount lock) step
++  tellChange
+ 
+ @[export lean_io_basemutex_new] def newMutex : BaseIO Address := newLock
+ @[export lean_io_basemutex_lock] def mutexLock (x : Address) : BaseIO Unit := waitStep x 0 1
+@@ -624,10 +689,13 @@ def recursiveTryLock (x : Address) : BaseIO Bool := do
+     return true
+   return false
+ @[export lean_io_baserecmutex_lock] partial def recursiveLock (x : Address) : BaseIO Unit := do
++  let seen ← loadShared changedAt
+   unless ← recursiveTryLock x do
+-    waitWhile (lockCount x) (← load (lockCount x))
++    waitForChange seen
+     recursiveLock x
+-@[export lean_io_baserecmutex_unlock] def recursiveUnlock (x : Address) : BaseIO Unit := stepBack x 1
++@[export lean_io_baserecmutex_unlock] def recursiveUnlock (x : Address) : BaseIO Unit := do
++  if (← loadShared (lockCount x)) == 1 then store (lockOwner x) 0
++  stepBack x 1
+ 
+ @[export lean_io_basesharedmutex_new] def newSharedMutex : BaseIO Address := newLock
+ @[export lean_io_basesharedmutex_read] def sharedRead (x : Address) : BaseIO Unit := waitStep x (writing - 1) 1
+@@ -643,12 +711,14 @@ def recursiveTryLock (x : Address) : BaseIO Bool := do
+ 
+ @[export lean_io_condvar_wait]
+ def conditionWait (condition mutex : Address) : BaseIO Unit := do
++  let before ← loadShared (lockCount condition)
+   mutexUnlock mutex
+-  waitWhile (lockCount condition) (← load (lockCount condition))
++  waitWhile (lockCount condition) before
+   mutexLock mutex
+ 
+ def notify (condition : Address) : BaseIO Unit := do
+-  store (lockCount condition) ((← load (lockCount condition)) + 1)
++  discard <| addShared (lockCount condition) 1
++  tellChange
+ @[export lean_io_condvar_notify_one] def notifyOne (condition : Address) : BaseIO Unit := notify condition
+ @[export lean_io_condvar_notify_all] def notifyAll (condition : Address) : BaseIO Unit := notify condition
+ 
+diff --git a/wean/Runtime/Terms/Shared.lean b/wean/Runtime/Terms/Shared.lean
+index 7e9a90efd..29e941ed8 100644
+--- a/wean/Runtime/Terms/Shared.lean
++++ b/wean/Runtime/Terms/Shared.lean
+@@ -17,9 +17,9 @@ open Backend.Layout
+ 
+ /-- A call whose objects count as so many. -/
+ @[inline] def countedAs {α : Type} (worth : UInt64 → UInt64) (call : BaseIO α) : BaseIO α := do
+-  let before ← load64 heartbeatsAt.toUInt32
++  let before ← load64 (← own heartbeatsAt)
+   let made ← call
+-  store64 heartbeatsAt.toUInt32 (before + worth ((← load64 heartbeatsAt.toUInt32) - before))
++  store64 (← own heartbeatsAt) (before + worth ((← load64 (← own heartbeatsAt)) - before))
+   return made
+ 
+ /-- What is made to find the answer is not counted as work of who asks: Lean's own runtime makes no such objects, and a
+diff --git a/wean/Runtime/Uv/Dns.lean b/wean/Runtime/Uv/Dns.lean
+index d9c33fcd6..0766e2b5a 100644
+--- a/wean/Runtime/Uv/Dns.lean
++++ b/wean/Runtime/Uv/Dns.lean
+@@ -86,10 +86,10 @@ def addressesOf (name service : Address) (family : UInt8) : IO (IO.Promise (Exce
+     | _ => 0
+   let wanted := (zeros infoBytes.toNat).set! infoFamilyAt.toNat code
+   promised do
+-    let result ← placed name fun name => placed service fun service => onBytes wanted fun wanted _ =>
+-      C.getaddrinfo (textBytes name) (textBytes service) wanted rowAt
++    let result ← placed name fun name => placed service fun service => onBytes wanted fun wanted _ => do
++      C.getaddrinfo (textBytes name) (textBytes service) wanted (← rowAt)
+     answered result
+-    let first ← load64 rowAt
++    let first ← load64 (← rowAt)
+     try addressesFrom first #[]
+     finally C.freeaddrinfo first
+ 
+diff --git a/wean/Runtime/Uv/Interfaces.lean b/wean/Runtime/Uv/Interfaces.lean
+index a061652e7..fd33e7875 100644
+--- a/wean/Runtime/Uv/Interfaces.lean
++++ b/wean/Runtime/Uv/Interfaces.lean
+@@ -63,9 +63,9 @@ def ipAt? (family : UInt64) (place : Wide) : IO (Option IPAddr) := do
+ 
+ @[export lean_uv_interface_addresses]
+ def interfaces : IO (Array InterfaceAddress) := do
+-  if failed (← C.getifaddrs rowAt) then
++  if failed (← C.getifaddrs (← rowAt)) then
+     throw (.invalidArgument none 22 "failed to get interface addresses")
+-  let first ← load64 rowAt
++  let first ← load64 (← rowAt)
+   try
+     let entries ← entriesFrom first
+     let hardware ← entries.filterMapM fun entry => return (← hardwareAddress? entry).map (entry.name, ·)
+diff --git a/wean/Runtime/Uv/Net.lean b/wean/Runtime/Uv/Net.lean
+index d28b6aee2..af5dad0d4 100644
+--- a/wean/Runtime/Uv/Net.lean
++++ b/wean/Runtime/Uv/Net.lean
+@@ -168,9 +168,9 @@ def familyOfIP : IPAddr → AddressFamily
+ /-- An address that a function of C writes with its size; the size stands at `rowAt`. -/
+ def addressGiven (call : Address → Address → BaseIO Address) : IO SocketAddress := do
+   let bytes ← filled addressRoom fun place => do
+-    store rowAt addressRoom
+-    finished (← call place rowAt)
+-    load rowAt
++    store (← rowAt) addressRoom
++    finished (← call place (← rowAt))
++    load (← rowAt)
+   match addressFrom? (← netNumbers) bytes with
+   | some address => return address
+   | none => Fault.wrongFamily.throw
+diff --git a/wean/Runtime/Uv/Socket.lean b/wean/Runtime/Uv/Socket.lean
+index 763b39c2e..55abd88f5 100644
+--- a/wean/Runtime/Uv/Socket.lean
++++ b/wean/Runtime/Uv/Socket.lean
+@@ -85,11 +85,11 @@ def setWhenOpen (socket : Socket) (act : Socket → IO Unit) : IO Unit := do
+ 
+ /-- Whether a connection is there; none if it is still to come. -/
+ def connected? (socket : Socket) : IO (Option Unit) := do
+-  store rowAt 4
+-  store (rowAt + 4) 0
++  store (← rowAt) 4
++  store ((← rowAt) + 4) 0
+   let setting ← general (·.pendingError)
+-  finished (← C.getsockopt (← socket.numberWide) setting.level setting.name (rowAt + 4) rowAt)
+-  let error := (← load (rowAt + 4))
++  finished (← C.getsockopt (← socket.numberWide) setting.level setting.name ((← rowAt) + 4) (← rowAt))
++  let error := (← load ((← rowAt) + 4))
+   if error == 0 then return some ()
+   if error == (← Fault.inProgress.number) then return none else throw (← errorOf error)
+ 
+diff --git a/wean/Runtime/Uv/System.lean b/wean/Runtime/Uv/System.lean
+index 52207df71..dc31814bc 100644
+--- a/wean/Runtime/Uv/System.lean
++++ b/wean/Runtime/Uv/System.lean
+@@ -57,8 +57,8 @@ partial def moveWords (row stop : Wide) : BaseIO Wide := do
+   if word == 0 then return stop
+   let text : String := valueAt (← textOfC word)
+   let stop := word + (← C.strlen word) + 1
+-  store64 rowAt (← placed text fun text => C.strdup (textBytes text))
+-  discard <| C.memmove row rowAt pointerBytes
++  store64 (← rowAt) (← placed text fun text => C.strdup (textBytes text))
++  discard <| C.memmove row (← rowAt) pointerBytes
+   moveWords (row + pointerBytes) stop
+ 
+ /-- The start of a text, at most so many bytes of it and no part of a character. -/
+@@ -238,9 +238,9 @@ def random (size : UInt64) : IO (IO.Promise (Except IO.Error ByteArray)) := do
+ 
+ /-- A value of the system by its name, of so many bytes at most. -/
+ def systemValue (name : String) (room : Address) : IO ByteArray := filled room fun to => do
+-  store64 rowAt room.toUInt64
+-  finished (← placed name fun name => C.sysctlbyname (textBytes name) to rowAt 0 0)
+-  load rowAt
++  store64 (← rowAt) room.toUInt64
++  finished (← placed name fun name => do C.sysctlbyname (textBytes name) to (← rowAt) 0 0)
++  load (← rowAt)
+ def systemNumber (name : String) : IO UInt64 := return numberIn (← systemValue name 8) 0 8
+ 
+ /-- What stands in the row of the memory's counts of pages, each of 4 bytes. -/
+@@ -254,8 +254,8 @@ def memoryKind : Wide := 2
+ def bytesOfPages (kinds : List PageCount) : IO UInt64 := do
+   let room := 4 * pageCounts.toUInt32
+   let counts ← Runtime.filled room fun to => do
+-    store rowAt pageCounts.toUInt32
+-    if (← C.hostStatistics (← C.machHostSelf).toUInt64 memoryKind to rowAt) == 0 then return room else return 0
++    store (← rowAt) pageCounts.toUInt32
++    if (← C.hostStatistics (← C.machHostSelf).toUInt64 memoryKind to (← rowAt)) == 0 then return room else return 0
+   let pages := kinds.foldl (fun sum kind => sum + numberIn counts (4 * kind.ctorIdx) 4) 0
+   return pages * (← systemNumber "hw.pagesize")
+ 
+diff --git a/wean/Runtime/Uv/Udp.lean b/wean/Runtime/Uv/Udp.lean
+index 89dcf884d..2ef17cbd7 100644
+--- a/wean/Runtime/Uv/Udp.lean
++++ b/wean/Runtime/Uv/Udp.lean
+@@ -72,9 +72,9 @@ def receive (udp : Address) (size : UInt64) : IO (IO.Promise (Except IO.Error (B
+     let some bytes ← Socket.receive size fun place => do
+       let count ← IO.mkRef none
+       sender.set <| ← filled addressRoom fun senderPlace => do
+-        store rowAt addressRoom
+-        count.set (← unlessWaits (← C.recvfrom (← udp.socket.numberWide) place size 0 senderPlace rowAt))
+-        load rowAt
++        store (← rowAt) addressRoom
++        count.set (← unlessWaits (← C.recvfrom (← udp.socket.numberWide) place size 0 senderPlace (← rowAt)))
++        load (← rowAt)
+       count.get | return none
+     return some (bytes, addressFrom? (← netNumbers) (← sender.get))
+ 
+diff --git a/wean/Runtime/World.lean b/wean/Runtime/World.lean
+index e531d4347..33ff32c26 100644
+--- a/wean/Runtime/World.lean
++++ b/wean/Runtime/World.lean
+@@ -144,13 +144,15 @@ def writeBytes (handle bytes : Address) : IO Unit := do
+   discard <| C.signal pipeSignal ignoreSignal
+   store runningAt 1
+ 
+-@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 heartbeatsAt.toUInt32).toNat
+-@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := store64 heartbeatsAt.toUInt32 count.toUInt64
++@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 (← own heartbeatsAt)).toNat
++@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := do store64 (← own heartbeatsAt) count.toUInt64
+ @[export lean_io_get_tid] def threadId : BaseIO UInt64 := return (← threadNumber).toUInt64
+ @[export lean_io_process_get_pid] def processId : BaseIO UInt32 := C.getpid
+ @[export lean_io_force_exit] def forceExit (code : UInt8) : BaseIO Address := exit code
+ 
+-@[export lean_runtime_mark_multi_threaded] def markShared (x : Address) : BaseIO Address := return x
++@[export lean_runtime_mark_multi_threaded] def markShared (x : Address) : BaseIO Address := do
++  markForOthers x
++  return x
+ @[export lean_runtime_mark_persistent]
+ def markForever (x : Address) : BaseIO Address := do
+   markLasting x
