@@ -1,6 +1,6 @@
 # read: tests/elab tests/elab_fail tests/elab_bench tests/server_interactive tests/compile tests/compile_bench, part 1 of 2
 
-Commit 9980142, Linux x86_64, 1875 of 1875 files, 2026-12-24 04:26:17.
+Commit 9a9767b, Linux x86_64, 1875 of 1875 files, 2026-12-24 08:25:08.
 
 ```
 differs	lean/tests/elab/async_udp_sockets.lean	exit 1: 0a1 > async_udp_sockets.lean:42:0-42:5: error: unsupported operation (error code: 97, address family not supported) 
@@ -13,7 +13,7 @@ differs	lean/tests/elab/openssl.lean	exit 1: 0a1,5 > 0 > openssl.lean:5:0-5:11: 
 
 ## The causes
 
-This job has no `WORST`: it compares outputs, and no file showed wean accepting what Lean refuses. No program failed to be made, stopped, was too slow or lacks a function. The counts and the three files that differ are those of the report at ab1dcad. One of the three is wean's.
+This job has no `WORST`: it compares outputs, and no file showed wean accepting what Lean refuses. No program failed to be made, stopped, was too slow or lacks a function. The counts and the three files that differ are those of the report at 9980142. One of the three is wean's.
 
 | files | cause | whose |
 |---|---|---|
@@ -65,4 +65,4 @@ Lean's suite does not compile them either: `compile/dep_regions`, `elab_bench/gr
 
 ## The box
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 20 minutes for the part, 16 for `scripts/wasm.sh wean`. The tree was f67b90a. The checks gave `2` and `1 alike`; those for `library`, `lake` and `package` were not run. The seed has no archive for Linux (404), as the note says. Every step worked as written.
+`nproc` 4, 16087 MB, `RUNNERS=3`; 16 minutes for the part. `scripts/wasm.sh wean` was cut off once by a time limit of the session, not by a fault of its own, and went on where it stopped: 8 minutes for that second run. The tree was 2a0d7a6. The checks gave `2` and `1 alike`; those for `library`, `lake` and `package` were not run. Every step worked as written.
