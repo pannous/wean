@@ -166,7 +166,7 @@ def isNative (c : Name) : Bool := c.components.contains (.mkSimple NATIVE_PART)
 def isForbidden (c : Name) : Bool := FORBIDDEN_AXIOMS.contains c || isNative c
 
 /-- What the certificate of a theorem says, or why it has none; `proven`: the name by which its proof was checked. -/
-def certify (checker : Checker) (module : Name) (t : TheoremVal) (proven : Name) : StateT State Id (Except String Record) := fun { env, table, rests, kinds } =>
+def certify (checker : Checker) (module : Name) (t : TheoremVal) (proven : Name := t.name) : StateT State Id (Except String Record) := fun { env, table, rests, kinds } =>
   let view := viewIn env kinds
   let (axioms, rests) := (axiomsOf proven).run.run view |>.run rests
   let make : ExceptT String FingerprintM Record := do
