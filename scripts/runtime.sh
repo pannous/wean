@@ -8,12 +8,12 @@ OUT=$PWD/${1:-data/lean/modules}
 # wean's own, which scripts/wasm.sh puts there
 lean=$PWD/data/lean/seed/bin/lean
 export LEAN_PATH=$OUT
-declare -A done=()
+built=' ' # the modules that are done
 build() { # a module after those it imports, if it, a text it includes, one of them or lean is newer than what was made of it
 	local module=$1 folder=wean file made=$OUT/${1//.//}.olean needed newest=no
 	[[ $module != wean.* ]] || folder=.
 	file=$folder/${module//.//}.lean
-	[ -n "${done[$module]:-}" ] && return
+	[[ $built == *" $module "* ]] && return
 	[ "$lean.cwasm" -nt "$made" ] && newest=yes
 	for needed in $(sed -nE 's/^import ((wean|Certificates)\.[A-Za-z0-9.]*)$/\1/p' "$file"); do
 		build "$needed"
@@ -26,7 +26,7 @@ build() { # a module after those it imports, if it, a text it includes, one of t
 		mkdir -p "$(dirname "$made")"
 		"$lean" -R "$folder" -o "$made" "$file"
 	fi
-	done[$module]=1
+	built+="$module "
 }
 build wean.Runtime
 # what programs need that import Lean's terms, its environment, or its compiled code

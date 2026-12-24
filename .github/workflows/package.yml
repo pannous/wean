@@ -112,19 +112,10 @@ jobs:
         curl -fsSL --retry 3 "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME/wasmtime-$WASMTIME-$LIBRARY-c-api.tar.xz" -o data/wasmtime.tar.xz
         echo "$SHA256  data/wasmtime.tar.xz" | shasum -a 256 -c
         tar -xJf data/wasmtime.tar.xz -C data/host/wasmtime --strip-components=1
-    # the scripts ask for a newer bash than the Mac's, and for the rsync that knows all their options
-    - name: the Mac's tools
-      if: runner.os == 'macOS'
-      env:
-        HOMEBREW_NO_AUTO_UPDATE: 1
-      run: |
-        brew install -q bash rsync
-        hash -r && bash --version | head -n 1 && rsync --version | head -n 1 && cc --version | head -n 1
     - name: the old system
       if: runner.os == 'Linux'
       run: |
         docker run -d --init --name old -v "$PWD:$TREE" -w "$TREE" "$BUILD_IMAGE" sleep infinity
-        docker exec old dnf install -q -y rsync
         docker exec old git config --global --add safe.directory '*'
         docker exec old bash -c 'cc --version | head -n 1; ldd --version | head -n 1; patchelf --version'
     - name: Lean's library, by the seed

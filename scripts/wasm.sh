@@ -586,6 +586,11 @@ runsOnOldest() { # <program>…
 			{ echo "wasm.sh: $file needs version $needed of the system, not only $oldest" >&2; return 1; }
 	done
 }
+# with the whole times of the files, by which the library's image knows them; the Mac's own rsync cuts them to seconds
+carry() { # <folder> <to folder> <what of it, as tar takes it>…
+	mkdir -p "$2"
+	tar --format=pax -C "$1" -cf - "${@:3}" | tar -xpf - -C "$2"
+}
 makePackage() {
 	local folder support file name engine
 	[ -f "$LIBRARY_DONE" ] || { echo "wasm.sh: the library is not whole (wasm.sh library)" >&2; return 1; }
@@ -605,10 +610,10 @@ makePackage() {
 		chmod +x "$folder/bin/${file%:*}"
 	done
 	# lake's notes on its build name the folders of who built
-	rsync -a --exclude='*.trace' --exclude='*.hash' --copy-links "$home/lib/lean" "$folder/lib"
+	carry "$home/lib" "$folder/lib" --exclude='*.trace' --exclude='*.hash' -h lean
 	cp -RL "$home/include" "$folder"
 	sed "s|$home/bin/|\$(dir \$(lastword \$(MAKEFILE_LIST)))../../bin/|" "$home/share/lean/lean.mk" >"$folder/share/lean/lean.mk"
-	rsync -a --include='*/' --include='*.lean' --exclude='*' --prune-empty-dirs "$source/" "$folder/src/lean"
+	(cd "$source" && find . -name '*.lean' ! -type d) | carry "$source" "$folder/src/lean" -T -
 	cp "$home/library.image" "$home/$LIBRARY_INDEX" "$folder"
 	# this script finds them where they are in its tree
 	ln -s ../../../.. "$support/data/lean/wean"
