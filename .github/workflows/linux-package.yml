@@ -144,7 +144,7 @@ jobs:
       if: ${{ !cancelled() && startsWith(matrix.system, 'ubuntu') }}
       run: |
         sudo apt-get update -q && sudo apt-get install -q -y qemu-user >/dev/null
-        qemu-x86_64 -cpu "$OLD_PROCESSOR" package/lib/wean/data/host/host run --on package/bin/wean.cwasm package/bin/wean.cwasm "$PWD/package/bin/wean" work/hello/Proof.lean | tee old.txt
+        qemu-x86_64 -cpu "$OLD_PROCESSOR" package/lib/wean/data/host/host run --on package/bin/wean.cwasm package/bin/wean.cwasm "$PWD/package/bin/wean" work/hello/Proof.lean | tee old.txt || true
         grep -q 18446744073709551616 old.txt || {
           for processor in max Haswell Westmere "$OLD_PROCESSOR"; do
             echo "$processor: $(qemu-x86_64 -cpu $processor package/lib/wean/data/host/host 2>&1 | tail -n 1)"
