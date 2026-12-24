@@ -1,6 +1,6 @@
 # package: batteries plausible Qq Cli LeanSearchClient aesop importGraph proofwidgets, part 1 of 1
 
-Commit e4f0a3f, Linux x86_64, 674 of 674 files, 2026-12-24 02:14:42.
+Commit ab1dcad, Linux x86_64, 674 of 674 files, 2026-12-24 03:26:38.
 
 ```
     671 alike
@@ -16,7 +16,7 @@ No `WORST`, no module that was not made, none that differs. The builds of all 8 
 
 ### A program whose `main` is `meta`
 
-The two smallest files for `nobody provides …` with `public meta import`, each a `lean_exe` with `supportInterpreter = true`:
+Two files, each a `lean_exe` with `supportInterpreter = true`, run by both on this commit:
 
 ```lean
 module
@@ -33,8 +33,8 @@ open Lean
 public meta def main : IO Unit := IO.println (profileit "x" {} fun _ => 3)
 ```
 
-Lean: exit 139. wean: `3`, exit 0. This is the crash of the row that is left out: a fault of Lean's, not of wean's.
+Lean: exit 139. wean: `3`, exit 0. The row that is left out crashes with the same exit: a fault of Lean's, not of wean's.
 
 ## The box
 
-`nproc` 4, 16087 MB, `RUNNERS=3`; 23 minutes for the part, 27 for the setup and its checks, 23 of them `scripts/wasm.sh wean`. All checks of section 2 answered as written, and every step of `notes/cloud/compare.md` worked as written.
+`nproc` 4, 16087 MB, `RUNNERS=3`; 13 minutes for the part, 17 for the setup and its checks, 14 of them `scripts/wasm.sh wean`. All checks of section 2 answered as written, and every step of `notes/cloud/compare.md` worked as written.
