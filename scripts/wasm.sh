@@ -97,7 +97,7 @@ makeHost() {
 	[ "$tree/host/host.c" -nt "$host" ] || return 0
 	mkdir -p "$(dirname "$host")"
 	library=$(engineFolder) || exit 1
-	MACOSX_DEPLOYMENT_TARGET=$OLDEST_MAC cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-cast-function-type -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -o "$host"
+	MACOSX_DEPLOYMENT_TARGET=$OLDEST_MAC cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-cast-function-type -std=gnu23 -I"$library/include" "$tree/host/host.c" -L"$library/lib" -lwasmtime -Wl,-rpath,"$library/lib" -lm -lpthread -ldl -o "$host"
 }
 # Linux has the one, the Mac the other
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }

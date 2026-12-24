@@ -15,6 +15,7 @@
 // NULL), an i64 a number or pointer of C as it is; a result of i32 is an int. `c.name/2` takes any number of arguments after
 // the second one. An import of the module `c:<library>` is a function of that library, where an i32 is a number too, as an f32
 // is a `float` and an f64 a `double`: the C that a package brings.
+#define _GNU_SOURCE // without it Linux hides asprintf and RTLD_DEFAULT
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
