@@ -4,8 +4,10 @@
 #   wasm.sh make <file.lean>             data/lean/programs/program_<name>, which runs its .cwasm, the host's translation of .wasm;
 #                                        what nobody provides goes to its .missing. It is made on the command wean if that is current
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
+#                                        make and run take --name <name> before the file: the program is program_<name>
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library
 #   wasm.sh lake                         Lean's lake, beside it, with leanchecker, leanc and the tools that they call
+#   wasm.sh current wean|lake            whether that command was made of the sources as they are; it makes nothing
 #   wasm.sh library [<target of lake>…]  Lean's library from its source by wean's lake and lean, in data/lean/library;
 #                                        wean takes it, once it is whole, instead of the installed one
 #   wasm.sh kernel                       wean's checker of exported declarations (wean/Kernel/Main.lean), data/lean/programs/kernel
@@ -81,7 +83,8 @@ OLDEST_GLIBC=2.28
 OLDEST_PROCESSOR=x86-64-v2
 
 # the module and the files of a program: a name of its own, for a program named init would hide Lean's Init
-nameOf() { echo "program_$(basename "$1" .lean)"; }
+givenName=
+nameOf() { echo "program_${givenName:-$(basename "$1" .lean)}"; }
 
 # wasmtime's C library: unpacked in data/host/wasmtime, else the first one that came with a command wasmtime of PATH
 engineFolder() {
@@ -232,6 +235,17 @@ onLibrary() {
 }
 # whether nothing that wean was made of is newer: what is tried out is not on a library of the state before
 libraryIsCurrent() { [ -f "$home/$LIBRARY_INDEX" ] && [ -z "$(find "$modules" "$seed/bin/backend.cwasm" -type f -newer "$home/$LIBRARY_INDEX" | head -n 1)" ]; }
+# what a command was made of: wean's sources, what makes programs of them, and Lean's library
+commandSources() { echo "$LEAN_SYSROOT $(sourcesOf lean) $(hashOf "$tree"/host/host.c "$tree"/scripts/{wasm,runtime}.sh "$tree/wean/lean-toolchain")"; }
+madeOf() { echo "$home/$1.sources"; } # <command>
+isCurrent() { [ "$(cat "$(madeOf "$1")" 2>/dev/null)" = "$(commandSources)" ]; } # <command>
+# the sources as they were before, for they may change while the command is made; until it is whole it counts as not made
+making() { # <command> <function>
+	local sources; sources=$(commandSources)
+	rm -f "$(madeOf "$1")"
+	"$2"
+	echo "$sources" >"$(madeOf "$1")"
+}
 # in the place of wean it finds the mapped library
 backend() {
 	if [ -n "$base" ]; then LEAN_SYSROOT=$home "$host" run "$seed/bin/backend.cwasm" "$home/bin/wean" "--runtime=$modules" "$@"
@@ -677,15 +691,15 @@ publishPackage() { # [<index>]
 	release=wean-$version-$(date +%Y-%m-%d)-$(hashOf "$packed" | cut -c1-8)
 	gh release create "$release" "$packed" ${index:+"$index" "$index.sig"} -R "$RELEASES" --target "$(cat "$package/$(packageName)/lib/wean/commit")" --title "wean for Lean $version" --latest --notes "$(releaseNotes "$release" "$packed" "$index")"
 }
-command=$1; shift
-case $command in
-build) build ;;
-make) ! libraryIsCurrent || onLibrary; make "$1" ;;
-start) start "$@" ;;
-wean) build; wean; onLibrary; makeImage ;;
-kernel) build; translate wean.Kernel.Main "$made/kernel" ;;
-seed) makeSeed ;;
-lake)
+makeWean() {
+	# lake is made on it
+	rm -f "$(madeOf lake)"
+	build
+	wean
+	onLibrary
+	makeImage
+}
+makeLake() {
 	build
 	onLibrary
 	translate LakeMain "$made/lake"
@@ -696,7 +710,18 @@ lake)
 	translate Leanc "$made/leanc"
 	place leanc leanc
 	callsThis clang link
-	;;
+}
+command=$1; shift
+case $command in make | start | run) [ "${1:-}" != --name ] || { givenName=$2; shift 2; } ;; esac
+case $command in
+build) build ;;
+make) ! libraryIsCurrent || onLibrary; make "$1" ;;
+start) start "$@" ;;
+wean) making wean makeWean ;;
+kernel) build; translate wean.Kernel.Main "$made/kernel" ;;
+seed) makeSeed ;;
+lake) making lake makeLake ;;
+current) isCurrent "$1" ;;
 library) makeLibrary "$@" ;;
 package) makePackage ;;
 archive) archivePackage ;;
@@ -707,5 +732,5 @@ relink) relink "$1" ;;
 ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; ! libraryIsCurrent || onLibrary; make "$1"; start "$@" ;;
-*) sed -n '2,22p' "$0" >&2; exit 2 ;;
+*) sed -n '2,24p' "$0" >&2; exit 2 ;;
 esac

@@ -80,8 +80,10 @@ echo "$commit" >"$work/commit"
 # the modules the files import are read first: those of the areas themselves, all of Lean's for its tests
 warmed=("${areas[@]}")
 [[ " ${areas[*]}" != *" tests/"* ]] || warmed=()
-[ "$subject" != backend ] || bash scripts/wasm.sh wean || exit 2
-[[ $job != @(lake|script|package) ]] || bash scripts/wasm.sh lake || exit 2
+# a command of wean, unless the setup has made it of the same sources
+command_made() { bash scripts/wasm.sh current "$1" || bash scripts/wasm.sh "$1"; }
+[ "$subject" != backend ] || command_made wean || exit 2
+case $job in lake | script | package) command_made lake || exit 2 ;; esac
 [ "$subject" != parser ] || bash test/parser/compare.sh --warm ${warmed[@]+"${warmed[@]}"} || exit 2
 [ "$job" != package ] || BATCH=1
 for ((at = 0; at < ${#mine[@]}; at += BATCH)); do

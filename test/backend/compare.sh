@@ -103,18 +103,24 @@ byScript() { # <folder>|<file of a pile>: the row of a test that a script judges
 	elif ! runScript "$at" "$SHIPPED/../../bin" "${named[@]}" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
 	else row differs "exit $status: $(grep -v '^$' "$out" | tail -n 3)"; fi
 }
+# files of several folders have the same name, and runners work side by side
+nameByPath() {
+	local path=${1#"$TREE"/}
+	path=${path%.lean}
+	echo "${path//\//-}"
+}
 one() { # <file.lean>: its row: result, file, detail
 	local file=$1 name out status=0 expected exit_wanted
 	if [ -d "$file" ] || isInPile "$file"; then byScript "$file"; return; fi
 	if isModule "$file"; then module "$file"; return; fi
-	name=$(basename "$file" .lean) out=$made/program_$name.out expected=$file.out.expected
+	name=$(nameByPath "$file") out=$made/program_$name.out expected=$file.out.expected
 	if [ -f "$file.no_compile" ] || [ -f "$file.no_compile_test" ] || [ -f "$file.no_test" ]; then row left-out "Lean does not compile it either"; return; fi
 	TEST_ARGS=() TEST_LEAN_ARGS=() TEST_EXIT=0 TEST_BENCH=
 	[[ $file != */elab_fail/* ]] || TEST_EXIT=nonzero
 	cd "$(dirname "$file")" || return
 	# shellcheck disable=SC1090
 	[ -f "$file.init.sh" ] && source "$file.init.sh" 2>/dev/null
-	local start=(bash "$TREE/scripts/wasm.sh" start "$file" "${TEST_ARGS[@]}")
+	local start=(bash "$TREE/scripts/wasm.sh" start --name "$name" "$file" "${TEST_ARGS[@]}")
 	[ ! -f "$file.before.sh" ] || bash -- "$file.before.sh" >/dev/null 2>&1
 	if isRead "$file"; then
 		start=("$reader" "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
@@ -122,7 +128,7 @@ one() { # <file.lean>: its row: result, file, detail
 	elif isServed "$file"; then
 		start=("$reader" "${SERVING[@]}" "$(basename "$file")")
 	else
-		timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "$file" >"$out" 2>&1 || status=$?
+		timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make --name "$name" "$file" >"$out" 2>&1 || status=$?
 		# 124: it took too long, 137: the system had no memory left
 		[ "$status" = 0 ] || { row not-made "exit $status of $MAKING_SECONDS s at most: $(head -n 3 "$out")"; return; }
 	fi
