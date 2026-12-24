@@ -28,6 +28,7 @@
 - DONE a module with both `builtin_initialize` and `initialize` runs all of the first kind before the second; Lean runs them as they stand in the file, an order that the module files do not keep  
 - DONE a program that imports a part of Lean starts all of Lean's modules, as they are one library: who lists all options or attributes sees more than with Lean, and the start takes 0.14 s in place of 0.08 s  
   Lean's own programs start all of Lean too (`emitInitFn`, `lean_initialize`) and list the same 674 options; those that import a module of Lean but not `Lean.Environment` listed none here.  
+- TODO memory of a freed region below the top of the heap serves only objects of more than `mostSmall` bytes of just that power of two (`takeRegion` in `wean/Runtime/Region.lean`, `takeSmall` in `Memory.lean` take new addresses): a program that reads and frees many module files runs out of its 4 GB though most is free  
 - TODO the start of a program that imports Lean takes 0.14 s, Lean's own 0.02 s: what the initializers compute, and wasmtime's 118000 exports  
 - DONE (test/backend/plugin.sh) `meta initialize` in a module that itself starts runs at the start of the program; in Lean's C only when the compiler loads the module  
 - DONE (test/backend/elab/option_origins.lean) `interpreter.prefer_native` is declared by `Runtime.Interpreter…initFn`, in Lean by `[anonymous]`  
