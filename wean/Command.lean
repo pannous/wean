@@ -1,9 +1,11 @@
 import Lean
 import Runtime.Note
+import Certificates.Elaborate
 
 /-!
 The command `wean`, which takes what `lean` takes (`lean/src/util/shell.cpp`) and runs Lean's own shell on wean's kernel
-and runtime. Where the shell would write C stands wean's note (`Runtime/Note.lean`).
+and runtime. Where the shell would write C stands wean's note (`Runtime/Note.lean`). With certificates, which only a switch
+of wean's own gives, theorems are taken from them (notes/certificates-in-lean.md).
 -/
 
 namespace Command
@@ -58,6 +60,13 @@ def switches : List Switch := [
   { letter := 'l', long := "load-dynlib", isShort := false, takes := .value },
   { letter := 'u', long := "setup", isShort := false, takes := .value }]
 
+/-- wean's own, of which the shell never hears. They have to be written in full: what Lean takes for short still is. -/
+inductive Own where
+  | certificates | allowAxiom | writeCertificates
+
+def ownSwitches : List (String × Own) :=
+  [("certificates", .certificates), ("allow-axiom", .allowAxiom), ("write-certificates", .writeCertificates)]
+
 /-- Those whose long form may stand without a value. -/
 def optionalWhenLong : List Char := ['o', 'i', 'T', 'c', 'b']
 
@@ -73,15 +82,21 @@ def unknown : Char := '?'
 
 inductive Given where
   | switch (letter : Char) (value : Option String := none)
+  | own (switch : Own) (value : String)
   | wrong (fault : String)
 
 /-- The switches of a word, and what is left of the words after it. A value stands in the same word or in the next one. -/
-def ofWord (word : String) (rest : List String) : List Given × List String :=
+def ofWord (word : String) (rest : List String) : List Given × List String := Id.run do
   if word.startsWith "--" then
     let (name, value) := match (word.drop 2).toString.splitOn "=" with
       | [name] => (name, none)
       | name :: values => (name, some ("=".intercalate values))
       | [] => ("", none)
+    if let some switch := ownSwitches.lookup name then
+      return match value, rest with
+        | some value, _ => ([.own switch value], rest)
+        | none, value :: rest => ([.own switch value], rest)
+        | none, [] => ([.wrong s!"option `--{name}' requires an argument"], [])
     match ofName name, value with
     | .error fault, _ => ([.wrong fault], rest)
     | .ok { letter, takes := .nothing, .. }, none => ([.switch letter], rest)
@@ -115,6 +130,9 @@ structure Asked where
   olean : Option String := none
   setup : Option String := none
   root : Option String := none
+  certificates : Option String := none
+  allowed : List Lean.Name := []
+  certificatesToWrite : Option String := none
 
 def complain [ToString α] (fault : α) : BaseIO Unit := (IO.eprintln fault).catchExceptions fun _ => pure ()
 
@@ -129,6 +147,9 @@ def Asked.process (asked : Asked) (letter : Char) (value : Option String) : EIO 
 
 def Asked.take (asked : Asked) : Given → EIO UInt32 Asked
   | .switch letter value => asked.process letter value
+  | .own .certificates value => return { asked with certificates := value }
+  | .own .allowAxiom value => return { asked with allowed := value.toName :: asked.allowed }
+  | .own .writeCertificates value => return { asked with certificatesToWrite := value }
   | .wrong fault => do
     complain s!"lean: {fault}"
     asked.process unknown none
@@ -174,10 +195,91 @@ def Asked.writeNote (asked : Asked) : IO Unit := do
   let (module, package?) ← asked.module
   Note.write note module package? olean
 
+/-! ## Certificates -/
+
+/-- What tells this wean from every other: the stamp of its library, the first text of the index behind the eight bytes of its
+length. -/
+def ownStamp : IO String := do
+  let index ← IO.FS.Handle.mk ((← IO.appDir) / ".." / "library.index") .read
+  let size := (← index.read 8).toUInt64LE!
+  return String.fromUTF8! (← index.read size.toUSize)
+
+def Asked.useCertificates (asked : Asked) : IO Unit := do
+  if asked.certificates.isNone && asked.certificatesToWrite.isNone then return
+  if asked.options.isRun || asked.files.size != 1 then
+    throw (.userError "certificates are for one file that is read, not for --run, --stdin or --server")
+  let given? ← asked.certificates.mapM (Certificates.Given.ofPath ·)
+  let setup? ← asked.setup.mapM (Lean.ModuleSetup.load ·)
+  let file := asked.files[0]!
+  let imports := (setup?.bind (·.imports?)).getD (← Lean.parseImports' (← IO.FS.readFile file) file).imports
+  -- one file holds all that the command runs, the kernel and what calls it
+  let writer? ← asked.certificatesToWrite.mapM fun _ => return ← Certificates.Running.start s!"wean {← ownStamp}" #[(← IO.appPath).addExtension "cwasm"]
+  Certificates.settings.set { given?, allowed := asked.allowed, writer?, imports, artifacts := (setup?.map (·.importArts)).getD {} }
+
+/-- Adds the records of what this run has proven to the file, those that are not in it. -/
+def writeCertificates (file : System.FilePath) : IO Unit := do
+  let some writer := (← Certificates.settings.get).writer? | return
+  let found ← match ← (Certificates.newRecords writer.checker).toBaseIO with
+    | .ok found => pure found
+    | .error fault =>
+      complain s!"wean: no certificates written, the kernel refuses the file: {fault}"
+      return
+  let there ← if ← file.pathExists then Certificates.Given.ofPath file else pure #[]
+  let mut written : Std.HashSet String := {}
+  let mut records := #[]
+  for (name, result) in found do
+    match result with
+    | .error reason => complain s!"wean: no certificate of {name}: {reason}"
+    | .ok record =>
+      let isThere := (Certificates.Digest.ofString? record.statement).any fun statement => !(there.find statement).isEmpty
+      if isThere || written.contains record.statement then continue
+      written := written.insert record.statement
+      records := records.push record
+  writer.assertStill
+  let text := String.join (records.toList.map (·.line ++ "\n"))
+  (← IO.FS.Handle.mk file .append).putStr text
+  complain s!"wean: {records.size} certificates written to {file}"
+
+/-- The same command line, but nothing is taken from certificates. -/
+partial def withoutCertificates : List String → List String
+  | [] => []
+  | "--" :: rest => "--" :: rest
+  | word :: rest => match ofWord word rest with
+    | ([.own .writeCertificates value], rest) => s!"--write-certificates={value}" :: withoutCertificates rest
+    | ([.own ..], rest) => withoutCertificates rest
+    | _ => word :: withoutCertificates rest
+
+/-- Runs Lean's shell. What it says with certificates is kept until it has succeeded: a proof that is an axiom does not
+compute, and names nothing that its proof has named, so an error may be the certificates' fault. The file is then read once
+more by a wean without them, whose answer is Lean's. -/
+def Asked.elaborate (asked : Asked) (arguments : List String) : IO UInt32 := do
+  let shell := Command.shell asked.files.toList asked.options
+  if asked.certificates.isNone then return ← shell
+  let output ← IO.mkRef {}
+  let before ← IO.setStdout (.ofBuffer output)
+  let code ← try shell finally discard (IO.setStdout before)
+  let count := (← Certificates.taken.get).size
+  if code == 0 || count == 0 then
+    before.write (← output.get).data
+    before.flush
+    complain s!"wean: {count} proofs taken from certificates"
+    return code
+  complain s!"wean: errors with {count} proofs taken from certificates; all are proven now"
+  let child ← IO.Process.spawn { cmd := (← IO.appPath).toString, args := (withoutCertificates arguments).toArray }
+  -- it has written all that was asked for
+  IO.Process.exit (← child.wait).toUInt8
+
+/-- A file that fails on imported theorems from certificates cannot prove these itself. -/
+def tellOfImports : IO Unit := do
+  let modules ← Certificates.importedReserved
+  unless modules.isEmpty do
+    complain s!"wean: theorems from certificates, whose proofs do not compute, are in {", ".intercalate (modules.map toString)}"
+
 end Command
 
 def main (arguments : List String) : IO UInt32 := do
   Command.initSearchPath
+  Certificates.install
   Command.enableInitializers
   -- the plugins among the switches add to what an environment holds
   Command.setInitializing true
@@ -185,10 +287,18 @@ def main (arguments : List String) : IO UInt32 := do
   Command.setInitializing false
   match read with
   | .ok asked => do
-    let code ← try Command.shell asked.files.toList asked.options catch error =>
-      Command.complain error
-      return 1
-    if code == 0 then asked.writeNote
+    let code ← try
+        asked.useCertificates
+        asked.elaborate arguments
+      catch error =>
+        Command.complain error
+        return 1
+    if code == 0 then
+      asked.writeNote
+      asked.certificatesToWrite.forM (Command.writeCertificates ·)
+    else
+      Command.tellOfImports
+      if asked.certificatesToWrite.isSome then Command.complain "wean: no certificates written, the file has errors"
     -- a program that ran has its tasks still to finish, but nobody waits for those of the elaborator
     if asked.options.isRun then return code else IO.Process.exit code.toUInt8
   | .error code => return code
