@@ -13,10 +13,12 @@ instance : Keyed (κ × ν) κ := ⟨Prod.fst⟩
 
 namespace Table
 def firstSlots := 16
+/-- From so many slots on a table is large: it is kept denser and widened by less, as its slots take the memory that the records need. -/
+def largeFrom := 16777216
 /-- A table's slots stay at least this many times its records. -/
-def slotsPerRecord := 4
+@[inline] def slotsPerRecord (slots : Nat) : Nat := if slots < largeFrom then 4 else 2
 /-- As every record gets its slot anew when a table is widened, that is to happen seldom. -/
-def widening := 4
+@[inline] def widening (slots : Nat) : Nat := if slots < largeFrom then 4 else 2
 end Table
 
 /-- `slots` is a hash index into `records`: a record's place counted from 1, or 0 where no record is. -/
@@ -72,7 +74,10 @@ variable [Keyed α κ] [BEq κ] [Hashable κ]
 
 /-- The table with `widening` times the slots. -/
 @[specialize] def widened (table : Table α) : Table α := Id.run do
-  let mut table := { table with slots := .replicate (table.slots.size * widening) 0 }
+  let { records, slots } := table
+  -- of the old slots only the count is needed: they are given back before the wider ones are made
+  let size := slots.size * widening slots.size
+  let mut table := { records, slots := .replicate size 0 }
   for place in [0:table.records.size] do
     if let some record := table.records[place]? then
       let slot := table.slotOf (Keyed.key record)
@@ -91,7 +96,7 @@ variable [Keyed α κ] [BEq κ] [Hashable κ]
 
 /-- The record added, in the slot that the search for its key has given. -/
 @[inline] def addAt (table : Table α) (slot : Nat) (record : α) : Table α :=
-  if (table.records.size + 1) * slotsPerRecord ≤ table.slots.size then table.put slot record else table.putWidened record
+  if (table.records.size + 1) * slotsPerRecord table.slots.size ≤ table.slots.size then table.put slot record else table.putWidened record
 
 /-- The record added, whose key is new to the table. -/
 @[specialize] def add (table : Table α) (record : α) : Table α := table.addAt (table.slotOf (Keyed.key record)) record
