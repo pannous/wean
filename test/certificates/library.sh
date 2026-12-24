@@ -31,7 +31,9 @@ ground=$tree/data/certificates mathlib=$tree/data/certificates/mathlib
 results=$tree/notes/cloud/results/$name.md
 version=$(sed 's/.*:v//' wean/lean-toolchain)
 shipped=$HOME/.elan/toolchains/leanprover--lean4---v$version/bin
-checkerOf() { case $1 in wean) echo "wean $(git -C "$tree" log -1 --format=%h -- wean)" ;; lean) echo "lean $version" ;; esac; }
+# named once, as others may commit while this runs
+wean="wean $(git log -1 --format=%h -- wean)"
+checkerOf() { case $1 in wean) echo "$wean" ;; lean) echo "lean $version" ;; esac; }
 binOf() { case $1 in wean) echo "$tree/data/lean/wean/bin" ;; lean) echo "$shipped" ;; esac; }
 # the Mac is shared: one process there, a machine of the cloud is all ours
 case $(uname) in
