@@ -38,3 +38,12 @@ lean_lib Unstarted
 @[default_target]
 lean_exe listing where
   root := `Listing
+
+@[default_target]
+lean_exe compiling where
+  root := `Compiling
+  supportInterpreter := true
+
+@[default_target]
+lean_exe addressing where
+  root := `Addressing

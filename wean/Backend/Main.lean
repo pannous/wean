@@ -6,7 +6,7 @@ The compiler of Lean programs to WebAssembly (`usage`). The program runs
 the function, `main` if none is named. With `--whole` a program that interprets holds all of the library it may ask for,
 used or not: it is larger, and interprets only what is new. The library `--foreign` has the functions of C that the packages
 of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
-of the library that this program is made on, if it imports a module of Lean. The modules in `--notes` must have the code
+of the library that this program is made on, if it has a module of Lean. The modules in `--notes` must have the code
 that they were noted with (Runtime/Note.lean). The module and the runtime are found in LEAN_PATH, already elaborated.
 -/
 
@@ -22,7 +22,7 @@ def runtimeParts : List (Name × Name) :=
    (`Runtime.Uv.Dns, `Std.Internal.UV.DNS), (`Runtime.Uv.Interfaces, `Std.Net.Addr),
    (`Runtime.Uv.Signal, `Std.Internal.UV.Signal), (`Runtime.Uv.System, `Std.Internal.UV.System)]
 
-/-- Options, attributes, built-in parsers and elaborators come from all of Lean's modules, named or not: a program that imports
+/-- Options, attributes, built-in parsers and elaborators come from all of Lean's modules, named or not: a program that has
 one of them starts them all (`emitInitFn` in lean/src/Lean/Compiler/LCNF/EmitC.lean, `lean_initialize` in
 lean/src/initialize/init.cpp). -/
 def allBuiltins : Name := `Lean
@@ -85,14 +85,16 @@ def main (arguments : List String) : IO UInt32 := do
   if let some notes := valueOf? options notesOption then (← Note.read notes).modules.forM (·.check)
   initSearchPath (← findSysroot)
   let target := target.toName
+  let present ← withImports {} target
   let asked ← withImports {} target (starts := (← headOf target).isModule)
-  let holdsAll := asked.any (allBuiltins.isPrefixOf ·)
+  -- the code for the compiler alone is there too, for a program may be such code itself
+  let holdsAll := present.any (allBuiltins.isPrefixOf ·)
   let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
   let imported ← if holdsAll then withImports asked allBuiltins else pure asked
-  let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided).map (·.1)
+  let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided || present.contains provided).map (·.1)
   let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
   let started ← parts.foldlM withImports imported
-  let present := started ++ (← withImports {} target)
+  let present := started ++ present
   let names ← importedNames modules.toArray do return #[target] ++ (present.erase target).toArray
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
   let { module, missing, index } ← moduleOf names (imported.erase target) main
