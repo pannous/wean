@@ -11,7 +11,8 @@ set -uo pipefail
 MATHLIB=https://github.com/leanprover-community/mathlib4.git
 MATHLIB_TAG=v4.34.1
 MATHLIB_REVISION=d13f23b723b8a846827a245b89c10fc7d3f11612
-MODULES=(Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib)
+PACKAGES=(Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets)
+MODULES=(Init Std Lean Lake.All "${PACKAGES[@]}" Mathlib)
 # each has a `main` of its own, so each is laid on Lean's library alone
 PROGRAMS=(LakeMain Leanc LeanChecker LeanIR)
 # what one process may take of the machine
@@ -51,7 +52,7 @@ modules=
 if [[ " ${MODULES[*]} " == *" Mathlib "* ]]; then
 	[ -d "$mathlib" ] || git clone -q --depth 1 --branch "$MATHLIB_TAG" "$MATHLIB" "$mathlib" || die "Mathlib cannot be fetched"
 	[ "$(git -C "$mathlib" rev-parse HEAD)" = "$MATHLIB_REVISION" ] || die "$MATHLIB_TAG is no longer $MATHLIB_REVISION"
-	[ -f "$ground/fetched" ] || { inMathlib lake exe cache get && inMathlib lake build Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph && touch "$ground/fetched"; } >"$ground/fetch.log" 2>&1 ||
+	[ -f "$ground/fetched" ] || { inMathlib lake exe cache get && inMathlib lake build "${PACKAGES[@]}" && touch "$ground/fetched"; } >"$ground/fetch.log" 2>&1 ||
 		{ tail -n 30 "$ground/fetch.log" >&2; die "the built modules cannot be fetched"; }
 	modules=$(inMathlib lake env printenv LEAN_PATH) || die "no LEAN_PATH"
 else
