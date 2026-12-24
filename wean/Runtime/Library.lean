@@ -4,9 +4,11 @@ import Runtime.Foreign
 import Lean.Compiler.InitAttr
 
 /-!
-Libraries that a program loads while it runs (`lean/src/Lean/LoadDynlib.lean`): lists of modules (Note.lean), whose code
-is interpreted from their files as that of any other module that is imported. To load one says where its modules are; its
-initializer runs those of the module and of all it imports, each once. A library of C has functions for interpreted code.
+Libraries that a program loads while it runs (`lean/src/Lean/LoadDynlib.lean`): lists of modules (Note.lean) with their code. To
+load one brings the code into the program, for good, and says where its modules are; the initializer of a module runs those of
+all it imports and its own, each once. A list without code has its modules interpreted from their files as any other that is
+imported. A library of C has functions for compiled and interpreted code. Of the libraries that come with Lean one that a library
+was made with, as Lake's, is loaded when it is needed; the system does that for those of C.
 -/
 
 namespace Runtime.Library
@@ -14,26 +16,80 @@ open Lean
 open Runtime.Terms (lent)
 
 @[extern "lean_set_initializing"] opaque setInitializing (initializing : Bool) : BaseIO Unit
-@[extern "lean_run_mod_init_core"] opaque isStarted (symbol : @& String) : IO Bool
+@[extern "lean_run_mod_init_core"] opaque runInitializer (symbol : @& String) : IO Bool
+@[extern "wean_has_module"] opaque hasModule (initializer : @& String) : BaseIO Bool
 
-/-- The library of a module that came with Lean, whose files are where Lean's modules are, by the name of the file:
-`libLake_shared` for `Lake`. -/
+/-- Where Lean's modules are. -/
+def ownFolder : IO System.FilePath := do getLibDir (← getBuildDir)
+/-- The file of the library that came with Lean for a module: `libLake_shared` for `Lake`. -/
+def fileOfLean (module : Name) : IO System.FilePath :=
+  return (← ownFolder) / s!"lib{module}_shared" |>.addExtension (if System.Platform.isOSX then "dylib" else "so")
+def initializerOf (module : Name) : String := mkModuleInitializationFunctionName module
+
+/-- The module that such a library is of. -/
 def ofLean? (path : System.FilePath) : IO (Option Note.Module) := do
   let path ← IO.FS.realPath path
-  let own ← getLibDir (← getBuildDir)
+  let own ← ownFolder
   let (some folder, some stem) := (path.parent, path.fileStem) | return none
   if !(← own.pathExists) || folder != (← IO.FS.realPath own) then return none
   let name := ((stem.dropPrefix "lib").dropSuffix "_shared").toString.toName
-  return some { name, initializer := mkModuleInitializationFunctionName name, folder := own, content := "" }
+  return some { name, initializer := initializerOf name, folder := own, content := "" }
+
+/-- That of a library that came with Lean are the modules below the one that it is named for. -/
+def read (path : System.FilePath) : IO Note.Library := do
+  let library ← Note.read path
+  return (← ofLean? path).elim library fun module => { library with modules := [module] }
+
+/-- The libraries whose code is in the program, by their files. -/
+initialize loaded : IO.Ref (List (System.FilePath × List Note.Module)) ← IO.mkRef []
+
+mutual
+
+/-- Brings the code of a library into the program. Code for another wean is made anew, once. -/
+partial def takeCode (path : System.FilePath) (code : Note.Code) (mayLink : Bool := true) : IO Unit := do
+  let data ← extend code.dataBytes.toUInt32
+  let outcome ← placed path.toString fun path => hostLoad (textBytes path) code.begins.toUInt64 data.toUInt64
+  if outcome == Loading.done.ctorIdx.toUInt64 then return
+  giveBack data (← extend 0)
+  if outcome == Loading.lacking.ctorIdx.toUInt64 then
+    let mark := valueAt (← textOfC (← hostLacking))
+    if ← bringsOfLean (Note.moduleOfMark mark) then return ← takeCode path code mayLink
+    refuse s!"it was made with {mark}, which no library loaded before it has"
+  if mayLink && (← placed path.toString fun path => hostRelink (textBytes path)) != 0 then
+    if let some code := (← Note.read path).code then return ← takeCode path code (mayLink := false)
+  refuse "it was made on another wean than this one, remove it and make it again"
+where
+  refuse {α : Type} (reason : String) : IO α := throw (.userError s!"error loading library, {path}: {reason}")
+
+/-- Loads the library that came with Lean for a module, unless it is there already; whether there is more now than before. -/
+partial def bringsOfLean (module : Name) : IO Bool := do
+  let root := module.getRoot
+  let path ← fileOfLean root
+  if (← hasModule (initializerOf root)) || !(← path.pathExists) then return false
+  takeLibrary path (← read path)
+  hasModule (initializerOf root)
+
+/-- A module is there once: a library of modules that are all there brings nothing, and one with some of them does not fit. -/
+partial def takeLibrary (path : System.FilePath) (library : Note.Library) : IO Unit := do
+  let some code := library.code | return
+  let path ← IO.FS.realPath path
+  let (there, new) ← library.modules.partitionM (hasModule ·.initializer)
+  if new.isEmpty then return
+  if let module :: _ := there then
+    let owner := (← loaded.get).find? (·.2.any (·.name == module.name))
+    throw (.userError s!"error loading library, {path}: its module {module.name} is in {owner.elim "the program" (toString ·.1)} already")
+  takeCode path code
+  loaded.modify ((path, library.modules) :: ·)
+
+end
 
 /-- The path is lent. -/
 @[export lean_dynlib_load]
 def load (path : Address) : IO (List Note.Module) := do
   let path : System.FilePath ← lent path
-  let { modules, foreign } ← match ← ofLean? path with
-    | some module => pure { modules := [module] }
-    | none => Note.read path
+  let library@{ modules, foreign, .. } ← read path
   for library in foreign do Foreign.load library.toString
+  takeLibrary path library
   let known ← searchPathRef.get
   let folders := (modules.map (·.folder)).eraseDups.filter (!known.contains ·)
   searchPathRef.set (known ++ folders)
@@ -51,7 +107,7 @@ initialize startedBuiltins : IO.Ref NameSet ← IO.mkRef {}
 
 /-- Runs what a module has to do before it is used, if the program has not compiled it and it is not done yet. -/
 unsafe def initializeModule (env : Environment) (name : Name) (index : Nat) : IO Unit := do
-  if ← isStarted (mkModuleInitializationFunctionName name (env.getModulePackageByIdx? index)) then return
+  if ← runInitializer (mkModuleInitializationFunctionName name (env.getModulePackageByIdx? index)) then return
   for (marked, done) in [(builtinInitAttr, startedBuiltins), (regularInitAttr, interpretedModInits)] do
     if (← done.get).contains name then continue
     done.modify (·.insert name)
@@ -65,6 +121,7 @@ unsafe def initializeModule (env : Environment) (name : Name) (index : Nat) : IO
 @[export lean_dynlib_symbol_run_as_init]
 unsafe def initialize_ (_library symbol : Address) : IO Unit := do
   let module : Note.Module ← lent symbol
+  if ← runInitializer module.initializer then return
   let (wasInitializing, runsInitializers) := (← initializing, ← isInitializerExecutionEnabled)
   let env ← Runtime.markPersistent (← importModules #[{ module := module.name }] {})
   setInitializing wasInitializing

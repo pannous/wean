@@ -7,7 +7,8 @@ the function, `main` if none is named. With `--whole` a program that interprets 
 used or not: it is larger, and interprets only what is new. The library `--foreign` has the functions of C that the packages
 of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
 of the library that this program is made on, if it has a module of Lean. The modules in `--notes` must have the code
-that they were noted with (Runtime/Note.lean). The module and the runtime are found in LEAN_PATH, already elaborated.
+that they were noted with (Runtime/Note.lean). With `--plugin` these are what a running program loads, made on its library, or
+without notes the module and all it imports that the library has not; it is said how much memory their data take. The module and the runtime are found in LEAN_PATH, already elaborated.
 -/
 
 open Lean Backend
@@ -69,40 +70,48 @@ def foreignOption : String := "--foreign="
 def libraryOption : String := "--library="
 def onOption : String := "--on="
 def notesOption : String := "--notes="
+def pluginOption : String := "--plugin"
 def usage : String :=
-  "usage: backend [--whole] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] <Module> <program.wasm> [<function>]"
+  "usage: backend [--whole] [--plugin] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
   let (options, words) := arguments.partition (·.startsWith "--")
   let isLibrary := valueOf? options libraryOption
-  unless options.all fun option => option == wholeOption || [foreignOption, libraryOption, onOption, notesOption].any (option.startsWith ·) do
+  unless options.all fun option => [wholeOption, pluginOption].contains option || [foreignOption, libraryOption, onOption, notesOption].any (option.startsWith ·) do
     IO.eprintln usage; return 2
   let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
     | [] => pure `main
     | [name] => pure name.toName
     | _ => IO.eprintln usage; return 2
-  if let some notes := valueOf? options notesOption then (← Note.read notes).modules.forM (·.check)
+  let noted ← (valueOf? options notesOption).elim (pure []) fun notes => return (← Note.read notes).modules
+  noted.forM (·.check)
+  let isPlugin := options.contains pluginOption
   initSearchPath (← findSysroot)
   let target := target.toName
-  let present ← withImports {} target
-  let asked ← withImports {} target (starts := (← headOf target).isModule)
-  -- the code for the compiler alone is there too, for a program may be such code itself
-  let holdsAll := present.any (allBuiltins.isPrefixOf ·)
+  let present ← (if isPlugin && !noted.isEmpty then noted.map (·.name) else [target]).foldlM withImports {}
+  -- the code for the compiler alone is there too, for a program may be such code itself. What a plugin comes into holds all
+  let holdsAll := isPlugin || present.any (allBuiltins.isPrefixOf ·)
   let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
+  let targets := if !isPlugin then [target] else if !noted.isEmpty then noted.map (·.name) else
+    present.toList.filter fun module => library.all (·.modules.find? (hash module) |>.isNone)
+  let asked ← targets.foldlM (init := {}) fun known target => do
+    withImports known target (starts := !isPlugin && (← headOf target).isModule)
   let imported ← if holdsAll then withImports asked allBuiltins else pure asked
   let parts := (runtimeParts.filter fun (_, provided) => imported.contains provided || present.contains provided).map (·.1)
-  let modules := target :: (if holdsAll then [allBuiltins] else []) ++ parts
+  let modules := targets ++ (if holdsAll then [allBuiltins] else []) ++ parts
   let started ← parts.foldlM withImports imported
   let present := started ++ present
-  let names ← importedNames modules.toArray do return #[target] ++ (present.erase target).toArray
+  let names ← importedNames modules.toArray do return targets.toArray ++ (targets.foldl (·.erase ·) present).toArray
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
   -- a file that the command reads may give a name of wean's own to something else
   let provided ← if isLibrary.isSome then withImports {} allBuiltins else pure (imported.erase target)
-  let { module, missing, index } ← moduleOf names provided main
+  let { module, missing, index, dataSize } ← moduleOf names provided main
     { whole := options.contains wholeOption, unstarted := present.filter (!started.contains ·)
-      foreign := valueOf? options foreignOption, library, isLibrary := isLibrary.isSome }
+      foreign := valueOf? options foreignOption, library
+      kind := if isPlugin then .plugin (.ofList targets) else if isLibrary.isSome then .library else .program }
   IO.FS.writeBinFile output module.bytes
   if let some file := isLibrary then IO.FS.writeBinFile file index
+  if isPlugin then IO.println dataSize
   for name in missing do IO.eprintln s!"nobody provides {name}"
   return 0

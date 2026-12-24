@@ -21,7 +21,7 @@
 - TODO within one task Lean's kernel counts its steps on from declaration to declaration, wean's anew for each: only at a small `maxHeartbeats` and many declarations in one task could wean add what Lean gives up on  
 - DONE (wasm.sh package, wasm.sh publish) the next working lean of wean as a download on the releases page of GitHub (`wasm.sh package`): one folder that runs without this tree and without an installed Lean, tried in a sandbox that denies both  
 - TODO test/part.sh makes wean and lake again though the setup has just made them: 11 minutes of each cloud run; make them only where their sources changed  
-- TODO a precompiled module or plugin still runs in the interpreter; it could be compiled in the form of a program on the library, with its data and table places moved to where it is loaded, and enter the stacks that run already  
+- DONE (test/backend/plugin.sh) a precompiled module or plugin still runs in the interpreter; it could be compiled in the form of a program on the library, with its data and table places moved to where it is loaded, and enter the stacks that run already  
 - DONE lake calls a program up to date after wean was made again in place, though the program then refuses to start and says to make it again: lake's trace knows only Lean's version  
   lake still does, for modules stay valid; the program is linked anew at its start (`wasm.sh relink`)  
 - DONE a module with both `builtin_initialize` and `initialize` runs all of the first kind before the second; Lean runs them as they stand in the file, an order that the module files do not keep  

@@ -6,6 +6,7 @@ import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.ExternAttr
+import Lean.Compiler.ModPkgExt
 
 /-!
 Code that was not there when the program was built: the macros, tactics and commands of the files that a program of Lean
@@ -24,12 +25,10 @@ open Runtime.Terms (lent placeOf samePlace uncountedCall)
 /-! ## What the program has compiled -/
 
 @[extern wasm inline "functions"] opaque compiledFunctions : BaseIO Address
-@[extern wasm inline "modules"] opaque startedModules : BaseIO Address
+@[extern wasm inline "modules"] opaque compiledModules : BaseIO Address
 
-/-- These tables: how many rows, the table of the library that the program is on or 0, and the rows. A row is a hash, and what belongs to it. -/
+/-- Of a row in these tables (Backend/Layout.lean): a hash, and what belongs to it. -/
 @[inline] def rowBytes : Nat := 16
-@[inline] def belowAt : Nat := 4
-@[inline] def rowsAt : Nat := 8
 
 /-- The address of a value, or 0. The rows are in the order of their keys. -/
 partial def findRow (key : UInt64) (low high : Address) : BaseIO Address := do
@@ -39,22 +38,28 @@ partial def findRow (key : UInt64) (low high : Address) : BaseIO Address := do
   if found == key then return middle + 8
   if found < key then findRow key (middle.past rowBytes) high else findRow key low middle
 
-partial def findIn (table : Address) (key : UInt64) : BaseIO Address := do
-  if table == 0 then return 0
+/-- The place that belongs to a hash, if a table has it. -/
+partial def findIn (table : Address) (key : UInt64) : BaseIO (Option Address) := do
+  if table == 0 then return none
   let rows := table.past rowsAt
-  let found ← findRow key rows (rows + (← load table) * rowBytes.toUInt32)
-  if found != 0 then return found
-  findIn (← load (table.past belowAt)) key
+  let found ← findRow key rows (rows + (← load (table.past rowCountAt)) * rowBytes.toUInt32)
+  if found != 0 then return some ((← load (table.past placesFromAt)) + (← load found))
+  findIn (← load (table.past tableBelowAt)) key
 
 /-- No place: 0 is no object and no function that is called by its place. -/
 @[inline] def noPlace : Address := 0
 
 /-- Where the compiled form of a declaration stands in the table of functions, if it has one: it takes and gives boxed
-values and owns its arguments. -/
-def compiledPlace (name : Name) : BaseIO Address := do
-  let place ← findIn (← compiledFunctions) (hash (if Compiler.LCNF.isBoxedName name then name.getPrefix else name))
-  if place == 0 then return noPlace
-  load place
+values and owns its arguments. As in Lean's symbols, what a package declares is not what the library has under that name. -/
+def compiledPlace (env : Environment) (name : Name) : BaseIO Address := do
+  let name := if Compiler.LCNF.isBoxedName name then name.getPrefix else name
+  let functions ← compiledFunctions
+  let module? := env.getModuleIdxFor? name
+  if let some module := module?.bind (env.header.moduleNames[·]?) then
+    if let some place ← findIn functions (keyIn module name) then return place
+  let isOfPackage := (module?.elim env.getModulePackage? env.getModulePackageByIdx?).isSome
+  if isOfPackage then return noPlace
+  return (← findIn functions (hash name)).getD noPlace
 
 /-! ## Frames -/
 
@@ -224,7 +229,7 @@ def definition? (env : Environment) (name : Name) : Option Decl := do
   if let some known := (← session.symbols.get)[name]? then return some known
   let some declaration := findDeclaration session.env name | return none
   let isWanted := session.prefersCompiled || declaration matches .extern .. || hasInitAttr session.env name
-  let compiled ← if isWanted then compiledPlace name else pure noPlace
+  let compiled ← if isWanted then compiledPlace session.env name else pure noPlace
   let isElsewhere := compiled == noPlace && declaration matches .extern ..
   let symbol := { declaration := if isElsewhere then (definition? session.env name).getD declaration else declaration
                   compiled }
@@ -564,15 +569,30 @@ unsafe def runInit (env options constant action : Address) : BaseIO Address := d
   let value ← fieldOf result 0
   markLasting value
   let name : Name ← lent constant
-  if (← compiledPlace name) != noPlace then stopWith s!"'{name}' is compiled, but not initialized"
+  if (← compiledPlace (← lent env) name) != noPlace then stopWith s!"'{name}' is compiled, but not initialized"
   initialized.modify (·.insert name (← valueNow value))
   drop result
   newWith 0 nothing
 
-/-- Whether the program has compiled a module; then its start has initialized it. -/
+def moduleRow (symbol : Address) : BaseIO (Option Address) := do
+  findIn (← compiledModules) (hash (← (lent symbol : BaseIO String)))
+
+/-- Whether the program, or a plugin, has compiled the module of this initializer. -/
+@[export wean_has_module]
+def hasModule (symbol : Address) : BaseIO Bool := return (← moduleRow symbol).isSome
+
+/-- Whether a module is compiled. The start has initialized the program's own; the initializer of a plugin's is called, which runs once. -/
 @[export lean_run_mod_init_core]
-def isStarted (symbol : Address) : IO Bool := do
-  return (← findIn (← startedModules) (hash (← (lent symbol : BaseIO String)))) != 0
+def runModuleInitializer (symbol : Address) : IO Bool := do
+  let some place ← moduleRow symbol | return false
+  if place != noPlace then
+    let result ← callAt 0 place
+    if ← givesError result then
+      let error : IO.Error ← lent (← fieldOf result 0)
+      drop result
+      throw error
+    drop result
+  return true
 
 @[export lean_eval_main]
 unsafe def runMain (env options arguments : Address) : BaseIO UInt32 := do

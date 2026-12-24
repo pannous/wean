@@ -12,7 +12,7 @@
 #   wasm.sh seed                         lean, lake and the backend made by themselves until their bytes stay the same, published
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; it compiles no C,
 #                                        but what a package's build compiled of its own goes into a library beside the program
-#   wasm.sh relink <program>             a program of link's made anew, for another wean than it was made on
+#   wasm.sh relink <program>             a program or library of link's made anew, for another wean than it was made on
 #   wasm.sh ar <argument>…               what lake takes for the archiver
 #   wasm.sh lean <argument>…             the command wean, called as lean is
 #   wasm.sh package                      all that wean needs in one folder below data/lean/package, for machines without
@@ -167,17 +167,18 @@ makeSeed() {
 	rm "$seed/new.wasm" "$seed"/{lean,backend,lake}.wasm.gz
 	cat "$LOCK"
 }
-# a program that can be called: the host with the program's code, and the program's own place as its name
+# a program that can be called: the host with the program's code, and the program's own place as its name. What was linked for another
+# wean, itself or a library that it loads, the host has linked anew by this script
 launcher() { # <program.cwasm> <program>
 	printf '#!/bin/sh\nexec %s %q %q "$@"\n' "$(runs)" "$1" "$2" >"$2"
 	chmod +x "$2"
 }
-runs() { printf '%q run' "$host"; [ -z "$base" ] || printf ' --on %q' "$base"; }
+runs() { printf '%q run' "$host"; [ -z "$base" ] || printf ' --on %q' "$base"; printf ' --linker %q' "$tree/scripts/wasm.sh"; }
 # the same in one file, for who copies and moves programs: behind the script stand the program's rows as comments, and then the code
 pack() { # <program>
 	{
 		printf '#!/bin/sh\n[ -x %q ] || { echo "Error: the wean that this program was made on is gone: remove $0 and make it again" >&2; exit 127; }; ' "$host"
-		printf 'exec %s --linker %q "$0" "$0" "$@"\n' "$(runs)" "$tree/scripts/wasm.sh"
+		printf 'exec %s "$0" "$0" "$@"\n' "$(runs)"
 		sed 's/^/#/' <<<"$rows"
 		cat "$1.cwasm"
 	} >"$1.packed"
@@ -286,6 +287,13 @@ makeLoaded() {
 	local name
 	for name in $LOADED_LIBRARIES; do echo "$NOTE" >"$library/lib/lean/lib$name.$SHARED"; done
 }
+# Lake's modules are not in the command, so theirs has the code. It is made with wean and moves with it, so it tells nothing
+makeLoadedLake() {
+	local backendOptions=() base=
+	[ -f "$LIBRARY_DONE" ] || return 0
+	onLibrary
+	packPlugin Lake "$library/lib/lean/libLake_shared.$SHARED"
+}
 wean() {
 	mkdir -p "$home/bin" "$tools/source"
 	makeCommand
@@ -305,6 +313,7 @@ wean() {
 	makePacker
 	ln -sf "$tools"/{cadical,leantar} "$home/bin"
 	callsThis llvm-ar ar
+	makeLoadedLake
 }
 # the library as wean's own objects, which its programs only map (wean/Runtime/Image.lean)
 makeImage() {
@@ -329,9 +338,11 @@ place() { # <program> <name>
 firstLine() { LC_ALL=C head -n 1 "$1" | LC_ALL=C tr -d '\0'; }
 isNote() { [ "$(firstLine "$1")" = "$NOTE" ]; }
 isArchive() { case $(firstLine "$1") in '!<arch>' | '!<thin>') ;; *) return 1 ;; esac; }
+# what a note or a library of modules says, without the code behind it
+rowsOf() { LC_ALL=C awk 'NR > 1 { if (/^compiled\t/) exit; print }' "$1"; } # <file>
 # the rows of an input that is of modules, else it is C's; adds to $rows or $foreign
 takeInput() { # <file>
-	if isNote "$1"; then rows+=$(tail -n +2 "$1")$'\n'
+	if isNote "$1"; then rows+=$(rowsOf "$1")$'\n'
 	elif isArchive "$1" && [ "$(uname)" = Darwin ]; then foreign+=("-Wl,-force_load,$1")
 	elif isArchive "$1"; then foreign+=(-Wl,--whole-archive "$1" -Wl,--no-whole-archive)
 	else foreign+=("$1"); fi
@@ -343,7 +354,8 @@ takeLibrary() { # <name> <folder>…
 	for folder in "${@:2}"; do
 		for file in "$folder/lib$1".{so,dylib}; do
 			[ -f "$file" ] || continue
-			takeInput "$file"
+			# a library of modules has only its own; those of others are there before it when it is loaded
+			[ -n "$shared" ] && isNote "$file" || takeInput "$file"
 			return 0
 		done
 	done
@@ -428,42 +440,63 @@ link() {
 		makeForeign "$library" "${folders[@]/#/-L}"
 	fi
 	if [ -n "$shared" ]; then
-		{
-			echo "$NOTE"
-			grep '^module' <<<"$rows"
-			[ -z "$library" ] || printf 'foreign\t%s\t%s\n' "$library" "$(hashOf "$library")"
-		} >"$output"
+		rows=$(ofModules; [ -z "$library" ] || printf 'foreign\t%s\t%s\n' "$library" "$(hashOf "$library")")
+		makePlugin "$output"
 		return
 	fi
 	[ -z "$library" ] || backendOptions+=("--foreign=$library")
-	rows=$(grep '^module' <<<"$rows"; [ ${#backendOptions[@]} -eq 0 ] || printf 'option\t%s\n' "${backendOptions[@]}")
+	rows=$(ofModules; [ ${#backendOptions[@]} -eq 0 ] || printf 'option\t%s\n' "${backendOptions[@]}")
 	makeProgram "$output"
+}
+# of $rows: those of the modules, and of the folders where their imports are
+ofModules() { grep -E '^(module|folder)' <<<"$rows" | awk '!known[$0]++'; }
+# the backend's options for a program or a library of $rows; the modules have to be those that the rows tell of
+onModules() { # <program>
+	LEAN_PATH=$LEAN_PATH:$({ fieldOf module 4; fieldOf folder 2; } | awk '!known[$0]++' | paste -sd : -)
+	{ echo "$NOTE"; ofModules; } >"$1.notes"
+	backendOptions+=("--notes=$1.notes")
+	onLibrary
+}
+rootOf() { fieldOf module 2 | head -n 1; }
+# what programs load while they run: what is told of its modules, and their code behind it
+packPlugin() { # <module> <library> [<rows>]
+	local size
+	backendOptions+=(--plugin)
+	size=$(translate "$1" "$2") || return 1
+	{ echo "$NOTE"; [ $# -lt 3 ] || echo "$3"; printf 'compiled\t%s\n' "$size"; cat "$2.cwasm"; } >"$2.packed"
+	mv "$2.packed" "$2"
+	rm -f "$2".{notes,wasm,cwasm,missing}
+}
+# such a library of the modules in $rows
+makePlugin() { # <library>
+	backendOptions=()
+	onModules "$1"
+	packPlugin "$(rootOf)" "$1" "$rows"
 }
 # of $rows: the modules, the first of them its root, and the options that it was asked for with
 makeProgram() { # <program>
 	local option
-	LEAN_PATH=$LEAN_PATH:$(fieldOf module 4 | sort -u | paste -sd : -)
 	backendOptions=()
 	while IFS= read -r option; do [ -z "$option" ] || backendOptions+=("$option"); done < <(fieldOf option 2)
-	{ echo "$NOTE"; grep '^module' <<<"$rows"; } >"$1.notes"
-	backendOptions+=("--notes=$1.notes")
-	onLibrary
-	translate "$(fieldOf module 2 | head -n 1)" "$1" && pack "$1" && rm -f "$1".{notes,wasm,missing}
+	onModules "$1"
+	translate "$(rootOf)" "$1" && pack "$1" && rm -f "$1".{notes,wasm,missing}
 }
 # the host asks for it where a program meets another wean than its own. Another start may do the same at once
 relink() { # <program>
-	local program beside rows
+	local program beside rows make=makeProgram
 	program=$(readlink -f "$1")
-	rows=$(LC_ALL=C awk 'NR > 2 { if (!/^#/) exit; print substr($0, 2) }' "$program")
+	if isNote "$program"; then make=makePlugin; rows=$(rowsOf "$program")
+	else rows=$(LC_ALL=C awk 'NR > 2 { if (!/^#/) exit; print substr($0, 2) }' "$program"); fi
+	[ -n "$rows" ] || { echo "wasm.sh: $program does not say what it was linked of" >&2; return 1; }
 	beside=$program.$$
-	makeProgram "$beside" && mv "$beside" "$program" || { rm -f "$beside" "$beside".*; return 1; }
+	$make "$beside" && mv "$beside" "$program" || { rm -f "$beside" "$beside".*; return 1; }
 }
 # A folder laid out as Lean's own; what makes programs lies below lib/wean as in this tree, so that this script serves both.
 # Nothing in it knows where it is.
 package=$tree/data/lean/package
 packageName() { echo "wean-$version-$(uname | sed 's/Darwin/macos/;s/Linux/linux/')-$(uname -m)"; }
-movableLauncher() { # <file> <host from there> <name of the program there>
-	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s" run --on "$here/wean.cwasm" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$3" "$3" >"$1"
+movableLauncher() { # <file> <what makes programs, from there> <name of the program there>
+	printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/%s/data/host/host" run --on "$here/wean.cwasm" --linker "$here/%s/scripts/wasm.sh" "$here/%s.cwasm" "$here/%s" "$@"\n' "$2" "$2" "$3" "$3" >"$1"
 	chmod +x "$1"
 }
 makePackage() {
@@ -476,7 +509,7 @@ makePackage() {
 	for file in "$home"/bin/*.cwasm; do
 		name=$(basename "$file" .cwasm)
 		cp "$file" "$folder/bin"
-		movableLauncher "$folder/bin/$name" ../lib/wean/data/host/host "$name"
+		movableLauncher "$folder/bin/$name" ../lib/wean "$name"
 	done
 	ln -s wean "$folder/bin/lean"
 	cp "$tools"/{cadical,leantar} "$source/bin/leanmake" "$folder/bin"
@@ -495,7 +528,7 @@ makePackage() {
 	cp "$tree/scripts/wasm.sh" "$support/scripts"
 	cp "$tree/wean/lean-toolchain" "$support/wean"
 	cp "$seed/bin/backend.cwasm" "$support/data/lean/seed/bin"
-	movableLauncher "$support/data/lean/seed/bin/backend" ../../../host/host backend
+	movableLauncher "$support/data/lean/seed/bin/backend" ../../../.. backend
 	cp -R "$tree/data/lean/runtime" "$support/data/lean"
 	ln -s ../../../../../lib "$support/data/lean/library/lib"
 	touch "$support/data/lean/library/$(basename "$LIBRARY_DONE")"

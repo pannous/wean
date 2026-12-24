@@ -29,7 +29,8 @@ open Lean Lean.IR Backend.Foreign
 initialize libraries : IO.Ref (Array Wide) ← IO.mkRef #[]
 
 def load (path : String) : IO Unit := do
-  let library ← placed path fun path => C.dlopen (textBytes path) allNow
+  let how := allNow ||| (← numbers).forOthers
+  let library ← placed path fun path => C.dlopen (textBytes path) how
   if library == 0 then
     throw (.userError s!"error loading library, {(valueAt (← textOfC (← C.dlerror)) : String)}")
   libraries.modify fun known => if known.contains library then known else known.push library

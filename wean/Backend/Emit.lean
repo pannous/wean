@@ -33,6 +33,8 @@ inductive Part where
   | missing (name : Name)
   /-- Runs the initializers of the program's own modules. -/
   | initialize
+  /-- Runs those of one module of a plugin, for these phases, after those of its imports. It gives the result of an action. -/
+  | initializer (module : Nat) (phases : IRPhases)
   | start
   deriving BEq, Hashable, Inhabited
 
@@ -42,6 +44,7 @@ def Part.label : Part → String
   | .entry name => s!"entry {name}"
   | .missing name => s!"missing {name}"
   | .initialize => "initialize"
+  | .initializer module phases => s!"initializer {module} {repr phases}"
   | .start => "start"
 
 /-- What may put its body in the place of a call: most of a small function would be the call. -/
@@ -73,10 +76,28 @@ inductive Callee where
   | constant
   deriving Inhabited
 
+/-- What a plugin is told when it is loaded: where its data and its places in the table begin. -/
+inductive Start where
+  | data | table
+def starts : List Start := [.data, .table]
+def Start.symbol : Start → Symbol
+  | .data => ⟨"start", "data"⟩
+  | .table => ⟨"start", "table"⟩
+
+/-- A place in the memory or in the table: a number, or one so much after a given one. -/
+structure Place where
+  given : Option Nat := none
+  offset : Nat
+  deriving Inhabited
+
+def Place.code : Place → Instruction
+  | { given := none, offset } => .constI32 offset.toUInt32
+  | { given := some start, offset } => .past start offset
+
 /-- A constant's place in the static data: the value, and behind it whether that is computed. It lies in the memory, where
 every instance of the module finds it. -/
 structure Kept where
-  address : Nat
+  place : Place
   type : ValueType
   deriving Inhabited
 
@@ -94,7 +115,9 @@ structure Data where
 structure Program extends Names where
   /-- The declarations by the name they are exported under. -/
   exports : Std.HashMap String Name
-  /-- What initializes a constant; the anonymous name marks an action to run. -/
+  /-- Of each module what initializes its constants, in their order; the anonymous name marks an action to run. -/
+  initializersIn : Array (Array (Name × Name))
+  /-- All of these. -/
   initializers : Std.HashMap Name Name
   /-- The actions and constants of the start, in order. -/
   atStart : Array Name
@@ -107,16 +130,26 @@ structure Program extends Names where
   /-- What the program is made on, if it is not whole in itself, and of each module whether it is there. -/
   library : Option Library := none
   held : Array Bool := #[]
+  /-- Whether it comes into a program that runs already. -/
+  isPlugin : Bool := false
+  /-- Of each module that another plugin has, what that shows it as. -/
+  elsewhere : Array (Option String) := #[]
 
 /-- Where the program's own data and places in the table begin. -/
-def Program.dataStart (program : Program) : Nat := program.library.elim dataAt fun library => aligned library.bounds.dataEnd
-def Program.firstElement (program : Program) : Nat := program.library.elim Wasm.firstElement (·.bounds.tableEnd)
+def Program.dataStart (program : Program) : Nat :=
+  if program.isPlugin then 0 else program.library.elim dataAt fun library => aligned library.bounds.dataEnd
+def Program.firstElement (program : Program) : Nat :=
+  if program.isPlugin then 0 else program.library.elim Wasm.firstElement (·.bounds.tableEnd)
+/-- One of the program's own places. -/
+def Program.own (program : Program) (start : Start) (offset : Nat) : Place :=
+  { given := if program.isPlugin then some start.ctorIdx else none, offset }
 
 structure State where
   types : Array FunctionType := #[]
   typeIndex : Std.HashMap FunctionType Nat := {}
   imports : Array Wasm.Import := #[]
   importIndex : Std.HashMap String Nat := {}
+  given : Array Symbol := #[]
   parts : Array Part := #[]
   partIndex : Std.HashMap Part Nat := {}
   elements : Array Nat := #[]
@@ -128,7 +161,7 @@ structure State where
   dataEnd : Nat
   texts : Std.HashMap String Nat := {}
   numbers : Std.HashMap Nat Nat := {}
-  /-- The functions of the library that the program calls. -/
+  /-- The functions of the library, or of other plugins, that the program calls. -/
   borrowed : Array Part := #[]
   /-- What nobody provides. -/
   missing : Array String := #[]
@@ -136,6 +169,8 @@ structure State where
 abbrev Emitter := ReaderT Program <| StateRefT State IO
 
 abbrev Code := Array Instruction
+
+def own (start : Start) (offset : Nat) : Emitter Place := return (← read).own start offset
 
 def refuse (message : String) : Emitter α := throw <| IO.userError message
 
@@ -188,11 +223,11 @@ def partKey : Part → Option (Name × UInt64)
   | .body name => some (name, 1)
   | .constant name => some (name, 2)
   | .entry name => some (name, 3)
-  | .missing _ | .initialize | .start => none
+  | .missing _ | .initialize | .initializer .. | .start => none
 
 def partType : Part → Emitter FunctionType
   | .body name | .missing name => do functionTypeOf (← declarationOf name)
-  | .entry _ => return entryType
+  | .entry _ | .initializer .. => return entryType
   | .constant _ | .initialize | .start => return ⟨#[], #[]⟩
 
 /-- What the library's rows say of a part. -/
@@ -201,17 +236,47 @@ def heldPart? (rows : Library → Rows) (part : Part) : Emitter (Option Nat) := 
   let some (library, key) ← heldKey? name | return none
   return (rows library).find? (mixHash kind key)
 
-def importLibrary (symbol : String) (type : FunctionType) : Emitter Nat := do
-  let some { stamp, .. } := (← read).library | refuse s!"{symbol} is of no library"
-  let entry := { module := stamp, name := symbol, type := ← typeIndexOf type }
+def initializerName (env : Environment) (module : Nat) (phases : IRPhases) : String :=
+  mkModuleInitializationFunctionName env.header.moduleNames[module]! (env.getModulePackageByIdx? module) phases
+
+/-- What a plugin shows of itself for others, with the module it is of. What is of use to one function alone each has itself. -/
+def shownAs? (names : Names) : Part → Option (Nat × String)
+  | .initializer module phases => some (module, initializerName names.env module phases)
+  | part => do
+    let (name, kind) ← partKey part
+    if part matches .entry _ || isOfOneFunction name then none else
+    let (module, key) ← names.key? name
+    return (module, toString (mixHash kind key))
+
+/-- What a constant's place is shown as, beside the function that computes it. -/
+def placeShownAs (constant : String) : String := constant ++ ".place"
+
+/-- A part that another plugin has. -/
+def elsewhere? (part : Part) : Emitter (Option Symbol) := do
+  let { toNames := names, elsewhere, .. } ← read
+  return do
+    let (module, name) ← shownAs? names part
+    return { module := ← elsewhere.getD module none, name }
+
+def give (symbol : Symbol) : Emitter Nat :=
+  modifyGet fun state => (state.given.size, { state with given := state.given.push symbol })
+
+def importLibrary (symbol : Symbol) (type : FunctionType) : Emitter Nat := do
+  let entry := { module := symbol.module, name := symbol.name, type := ← typeIndexOf type }
   modifyGet fun state => (state.imports.size, { state with imports := state.imports.push entry })
+
+/-- A part that the program has not itself. -/
+def borrowed? (part : Part) : Emitter (Option Symbol) := do
+  if let some { stamp, .. } := (← read).library then
+    if let some symbol ← heldPart? (·.functions) part then return some { module := stamp, name := toString symbol }
+  elsewhere? part
 
 /-- Imports have the first indices. A function of the library that is found while bodies are written has its own only when all
 are written once more (`moduleOf`). -/
 def partIndexOf (part : Part) : Emitter Nat := do
   if let some index := (← get).partIndex[part]? then return index
-  if let some symbol ← heldPart? (·.functions) part then
-    let index ← importLibrary (toString symbol) (← partType part)
+  if let some symbol ← borrowed? part then
+    let index ← importLibrary symbol (← partType part)
     modify fun state => { state with
       borrowed := state.borrowed.push part, partIndex := state.partIndex.insert part index }
     return index
@@ -219,12 +284,21 @@ def partIndexOf (part : Part) : Emitter Nat := do
     let index := state.imports.size + state.parts.size
     (index, { state with parts := state.parts.push part, partIndex := state.partIndex.insert part index })
 
+/-- Room in the static data, which is zero at first. -/
+def reserved (bytes : Nat) : Emitter Place := do
+  own .data (← modifyGet fun state =>
+    let address := aligned state.dataEnd
+    (address, { state with dataEnd := address + bytes }))
+
 def keptOf (name : Name) (type : ValueType) : Emitter Kept := do
   if let some kept := (← get).kept[name]? then return kept
-  if let some address ← heldPart? (·.constants) (.constant name) then return { address, type }
-  modifyGet fun state =>
-    let kept := { address := aligned state.dataEnd, type }
-    (kept, { state with dataEnd := kept.address + Kept.bytes, kept := state.kept.insert name kept })
+  if let some offset ← heldPart? (·.constants) (.constant name) then return { place := { offset }, type }
+  let place ← match ← elsewhere? (.constant name) with
+    | some symbol => pure { given := some (← give { symbol with name := placeShownAs symbol.name }), offset := 0 }
+    | none => reserved Kept.bytes
+  let kept := { place, type }
+  modify fun state => { state with kept := state.kept.insert name kept }
+  return kept
 
 /-! ## What a use means -/
 
@@ -377,19 +451,19 @@ def action (symbol : String) (arguments : Array Instruction) : Emitter (Array In
   return arguments ++ #[← runtime symbol, named "drop"]
 
 /-- Where a function that takes the address of its arguments stands in the table. -/
-def elementOf (part : Part) : Emitter Nat := do
-  if let some place := (← get).elementIndex[part]? then return place
-  if let some place ← heldPart? (·.elements) part then return place
+def elementOf (part : Part) : Emitter Place := do
+  if let some place := (← get).elementIndex[part]? then return ← own .table place
+  if let some offset ← heldPart? (·.elements) part then return { offset }
   let first := (← read).firstElement
   let index ← partIndexOf part
-  modifyGet fun state =>
+  own .table (← modifyGet fun state =>
     let place := first + state.elements.size
-    (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert part place })
+    (place, { state with elements := state.elements.push index, elementIndex := state.elementIndex.insert part place }))
 
 /-! ## Static data -/
 
 /-- Puts an object that lasts into the static data and gives its address. -/
-def lastingObject (tag : Tag) (other : UInt8) (content : Writer Unit) : Emitter Nat :=
+def lastingObject (tag : Tag) (other : UInt8) (content : Writer Unit) : Emitter Nat := do
   modifyGet fun state =>
     let write : Writer Unit := do
       littleEndian 4 lasting
@@ -401,26 +475,26 @@ def lastingObject (tag : Tag) (other : UInt8) (content : Writer Unit) : Emitter 
     let address := aligned state.dataEnd
     (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
 
-def textAt (value : String) : Emitter Nat := do
-  if let some address := (← get).texts[value]? then return address
+def textAt (value : String) : Emitter Place := do
+  if let some address := (← get).texts[value]? then return ← own .data address
   let size := value.utf8ByteSize + 1
   let address ← lastingObject .string 0 do
     littleEndian 4 size; littleEndian 4 size; littleEndian 4 value.length
     raw value.toUTF8; byte 0
   modify fun state => { state with texts := state.texts.insert value address }
-  return address
+  own .data address
 
 partial def limbs (value : Nat) : List Nat :=
   if value == 0 then [] else value % 2 ^ limbBits :: limbs (value >>> limbBits)
 
-def numberAt (value : Nat) : Emitter Nat := do
-  if let some address := (← get).numbers[value]? then return address
+def numberAt (value : Nat) : Emitter Place := do
+  if let some address := (← get).numbers[value]? then return ← own .data address
   let limbs := limbs value
   let address ← lastingObject .bigNumber 0 do
     littleEndian 4 limbs.length
     limbs.forM (littleEndian 4)
   modify fun state => { state with numbers := state.numbers.insert value address }
-  return address
+  own .data address
 
 /-! ## Functions -/
 
@@ -437,10 +511,10 @@ def ofType (type : ValueType) (action : String) : Instruction :=
   let name := match type with | .i32 => "i32" | .i64 => "i64" | .f32 => "f32" | .f64 => "f64"
   onMemory s!"{name}.{action}" 0
 
-def Kept.isReady (kept : Kept) : Code := #[constant kept.address, onMemory "i32.load" valueBytes]
-def Kept.setReady (kept : Kept) : Code := #[constant kept.address, constant 1, onMemory "i32.store" valueBytes]
-def Kept.load (kept : Kept) : Code := #[constant kept.address, ofType kept.type "load"]
-def Kept.store (kept : Kept) (value : Code) : Code := #[constant kept.address] ++ value ++ #[ofType kept.type "store"]
+def Kept.isReady (kept : Kept) : Code := #[kept.place.code, onMemory "i32.load" valueBytes]
+def Kept.setReady (kept : Kept) : Code := #[kept.place.code, constant 1, onMemory "i32.store" valueBytes]
+def Kept.load (kept : Kept) : Code := #[kept.place.code, ofType kept.type "load"]
+def Kept.store (kept : Kept) (value : Code) : Code := #[kept.place.code] ++ value ++ #[ofType kept.type "store"]
 
 
 /-- A join point: how many blocks are around its own, and where its arguments go. -/
@@ -585,7 +659,7 @@ def inlined (pattern : Pattern) (given : Code) : Emitter Code := do
     | .place symbol =>
       let some name := (← read).exports[symbol]? | refuse s!"the runtime has no {symbol}"
       unless (← functionTypeOf (← declarationOf name)) == entryType do refuse s!"{symbol} takes no address of arguments"
-      code := code.push (constant (← elementOf (.body name)))
+      code := code.push (← elementOf (.body name)).code
   return if pattern.gives then code else code.push nothing
 
 /-- Reads a constant, which computes it the first time. -/
@@ -613,14 +687,14 @@ def fullCall (name : Name) (given : Array Arg) : Body (Callee × Code) := do
 
 def literal (value : LitVal) (type : IRType) : Emitter Instruction :=
   match value, type with
-  | .str text, _ => constant <$> textAt text
+  | .str text, _ => Place.code <$> textAt text
   | .num value, .float => return .constF64 (Float.ofNat value).toBits
   | .num value, .float32 => return .constF32 (Float32.ofNat value).toBits
   | .num value, .uint64 | .num value, .usize => return .constI64 value.toUInt64
   | .num value, type =>
     if type.isScalar then return constant value
     else if value < smallLimit then return small value
-    else constant <$> numberAt value
+    else Place.code <$> numberAt value
 
 def setFields (place : Nat) (fields : Array Arg) : Body Code := do
   let mut code := #[]
@@ -684,7 +758,7 @@ def assign (place : Nat) (type : IRType) (value : IR.Expr) : Body Code := do
       ((← action "lean_dec_ref" #[x]).push nothing), .localSet place]
   | .pap name fixed =>
     let declaration ← declarationOf name
-    let mut code := #[constant (← elementOf (.entry name)), constant declaration.params.size, constant fixed.size,
+    let mut code := #[(← elementOf (.entry name)).code, constant declaration.params.size, constant fixed.size,
       ← runtime "lean_alloc_closure", .localSet place]
     for value in fixed, at_ in 0...fixed.size do
       code := code ++ #[.localGet place, ← argument value, onMemory "i32.store" (closureValuesAt + at_ * wordBytes)]
@@ -880,6 +954,11 @@ def actionValue (name : Name) (place : Nat) : Emitter Code := do
     .branchIf none (← action "wean_finish" #[.localGet place, constant 0]) #[],
     .localGet place, loadField 0]
 
+/-- A constant is never freed. -/
+def lasts (type : IRType) (kept : Kept) : Emitter Code := do
+  let mark ← if type.isScalar then pure #[] else action "lean_mark_persistent" kept.load
+  return mark ++ kept.setReady
+
 def constantOf (name : Name) : Emitter Function := do
   let declaration ← declarationOf name
   let type := declaration.resultType
@@ -898,11 +977,6 @@ where
   read' (name : Name) : Emitter (Option Name) := return (← read).initializers[name]?
   keep (type : IRType) (kept : Kept) (place : Nat) : Emitter Code :=
     return #[.localSet place] ++ kept.store (← unboxOf type (.localGet place)) ++ (← lasts type kept)
-  /-- A constant is never freed. -/
-  lasts (type : IRType) (kept : Kept) : Emitter Code :=
-    do
-    let mark ← if type.isScalar then pure #[] else action "lean_mark_persistent" kept.load
-    return mark ++ kept.setReady
 
 /-- Names on the way out what the program lacks. -/
 def missingOf (name : Name) : Emitter Function := do
@@ -910,7 +984,7 @@ def missingOf (name : Name) : Emitter Function := do
   let reason := (← read).foreign.bind fun _ => foreignRefusal? declaration
   let text ← textAt (reason.elim (toString name) (s!"{name}, {·}"))
   functionWith (← functionTypeOf declaration) { name, params := #[] } do
-    return #[constant text, ← runtime "wean_missing", named "unreachable"]
+    return #[text.code, ← runtime "wean_missing", named "unreachable"]
 
 /-- Whether the function that the program runs gives its exit code. -/
 def givesCode (env : Environment) (main : Name) : Bool :=
@@ -928,6 +1002,56 @@ def initializeOf : Emitter Function := do
   functionWith ⟨#[], #[]⟩ { name := `initialize, params := #[] } do
     discard <| newLocal .i32
     return code
+
+/-! ### The initializers of a plugin's modules (`emitInitFn` in lean/src/Lean/Compiler/LCNF/EmitC.lean) -/
+
+/-- The phases that a module has initializers for. -/
+def phasesOf (env : Environment) (module : Nat) : List IRPhases :=
+  if env.header.moduleData[module]!.isModule then [.runtime, .comptime, .all] else [.all]
+
+/-- For which phases the initializer of an import is called, if at all: what a module imports for the compiler alone runs
+while the module's own code for the compiler does. -/
+def phasesOfImport (phases : IRPhases) (imported : Lean.Import) : Option IRPhases :=
+  if phases == .all then some .all
+  else if imported.isMeta == (phases == .comptime) then some .runtime
+  else none
+
+/-- An initializer runs once, says so before it runs, and ends with the first error. -/
+def initializerOf (module : Nat) (phases : IRPhases) : Emitter Function := do
+  let { toNames := names, held, initializersIn, .. } ← read
+  let { isModule, imports, .. } := names.env.header.moduleData[module]!
+  let once : Kept := { place := ← reserved Kept.bytes, type := .i32 }
+  let done ← action "lean_dec_ref" #[.localGet result]
+  let tried (call : Code) : Code :=
+    call ++ #[.localTee result, onMemory "i32.load8_u" tagAt, .branchIf none #[.localGet result, giveBack] #[]]
+  let ofModule (module : Nat) (phases : IRPhases) : Emitter Code :=
+    return tried #[constant 0, .call (← partIndexOf (.initializer module phases))] ++ done
+  let info : CtorInfo := { name := ``EST.Out.ok, cidx := 0, size := 1, usize := 0, ssize := 0 }
+  let success := (← allocation info) ++ #[.localTee result, nothing, storeField 0, .localGet result]
+  let mut code := once.isReady ++ #[.branchIf none (success.push giveBack) #[]] ++ once.setReady
+  for imported in imports do
+    let some index := names.env.getModuleIdx? imported.module | refuse s!"{imported.module} is not there"
+    if held.getD index false then continue
+    if let some phases := phasesOfImport phases imported then code := code ++ (← ofModule index phases)
+  if isModule && phases == .all then
+    code := code ++ (← ofModule module .runtime) ++ (← ofModule module .comptime)
+  else
+    for (name, initializer) in initializersIn[module]! do
+      unless phases == .all || (phases == .comptime) == isMarkedMeta names.env (names.written name) do continue
+      if initializer.isAnonymous then
+        code := code ++ tried (← callOf (← calleeOf name) name #[]) ++ done
+      else
+        let type := (← declarationOf name).resultType
+        let kept ← keptOf name (← valueType type)
+        let compute := tried (← callOf (← calleeOf initializer) initializer #[]) ++
+          #[.localGet result, loadField 0, .localSet result] ++ kept.store (← unboxOf type (.localGet result)) ++ (← lasts type kept)
+        code := code ++ kept.isReady ++ #[.branchIf none #[] compute]
+  functionWith entryType { name := `initializer, params := #[] } do
+    discard <| newLocal .i32
+    return code ++ success
+where
+  /-- The one local, which is the parameter that nobody asks for: C's initializers no longer look at it either. -/
+  result := 0
 
 /-- What comes after the initializers: the program's function, and the end. -/
 def startOf : Emitter Function := do
@@ -953,7 +1077,7 @@ def makeKnown (name : Name) : Emitter Unit := do
   let boxed := Compiler.LCNF.mkBoxedName name
   let entry := if ((← read).declaration? boxed).isSome then boxed else name
   let place ← elementOf (.entry entry)
-  modify fun state => { state with known := state.known.insert name place }
+  modify fun state => { state with known := state.known.insert name place.offset }
 
 def isProvided (declaration : Decl) : Emitter Bool := do
   let .extern (ext := ext) .. := declaration | return true
@@ -988,24 +1112,26 @@ def takeAllAsked : Emitter Unit := do
       let name := names.meant index name
       if let .constant ← calleeOf name then discard <| partIndexOf (.constant name)
 
-/-- Rows in the static data. Before them stand their number and the address of the library's, where the search goes on. -/
+/-- Such a table (Layout.lean) in the static data. In that of a plugin it is written at the start what lies below, and where its
+places begin. -/
 def tableOf (rows : Array (UInt64 × Nat)) (below : Bounds → Nat) : Emitter Nat := do
   let write ← Rows.write rows
   let below := (← read).library.elim 0 (below ·.bounds)
   modifyGet fun state =>
-    let bytes := ((do littleEndian wordBytes rows.size; littleEndian wordBytes below; write : Writer Unit).run .empty).2
+    let bytes := ((do [rows.size, below, 0].forM (littleEndian wordBytes); write : Writer Unit).run .empty).2
     let address := aligned state.dataEnd
     (address, { state with data := state.data.push { address, bytes }, dataEnd := address + bytes.size })
 
-/-- The modules whose initializers the start runs, by the names Lean gives these. -/
+/-- The modules by the names that Lean gives their initializers. The start runs those of a program, so none is told; for a plugin it
+is the place in the table. -/
 def modulesAsked : Emitter (Array (UInt64 × Nat)) := do
-  let { env, asked, .. } ← read
+  let { env, asked, isPlugin, .. } ← read
   let mut rows := #[]
   for module in env.header.modules, index in 0...env.header.modules.size do
-    if asked.getD index false && module.irPhases != .comptime then
-      for phases in [IRPhases.runtime, .comptime, .all] do
-        rows := rows.push
-          (hash (mkModuleInitializationFunctionName module.module (env.getModulePackageByIdx? index) phases), index)
+    unless asked.getD index false do continue
+    for phases in if isPlugin then phasesOf env index else if module.irPhases == .comptime then [] else [.runtime, .comptime, .all] do
+      let place ← if isPlugin then (·.offset) <$> elementOf (.initializer index phases) else pure 0
+      rows := rows.push (hash (initializerName env index phases), place)
   return rows
 
 def partCode : Part → Emitter Function
@@ -1014,6 +1140,7 @@ def partCode : Part → Emitter Function
   | .entry name => entryOf name
   | .missing name => missingOf name
   | .initialize => initializeOf
+  | .initializer module phases => initializerOf module phases
   | .start => startOf
 
 /-! ## The program -/
@@ -1037,20 +1164,23 @@ def inOrderOfFile (env : Environment) (module : Nat) (builtin others : Array (Na
     return placed.reverse
   ((withPlaces builtin).merge (withPlaces others) fun one other => !other.1.lt one.1).toArray.map (·.2)
 
-/-- What initializes the modules, or those of them that are asked for: the imports first, each in the order of its file. -/
-def initializersOf (names : Names) (modules : Nat → Bool := fun _ => true) : Array (Name × Name) := Id.run do
+/-- What initializes a module, in the order of its file. -/
+def initializersOf (names : Names) (module : Nat) : Array (Name × Name) :=
   let env := names.env
-  let mut found := #[]
-  for module in env.header.modules, index in 0...env.header.modules.size do
-    if module.irPhases == .comptime || !modules index then continue
-    let regular := regularInitAttr.ext.getModuleEntries env index
-    let others := (regularInitAttr.ext.getModuleIREntries env index).filter (!regular.contains ·)
-    let own := inOrderOfFile env index (builtinInitAttr.ext.getModuleEntries env index) (regular ++ others)
-    found := found ++ own.map fun (name, initializer) => (names.meant index name, names.meant index initializer)
-  return found
+  let regular := regularInitAttr.ext.getModuleEntries env module
+  let others := (regularInitAttr.ext.getModuleIREntries env module).filter (!regular.contains ·)
+  let own := inOrderOfFile env module (builtinInitAttr.ext.getModuleEntries env module) (regular ++ others)
+  own.map fun (name, initializer) => (names.meant module name, names.meant module initializer)
 
 /-- What the interpreter of the runtime is exported under. -/
 def interpreterSymbol : String := "wean_interpret"
+
+inductive Kind where
+  | program
+  /-- Others are made on it. -/
+  | library
+  /-- It comes into a program that runs on the library, and brings these modules. -/
+  | plugin (modules : NameSet)
 
 /-- How a program is made. -/
 structure Wishes where
@@ -1062,8 +1192,7 @@ structure Wishes where
   foreign : Option String := none
   /-- The library that it is made on. -/
   library : Option Library := none
-  /-- Whether others are made on it. -/
-  isLibrary : Bool := false
+  kind : Kind := .program
 
 /-- What the modules of the program export must not be the library's: that keeps to its own. -/
 def exportsOf (names : Names) (held : Array Bool) : IO (Std.HashMap String Name) := do
@@ -1078,25 +1207,39 @@ def exportsOf (names : Names) (held : Array Bool) : IO (Std.HashMap String Name)
   return exports.map fun _ => (·.1)
 
 def programOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishes) : IO Program := do
-  let { foreign, library, .. } := wishes
+  let { foreign, library, kind, .. } := wishes
   let held ← library.elim (pure #[]) (·.holds names.env)
   let isHeld (module : Nat) := held.getD module false
-  let isUnstarted (module : Nat) := wishes.unstarted.contains names.env.header.moduleNames[module]!
   let exports ← exportsOf names held
-  return { toNames := names, exports, main, foreign, library, held
-           asked := if exports.contains interpreterSymbol then
-             names.env.header.moduleNames.mapIdx fun index module => provided.contains module && !isHeld index else #[]
-           initializers := .ofList (initializersOf names).toList
-           atStart := (initializersOf names fun index => !isHeld index && !isUnstarted index).map (·.1) }
+  let (modules, moduleNames) := (names.env.header.modules, names.env.header.moduleNames)
+  let ofPlugin := match kind with | .plugin own => some own | _ => none
+  let asked := match ofPlugin with
+    | some own => moduleNames.map own.contains
+    | none => if exports.contains interpreterSymbol then
+        moduleNames.mapIdx fun index module => provided.contains module && !isHeld index else #[]
+  if let some index := (List.range moduleNames.size).find? fun index => ofPlugin.isSome && isHeld index && asked[index]! then
+    throw <| IO.userError s!"the library has {moduleNames[index]!} already"
+  -- a program has nothing of a module that is there for the compiler alone
+  let initializersIn := modules.mapIdx fun index module =>
+    if module.irPhases == .comptime && ofPlugin.isNone then #[] else initializersOf names index
+  let isStarted (index : Nat) := ofPlugin.isNone && !isHeld index && !wishes.unstarted.contains moduleNames[index]!
+  return { toNames := names, exports, main, foreign, library, held, asked, initializersIn
+           isPlugin := ofPlugin.isSome
+           elsewhere := if ofPlugin.isNone then #[] else
+             moduleNames.mapIdx fun index _ => if isHeld index || asked[index]! then none else some (markOf names.env index)
+           initializers := .ofList initializersIn.flatten.toList
+           atStart := (initializersIn.mapIdx fun index own => if isStarted index then own.map (·.1) else #[]).flatten }
 
 /-- The functions of the host that the runtime declares, and those of C that nobody but a package's library can provide. -/
 def takeImports : Emitter Unit := do
-  let { foreign, exports, .. } ← read
+  let { foreign, exports, isPlugin, .. } ← read
+  -- what a plugin's own library has not may be in one that was loaded before
+  let foreign := foreign <|> if isPlugin then some "" else none
   for (name, data) in entriesOf (← read).toNames externAttr do
     if let some (.standard backend symbol) := externalForm data then
       if backend.eraseMacroScopes == wasmBackend then importOf symbol (← declarationOf name) else
       if let some library := foreign then
-        if exports.contains symbol then continue
+        if exports.contains symbol || (← heldKey? name).isSome then continue
         if let some declaration := (← read).declaration? name then
           if (foreignRefusal? declaration).isNone then foreignImportOf library symbol declaration
 
@@ -1128,8 +1271,8 @@ def indexOf (bounds : Bounds) (shared : Array (Part × Nat)) : Emitter ByteArray
   let modules := names.env.header.moduleNames.mapIdx fun index module => (hash module, (fingerprintOf names.env index).toNat)
   let elements := elementIndex.toArray.filterMap fun (part, place) => row part place
   let mut constants := #[]
-  for (name, { address, .. }) in kept do
-    let some entry := row (.constant name) address | refuse s!"{name} is of no module, so no program would find where it is kept"
+  for (name, { place, .. }) in kept do
+    let some entry := row (.constant name) place.offset | refuse s!"{name} is of no module, so no program would find where it is kept"
     constants := constants.push entry
   let write ← Library.write bounds [modules, shared.filterMap fun (part, index) => row part index, elements, constants]
   return (write.run .empty).2
@@ -1142,37 +1285,80 @@ def sharedParts : Emitter (Array (Part × Nat)) := do
     | .body name | .constant name => !isOfOneFunction name
     | _ => false
 
+/-- What a plugin gives to others: its modules, their functions, and the places of their constants. -/
+def shows : Emitter (Array Wasm.Export × Array (Nat × Nat)) := do
+  let { toNames := names, asked, .. } ← read
+  let { imports, parts, given, kept, .. } ← get
+  let shown (part : Part) : Option String := do
+    let (module, name) ← shownAs? names part
+    if asked[module]! then some name else none
+  let mut exports := #[]
+  for isOwn in asked, module in 0...asked.size do
+    if isOwn then exports := exports.push ⟨markOf names.env module, .number, 0⟩
+  for part in parts, index in imports.size...(imports.size + parts.size) do
+    if let some name := shown part then exports := exports.push ⟨name, .function, index⟩
+  let mut numbers := #[]
+  for (name, { place, .. }) in kept do
+    if let some name := shown (.constant name) then
+      exports := exports.push ⟨placeShownAs name, .number, given.size + numbers.size⟩
+      numbers := numbers.push (Start.data.ctorIdx, place.offset)
+  return (exports, numbers)
+
 /-- A program: its module, what it calls that nobody provides, and its index if it is a library. -/
 structure Made where
   module : Wasm.Module
   missing : Array String
   index : ByteArray := .empty
+  /-- How much memory its static data take. -/
+  dataSize : Nat
+
+/-- A plugin puts its tables on top of those that are there, and makes of the program another one, whose marks are no longer those
+of the program without it. -/
+def joins (program : Program) (value : Landmark → Nat) : Code :=
+  let store := onMemory "i32.store"
+  let known (landmark : Landmark) : Code := #[constant landmark.address, onMemory "i32.load" 0]
+  let join (landmark : Landmark) : Code :=
+    let table := (program.own .data (value landmark)).code
+    #[table] ++ known landmark ++ #[store tableBelowAt, table, (program.own .table 0).code, store placesFromAt,
+      constant landmark.address, table, store 0]
+  let mark := known .stamp ++ #[constant 1, named "i32.rotl", constant (value .stamp), named "i32.xor"]
+  join .functions ++ join .modules ++ #[constant Landmark.stamp.address] ++ mark ++ #[store 0]
 
 /-- Writes the module with the functions of the library that it is said to call; the parts that it does call if they are others. -/
 def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array Part) Made) := do
-  let program@{ library, exports, .. } ← read
+  let program@{ library, exports, isPlugin, elsewhere, .. } ← read
   let (dataStart, firstElement) := (program.dataStart, program.firstElement)
   -- the runtime's `call_indirect 0` means this one
   discard <| typeIndexOf entryType
   takeImports
-  let below ← library.mapM fun { stamp, .. } => importLibrary stamp ⟨#[], #[]⟩
+  let below ← library.mapM fun { stamp, .. } => importLibrary ⟨stamp, stamp⟩ ⟨#[], #[]⟩
+  if isPlugin then
+    starts.forM (discard <| give ·.symbol)
+    elsewhere.forM (·.forM fun mark => discard <| give ⟨mark, mark⟩)
   borrowed.forM (discard <| partIndexOf ·)
-  let (initializers, start) := (← partIndexOf .initialize, ← partIndexOf .start)
+  let entries ← if isPlugin then pure none else some <$> return (← partIndexOf .initialize, ← partIndexOf .start)
+  let startedModules ← modulesAsked
   let worker ← match library, exports[workerSymbol]? with
     | none, some name => pure #[⟨"worker", .function, ← partIndexOf (.body name)⟩]
     | _, _ => pure #[]
   makeExternalsKnown ((entriesOf (← read).toNames externAttr).map (·.1))
-  if wishes.whole then takeAllAsked
+  if wishes.whole || isPlugin then takeAllAsked
+  if isPlugin then
+    for own in program.initializersIn, isOwn in program.asked do
+      if isOwn then for (name, initializer) in own do
+        unless initializer.isAnonymous do discard <| partIndexOf (.constant name)
   let functions ← writeParts
   if (← get).borrowed.size != borrowed.size then return .error (← get).borrowed
-  let known ← tableOf ((← get).known.toArray.map fun (name, place) => (hash name, place)) (·.functions)
-  let modules ← tableOf (← modulesAsked) (·.modules)
+  let isLibrary := wishes.kind matches .library
+  let known ← tableOf ((← get).known.toArray.filterMap fun (name, place) =>
+    if isLibrary then some (hash name, place) else (program.toNames.key? name).map fun (_, key) => (key, place)) (·.functions)
+  let modules ← tableOf startedModules (·.modules)
   let state ← get
   let data := dataFrom dataStart state.data
   let bounds := { dataEnd := state.dataEnd, tableEnd := firstElement + state.elements.size, functions := known, modules }
   let heap := (state.dataEnd + 15) / 16 * 16
-  let shared ← if wishes.isLibrary then sharedParts else pure #[]
-  let index ← if wishes.isLibrary then indexOf bounds shared else pure .empty
+  let shared ← if isLibrary then sharedParts else pure #[]
+  let index ← if isLibrary then indexOf bounds shared else pure .empty
   let mark := [hash data, hash state.elements, hash state.types, hash index].foldl mixHash (hash functions.code)
   let stamp := toString mark
   let value : Landmark → Nat
@@ -1184,25 +1370,30 @@ def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array 
   let type ← typeIndexOf ⟨#[], #[]⟩
   let own (label : String) (body : Code) : String × Function := (label, { type, locals := #[], body })
   -- the first instance brings the data into the memory
-  let begin_ := #[constant dataStart, constant 0, constant data.size, .copyData] ++ below.toArray.map .call ++ #[.call initializers]
-  let first := landmarks.toArray.flatMap (fun landmark =>
-    #[constant landmark.address, constant (value landmark), onMemory "i32.store" 0]) ++ #[.call numberOfFirst, .call start]
-  let elementCount := constant state.elements.size
-  let enter := Instruction.growTable elementCount ++ #[constant firstElement, named "i32.ne", .branchIf none #[named "unreachable"] #[],
-    constant firstElement, constant 0, elementCount, .copyElements]
-  let last := #[own "begin" begin_, own "first" first] ++ if library.isSome then #[own "enter" enter] else #[]
-  let shares := if wishes.isLibrary then
-    #[⟨stamp, .function, numberOfFirst⟩, ⟨tableSymbol, .table, 0⟩] ++ shared.map fun (_, index) => ⟨toString index, .function, index⟩ else #[]
+  let bring := #[(program.own .data dataStart).code, constant 0, constant data.size, .copyData]
+  let begins ← match entries with
+    | some (initializers, start) =>
+      pure #[own "begin" (bring ++ below.toArray.map .call ++ #[.call initializers]),
+        own "first" (landmarks.toArray.flatMap (fun landmark =>
+          #[constant landmark.address, constant (value landmark), onMemory "i32.store" 0]) ++ #[.call numberOfFirst, .call start])]
+    | none => pure #[own "begin" (bring ++ joins program value)]
+  let (elementCount, table) := (constant state.elements.size, program.own .table firstElement)
+  let enter := Instruction.growTable elementCount ++ #[table.code, named "i32.ne", .branchIf none #[named "unreachable"] #[],
+    table.code, constant 0, elementCount, .copyElements]
+  let last := begins ++ if library.isSome then #[own "enter" enter] else #[]
+  let (shown, numbers) ← if isPlugin then shows else pure (#[], #[])
+  let shares := if isLibrary then
+    #[⟨stamp, .function, numberOfFirst⟩, ⟨tableSymbol, .table, 0⟩] ++ shared.map fun (_, index) => ⟨toString index, .function, index⟩ else shown
   let module := {
-    types := (← get).types, imports := state.imports, functions := last.foldl (·.add ·.2) functions, elements := state.elements
-    table := library.map fun { stamp, .. } => { module := stamp, name := tableSymbol, size := firstElement }
-    start := library.map fun _ => numberOfFirst + 2
+    types := (← get).types, imports := state.imports, given := state.given, numbers, functions := last.foldl (·.add ·.2) functions, elements := state.elements
+    table := library.map fun { stamp, .. } => { module := stamp, name := tableSymbol, size := library.elim 0 (·.bounds.tableEnd) }
+    start := library.map fun _ => numberOfFirst + begins.size
     pages := heap / pageBytes + 1
-    exports := #[⟨"memory", .memory, 0⟩, ⟨"_start", .function, numberOfFirst + 1⟩] ++ worker ++ shares
+    exports := #[⟨"memory", .memory, 0⟩, ⟨if isPlugin then "begin" else "_start", .function, numberOfFirst + begins.size - 1⟩] ++ worker ++ shares
     data
     names := state.parts.map (·.label) ++ last.map (·.1) |>.mapIdx fun at_ label => (state.imports.size + at_, label) }
-  let index := if wishes.isLibrary then ((Library.writeText stamp).run .empty).2 ++ index else index
-  return .ok { module, index, missing := state.missing }
+  let index := if isLibrary then ((Library.writeText stamp).run .empty).2 ++ index else index
+  return .ok { module, index, missing := state.missing, dataSize := state.dataEnd }
 
 /-- What is in the modules `provided` can be asked for by name. A program on a library is written until it is known what it calls of
 that, which the first time tells. -/

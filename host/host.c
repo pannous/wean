@@ -6,6 +6,8 @@
 // of the library's stamp, which the library exports too, so none made for another one starts. Who needs no library loads none.
 // A program for another library or another wasmtime is made anew by `<command> relink <program>`, and then runs; without a linker, or
 // if it fails, the program is refused.
+// A program on a library may load plugins while it runs (`load`): modules that are made on that library too, and stay to the end. Such a one
+// begins its data and its places in the table at two numbers that it imports, and imports others from the plugins before it.
 // A program has as many stacks as its runtime (wean/Runtime/Task.lean) asks for, and one of them runs. `switch(n)` goes on
 // with stack n where that left off; the first time, stack n begins with the program's `worker`. Each is an instance of
 // the program, and one of its library, on a thread of its own, and all have the one memory, which the modules import.
@@ -50,16 +52,19 @@ static void* room(size_t bytes) {
 typedef struct {
 	int number;
 	pthread_cond_t goes_on;
+	wasmtime_context_t* context;
+	wasmtime_instance_t* instances; // of the first layers
+	int instance_count;
 } Stack;
 
 static wasm_engine_t* engine;
-// a module and what it imports; the library, if there is one, comes before the program
+// a module and what it imports. The library, if there is one, comes before the program, and the plugins behind it
 typedef struct {
 	wasmtime_module_t* module;
 	wasm_importtype_vec_t imports;
+	uint32_t data; // where a plugin has its data
 } Layer;
-enum { MOST_LAYERS = 2 };
-static Layer layers[MOST_LAYERS];
+static Layer* layers;
 static int layer_count;
 static wasmtime_linker_t* linker; // what the host itself provides
 static wasmtime_sharedmemory_t* memory;
@@ -92,11 +97,9 @@ static struct {
 	char** words;
 } call;
 
-// The program's own standard input and output stay untouched. Then the host begins again as it was called, but without the linker, so
-// that a program which does not fit after that either is refused.
-static _Noreturn void make_anew(void) {
-	const char* program = realpath(call.program, NULL);
-	if (!call.linker) goto refused;
+// The program's own standard input and output stay untouched.
+static bool link_anew(const char* program) {
+	if (!call.linker) return false;
 	fprintf(stderr, "wean was made again: linking %s anew\n", program);
 	posix_spawn_file_actions_t streams;
 	posix_spawn_file_actions_init(&streams);
@@ -105,9 +108,14 @@ static _Noreturn void make_anew(void) {
 	pid_t child;
 	int status;
 	char* order[] = {(char*)call.linker, "relink", (char*)program, NULL};
-	if (posix_spawn(&child, call.linker, &streams, NULL, order, environ) != 0) goto refused;
-	while (waitpid(child, &status, 0) < 0) if (errno != EINTR) goto refused;
-	if (status != 0) goto refused;
+	if (posix_spawn(&child, call.linker, &streams, NULL, order, environ) != 0) return false;
+	while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return false;
+	return status == 0;
+}
+// Then the host begins again as it was called, but without the linker, so that a program which does not fit after that either is refused.
+static _Noreturn void make_anew(void) {
+	const char* program = realpath(call.program, NULL);
+	if (!link_anew(program)) goto refused;
 	char** word = call.words;
 	while (strcmp(*word, LINKER)) word++;
 	do word[0] = word[2]; while (*word++);
@@ -121,25 +129,83 @@ static void wait_for_turn(Stack* stack) {
 	while (running != stack->number) pthread_cond_wait(&stack->goes_on, &turn);
 }
 
-typedef wasmtime_instance_t Instances[MOST_LAYERS];
-
-static bool exported(wasmtime_context_t* context, const Instances instances, int layer, const wasm_name_t* name, wasmtime_extern_t* item) {
-	return wasmtime_instance_export_get(context, &instances[layer], name->data, name->size, item);
+static void* grown(void* row, size_t count, size_t bytes) {
+	void* place = realloc(row, count * bytes);
+	if (!place) stop("the host has no memory left", "");
+	return place;
 }
-static void instantiate(wasmtime_context_t* context, Instances instances, int layer) {
-	const wasm_importtype_vec_t* imports = &layers[layer].imports;
-	wasmtime_extern_t* items = room((imports->size + 1) * sizeof *items);
-	for (size_t i = 0; i < imports->size; i++) {
-		const wasm_name_t *from = wasm_importtype_module(imports->data[i]), *name = wasm_importtype_name(imports->data[i]);
+static bool same(const wasm_name_t* name, const char* text) { return name->size == strlen(text) && !memcmp(name->data, text, name->size); }
+
+static bool exported(const Stack* stack, int layer, const wasm_name_t* name, wasmtime_extern_t* item) {
+	return wasmtime_instance_export_get(stack->context, &stack->instances[layer], name->data, name->size, item);
+}
+// the last layer that shows something under this name
+static int layer_with(const Stack* stack, const wasm_name_t* name, wasmtime_extern_t* item) {
+	int layer = stack->instance_count;
+	while (layer-- && !exported(stack, layer, name, item)) {}
+	return layer;
+}
+static bool is_number(const wasm_importtype_t* import) { return wasm_externtype_kind(wasm_importtype_type(import)) == WASM_EXTERN_GLOBAL; }
+static const char *const START = "start", *const DATA = "data", *const TABLE = "table";
+static wasmtime_extern_t number_of(const Stack* stack, uint32_t value) {
+	wasm_globaltype_t* type = wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_CONST);
+	wasmtime_val_t number = {.kind = WASMTIME_I32, .of.i32 = value};
+	wasmtime_extern_t item = {.kind = WASMTIME_EXTERN_GLOBAL};
+	check(wasmtime_global_new(stack->context, type, &number, &item.of.global), "a plugin's place");
+	wasm_globaltype_delete(type);
+	return item;
+}
+// what a layer imports, for one stack. The import `m.n` is what a layer before it that shows the name m shows as n. What there is none for
+// is given back: a number first, for numbers are of other plugins, and all else is of the library
+static const wasm_importtype_t* find_imports(const Stack* stack, const Layer* layer, wasmtime_extern_t* items) {
+	wasmtime_context_t* context = stack->context;
+	const wasm_importtype_t* lacking = NULL;
+	for (size_t i = 0; i < layer->imports.size; i++) {
+		const wasm_importtype_t* import = layer->imports.data[i];
+		const wasm_name_t *from = wasm_importtype_module(import), *name = wasm_importtype_name(import);
 		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &items[i])) continue;
-		if (!layer) stop("the program needs a library", "");
-		if (!exported(context, instances, layer - 1, from, &items[i])) make_anew();
-		if (!exported(context, instances, layer - 1, name, &items[i])) stop("the library lacks a function", "");
+		if (same(from, START)) {
+			wasmtime_extern_t table;
+			if (same(name, DATA)) items[i] = number_of(stack, layer->data);
+			else if (layer_with(stack, &(wasm_name_t){strlen(TABLE), (char*)TABLE}, &table) >= 0) items[i] = number_of(stack, wasmtime_table_size(context, &table.of.table));
+			else return import;
+			continue;
+		}
+		int holder = layer_with(stack, from, &items[i]);
+		if (holder >= 0 && exported(stack, holder, name, &items[i])) continue;
+		if (!lacking || (is_number(import) && !is_number(lacking))) lacking = import;
 	}
+	return lacking;
+}
+static wasmtime_extern_t* room_for_imports(const Layer* layer) { return room((layer->imports.size + 1) * sizeof(wasmtime_extern_t)); }
+static void instantiate(Stack* stack, const Layer* layer, const wasmtime_extern_t* items) {
 	wasm_trap_t* trap = NULL;
-	check(wasmtime_instance_new(context, layers[layer].module, items, imports->size, &instances[layer], &trap), "the program does not fit this host");
+	stack->instances = grown(stack->instances, stack->instance_count + 1, sizeof *stack->instances);
+	check(wasmtime_instance_new(stack->context, layer->module, items, layer->imports.size, &stack->instances[stack->instance_count], &trap), "the program does not fit this host");
 	check_trap(trap);
-	free(items);
+	stack->instance_count++;
+}
+// the stack whose turn it is gets an instance of each layer that it has none of
+static void take_layers(Stack* stack) {
+	while (stack->instance_count < layer_count) {
+		const Layer* layer = &layers[stack->instance_count];
+		wasmtime_extern_t* items = room_for_imports(layer);
+		if (find_imports(stack, layer, items)) make_anew();
+		instantiate(stack, layer, items);
+		free(items);
+	}
+}
+static void call_entry(const Stack* stack, const char* entry) {
+	wasmtime_extern_t function;
+	if (layer_with(stack, &(wasm_name_t){strlen(entry), (char*)entry}, &function) < 0) stop("the program lacks an entry", entry);
+	wasm_trap_t* trap = NULL;
+	wasm_functype_t* type = wasmtime_func_type(stack->context, &function.of.func);
+	size_t result_count = wasm_functype_results(type)->size;
+	wasm_functype_delete(type);
+	wasmtime_val_t* results = room((result_count + 1) * sizeof *results);
+	check(wasmtime_func_call(stack->context, &function.of.func, NULL, 0, results, result_count, &trap), "the program failed");
+	check_trap(trap);
+	free(results);
 }
 
 static void* stack_begins(void* given) {
@@ -147,28 +213,17 @@ static void* stack_begins(void* given) {
 	pthread_mutex_lock(&turn);
 	wait_for_turn(stack);
 	pthread_mutex_unlock(&turn);
-	const char* entry = stack->number ? WORKER_ENTRY : MAIN_ENTRY;
-	wasmtime_context_t* context = wasmtime_store_context(wasmtime_store_new(engine, NULL, NULL));
-	Instances instances;
-	for (int layer = 0; layer < layer_count; layer++) instantiate(context, instances, layer);
-	wasmtime_extern_t function;
-	int layer = layer_count;
-	do if (!layer--) stop("the program lacks an entry", entry);
-	while (!wasmtime_instance_export_get(context, &instances[layer], entry, strlen(entry), &function));
-	wasm_trap_t* trap = NULL;
-	size_t result_count = wasm_functype_results(wasmtime_func_type(context, &function.of.func))->size;
-	wasmtime_val_t* results = room((result_count + 1) * sizeof *results);
-	check(wasmtime_func_call(context, &function.of.func, NULL, 0, results, result_count, &trap), "the program failed");
-	check_trap(trap);
+	stack->context = wasmtime_store_context(wasmtime_store_new(engine, NULL, NULL));
+	take_layers(stack);
+	call_entry(stack, stack->number ? WORKER_ENTRY : MAIN_ENTRY);
 	if (stack->number) stop("a worker has ended", "");
 	_exit(EXIT_SUCCESS);
 }
 
 // under the lock, or before there is a second thread
 static void new_stack(void) {
-	stacks = realloc(stacks, (stack_count + 1) * sizeof *stacks);
-	Stack* stack = stacks ? stacks[stack_count] = room(sizeof *stack) : NULL;
-	if (!stack) stop("the host has no memory left", "");
+	stacks = grown(stacks, stack_count + 1, sizeof *stacks);
+	Stack* stack = stacks[stack_count] = room(sizeof *stack);
 	stack->number = stack_count++;
 	pthread_cond_init(&stack->goes_on, NULL);
 	pthread_attr_t attributes;
@@ -188,7 +243,50 @@ static int64_t goes_on_with(int64_t next) {
 	pthread_cond_signal(&stacks[next]->goes_on);
 	wait_for_turn(stack);
 	pthread_mutex_unlock(&turn);
+	take_layers(stack);
 	return 0;
+}
+
+// --- plugins ---
+
+enum { LOADED, OTHER_WEAN, LACKING }; // as wean/Runtime/System.lean counts them
+static const char* const BEGIN = "begin";
+static char* lacking_module; // of the last one that lacked something
+static int64_t lacking_place(void) { return (intptr_t)lacking_module; }
+static int64_t link_plugin_anew(const char* path) { return link_anew(path); }
+static bool provide(const Layer* layer);
+static uint8_t* content(const char* path, size_t* size);
+
+// The plugin's code begins there in the file, and its data may lie from `data` on. All that it needs is looked at before anything of it
+// runs. Then the stack that runs gets its instance, which brings the data, and the others get theirs when they go on.
+static int64_t load_plugin(const char* path, int64_t code_begins, int64_t data) {
+	size_t size;
+	uint8_t* bytes = content(path, &size);
+	Layer layer = {.data = data};
+	wasmtime_error_t* error = wasmtime_module_deserialize(engine, bytes + code_begins, size - code_begins, &layer.module);
+	free(bytes);
+	if (error) return wasmtime_error_delete(error), OTHER_WEAN;
+	wasmtime_module_imports(layer.module, &layer.imports);
+	provide(&layer);
+	Stack* stack = stacks[running];
+	wasmtime_extern_t* items = room_for_imports(&layer);
+	const wasm_importtype_t* lacking = find_imports(stack, &layer, items);
+	if (lacking) {
+		const wasm_name_t* from = wasm_importtype_module(lacking);
+		int refusal = is_number(lacking) ? LACKING : OTHER_WEAN;
+		free(lacking_module);
+		if (asprintf(&lacking_module, "%.*s", (int)from->size, from->data) < 0) stop("the host has no memory left", "");
+		free(items);
+		wasm_importtype_vec_delete(&layer.imports);
+		wasmtime_module_delete(layer.module);
+		return refusal;
+	}
+	instantiate(stack, &layer, items);
+	free(items);
+	call_entry(stack, BEGIN);
+	layers = grown(layers, layer_count + 1, sizeof *layers);
+	layers[layer_count++] = layer;
+	return LOADED;
 }
 
 // --- what the program calls ---
@@ -236,13 +334,15 @@ static int64_t call_found(Function function, const int64_t* whole, const double*
 }
 static const struct { const char* name; Function function; } OWN_WORDS[] = {
 	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
-	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found}};
+	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found},
+	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)lacking_place}};
 static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
 static const char ANY_NUMBER_MARK = '/'; // before how many arguments a function has at least, if it takes any number
 
 typedef struct {
 	char* name;
 	Function function;
+	bool of_package;
 	int count, fixed;
 	enum { PLACE, NUMBER, SMALL_NUMBER, FLOAT, SMALL_FLOAT } kinds[2 * MOST_ARGUMENTS], result;
 } Word;
@@ -253,8 +353,10 @@ static void* place(uint32_t address) {
 }
 
 static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_raw_t* values, size_t room_for) {
-	(void)caller;
-	const Word* word = given;
+	stacks[running]->context = wasmtime_caller_context(caller);
+	Word* word = given;
+	// it may be in a library that was loaded later
+	if (!word->function && word->of_package) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
 	if (!word->function) stop("nobody provides the function", word->name);
 	Row whole = {0}, stacked = {0};
 	Floats floats = {0};
@@ -275,8 +377,6 @@ static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_
 	return NULL;
 }
 
-static bool same(const wasm_name_t* name, const char* text) { return name->size == strlen(text) && !memcmp(name->data, text, name->size); }
-
 static int kind_of(const wasm_valtype_t* type, bool knows_places) {
 	switch (wasm_valtype_kind(type)) {
 	case WASM_I32: return knows_places ? PLACE : SMALL_NUMBER;
@@ -286,10 +386,11 @@ static int kind_of(const wasm_valtype_t* type, bool knows_places) {
 	}
 }
 
-// the library that a package's C is in, or NULL
+static bool is_of_package(const wasm_name_t* from) { return from->size >= strlen(OF_LIBRARY) && !memcmp(from->data, OF_LIBRARY, strlen(OF_LIBRARY)); }
+// the library that a package's C is in, or NULL if it is not said which one
 static void* library_of(const wasm_name_t* from) {
 	size_t mark = strlen(OF_LIBRARY);
-	if (from->size <= mark || memcmp(from->data, OF_LIBRARY, mark)) return NULL;
+	if (from->size == mark) return NULL;
 	char* path = strndup(from->data + mark, from->size - mark);
 	// lazily: what a function calls has to be there only when that function is called
 	void* library = dlopen(path, RTLD_LAZY);
@@ -300,15 +401,17 @@ static void* library_of(const wasm_name_t* from) {
 
 // NULL for a function of another module
 static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const wasm_functype_t* type) {
-	void* library = library_of(from);
-	if (!library && !same(from, OWN) && !same(from, OF_C)) return NULL;
+	bool of_package = is_of_package(from);
+	if (!of_package && !same(from, OWN) && !same(from, OF_C)) return NULL;
+	void* library = of_package ? library_of(from) : NULL;
 	const wasm_valtype_vec_t *parameters = wasm_functype_params(type), *results = wasm_functype_results(type);
 	Word* word = room(sizeof *word);
 	word->name = strndup(name->data, name->size);
+	word->of_package = of_package;
 	word->count = word->fixed = parameters->size;
 	int floats = 0;
 	for (int i = 0; i < word->count; i++) {
-		int kind = kind_of(parameters->data[i], !library);
+		int kind = kind_of(parameters->data[i], !of_package);
 		if (kind == FLOAT || kind == SMALL_FLOAT) floats++;
 		if (floats > MOST_ARGUMENTS || i + 1 - floats > MOST_ARGUMENTS) stop("too many arguments", word->name);
 		word->kinds[i] = kind;
@@ -317,6 +420,7 @@ static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const was
 	char* mark = strchr(word->name, ANY_NUMBER_MARK);
 	if (mark) *mark = 0, word->fixed = atoi(mark + 1);
 	if (library) word->function = (Function)dlsym(library, word->name);
+	else if (of_package) word->function = NULL;
 	else if (same(from, OF_C)) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
 	else for (size_t i = 0; i < sizeof OWN_WORDS / sizeof *OWN_WORDS; i++)
 		if (!strcmp(OWN_WORDS[i].name, word->name)) word->function = OWN_WORDS[i].function;
@@ -411,9 +515,11 @@ static void run(void) {
 	// the memory is as the program asks for it, whose data are behind the library's
 	if (provide(&own) && call.library) {
 		if (access(call.library, R_OK) != 0) call.linker = NULL, make_anew();
-		check(take_layer(call.library, &layers[layer_count++]), call.library);
-		provide(&layers[0]);
+		layers = grown(layers, layer_count + 1, sizeof *layers);
+		check(take_layer(call.library, &layers[layer_count]), call.library);
+		provide(&layers[layer_count++]);
 	}
+	layers = grown(layers, layer_count + 1, sizeof *layers);
 	layers[layer_count++] = own;
 	if (!memory) stop("the program imports no memory", "");
 	new_stack();

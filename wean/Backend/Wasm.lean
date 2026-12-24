@@ -31,6 +31,8 @@ inductive Instruction where
   | constI64 (value : UInt64)
   | constF32 (bits : UInt32)
   | constF64 (bits : UInt64)
+  /-- A number that the module is given when it is loaded (`Module.given`), so much further on. -/
+  | past (given offset : Nat)
   | localGet (index : Nat)
   | localSet (index : Nat)
   | localTee (index : Nat)
@@ -46,6 +48,12 @@ inductive Instruction where
   | jumpTable (labels : Array Nat) (otherwise : Nat)
   deriving Inhabited
 
+/-- What another module has under a name. -/
+structure Symbol where
+  module : String
+  name : String
+  deriving BEq, Hashable, Inhabited
+
 structure Import where
   module : String
   name : String
@@ -59,12 +67,13 @@ structure Function where
   deriving Inhabited
 
 inductive ExportKind where
-  | function | table | memory
+  | function | table | memory | number
 
 def ExportKind.code : ExportKind → UInt8
   | .function => 0
   | .table => 1
   | .memory => 2
+  | .number => 3
 
 structure Export where
   name : String
@@ -92,6 +101,10 @@ instances of the module, so the data are passive: `Instruction.copyData` brings 
 structure Module where
   types : Array FunctionType := #[]
   imports : Array Import := #[]
+  /-- Numbers of 32 bits that other modules, or the host, know. -/
+  given : Array Symbol := #[]
+  /-- Numbers of its own behind them, each so much after a given one. -/
+  numbers : Array (Nat × Nat) := #[]
   functions : Functions := {}
   elements : Array Nat := #[]
   table : Option TableImport := none
@@ -172,6 +185,7 @@ partial def instruction : Instruction → Writer Unit
   | .constI64 value => do byte 0x42; signed value.toInt64.toInt
   | .constF32 bits => do byte 0x43; littleEndian 4 bits.toNat
   | .constF64 bits => do byte 0x44; littleEndian 8 bits.toNat
+  | .past given offset => do byte 0x23; unsigned given; byte 0x41; signed offset.toUInt32.toInt32.toInt; byte 0x6a
   | .localGet index => do byte 0x20; unsigned index
   | .localSet index => do byte 0x21; unsigned index
   | .localTee index => do byte 0x22; unsigned index
@@ -231,19 +245,25 @@ def atLeast (size : Nat) : Writer Unit := do byte 0; unsigned size
 
 def functionReference : UInt8 := 0x70
 
+/-- The type of a number that stays as it is. -/
+def constantNumber : Writer Unit := do byte ValueType.i32.code; byte 0
+
 def Module.write (module : Module) : Writer Unit := do
   raw "\x00asm".toUTF8
   littleEndian 4 1
   writeSection .type <| vector module.types fun type => do byte 0x60; valueTypes type.params; valueTypes type.results
   writeSection .import do
-    unsigned (module.imports.size + module.table.toArray.size + 1)
+    unsigned (module.imports.size + module.given.size + module.table.toArray.size + 1)
     for entry in module.imports do text entry.module; text entry.name; byte ExportKind.function.code; unsigned entry.type
+    for { module, name } in module.given do text module; text name; byte ExportKind.number.code; constantNumber
     text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.pages
     if let some { module, name, size } := module.table then
       text module; text name; byte ExportKind.table.code; byte functionReference; atLeast size
   writeSection .function <| vector module.functions.types unsigned
   if module.table.isNone then
     writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
+  unless module.numbers.isEmpty do
+    writeSection .global <| vector module.numbers fun (given, offset) => do constantNumber; instructions #[.past given offset]
   writeSection .export <| vector module.exports fun entry => do
     text entry.name; byte entry.kind.code; unsigned entry.index
   if let some start := module.start then writeSection .start <| unsigned start

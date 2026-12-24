@@ -6,7 +6,7 @@ import Lean.Util.Path
 What stands where Lean would write the C of a module, and what a library of modules is: a line that says so, then a row for
 each module: its name, its initializer's name, the folder that holds its files, and what these come to, so that `lake`
 makes a program anew when they change. wean's backend makes the WebAssembly from the files themselves (scripts/wasm.sh
-`link`), and a program that loads a library interprets them, so no C is ever written. The C that a package brings is
+`link`), so no C is ever written. In a library of modules the code stands behind the rows, for the programs that load it. The C that a package brings is
 compiled by its own build; a library of modules names in a row of its own the library that holds it, and its content.
 -/
 
@@ -39,10 +39,20 @@ def Module.check (module : Module) : IO Unit := do
   unless (← contentOf files) == module.content do
     throw (.userError s!"{", ".intercalate (files.map (·.toString))}: not what the program was made of")
 
+/-- The compiled modules of a library: where they begin in the file, and how much memory their data take. -/
+structure Code where
+  begins : Nat
+  dataBytes : Nat
+
+/-- What a library with a module's code shows it as, for those that are made with it: another state of the module is another name. -/
+def markOf (module : Name) (fingerprint : UInt64) : String := s!"{module}@{fingerprint}"
+def moduleOfMark (mark : String) : Name := ("@".intercalate (mark.splitOn "@").dropLast).toName
+
 structure Library where
   modules : List Module := []
   /-- Libraries of C. -/
   foreign : List FilePath := []
+  code : Option Code := none
 
 /-- The folder below which a file stands by the name of its module. -/
 def folderOf (module : Name) (file : FilePath) : FilePath :=
@@ -52,21 +62,36 @@ def folderOf (module : Name) (file : FilePath) : FilePath :=
 def write (note : FilePath) (module : Name) (package? : Option PkgId) (file : FilePath) : IO Unit := do
   let folder ← IO.FS.realPath (folderOf module file)
   let content ← contentOf (← filesOf folder module)
-  IO.FS.writeFile note ("\n".intercalate
-    [firstLine, "\t".intercalate ["module", toString module, mkModuleInitializationFunctionName module package?,
-      folder.toString, content], ""])
+  let rows := ["module", toString module, mkModuleInitializationFunctionName module package?, folder.toString, content] ::
+    -- where the backend finds what the module imports
+    (← searchPathRef.get).map fun folder => ["folder", folder.toString]
+  IO.FS.writeFile note ("\n".intercalate (firstLine :: rows.map ("\t".intercalate ·) ++ [""]))
 
 /-- What a note or a library of modules holds; a file that is neither is a library of C. -/
-def read (file : FilePath) : IO Library := do
-  let some text := String.fromUTF8? (← IO.FS.readBinFile file) | return { foreign := [file] }
-  let first :: rows := text.splitOn "\n" | return { foreign := [file] }
-  if first != firstLine then return { foreign := [file] }
-  rows.foldrM (init := {}) fun row library =>
+partial def read (file : FilePath) : IO Library := do
+  let handle ← IO.FS.Handle.mk file .read
+  let start := (firstLine ++ "\n").toUTF8
+  if (← handle.read start.size.toUSize) != start then return { foreign := [file] }
+  rowsFrom handle start.size
+where
+  rowsFrom (handle : IO.FS.Handle) (place : Nat) : IO Library := do
+    let line ← handle.getLine
+    let next := place + line.utf8ByteSize
+    let row := line.dropEndWhile (· == '\n') |>.toString
     match row.splitOn "\t" with
-    | [""] => return library
+    | [""] => return {}
     | ["module", name, initializer, folder, content] =>
+      let library ← rowsFrom handle next
       return { library with modules := { name := name.toName, initializer, folder, content } :: library.modules }
-    | ["foreign", path, _] => return { library with foreign := path :: library.foreign }
-    | _ => throw (.userError s!"error loading library, {file}: '{row}' is no row of a library of wean's")
+    | ["folder", _] => rowsFrom handle next
+    | ["foreign", path, _] =>
+      let library ← rowsFrom handle next
+      return { library with foreign := path :: library.foreign }
+    | ["compiled", dataBytes] =>
+      let some dataBytes := dataBytes.toNat? | refuse row
+      return { code := some { begins := next, dataBytes } }
+    | _ => refuse row
+  refuse (row : String) : IO Library :=
+    throw (.userError s!"error loading library, {file}: '{row}' is no row of a library of wean's")
 
 end Note

@@ -1,5 +1,7 @@
+import Backend.Layout
 import Backend.Names
 import Backend.Wasm
+import Runtime.Note
 
 /-!
 A library is a module that programs are made on: they hold what it does not have, and share its memory and its table with it. Its
@@ -74,6 +76,7 @@ structure Library where
 
 deriving instance Hashable for IR.VarId, IR.JoinPointId, IR.IRType, IR.Arg, IR.LitVal, IR.CtorInfo, IR.Expr, IR.Param
 deriving instance Hashable for IR.FnBody, IR.Alt
+deriving instance Hashable for IRPhases
 
 /-- What tells a module's functions from those it had before. -/
 def fingerprint (declarations : Array IR.Decl) : UInt64 :=
@@ -83,13 +86,16 @@ def fingerprint (declarations : Array IR.Decl) : UInt64 :=
 
 def fingerprintOf (env : Environment) (module : Nat) : UInt64 := fingerprint (IR.declMapExt.getModuleIREntries env module)
 
+/-- What a plugin that has a module shows it as, for those that are made with it: another state of the module is another name. -/
+def markOf (env : Environment) (module : Nat) : String := Note.markOf env.header.moduleNames[module]! (fingerprintOf env module)
+
 /-- By which the index knows a name: a program may have another function of that name in a module of its own. -/
 def Names.key? (names : Names) (name : Name) : Option (Nat × UInt64) := do
   let (module, written) ← match names.origins[name]? with
     | some origin => some origin
     | none => (names.env.getModuleIdxFor? name).map fun module => (module, name)
   let holder ← names.env.header.moduleNames[module]?
-  return (module, mixHash (hash holder) (hash written))
+  return (module, Layout.keyIn holder written)
 
 namespace Library
 

@@ -22,6 +22,19 @@ abbrev Wide := UInt64
 @[extern wasm "wean.system"] opaque systemKind : BaseIO Address
 /-- Goes on with the stack of this number, which begins with `worker` if it is the next new one. -/
 @[extern wasm "wean.switch"] opaque hostSwitch (number : Wide) : BaseIO Unit
+/-- Brings the code that begins there in the file into the program, for its data to lie at `data`. -/
+@[extern wasm "wean.load"] opaque hostLoad (path : Address) (codeBegins data : Wide) : BaseIO Wide
+/-- What `hostLoad` gives, in the order in which the host counts it. -/
+inductive Loading where
+  | done
+  /-- The code was made on another wean. -/
+  | otherWean
+  /-- A module that it was made with is in no library loaded before: that of `hostLacking`. -/
+  | lacking
+  deriving BEq
+@[extern wasm "wean.lacking"] opaque hostLacking : BaseIO Wide
+/-- Makes a library of modules anew, for the wean that runs; gives whether that went well. -/
+@[extern wasm "wean.relink"] opaque hostRelink (path : Address) : BaseIO Wide
 
 /-! ## Functions of C -/
 
@@ -136,6 +149,8 @@ structure Numbers where
   neverWaits : Wide
   /-- The error of what fails for that. -/
   tryAgain : UInt32
+  /-- For `dlopen`: others find what the library has. -/
+  forOthers : Wide
   steadyClock : Wide
   /-- What `sysconf` calls the processors at work. -/
   processorsName : Wide
@@ -151,11 +166,11 @@ structure Numbers where
 
 def macNumbers : Numbers := {
   creates := 0x200, exclusive := 0x800, empties := 0x400, appends := 0x8, closesOnExec := 0x1000000, neverWaits := 0x4
-  tryAgain := 35, steadyClock := 6, processorsName := 58, stateBytes := 144, modeAt := 4, linksAt := 6, linksMask := 0xffff, sizeAt := 96, accessedAt := 32
+  tryAgain := 35, forOthers := 0x8, steadyClock := 6, processorsName := 58, stateBytes := 144, modeAt := 4, linksAt := 6, linksMask := 0xffff, sizeAt := 96, accessedAt := 32
   modifiedAt := 48, entryNameAt := 21 }
 def linuxArmNumbers : Numbers := {
   creates := 0x40, exclusive := 0x80, empties := 0x200, appends := 0x400, closesOnExec := 0x80000, neverWaits := 0x800
-  tryAgain := 11, steadyClock := 1, processorsName := 84, stateBytes := 128, modeAt := 16, linksAt := 20, linksMask := 0xffffffff, sizeAt := 48
+  tryAgain := 11, forOthers := 0x100, steadyClock := 1, processorsName := 84, stateBytes := 128, modeAt := 16, linksAt := 20, linksMask := 0xffffffff, sizeAt := 48
   accessedAt := 72, modifiedAt := 88, entryNameAt := 19 }
 def linuxX86Numbers : Numbers := { linuxArmNumbers with stateBytes := 144, modeAt := 24, linksAt := 16 }
 
