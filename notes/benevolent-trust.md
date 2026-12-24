@@ -10,7 +10,7 @@ A certificate says: this statement was checked, it need not be proven again. Who
 
 ## The benevolent key  
 
-It is shared on purpose, and everything here holds as if all the world knew it. So its signature does not say who signed, and it does not keep a liar out. It says:  
+It is public on purpose: `probes/certificates/benevolent_key`, a private key that is no secret. Finding it in the repo is no leak, and it opens nothing else. So its signature does not say who signed, and it does not keep a liar out. It says:  
 
 - **I ran the checkers**, and they accepted what stands here. Whoever signs without that breaks the one rule there is.  
 - **The file is whole**: damage, a mix-up or a half-written file is found.  

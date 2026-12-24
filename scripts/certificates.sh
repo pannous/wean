@@ -3,15 +3,22 @@
 #                                                 never one that came from elsewhere. wean's signature goes to <file>.sig
 # certificates.sh verify [--benevolent] <file>…   says for each file whose signature holds. Without --benevolent only wean's counts.
 #                                                 Exit: 0 all right, 1 otherwise
-# Two keys, two meanings (notes/benevolent-trust.md): wean's is private, on one Mac only; the benevolent one is shared, so its signature,
-# in <file>.benevolent.sig, says that someone of good will checked, not who. The public halves are in probes/certificates/allowed_signers.
+# Two keys, two meanings (notes/benevolent-trust.md): wean's is private, on one Mac only; the benevolent one is public on
+# purpose, probes/certificates/benevolent_key, so its signature, in <file>.benevolent.sig, says that someone of good will checked, not
+# who. The public halves are in probes/certificates/allowed_signers.
 set -euo pipefail
 WEAN=wean
 BENEVOLENT=benevolent
-KEYS=$HOME/.ssh
-signers=$(cd "$(dirname "$0")/.." && pwd)/probes/certificates/allowed_signers
+WEAN_KEY=$HOME/.ssh/wean_certificates
+tree=$(cd "$(dirname "$0")/.." && pwd)
+signers=$tree/probes/certificates/allowed_signers
+shared=$tree/probes/certificates/benevolent_key
 # a key, a name and a namespace each, so that neither signature passes for the other
-keyOf() { echo "$KEYS/$1_certificates"; }
+keyOf() { # <signer>
+	[ "$1" = "$BENEVOLENT" ] || { echo "$WEAN_KEY"; return; }
+	# ssh-keygen takes no key that others may read, and git does not keep a file's mode
+	mkdir -p "$tree/data/certificates" && install -m 600 "$shared" "$tree/data/certificates/benevolent_key" && echo "$tree/data/certificates/benevolent_key"
+}
 namespaceOf() { echo "$1-certificate"; }
 signatureOf() { # <file> <signer>
 	case $2 in "$WEAN") echo "$1.sig" ;; *) echo "$1.$2.sig" ;; esac

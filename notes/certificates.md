@@ -49,7 +49,7 @@ The fingerprint's encoding is fixed byte by byte by test vectors: small statemen
 
 ## The signature  
 
-One for a whole file of records or an index, beside it as `<file>.sig`: `scripts/certificates.sh sign <file>` and `verify <file>`, by `ssh-keygen -Y` with an ed25519 key, the name `wean` and the namespace `wean-certificate`. The private key is `~/.ssh/wean_certificates` on one Mac, never in git; the public one is `probes/certificates/allowed_signers`. Beside it there is a shared key for [benevolent trust](benevolent-trust.md), which counts only where the reader asks for it. Only what wean's own scripts made here is signed. The first signed records are `probes/certificates/records.jsonl`; `bash test/certificates/signature.sh` checks them.  
+One for a whole file of records or an index, beside it as `<file>.sig`: `scripts/certificates.sh sign <file>` and `verify <file>`, by `ssh-keygen -Y` with an ed25519 key, the name `wean` and the namespace `wean-certificate`. The private key is `~/.ssh/wean_certificates` on one Mac, never in git; the public one is `probes/certificates/allowed_signers`. Beside it there is a shared key for [benevolent trust](benevolent-trust.md), which counts only where the reader asks for it. Only what wean's own scripts made here is signed. `probes/certificates/records.jsonl` is a signed sample, whose `question` digests are not wap's own; `bash test/certificates/signature.sh` checks them.  
 
 ## What a certificate does in Lean  
 
