@@ -95,7 +95,9 @@ def main (arguments : List String) : IO UInt32 := do
   let present := started ++ (← withImports {} target)
   let names ← importedNames modules.toArray do return #[target] ++ (present.erase target).toArray
   let main := (names.env.getModuleIdx? target).elim main (names.meant · main)
-  let { module, missing, index } ← moduleOf names (imported.erase target) main
+  -- a file that the command reads may give a name of wean's own to something else
+  let provided ← if isLibrary.isSome then withImports {} allBuiltins else pure (imported.erase target)
+  let { module, missing, index } ← moduleOf names provided main
     { whole := options.contains wholeOption, unstarted := present.filter (!started.contains ·)
       foreign := valueOf? options foreignOption, library, isLibrary := isLibrary.isSome }
   IO.FS.writeBinFile output module.bytes
