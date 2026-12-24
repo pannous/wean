@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # test/backend/alone.sh <package> <work folder>: the package that scripts/wasm.sh makes, on a machine that has neither this tree nor an
 # installed Lean: a line "✓" or "✗" for each trial, with its seconds. Exit: 0 all right, 1 otherwise.
-# The Mac closes the tree, elan's folder and Homebrew to all that runs here. On Linux it is called in a container without them, which has
+# The Mac closes the tree, elan's folder and Homebrew to all that runs here, so both folders lie outside of these. On Linux it is called in a container without them, which has
 # only this folder, the package and a C compiler (.github/workflows/linux-package.yml).
 [ $# -eq 2 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
 tests=$(cd "$(dirname "$0")" && pwd)
 tree=$(cd "$tests/../.." && pwd)
 mkdir -p "$2"
+[ -z "$(ls -A "$2")" ] || { echo "alone.sh: $2 is not empty" >&2; exit 2; }
 package=$(cd "$1" && pwd) work=$(cd "$2" && pwd)
+case $package/$work in "$tree"/* | */"$tree"/*) echo "alone.sh: $package and $work have to be outside $tree" >&2; exit 2 ;; esac
 CLOSED=("$tree/wean" "$HOME/.elan")
 SYSTEM_PATH=/usr/bin:/bin:/usr/sbin:/sbin
 MOST_LINES=8
@@ -16,9 +18,7 @@ closing=()
 if [ "$(uname)" = Darwin ]; then
 	cat >"$work/rules.sb" <<-RULES
 		(version 1)(allow default)
-		(deny file-read-data file-write* (subpath "$tree") (subpath "$HOME/.elan") (subpath "/opt/homebrew"))
-		(allow file-read* (subpath "$package"))
-		(allow file-read* file-write* (subpath "$work"))
+		(deny file-read* file-write* (subpath "$tree") (subpath "$HOME/.elan") (subpath "/opt/homebrew"))
 	RULES
 	closing=(sandbox-exec -f "$work/rules.sb")
 fi
