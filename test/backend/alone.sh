@@ -12,7 +12,7 @@ package=$(cd "$1" && pwd) work=$(cd "$2" && pwd)
 case $package/$work in "$tree"/* | */"$tree"/*) echo "alone.sh: $package and $work have to be outside $tree" >&2; exit 2 ;; esac
 CLOSED=("$tree/wean" "$HOME/.elan")
 SYSTEM_PATH=/usr/bin:/bin:/usr/sbin:/sbin
-MOST_LINES=8
+MOST_LINES=60
 
 closing=()
 if [ "$(uname)" = Darwin ]; then
