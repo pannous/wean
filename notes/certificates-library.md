@@ -30,15 +30,22 @@ bash probes/certificates/test/run.sh
 
 | library | modules | theorems | wean's seconds | Lean's seconds |  
 |---|---|---|---|---|  
-| Init | 649 | 45,719 | 136 | 41 |  
-| Std | 489 | 34,856 | 100 | 50 |  
-| Lean | 1218 | 9,420 | 34 | 12 |  
-| Lake, the four programs | 164 | 1,559 | 4 | 1 |  
-| Batteries | 192 | 5,220 | 16 | 6 |  
-| Aesop | 132 | 771 | 1 | 0 |  
+| Init | 649 | 45,719 | 104 | 46 |  
+| Std | 489 | 34,856 | 83 | 41 |  
+| Lean | 1218 | 9,420 | 38 | 17 |  
+| Lake, the four programs | 164 | 1,559 | 4 | 2 |  
+| Batteries | 192 | 5,220 | 14 | 8 |  
+| Aesop | 132 | 771 | 2 | 1 |  
 | ProofWidgets | 24 | 373 | 1 | 0 |  
 | ImportGraph | 31 | 212 | 0 | 0 |  
 | Plausible, Cli, Qq, LeanSearchClient | 34 | 226 | 2 | 1 |  
-| all | 2933 | 98,356 | 298 | 113 |  
+| all | 2933 | 98,356 | 253 | 118 |  
 
-These are the counts by wean's `wean.cwasm` 2bc2ee5b4003… and Lean 4.34.1's `libleancpp.a` 0fd25f601548…. No theorem is without a record, and the two checkers differ in none. 83,677 statements are different; 4,398 records have more than one name; 219 rest on axioms that Lake declares for its data types, which a reader has to allow. The index has 11.5 MB, the records of both checkers packed 9.1 MB; one lookup takes 0.02 to 0.1 ms.  
+These are the counts by wean's `wean.cwasm` 2549f3c44037… and Lean 4.34.1's `libleancpp.a` 0fd25f601548…. No theorem is without a record, and the two checkers differ in none. 83,677 statements are different; 4,398 records have more than one name; 219 rest on axioms that Lake declares for its data types, which a reader has to allow. The index has 11.5 MB, the records of both checkers packed 9.1 MB; one lookup takes 0.02 to 0.1 ms.  
+
+wean's Lean takes proofs from the index (`lean --certificates <index> <file>`, `notes/certificates-in-lean.md`), with the answer it gives without; CPU seconds:  
+
+| file | without | with | proofs taken |  
+|---|---|---|---|  
+| `lean/src/Init/Data/BitVec/Lemmas.lean` | 25.8 | 4.8 | 937 |  
+| `Batteries/Data/List/Lemmas.lean` | 8.3 | 2.1 | 271 |  
