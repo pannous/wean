@@ -10,7 +10,7 @@ built=$made/wean/.lake/build
 prepare() { # <who> <folder of the commands>: the package built in a folder of its own
   rm -rf "${made:?}/$1"
   mkdir -p "$made/$1"
-  cp -R "$TREE/test/backend/$package/" "$made/$1"
+  cp -R "$TREE/test/backend/$package/." "$made/$1"
   (cd "$made/$1" && PATH=$2:$PATH lake build) >"$made/$1.log" 2>&1 || { echo "not built by $1:"; tail -n 20 "$made/$1.log"; exit 1; }
 }
 prepareBoth() {

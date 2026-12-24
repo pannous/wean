@@ -302,27 +302,40 @@ makeLibrary() { # [<target of lake>…]
 		-e 's|^defaultFacets = .*|defaultFacets = ["leanArts"]|;/^weakLeanArgs = .*--plugin/d;s|\${[A-Z_]*}||g' "$source/lakefile.toml.in" >"$library/lakefile.toml"
 	(unset LEAN_PATH LEAN_SYSROOT; cd "$library" && LEAN_NUM_THREADS=$BUILDERS nice "$seed/bin/lake" build "$@")
 	[ $# -eq 0 ] || return 0
-	makeLoaded
 	touch "$LIBRARY_DONE"
 }
-# lake gives lean these files; their names say what modules they stand for (wean/Runtime/Library.lean)
-makeLoaded() {
-	local name
-	for name in $LOADED_LIBRARIES; do echo "$NOTE" >"$library/lib/lean/lib$name.$SHARED"; done
+# the folder of the library beside wean: links to all that Lean's has, but the libraries that programs load are wean's own. Lake gives lean
+# these files; their names say what modules they stand for (wean/Runtime/Library.lean)
+placeLibrary() {
+	local file name
+	[ ! -L "$home/lib" ] || rm "$home/lib"
+	mkdir -p "$home/lib/lean"
+	for file in "$LEAN_SYSROOT"/lib/* "$LEAN_SYSROOT"/lib/lean/*; do
+		name=${file#"$LEAN_SYSROOT/lib/"}
+		[ "$name" = lean ] || isLoaded "$name" || ln -sfn "$file" "$home/lib/$name"
+	done
+	for name in $LOADED_LIBRARIES; do
+		file=$home/lib/lean/lib$name.$SHARED
+		[ ! -L "$file" ] || rm "$file"
+		echo "$NOTE" >"$file"
+	done
+	makeLoadedLake
+}
+isLoaded() { # <path in lib>
+	local name=${1#lean/lib}
+	[[ " $LOADED_LIBRARIES " == *" ${name%."$SHARED"} "* ]]
 }
 # Lake's modules are not in the command, so theirs has the code. It is made with wean and moves with it, so it tells nothing
 makeLoadedLake() {
 	local backendOptions=() base=
-	[ -f "$LIBRARY_DONE" ] || return 0
 	onLibrary
-	packPlugin Lake "$library/lib/lean/libLake_shared.$SHARED"
+	packPlugin Lake "$home/lib/lean/libLake_shared.$SHARED"
 }
 wean() {
 	mkdir -p "$home/bin" "$tools/source"
 	makeCommand
 	place "$(nameOf Command.lean)" wean
 	mv "$made/$LIBRARY_INDEX" "$home"
-	ln -sfn "$LEAN_SYSROOT/lib" "$home/lib"
 	ln -sf wean "$home/bin/lean"
 	makeHeaders
 	# where the language server finds the library's sources
@@ -336,7 +349,7 @@ wean() {
 	makePacker
 	ln -sf "$tools"/{cadical,leantar} "$home/bin"
 	callsThis llvm-ar ar
-	makeLoadedLake
+	placeLibrary
 }
 # the library as wean's own objects, which its programs only map (wean/Runtime/Image.lean)
 makeImage() {
@@ -541,7 +554,7 @@ makePackage() {
 		chmod +x "$folder/bin/${file%:*}"
 	done
 	# lake's notes on its build name the folders of who built
-	rsync -a --exclude='*.trace' --exclude='*.hash' "$library/lib/lean" "$folder/lib"
+	rsync -a --exclude='*.trace' --exclude='*.hash' --copy-links "$home/lib/lean" "$folder/lib"
 	cp -RL "$home/include" "$folder"
 	sed "s|$home/bin/|\$(dir \$(lastword \$(MAKEFILE_LIST)))../../bin/|" "$home/share/lean/lean.mk" >"$folder/share/lean/lean.mk"
 	rsync -a --include='*/' --include='*.lean' --exclude='*' --prune-empty-dirs "$source/" "$folder/src/lean"
