@@ -194,6 +194,8 @@ read_rules(command: Syntax) := {
 	for alternative in child(child(command, 5), 0).children {
 		for patterns in child(alternative, 1).children {
 			pattern = child(patterns, 0)
+			# `(kind := …) | stx => …` takes every tree of that kind
+			if patterns.form == Form.Node and (quoted_in(pattern).form == Form.Missing or is_variable(quoted_in(pattern))) { replace_named(command.children[4], reach_of(command.children[2])) }
 			if changes_grammar(pattern) { hand_rule(quoted_in(pattern), child(alternative, 3)) }
 		}
 	}
@@ -563,7 +565,7 @@ begin_section_of(command: Syntax) := begin_section(command.children#(#command.ch
 open_of(command: Syntax) := open_declaration(command.children[1], no)
 # commands whose every part must be known; of a declaration only a parser's
 ADDING := SCOPE_BEGINNINGS + ADDITIONS + [SCOPE_END, "open", "set_option", "attribute"]
-ELABORATED := ADDING + ["in", "mutual", "declaration", "withWeakNamespace"]
+ELABORATED := ADDING + ["in", "mutual", "declaration", "withWeakNamespace", "initialize", "elab_rules"]
 elaborate(command: Syntax) := {
 	depth = #grammar.scopes
 	space = here_scope().space
@@ -579,49 +581,74 @@ elaborate_choice(command: Syntax) := {
 	for reading_of in command.children {
 		made = expanded(reading_of)
 		if made.form != Form.Missing { return elaborate_known(made) }
-		if reading_of.word.starts_with(COMMAND) { return elaborate_known(reading_of) }
-		if command.children.any(other => command_word(other) in ADDING) { return refuse_program(reading_of) }
+		if is_of_lean(reading_of.word) { return elaborate_known(reading_of) }
+		if may_change(command) { return refuse_program(reading_of) }
 	}
 }
 # the attributes that make a program the elaborator or the macro of a command, which they name
 PROGRAM_ATTRIBUTES := ["command_elab", "macro"]
-# what such a program does is not known, so the next use of the command is refused
-replace_command(kind: text, reach: Reach) := {
-	if not kind.starts_with(COMMAND) or bytes_between(kind, byte_count(COMMAND), byte_count(kind)) not in ELABORATED { return }
-	grammar.replaced[kind] = yes
-	if reach != Reach.Local { grammar.exports.add("${Line.Replaced as text}\t${kind}") }
+program_attribute(instance: Syntax) as bool := {
+	first = child(instance.children[1], 0)
+	(if first.form == Form.Atom then first.word.trim() else identifier_in(first)) in PROGRAM_ATTRIBUTES
 }
+is_applied(kind: text) as bool := kind.starts_with(COMMAND) and bytes_between(kind, byte_count(COMMAND), byte_count(kind)) in ELABORATED
+# what such a program does is not known, so the next use of one of Lean's own commands is refused where Lean's effect would be applied
+replace_command(kind: text, reach: Reach) := {
+	if not is_of_lean(kind) { return }
+	grammar.replaced[bare(kind)] = yes
+	# a program of Lean's library for a command of the library is that command's own
+	if reach != Reach.Local and is_applied(kind) { grammar.exports.add("${Line.Replaced as text}\t${kind}") }
+}
+# the command that an identifier within names
+replace_named(of: Syntax, reach: Reach) := {
+	command = definition_of(bare(identifier_in(of)), naming.spaces, EVERYWHERE)
+	if command != ø { replace_command(command.name, reach) }
+}
+is_replaced(command: Syntax) as bool := bare(command.word) in grammar.replaced
 replace_by_attributes(instances: list<Syntax>) := {
 	for instance in instances {
-		if identifier_in(instance.children[1]) in PROGRAM_ATTRIBUTES {
-			command = definition_of(bare(identifier_in(child(instance.children[1], 1))), naming.spaces, EVERYWHERE)
-			if command != ø { replace_command(command.name, reach_of(instance.children[0])) }
-		}
+		if program_attribute(instance) { replace_named(child(instance.children[1], 1), reach_of(instance.children[0])) }
 	}
 }
-# `elab_rules : command | `(…) => …`
+# `elab_rules : command | `(…) => …`, or with `(kind := …)`
 replace_by_rules(command: Syntax) := {
+	replace_named(command.children[4], reach_of(command.children[2]))
 	for alternative in child(child(command, 7), 0).children {
 		for patterns in child(alternative, 1).children { replace_command(quoted_in(child(patterns, 0)).word, reach_of(command.children[2])) }
 	}
 }
 refuse_program(of: Syntax) := { grammar.refusal = "what the program for ${of.word} does to scopes and grammar is not known" }
-LEAN := "Lean."
 COMMANDS := "command"
 # whether a tree is a command by the category of the parser it is named after
 makes_command(of: Syntax) as bool := {
 	if of.form != Form.Node { return no }
 	if of.word == CHOICE_KIND { return of.children.any(makes_command) }
-	found = definitions.get(of.word)
+	name = bare(of.word)
+	found = definitions.get(name)
 	if found != ø and attribute_categories.get(found.attribute) == COMMANDS { return yes }
-	grammar.made.any(made => made.addition.name == of.word and made.addition.category == COMMANDS)
+	grammar.made.any(made => made.addition.name == name and made.addition.category == COMMANDS)
+}
+# whether scopes or grammar may be others after a command
+may_change(command: Syntax) as bool := {
+	if command.form != Form.Node { return no }
+	if command.word == CHOICE_KIND or command.word == NULL_KIND { return command.children.any(may_change) }
+	made = expanded(command)
+	if made.form != Form.Missing { return may_change(made) }
+	kind = command_word(command)
+	if kind in ADDING or kind == "elab_rules" { return yes }
+	if kind == "declaration" or kind == "initialize" {
+		attributes = attributes_before(command)
+		return #parser_attributes(attributes) > 0 or attributes.any(program_attribute)
+	}
+	if kind == "mutual" { return may_change(command.children[1]) }
+	#command.children > 0 and makes_command(command.children#(#command.children)) and may_change(command.children#(#command.children))
 }
 # the command that ends another one, `#guard_msgs in …`: Lean's own elaborate it
 elaborate_last(command: Syntax) := {
 	if #command.children == 0 { return }
 	last = command.children#(#command.children)
 	if not makes_command(last) { return }
-	if command.word.starts_with(LEAN) { elaborate_known(last) } else if command_word(last) in ADDING { refuse_program(command) }
+	if is_of_lean(command.word) and not is_replaced(command) { elaborate_known(last) } else if may_change(last) { refuse_program(command) }
 }
 # `with_weak_namespace name …`: another namespace, all scopes as they are
 elaborate_within(command: Syntax) := {
@@ -643,12 +670,11 @@ elaborate_known(command: Syntax) := {
 		for part in command.children { elaborate_known(part) }
 		return
 	}
+	if is_applied(command.word) and is_replaced(command) { return refuse_program(command) }
 	made = expanded(command)
 	if made.form != Form.Missing { return elaborate_known(made) }
 	kind = command_word(command)
-	if kind == "elab_rules" { return replace_by_rules(command) }
 	if kind not in ELABORATED { return elaborate_last(command) }
-	if command.word in grammar.replaced { return refuse_program(command) }
 	if kind in ADDING { refuse_unknown(command) }
 	if kind == "namespace" { begin_namespace_of(command) }
 	if kind == "section" { begin_section_of(command) }
@@ -672,6 +698,8 @@ elaborate_known(command: Syntax) := {
 		declare_parser(command)
 		replace_by_attributes(attributes_before(command))
 	}
+	if kind == "initialize" { replace_by_attributes(attributes_before(command)) }
+	if kind == "elab_rules" { replace_by_rules(command) }
 	if kind == "attribute" { add_by_attribute(command) }
 }
 

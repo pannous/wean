@@ -463,9 +463,16 @@ class Naming {
 	spaces: list<text>
 	# how many definitions come first that are Lean's builtin ones, and which of these the file imports or defines
 	builtin: int = 0
+	# how many come before those of the file itself: Lean's own, builtin or imported
+	library: int = 0
 	imported: map<text, bool> = {}
 }
 naming = Naming([""])
+# whether a syntax kind is one of Lean's own, not one that the file makes
+is_of_lean(kind: text) as bool := {
+	found = definitions.get(bare(kind))
+	found != ø and found.order <= naming.library
+}
 is_visible(of: Definition) as bool := of.order > naming.builtin or of.name in naming.imported
 # whether its type is a parser, not a function that makes one
 is_parser(of: Definition) as bool := {

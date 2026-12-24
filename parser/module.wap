@@ -208,7 +208,9 @@ begin_reading_after(source: text, header: Syntax) := {
 # every command to the end or the first error, which is the answer; "" without one
 read_commands(take: (Syntax) -> bool) as text := {
 	while yes {
-		command = read_command()
+		command = missing
+		# a parser that is a program is found out only where it is asked to read
+		try { command = read_command() } catch why { return "${place_text(reader.place)}: ${why}" }
 		fault = first_fault()
 		if fault != ø { return "${place_text(fault.place)}: ${fault.message}" }
 		if command.form != Form.Missing {
@@ -246,4 +248,5 @@ load_imports(is_module: bool, imports: list<Import>) := {
 		if made.fault != "" { raise "the import ${made.name} is not read whole: ${made.fault}" }
 		for item in made.items { take_item(item) }
 	}
+	naming.library = #in_file_order
 }
