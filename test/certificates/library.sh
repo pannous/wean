@@ -18,6 +18,10 @@ PROGRAMS=(LakeMain Leanc LeanChecker LeanIR)
 # what one process may take of the machine
 GIGABYTES_EACH=4
 CAUSES_SHOWN=100
+# by these words the program's log names the module that comes next, and this script the one that ends every process
+CHECKING=checking
+LEFT_OUT='left out:'
+REASON_SHOWN=500
 
 die() { echo "library.sh: $*" >&2; exit 2; }
 [[ ${1:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { sed -n '2,11p' "$0" | cut -c3- >&2; exit 2; }
@@ -85,10 +89,27 @@ certify() { # <wean|lean> <write|survey> <argument>…
 	shift 2
 	(cd "$mathlib" && PATH=$(binOf "$side"):$PATH LEAN_PATH=$modules measured nice "$(programOf "$side")" "$what" "$ground/$name/$side" --checker "$(checkerOf "$side")" --runs "$(kernelOf "$side")" --runs "$(programOf "$side")" "$@")
 }
-write() { # <wean|lean> <part>/<parts> <argument>…
-	local side=$1 share=$2
-	shift 2
-	certify "$side" write --part "$share" "$@"
+# the module that a process was checking when it ended
+unfinished() { awk -v checking="$CHECKING" '$1 == checking { module = $2 } $1 == module ":" { module = "" } END { print module }' "$1"; } # <log>
+# what the log says from there on, in a line
+reason() { awk -v checking="$CHECKING" '$1 == checking { said = $2 ":"; next } $1 != "peak" { said = said " " $0 } END { print said }' "$1" | cut -c "1-$REASON_SHOWN"; } # <log>
+# A process that ends goes on with a new one, which has all its memory for the module where the first ended. What ends that one as well is left
+# out and named, and the modules after it are checked still.
+write() { # <wean|lean> <log> <part>/<parts> <argument>…
+	local side=$1 log=$2 share=$3 tries=0 before='' module='' out=() left=''
+	shift 3
+	until certify "$side" write --part "$share" ${out[@]+"${out[@]}"} "$@" >"$log" 2>&1; do
+		module=$(unfinished "$log")
+		[ -n "$module" ] || { printf %s "$left" >>"$log"; return 1; }
+		if [ "$module" = "$before" ]; then
+			out+=(--without "$module")
+			left+="$LEFT_OUT $(reason "$log")"$'\n'
+		fi
+		before=$module
+		mv "$log" "$log.$((++tries))"
+	done
+	printf %s "$left" >>"$log"
+	[ -z "$left" ]
 }
 seconds=()
 failed=0
@@ -98,12 +119,12 @@ for side in wean lean; do
 	certify $side survey "${MODULES[@]}" >"$ground/$name-$side-survey.log" 2>&1 || failed=$((failed + 1))
 	running=()
 	for ((i = 0; i < runners; i++)); do
-		write $side $(((number - 1) * runners + i + 1))/$((parts * runners)) "${MODULES[@]}" >"$ground/$name-$side-$i.log" 2>&1 &
+		write $side "$ground/$name-$side-$i.log" $(((number - 1) * runners + i + 1))/$((parts * runners)) "${MODULES[@]}" &
 		running+=($!)
 	done
 	for process in "${running[@]}"; do wait "$process" || failed=$((failed + 1)); done
 	if [ "$number" = 1 ] && [[ " ${MODULES[*]} " == *" Lake.All "* ]]; then
-		for program in "${PROGRAMS[@]}"; do write $side 1/1 --of "$program" "$program" >"$ground/$name-$side-$program.log" 2>&1 || failed=$((failed + 1)); done
+		for program in "${PROGRAMS[@]}"; do write $side "$ground/$name-$side-$program.log" 1/1 --of "$program" "$program" || failed=$((failed + 1)); done
 	fi
 	seconds+=("$side $(($(date +%s) - start)) s")
 done
@@ -121,7 +142,7 @@ tar -C "$ground" --exclude="*.survey" -cJf "$ground/$name.tar.xz" "$name"
 	echo
 	echo '```'
 	head -n $CAUSES_SHOWN "$ground/$name-findings.log"
-	for log in "$ground/$name"-{wean,lean}-*.log; do echo "${log##*/}:"; head -n 2 "$log"; tail -n 2 "$log"; done
+	for log in "$ground/$name"-{wean,lean}-*.log; do echo "${log##*/}:"; head -n 2 "$log"; grep -v "^$LEFT_OUT" "$log" | tail -n 2; grep "^$LEFT_OUT" "$log"; done
 	echo "packed: $(wc -c <"$ground/$name.tar.xz") bytes"
 	[ ! -d "$mathlib/.lake" ] || echo "module files: $(find -L "$mathlib" -name '*.olean*' ! -name '*.hash' -printf '%f %s\n' | awk '{ kind = $1; sub(/.*\.olean/, "olean", kind); sum[kind] += $2; n[kind]++ } END { for (kind in sum) printf "%d %s, %d MB; ", n[kind], kind, sum[kind] / 1000000 }')"
 	echo '```'

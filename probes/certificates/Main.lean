@@ -5,7 +5,8 @@ import Certificates.Proof
 /-! certificates: the theorems of compiled modules as records, an index of them, and the search in it. -/
 open Lean Certificates
 
-def USAGE := "certificates write <folder> --checker <name> [--runs <file>]… [--part <n>/<parts>] [--of <module>]… <module>…
+def USAGE := "certificates write <folder> --checker <name> [--runs <file>]… [--part <n>/<parts>] [--of <module>]…
+                   [--without <module>]… <module>…
                                                 records of the modules, checked by the kernel. `--runs` before each file that this program
                                                 consists of: records hold their sha256, and there are none if one changes meanwhile
                                                 They need a survey of all modules, <folder>.survey, which is made first if it is not there:
@@ -56,8 +57,9 @@ def run : List String → IO UInt32
     let (running, arguments) ← checkerOf arguments
     let (parts, arguments) ← IO.ofExcept (options "--part" arguments)
     let (of, roots) ← IO.ofExcept (options "--of" arguments)
+    let (without, roots) ← IO.ofExcept (options "--without" roots)
     let (part, parts) ← IO.ofExcept (partOf (parts.back?.getD "1/1"))
-    Library.run folder running (roots.toArray.map String.toName) (of.map String.toName) part parts
+    Library.run folder running (roots.toArray.map String.toName) (of.map String.toName) (without.map String.toName) part parts
     return 0
   | "index" :: index :: folders => return if ← Search.make index folders then 0 else 1
   | "report" :: folders => do Search.report (← Search.readFolders folders).2; return 0

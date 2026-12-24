@@ -414,9 +414,15 @@ def isDone (folder : FilePath) (checker : Checker) (m : Module) : IO Bool := do
 /-- Where the survey for a folder of records is kept: beside it, for it holds no records. -/
 def surveyOf (folder : FilePath) : FilePath := folder.addExtension "survey"
 
+/-- What the log says before each module; test/certificates/library.sh reads it. -/
+def CHECKING := "checking "
+
 /-- One part of the modules whose names begin with one of `of`: those that have no records yet. A part is a stretch in the order of imports, for
-modules that stand together need the same others. If the checker's files are others at the end than at the start, none of them is left. -/
-def run (folder : FilePath) (running : Running) (roots of : Array Name) (part parts : Nat) : IO Unit := do
+modules that stand together need the same others. `without` are left out:
+the checker does not get through them, so what imports them takes them as it takes any module that is not its own to check. Each module is named
+before it is checked, so the log of a process that ended tells where. If the checker's files are others at the end than at the start, none of
+the records is left. -/
+def run (folder : FilePath) (running : Running) (roots of without : Array Name) (part parts : Nat) : IO Unit := do
   let start ← IO.monoMsNow
   let seconds : IO String := return s!"{((← IO.monoMsNow) - start) / 1000} s"
   let (modules, facts) ← Survey.make (surveyOf folder) running.checker roots
@@ -426,7 +432,7 @@ def run (folder : FilePath) (running : Running) (roots of : Array Name) (part pa
   let asked := (modules.zipIdx.filter fun (m, place) => below.testBit place && (of.isEmpty || of.any (·.isPrefixOf m.name))).map (·.1)
   let mut mine : NameSet := {}
   for h : i in [0:asked.size] do
-    if i * parts / asked.size == part - 1 && !(← isDone folder running.checker asked[i]) then mine := mine.insert asked[i].name
+    if i * parts / asked.size == part - 1 && !without.contains asked[i].name && !(← isDone folder running.checker asked[i]) then mine := mine.insert asked[i].name
   IO.FS.createDirAll folder
   IO.println s!"{modules.size} modules, {mine.size} of {asked.size} to check, surveyed in {← seconds}"
   (← IO.getStdout).flush
@@ -438,6 +444,8 @@ def run (folder : FilePath) (running : Running) (roots of : Array Name) (part pa
     let mut env := (← mkEmptyEnvironment).toKernelEnv
     for (m, place) in modules.zipIdx, constants in ground.constants do
       if mine.contains m.name then
+        IO.println s!"{CHECKING}{m.name}"
+        (← IO.getStdout).flush
         let (after, summary) ← write folder running states place m constants facts env
         env := after
         IO.println s!"{summary.module}: {summary.theorems} theorems, {summary.refused.foldl (fun n r => n + r.2) 0} refused, {summary.milliseconds} ms"
