@@ -19,10 +19,10 @@ That it can be trusted all the same does not come from the key. It comes from th
 
 ## Rules  
 
-- **Asked for, never assumed**: without `--benevolent` only wean's signature counts.  
+- **Asked for, never assumed**: the private key is the default. Without `--benevolent` only wean's signature counts, and where a file has both, wean's is the one used and named.  
 - **Never mistaken**: each key has its own name, namespace and file, `<file>.sig` and `<file>.benevolent.sig`. One does not pass for the other, and the answer says which one held.  
 - **It does not climb by itself**: a record with wean's signature rests on no benevolent one. Benevolent records become wean's by being checked again here, by wean and by Lean, and signed as new ones; their old signature counts for nothing in that.  
-- **Said in the result**: what was proven with benevolent records is called that, not proven outright.  
+- **Said in the report**: whatever used the benevolent key says so in plain words, in wean, in wap, and in Lean, where the name of the axiom in `#print axioms` holds it. So it also shows in what is built on it, by whoever reads it. It is never called proven outright, or checked by wean.  
 - **Never for falsehood's sake**: the axioms that no certificate may rest on (certificates.md) are refused at every step.  
 - **Withdrawn by content**: a record found false is withdrawn by its statement, a checker found wrong by the sha256 of its files, with all that was built on them. The shared key itself need not change: nothing rested on its secrecy.  
 

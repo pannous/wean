@@ -23,6 +23,12 @@ namespaceOf() { echo "$1-certificate"; }
 signatureOf() { # <file> <signer>
 	case $2 in "$WEAN") echo "$1.sig" ;; *) echo "$1.$2.sig" ;; esac
 }
+signedBy() { # <signer>
+	case $1 in
+	"$WEAN") echo "signed by $1, with its private key" ;;
+	*) echo "signed by $1: used the benevolent key, which is public, so it rests on good will and not on wean" ;;
+	esac
+}
 holds() { # <file> <signer>
 	local signature; signature=$(signatureOf "$1" "$2")
 	[ -f "$signature" ] && ssh-keygen -Y verify -q -f "$signers" -I "$2" -n "$(namespaceOf "$2")" -s "$signature" <"$1" 2>/dev/null
@@ -30,7 +36,7 @@ holds() { # <file> <signer>
 verify() { # <file>
 	local signer
 	for signer in "${accepted[@]}"; do
-		if holds "$1" "$signer"; then echo "$1: signed by $signer"; return; fi
+		if holds "$1" "$signer"; then echo "$1: $(signedBy "$signer")"; return; fi
 	done
 	echo "certificates.sh: $1 has no signature that counts here (${accepted[*]}), or was changed" >&2
 	if holds "$1" "$BENEVOLENT"; then echo "certificates.sh: its benevolent signature holds; --benevolent takes it" >&2; fi
@@ -40,7 +46,7 @@ sign() { # <file>
 	local signature; signature=$(signatureOf "$1" "$signer")
 	ssh-keygen -Y sign -q -f "$(keyOf "$signer")" -n "$(namespaceOf "$signer")" <"$1" >"$signature.new" && mv "$signature.new" "$signature"
 	holds "$1" "$signer" || { echo "certificates.sh: the signature of $1 does not hold: the key is not the one in $signers" >&2; return 1; }
-	echo "$1: signed by $signer"
+	echo "$1: $(signedBy "$signer")"
 }
 command=${1-}; shift || true
 signer=$WEAN accepted=("$WEAN")
