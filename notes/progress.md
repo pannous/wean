@@ -10,7 +10,7 @@
 | library modules accepted by wean's kernel | 2356 | 2356 |  
 | library modules compiled (`Init`, `Std`, `Lean`, `Lake`) to the content of Lean's | 2512 | 2511 |  
 | modules of eight packages (Batteries, Aesop, ProofWidgets …) built and tested | 674 | 671 |  
-| theorems with a certificate of both kernels (Lean's library, eight packages) | 98356 | 98356 |  
+| theorems with a certificate of both kernels (Lean's library, eight packages, Mathlib) | 547954 | 547954 |  
 | parse (`Init`, `Std`, `Lean`, `tests/elab`) by the parser in wap | 5486 | 5483 |  
 
 The tests are the measure; that a module file has Lean's very bytes is only a sharp and cheap check.  
@@ -58,4 +58,4 @@ The tests are the measure; that a module file has Lean's very bytes is only a sh
 - **Plugins**: precompiled modules, `--plugin` and `--load-dynlib` run compiled, with their initializers in Lean's order (`test/backend/plugin.sh`, 22 alike).  
 - **Certificates**: `lean --certificates` takes a theorem's proof from a signed index (notes/certificates-in-lean.md); `Init/Data/BitVec/Lemmas.lean` in 4.5 s in place of 22.  
 - **Release**: a package for Macs on arm64 with the signed index beside it, tried in a sandbox without this tree and without an installed Lean (14 of 14).  
-- Next: certificates for Mathlib; a file's tasks on several cores; a package for Linux; compiled code for a file's own functions.  
+- Next: a file's tasks on several cores; a package for Linux; compiled code for a file's own functions.  

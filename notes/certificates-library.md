@@ -42,9 +42,11 @@ bash probes/certificates/test/run.sh
 | ProofWidgets | 24 | 373 | 1 | 0 |  
 | ImportGraph | 31 | 212 | 0 | 0 |  
 | Plausible, Cli, Qq, LeanSearchClient | 34 | 226 | 2 | 1 |  
-| all | 2933 | 98,356 | 253 | 118 |  
+| without Mathlib | 2933 | 98,356 | 253 | 118 |  
+| Mathlib (`v4.34.1`) | 8530 | 449,598 | 8114 | 1936 |  
+| all | 11,463 | 547,954 | | |  
 
-These are the counts by wean's `wean.cwasm` 2549f3c44037… and Lean 4.34.1's `libleancpp.a` 0fd25f601548…. No theorem is without a record, and the two checkers differ in none. 83,677 statements are different; 4,398 records have more than one name; 219 rest on axioms that Lake declares for its data types, which a reader has to allow. The index has 11.5 MB, the records of both checkers packed 9.1 MB; one lookup takes 0.02 to 0.1 ms.  
+No theorem is without a record, and the two checkers differ in none. The seconds are of checking alone, all processes together, on two machines: Mathlib's in the cloud (Linux x86_64), the others' on a Mac. The index holds 477,813 different statements in 478,382 records; 219 rest on axioms that Lake declares for its data types, which a reader has to allow. It has 69 MB, the records of both checkers packed 51 MB. Its checkers are wean's `wean.cwasm` e612696cc515… and Lean 4.34.1's `libleancpp.a` fdcc2c28ec7f…, alike in all six parts (`notes/cloud/results/certificates-*-of-6.md`); `certificates index` over the records of the parts, unpacked, makes it in 24 seconds with 2.7 GB.  
 
 wean's Lean takes proofs from the index (`lean --certificates <index> <file>`, `notes/certificates-in-lean.md`), with the answer it gives without; CPU seconds:  
 

@@ -35,7 +35,7 @@ curl -fLO https://github.com/pannous/wean/releases/latest/download/certificates-
 lean --certificates=certificates-4.34.1.index Known.lean
 ```
 
-- **98,356 theorems are there already**: all of Lean's library and of eight packages, each checked by both kernels, which differ in none. Mathlib is to follow.  
+- **547,954 theorems are there already**: all of Lean's library, of eight packages and of Mathlib, each checked by both kernels, which differ in none.  
 - **It saves the time of proving**: Lean's `Init/Data/BitVec/Lemmas.lean` takes 4.5 seconds instead of 22, with 937 proofs from certificates; official Lean, which proves on several cores at once, takes 6.  
 - **You see whose word it is**: an index counts only with wean's signature. The number of proofs taken is printed, and `#print axioms` names each certificate, in official Lean too. Nothing taken from a certificate passes for a proof that was checked here.  
 - **You choose whom to trust**: nobody, by leaving the option away; wean's private key; or, with `--benevolent`, anyone of good will, by a key that is [public on purpose](notes/benevolent-trust.md).  
@@ -50,7 +50,7 @@ wean runs Lean: Lean 4.34.1's own frontend, unchanged, compiled by wean to WebAs
 3. **Lean's tests**: 3734 of 3749 files answer as Lean's; five differ, four of them for the machine they ran on, ten are left out as Lean leaves them out  
 4. **Packages**: batteries, aesop, proofwidgets and five others build with wean's `lake`; 671 of 674 files alike, three left out; of Lean's 111 tests of Lake and packages 102 are alike, three need C on Lean's objects, six are left out as Lean leaves them out  
 5. **Not done**: C code that works on Lean's own objects is refused; one program holds at most 4 GB; one file is elaborated on one core, so what Lean spreads over several takes up to four times as long, though the computing is 0.8 to 1.4 times Lean's; downloads are for Macs with Apple chips or Intel processors and for Linux on x86_64 and arm64  
-6. **In progress**: wean's own parser, which reads all of Init, Std and Lean, and certificates for Mathlib  
+6. **In progress**: wean's own parser, which reads all of Init, Std and Lean  
 
 Download: [releases](https://github.com/pannous/wean/releases). The counts: [notes/progress.md](notes/progress.md).  
 

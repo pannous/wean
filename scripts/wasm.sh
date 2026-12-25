@@ -718,7 +718,7 @@ certificateNotes() { # <release> <index>
 
 ## Certificates
 
-\`$2\` names the theorems that wean's kernel and Lean's own have both checked already, those of Lean's library and of some packages. A proof of one of these statements need not be run again:
+\`$2\` names the theorems that wean's kernel and Lean's own have both checked already, those of Lean's library, of eight packages and of Mathlib. A proof of one of these statements need not be run again:
 
 \`\`\`bash
 curl -fLO $from/$2 -fLO $from/$2.sig
