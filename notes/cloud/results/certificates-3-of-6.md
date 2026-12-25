@@ -1,34 +1,34 @@
 # certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 3 of 6
 
-By wean c1a2233 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1028 s lean 312 s; 0 failed. 2026-12-24 18:37:48.
+By wean 3abd344 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 908 s lean 288 s; 0 failed. 2026-12-25 12:42:09.
 
 ```
-wean c1a2233, wean.cwasm 18b99244d9a11ad98cf0b6e975fcf041edf503a8e3bac2f65b95742b788dc014, certificates a73c6555ccac6a61606fbc6be6d961774979526459bf4b692fd134bff3b77212:
-Mathlib: 1910 modules, 132116 theorems, 0 without a record, 1833 s of checking
-all: 1910 modules, 132116 theorems, 0 without a record, 1833 s of checking
-lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates bf12d11e1d716a414c0073a37ed4bd67addbba3cb265cba38a2b4a906165d7c1:
-Mathlib: 1910 modules, 132116 theorems, 0 without a record, 435 s of checking
-all: 1910 modules, 132116 theorems, 0 without a record, 435 s of checking
+wean 3abd344, wean.cwasm e612696cc515846ce4ffdf415db2bf684fb7ab72b8c9f287febade73bd9b2f12, certificates b4c54b8a549f80b6db2d155f43ffc72d8c4208f8c6019320b3fa3a7d3b379eaa:
+Mathlib: 1910 modules, 132116 theorems, 0 without a record, 1694 s of checking
+all: 1910 modules, 132116 theorems, 0 without a record, 1694 s of checking
+lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates 8f44119e841807e8585a786e21796f588acc7fa4f64129173d636f01035c0385:
+Mathlib: 1910 modules, 132116 theorems, 0 without a record, 437 s of checking
+all: 1910 modules, 132116 theorems, 0 without a record, 437 s of checking
 0 differences between the checkers
 certificates-3-of-6-wean-0.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 20460 constants in 842 other modules, found in 5 s
-done in 373 s
+they reach 20460 constants in 842 other modules, found in 4 s
+done in 334 s
 peak 1058 MB
 certificates-3-of-6-wean-1.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 25161 constants in 1153 other modules, found in 6 s
-done in 506 s
+done in 461 s
 peak 1193 MB
 certificates-3-of-6-wean-2.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
 they reach 29712 constants in 1278 other modules, found in 6 s
-done in 570 s
+done in 519 s
 peak 1291 MB
 certificates-3-of-6-wean-3.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 31916 constants in 1490 other modules, found in 7 s
-done in 548 s
+they reach 31916 constants in 1490 other modules, found in 6 s
+done in 508 s
 peak 1251 MB
 certificates-3-of-6-wean-survey.log:
 peak 2060 MB
@@ -37,76 +37,68 @@ certificates-3-of-6-lean-0.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
 they reach 20460 constants in 842 other modules, found in 2 s
 done in 98 s
-peak 903 MB
+peak 902 MB
 certificates-3-of-6-lean-1.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 25161 constants in 1153 other modules, found in 3 s
-done in 130 s
-peak 1049 MB
+done in 127 s
+peak 1050 MB
 certificates-3-of-6-lean-2.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 29712 constants in 1278 other modules, found in 3 s
-done in 134 s
-peak 1022 MB
+they reach 29712 constants in 1278 other modules, found in 2 s
+done in 135 s
+peak 1021 MB
 certificates-3-of-6-lean-3.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 31916 constants in 1490 other modules, found in 3 s
-done in 132 s
-peak 1056 MB
+done in 134 s
+peak 1057 MB
 certificates-3-of-6-lean-survey.log:
 peak 921 MB
 peak 921 MB
-packed: 12117136 bytes
+packed: 12117196 bytes
 module files: 8963 olean, 1931 MB; 8943 olean.server, 107 MB; 2 olean.trace, 0 MB; 8943 olean.private, 3808 MB; 
 ```
 
 ## By hand
 
-Commit c1a2233. 132116 theorems of 1910 modules of Mathlib, 0 without a record, 0 refused, 0 lines `differs:`, no process failed. wean 1028 s, Lean 312 s, with 4 processes; the survey is 454 s and 170 s of them.
+`wean.cwasm` of this run has the sha256 e612696cc515846ce4ffdf415db2bf684fb7ab72b8c9f287febade73bd9b2f12, as part 5 of the same commit had.
 
-### No record names a theorem as an axiom
+The part is whole: 1910 of 1910 modules, 132116 theorems, checked by wean and by Lean. No line `differs:`, no line `left out:`, no theorem without a record, no process that failed or was started again.
 
-All records of both checkers were read: **0 of 132116 name an axiom other than propext, Quot.sound and Classical.choice**, so none names a theorem. By both alike, propext stands in 119234 records, Quot.sound in 111894, Classical.choice in 89291. The same count over the records of part 6 made by wean 192fcab finds the 49 records and ten lemmas its results name.
+**Records that name a theorem as an axiom: 0**, by either checker. Every record of both was read: none names anything but propext (119234 records), Quot.sound (111894) and Classical.choice (89291), with the same counts for both, and each name with one fingerprint only. Statement and axioms are the same for all 132116 theorems, compared by a script of its own beside the program's `compare`.
 
-Too few axioms was looked for in a sample: for 287 theorems, one each from random modules, Lean's `#print axioms` after `import Mathlib` answers just what the record says; 0 differ.
+### Seconds
 
-### The checks before it
+Checking, all processes together: wean 1694, Lean 437. The slowest five:
 
-The commands of section 2 answer as expected: `2`, `1 alike` for 1018.lean and for homo. `probes/certificates/test/run.sh`: every line up to `in the other order too` ✓. One ✗ below it, all other lines ✓:
-
-```
-✗ it keeps its proof
-0 of 4 proofs are certificates now
-2 stay because the kernel may compute with them, 2 because they have no certificate that rests on Lean's axioms alone
-```
-
-The check looks for the text `1 because they have no certificate`; the program says 2, and says it in other words.
+| module | theorems | wean, seconds | Lean, seconds |
+|---|---|---|---|
+| Mathlib.Algebra.Category.Ring.Limits | 280 | 33.8 | 7.6 |
+| Mathlib.Algebra.Category.CommBialgCat | 105 | 32.5 | 8.6 |
+| Mathlib.Algebra.Category.CommHopfAlgCat | 93 | 31.6 | 8.1 |
+| Mathlib.RingTheory.TensorProduct.Maps | 258 | 30.1 | 6.5 |
+| Mathlib.Algebra.Category.ModuleCat.Sheaf.PushforwardContinuous | 72 | 19.2 | 5.0 |
 
 ### The box
 
-`nproc` 4, 16087 MB, 4 processes. cache.mathlib.org answers (404 of the server itself for `/`). `zstd` was there. Largest process: wean's survey, 2060 MB; its parts 1291 at most, Lean's 1056.
+`nproc` 4, 16087 MB. cache.mathlib.org answers. Steps on one line ran side by side.
 
-| step | seconds | MB of disk it added |
+| step | minutes | disk it took |
 |---|---|---|
-| wap's toolchain | 15 | 1522 |
-| seed | 28 | 72 |
-| Lean | 17 | 2970 |
-| Lean's source | 55 | 907 |
-| wasmtime | 2 | 120 |
-| `wasm.sh wean` | 1167 | about 5000 (12748 measured, with Mathlib fetched at the same time) |
-| 1018.lean and `#eval` | 1 | 0 |
-| `wasm.sh lake` | 26 | 38 |
-| homo | 4 | 21 |
-| `run.sh` | 540 | |
-| Mathlib: clone 8, cache and packages 100 | 108 | 7.3 GB |
-| this part: survey by wean | 454 | |
-| four parts by wean, the longest | about 575 | |
-| survey by Lean | 170 | |
-| four parts by Lean, the longest | about 136 | |
-| the whole of `part.sh`, with programs, compare and pack | 1419 | 573 MB of records, 12 MB packed |
+| toolchain | 0.2 | 1.5 GB |
+| seed | 0.4 | 0.1 GB |
+| Lean, as tar.zst (0.3); its source (1.1); wasmtime (0.1) | 1.1 | about 3.9 GB, all three |
+| Mathlib: clone (0.2), cache and packages (1.8), beside the build of wean | 2.0 | 7.3 GB |
+| `wasm.sh wean` | 17.0 | about 5 GB |
+| `wasm.sh lake` | 0.4 | 0.1 GB |
+| `test/backend/compare.sh` on 1018.lean and tests/pkg/homo, each `1 alike`; beside it `probes/certificates/test/run.sh` | 7.4 | 0.4 GB |
+| part 3: wean 15.1, Lean 4.8, with building the program, comparison and packing | 21.2 | 0.7 GB |
 
-`df -h .`: 28G used, 41G free. `du -sh data/certificates/mathlib`: 7.3G. Setup and checks 31 minutes, this part 24.
+`df -h .` at the end: 28G used, 42G free; 9.0G were used at the start. `du -sh data/certificates/mathlib`: 7.3G.
 
-### Not as written
+### What did not work as written
 
-Mathlib was fetched while wean was built, by the same commands as in `library.sh`, which then took what was there. Nothing else.
+- `zstd` was not on the box; `apt-get install zstd` gave it.
+- The seed's 404 for a Linux archive, as the note says.
+- `probes/certificates/test/run.sh`: 64 ✓, 0 ✗.
