@@ -1,6 +1,6 @@
 # A library without its proofs  
 
-A proof is needed once, to be checked. Who imports a theorem uses its statement. `certificates bare` writes the module files of a library once more, with each proof that has a certificate replaced by the axiom that stands for the certificate. Everything else stays as it is, so Lean and wean import the copy like any library, only with less to hold in memory.  
+A proof is needed once, to be checked. Who imports a theorem uses its statement. `certificates bare` writes the module files of a library once more, with each proof that has a certificate replaced by the axiom that stands for the certificate. Everything else stays as it is, so the copy is imported like any library, only with less to hold in memory.  
 
 ```bash
 certificates bare <new folder> --certificates <signed index> [--of <module>]… <module>…
@@ -29,8 +29,21 @@ Module files in MB, with all proofs and without those that have a certificate.
 | `Init` | 371 | 218 |  
 | `Std`, the part that Batteries imports | 91 | 60 |  
 | Batteries | 99 | 74 |  
+| Mathlib | 5605 | 3587 |  
 
-Lean's own modules hold programs and few proofs, so `import Lean` gains almost nothing. Mathematics gains most.  
+Lean's own modules hold programs and few proofs, so `import Lean` gains almost nothing. Mathematics gains most. In Mathlib 358,579 of 449,598 proofs go; the others stay because the kernel may compute with them, 36,642 of them proofs of an `Iff`.  
 
 ## In wean  
 `library.image` holds Lean's own library and is mapped as a whole, whatever is imported. A thinner copy of `Init` or `Std` is read into the heap beside it and costs memory instead of saving it. So for wean only what comes on top of Lean's library is written without proofs: `--of Mathlib`, not `--of Init`.  
+
+wean has 4 GB of addresses, of which `library.image` takes 1.5. About 3.0 GB of module files fit beside it in a plain file:  
+
+| a file with `import Mathlib` | with proofs | without |  
+|---|---|---|  
+| plain | does not fit | does not fit: 3.8 GB of files |  
+| begins with `module`, and `--setup` names the public parts, as Lake does | fits, 2334 MB | fits, 2311 MB |  
+| begins with `module`, found by `LEAN_PATH` | does not fit | does not fit |  
+
+Without proofs 3238 of Mathlib's modules can be imported at once, with them 1056. The largest single module below `Mathlib` fits either way.  
+
+Lean maps every part of a module file and pays only for what is looked at. wean makes objects of all of it, so each part that is opened costs memory. The whole measurement is /Users/me/dev/angles/wean/notes/cloud/results/bare-mathlib.md.  

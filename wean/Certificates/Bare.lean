@@ -11,6 +11,10 @@ namespace Certificates.Bare
 def STEP := "bare-step"
 /-- Where Lean keeps for each constant that others see the axioms below it. -/
 def AXIOMS_KEPT := "exportedAxiomsExt"
+/-- The name of an extension may end in a number. -/
+def isAxiomsKept : Name → Bool
+  | .str _ last => last == AXIOMS_KEPT
+  | _ => false
 def MEGABYTE := 1000000
 /-- What goes with a module's files and holds no proof. -/
 def ENDINGS := ["ir.sig", "ir", "ilean"]
@@ -135,7 +139,7 @@ def take (folder : FilePath) (given : Given) (facts : Array Library.Facts) (plac
     let constants := (data.constants.toList.flatMap (withoutProof taken)).toArray
     { data with constants, constNames := constants.map (·.name)
                 entries := data.entries.map fun (name, entries) =>
-                  (name, if name.getString! == AXIOMS_KEPT then withAxioms axiomsNow entries else entries) }
+                  (name, if isAxiomsKept name then withAxioms axiomsNow entries else entries) }
   let file := fileIn folder m.name
   if let some parent := file.parent then IO.FS.createDirAll parent
   let files := #[file, OLeanLevel.server.adjustFileName file, OLeanLevel.private.adjustFileName file]

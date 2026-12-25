@@ -46,13 +46,16 @@ two as its size, and its class stands before the object. The runtime's own words
 
 @[inline] def aligned (bytes : Address) : Address := (bytes + 7) &&& 0xfffffff8
 
+/-- Ends the program where no memory is left (`Low.lean`). -/
+@[extern "wean_out_of_memory"] opaque outOfMemory : BaseIO Address
+
 /-- The bytes of an object with `count` values of `width` behind its header, counted so that nothing is lost. -/
 @[inline] def bytesWith (header : Nat) (count width : Address) : UInt64 :=
   header.toUInt64 + count.toUInt64 * width.toUInt64
 /-- The same for an object to be made: the program ends where none can be so large. -/
 @[inline] def bytesFor (header : Nat) (count width : Address) : BaseIO Address := do
   let bytes := bytesWith header count width
-  if bytes > largestObject.toUInt64 then trap else return bytes.toUInt32
+  if bytes > largestObject.toUInt64 then outOfMemory else return bytes.toUInt32
 /-- Room for `count` values and for `spare` more, if there can be so many. -/
 @[inline] def withSpare (header : Nat) (count spare width : Address) : Address :=
   let both := count + spare
@@ -65,14 +68,14 @@ def extend (bytes : Address) : BaseIO Address := do
   let start ← if known == 0 then heapStart else pure known
   let stop := start + bytes
   let ceiling ← load ceilingAt.toUInt32
-  if stop < start || ceiling != 0 && stop > ceiling then trap else
+  if stop < start || ceiling != 0 && stop > ceiling then outOfMemory else
   let pages ← memoryPages
   let needed := (stop - 1) >>> pageShift.toUInt32 + 1
   if needed > pages then
     -- an eighth more than asked for, so that growing stays rare
     let more := needed - pages
     if (← growMemory (more + pages >>> 3)) == refused then
-      if (← growMemory more) == refused then discard trap
+      if (← growMemory more) == refused then discard outOfMemory
   store topAt.toUInt32 stop
   return start
 
@@ -129,7 +132,7 @@ at the last of them, and the way there is shown. -/
 def allocate (bytes other tag : Address) : BaseIO Address := do
   countBeat
   if bytes <= mostSmall.toUInt32 then asObject (← takeSmall bytes) (header bytes other tag)
-  else if bytes > largestObject.toUInt32 then trap else
+  else if bytes > largestObject.toUInt32 then outOfMemory else
     let power := 32 - leadingZeros (bytes + largeHeader.toUInt32 - 1)
     let block ← takeFrom (largeList power) (1 <<< power)
     store block power

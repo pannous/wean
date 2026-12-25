@@ -95,6 +95,13 @@ facts() { # <folder> [<sed command>]
 }
 thinned() { LEAN_PATH=$work/facts write "$work/thin/records" Facts && "$certificates" index "$work/thin/index.index" "$work/thin/records"; }
 without() { LEAN_PATH=$1 "$certificates" bare "$2" "${@:3}" --of Facts Facts; } # <library> <new folder> <option>…
+# an extension whose name ends in a number
+marked() { # says nothing beside its report
+	local module
+	mkdir -p "$work/marked"
+	for module in Numbered Marked; do LEAN_PATH=$work/marked "$oracle" -R "$here/bare" -o "$work/marked/$module.olean" "$here/bare/$module.lean" || return; done
+	! LEAN_PATH=$work/marked "$certificates" bare "$work/thin/marked" --own-certificates "$work/thin/index.index" --of Marked Marked 2>&1 | grep PANIC && test -e "$work/thin/marked/Marked.olean"
+}
 with() { LEAN_PATH=$work/thin/bare "$@" "$here/bare/Use.lean"; }
 
 # a proof from someone who may lie, for a reader who states the theorem in Claim.lean
@@ -108,7 +115,7 @@ attack() { # <number> <sed command>
 tampered() { python3 -I "$here/foolproof/tamper.py" "$1" "$work/foolproof/proof.ndjson" >"$work/foolproof/$1.ndjson" && ! proves "$work/foolproof/$1.ndjson"; }
 
 mkdir -p "$work/forged"
-rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew,facts,other-facts,thin,foolproof}
+rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew,facts,other-facts,marked,thin,foolproof}
 cd "$sources" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
@@ -148,6 +155,7 @@ check "a library with certificates is made" facts "$work/facts"
 check "and checked" thinned
 check "its proofs are replaced by their certificates" says "from the reader's own certificates, which nobody signed" without "$work/facts" "$work/thin/bare" --own-certificates "$work/thin/index.index"
 check "a folder that is there is not written into" fails without "$work/facts" "$work/thin/bare" --own-certificates "$work/thin/index.index"
+check "an extension whose name ends in a number is copied" marked
 check "an index that nobody signed is refused" says "has no signature" without "$work/facts" "$work/thin/unsigned" --certificates "$work/thin/index.index"
 for reader in "$oracle" "$wean/lean"; do
 	check "${reader#"$HOME/"} computes with the proofs that stay" with "$reader"

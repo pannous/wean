@@ -90,6 +90,13 @@ def stopWith (message : String) : BaseIO Unit := do
   complain message
   C.exit 1
 
+/-- Lean's own words. They take no memory: a text of the program lies there from its start. -/
+@[export wean_out_of_memory]
+def saysOutOfMemory : BaseIO Address := do
+  placed "INTERNAL PANIC: out of memory\n" fun line => do writeAll 2 (textBytes line) (← textSize line)
+  C.exit 1
+  trap
+
 /-- What a program does that must not be: it goes on, unless it is asked to end then. -/
 def panicked (message : String) : BaseIO Unit := do
   if (← load panicEndsAt) != 0 then stopWith message else report message
