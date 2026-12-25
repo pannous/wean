@@ -1,95 +1,85 @@
 # certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 4 of 6
 
-By wean c1a2233 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1332 s lean 481 s; 0 failed. 2026-12-24 19:09:40.
+By wean 3abd344 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1544 s lean 407 s; 0 failed. 2026-12-25 13:15:44.
 
 ```
-wean c1a2233, wean.cwasm 18b99244d9a11ad98cf0b6e975fcf041edf503a8e3bac2f65b95742b788dc014, certificates a73c6555ccac6a61606fbc6be6d961774979526459bf4b692fd134bff3b77212:
-Mathlib: 1910 modules, 110076 theorems, 0 without a record, 1829 s of checking
-all: 1910 modules, 110076 theorems, 0 without a record, 1829 s of checking
-lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates bf12d11e1d716a414c0073a37ed4bd67addbba3cb265cba38a2b4a906165d7c1:
-Mathlib: 1910 modules, 110076 theorems, 0 without a record, 601 s of checking
-all: 1910 modules, 110076 theorems, 0 without a record, 601 s of checking
+wean 3abd344, wean.cwasm e612696cc515846ce4ffdf415db2bf684fb7ab72b8c9f287febade73bd9b2f12, certificates b4c54b8a549f80b6db2d155f43ffc72d8c4208f8c6019320b3fa3a7d3b379eaa:
+Mathlib: 1910 modules, 110076 theorems, 0 without a record, 2500 s of checking
+all: 1910 modules, 110076 theorems, 0 without a record, 2500 s of checking
+lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates 8f44119e841807e8585a786e21796f588acc7fa4f64129173d636f01035c0385:
+Mathlib: 1910 modules, 110076 theorems, 0 without a record, 522 s of checking
+all: 1910 modules, 110076 theorems, 0 without a record, 522 s of checking
 0 differences between the checkers
 certificates-4-of-6-wean-0.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 32154 constants in 1615 other modules, found in 6 s
-done in 402 s
-peak 1169 MB
+they reach 32154 constants in 1615 other modules, found in 5 s
+done in 549 s
+peak 1203 MB
 certificates-4-of-6-wean-1.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 34708 constants in 1687 other modules, found in 6 s
-done in 400 s
-peak 1202 MB
+they reach 34708 constants in 1687 other modules, found in 5 s
+done in 557 s
+peak 1236 MB
 certificates-4-of-6-wean-2.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 32022 constants in 1612 other modules, found in 5 s
-done in 333 s
-peak 1132 MB
+done in 441 s
+peak 1166 MB
 certificates-4-of-6-wean-3.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 42301 constants in 2215 other modules, found in 8 s
-done in 849 s
-peak 2065 MB
+they reach 42301 constants in 2215 other modules, found in 6 s
+done in 1098 s
+peak 1907 MB
 certificates-4-of-6-wean-survey.log:
 peak 2060 MB
 peak 2060 MB
 certificates-4-of-6-lean-0.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
-they reach 32154 constants in 1615 other modules, found in 3 s
-done in 142 s
-peak 1029 MB
+they reach 32154 constants in 1615 other modules, found in 2 s
+done in 127 s
+peak 1030 MB
 certificates-4-of-6-lean-1.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
 they reach 34708 constants in 1687 other modules, found in 3 s
-done in 143 s
-peak 1063 MB
+done in 124 s
+peak 1065 MB
 certificates-4-of-6-lean-2.log:
 11459 modules, 477 of 11459 to check, surveyed in 0 s
 they reach 32022 constants in 1612 other modules, found in 3 s
-done in 130 s
+done in 109 s
 peak 965 MB
 certificates-4-of-6-lean-3.log:
 11459 modules, 478 of 11459 to check, surveyed in 0 s
-they reach 42301 constants in 2215 other modules, found in 4 s
-done in 260 s
-peak 1811 MB
+they reach 42301 constants in 2215 other modules, found in 3 s
+done in 230 s
+peak 1812 MB
 certificates-4-of-6-lean-survey.log:
-peak 894 MB
-peak 894 MB
-packed: 10070340 bytes
+peak 893 MB
+peak 893 MB
+packed: 10070724 bytes
 module files: 8963 olean, 1931 MB; 8943 olean.server, 107 MB; 2 olean.trace, 0 MB; 8943 olean.private, 3808 MB; 
 ```
 
 ## By hand
 
-Commit c1a2233, by the same program files as part 3. 110076 theorems of 1910 modules of Mathlib, 0 without a record, 0 refused, 0 lines `differs:`, no process failed. wean 1332 s, Lean 481 s, with 4 processes; the survey is 475 s and 219 s of them.
+`wean.cwasm` of this run has the sha256 e612696cc515846ce4ffdf415db2bf684fb7ab72b8c9f287febade73bd9b2f12, as parts 3 and 5 of the same commit had.
 
-### No record names a theorem as an axiom
+The part is whole: 1910 of 1910 modules, 110076 theorems, checked by wean and by Lean. No line `differs:`, no line `left out:`, no theorem without a record, no process that failed or was started again.
 
-All records of both checkers were read: **0 of 110076 name an axiom other than propext, Quot.sound and Classical.choice**, so none names a theorem. By both alike, propext stands in 104317 records, Quot.sound in 97151, Classical.choice in 87209.
+**Records that name a theorem as an axiom: 0**, by either checker. Every record of both was read: none names anything but propext (104317 records), Quot.sound (97151) and Classical.choice (87209), with the same counts for both, and each name with one fingerprint only. Statement and axioms are the same for all 110076 theorems, compared by a script of its own beside the program's `compare`.
 
-Too few axioms was looked for in a sample: for 289 theorems, one each from random modules, Lean's `#print axioms` after `import Mathlib` answers just what the record says; 0 differ.
+### Seconds
 
-### One process takes twice as long
+Checking, all processes together: wean 2500, Lean 522. One of wean's four processes took 1098 s and the others 441 to 557, so the machine was mostly idle for the last nine minutes of wean's run. The slowest five modules for wean:
 
-Process 3 took 849 s by wean and 2065 MB, the other three 333 to 402 s and 1202 MB at most. By Lean it is 260 s against 130 to 143 s, and 1811 MB against 1063, so it is the work dealt to it, not wean. No single module makes it: the slowest by wean are
-
-| module | theorems | wean | Lean |
+| module | theorems | wean, seconds | Lean, seconds |
 |---|---|---|---|
-| Mathlib.AlgebraicGeometry.AffineTransitionLimit | 108 | 23.1 s | 7.6 s |
-| Mathlib.RingTheory.DedekindDomain.AdicValuation | 280 | 21.1 s | 6.6 s |
-| Mathlib.AlgebraicGeometry.GammaSpecAdjunction | 97 | 19.1 s | 11.3 s |
+| Mathlib.AlgebraicGeometry.AffineTransitionLimit | 108 | 32.3 | 8.1 |
+| Mathlib.AlgebraicGeometry.GammaSpecAdjunction | 97 | 26.6 | 6.9 |
+| Mathlib.RingTheory.DedekindDomain.AdicValuation | 280 | 26.4 | 5.8 |
+| Mathlib.Analysis.Normed.Module.Multilinear.Curry | 123 | 22.9 | 3.9 |
+| Mathlib.AlgebraicGeometry.EllipticCurve.Affine.AddSubMap | 53 | 22.1 | 7.4 |
 
 ### The box
 
-The box of part 3, with its setup, its checks (one ✗ below the line, `it keeps its proof`) and its Mathlib: see the results of 3/6. `nproc` 4, 16087 MB.
-
-| step | seconds | disk |
-|---|---|---|
-| survey by wean | 475 | |
-| four parts by wean, the longest | 857 | |
-| survey by Lean | 219 | |
-| four parts by Lean, the longest | 262 | |
-| the whole of `part.sh`, with compare and pack | 1849 | 547 MB of records, 10 MB packed |
-
-`df -h .`: 29G used, 41G free. `du -sh data/certificates/mathlib`: 7.3G. This part 31 minutes; a second part on the same box costs only this. Every step worked as written.
+The same box as part 3, right after it: `nproc` 4, 16087 MB. The setup and its times are in the file of part 3 and were not repeated. Part 4 alone: 33.1 minutes (wean 25.7, Lean 6.8, the rest comparison and packing), 0.6 GB. `df -h .` at the end: 29G used, 41G free. `du -sh data/certificates/mathlib`: 7.3G. Every step worked as written.
