@@ -1,133 +1,103 @@
-# certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 5 of 6  
+# certificates: Init Std Lean Lake.All Batteries Plausible Qq Cli LeanSearchClient Aesop ImportGraph ProofWidgets Mathlib, part 5 of 6
 
-By wean c1a2233 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 76 s lean 3 s; 3 failed. 2026-12-24 18:54:40.  
+By wean 3abd344 and lean 4.34.1, Linux x86_64, 4 processes at a time: wean 1274 s lean 386 s; 0 failed. 2026-12-24 23:16:35.
 
 ```
-wean c1a2233, wean.cwasm 18b99244d9a11ad98cf0b6e975fcf041edf503a8e3bac2f65b95742b788dc014, certificates a73c6555ccac6a61606fbc6be6d961774979526459bf4b692fd134bff3b77212:
-Mathlib: 1908 modules, 80855 theorems, 0 without a record, 2954 s of checking
-all: 1908 modules, 80855 theorems, 0 without a record, 2954 s of checking
-lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates bf12d11e1d716a414c0073a37ed4bd67addbba3cb265cba38a2b4a906165d7c1:
-Mathlib: 1910 modules, 80917 theorems, 0 without a record, 775 s of checking
-all: 1910 modules, 80917 theorems, 0 without a record, 775 s of checking
-2 differences between the checkers
-differs: Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor was not checked by [wean c1a2233]
-differs: Mathlib.CategoryTheory.Abelian.Indization was not checked by [wean c1a2233]
+wean 3abd344, wean.cwasm e612696cc515846ce4ffdf415db2bf684fb7ab72b8c9f287febade73bd9b2f12, certificates b4c54b8a549f80b6db2d155f43ffc72d8c4208f8c6019320b3fa3a7d3b379eaa:
+Mathlib: 1910 modules, 80917 theorems, 0 without a record, 2115 s of checking
+all: 1910 modules, 80917 theorems, 0 without a record, 2115 s of checking
+lean 4.34.1, libleancpp.a fdcc2c28ec7fa0d2470a0329e53f1f9a699984e82497f08cdfc1cef77688bba2, certificates 8f44119e841807e8585a786e21796f588acc7fa4f64129173d636f01035c0385:
+Mathlib: 1910 modules, 80917 theorems, 0 without a record, 575 s of checking
+all: 1910 modules, 80917 theorems, 0 without a record, 575 s of checking
+0 differences between the checkers
 certificates-5-of-6-wean-0.log:
-11459 modules, 1 of 11459 to check, surveyed in 0 s
-they reach 4163 constants in 295 other modules, found in 1 s
-
-peak 2270 MB
+11459 modules, 477 of 11459 to check, surveyed in 0 s
+they reach 46224 constants in 2385 other modules, found in 5 s
+done in 901 s
+peak 3026 MB
 certificates-5-of-6-wean-1.log:
-11459 modules, 0 of 11459 to check, surveyed in 0 s
-they reach 0 constants in 0 other modules, found in 0 s
-done in 0 s
-peak 560 MB
+11459 modules, 478 of 11459 to check, surveyed in 0 s
+they reach 37566 constants in 1969 other modules, found in 5 s
+done in 499 s
+peak 1249 MB
 certificates-5-of-6-wean-2.log:
-11459 modules, 1 of 11459 to check, surveyed in 0 s
-they reach 2507 constants in 143 other modules, found in 0 s
-
-peak 2201 MB
+11459 modules, 477 of 11459 to check, surveyed in 0 s
+they reach 42004 constants in 2380 other modules, found in 4 s
+done in 380 s
+peak 3406 MB
 certificates-5-of-6-wean-3.log:
-11459 modules, 0 of 11459 to check, surveyed in 0 s
-they reach 0 constants in 0 other modules, found in 0 s
-done in 0 s
-peak 560 MB
+11459 modules, 478 of 11459 to check, surveyed in 0 s
+they reach 33141 constants in 1797 other modules, found in 4 s
+done in 526 s
+peak 2271 MB
 certificates-5-of-6-wean-survey.log:
-peak 559 MB
-peak 559 MB
+peak 1998 MB
+peak 1998 MB
 certificates-5-of-6-lean-0.log:
-11459 modules, 0 of 11459 to check, surveyed in 0 s
-they reach 0 constants in 0 other modules, found in 0 s
-done in 0 s
-peak 260 MB
+11459 modules, 477 of 11459 to check, surveyed in 0 s
+they reach 46224 constants in 2385 other modules, found in 3 s
+done in 236 s
+peak 2537 MB
 certificates-5-of-6-lean-1.log:
-11459 modules, 0 of 11459 to check, surveyed in 0 s
-they reach 0 constants in 0 other modules, found in 0 s
-done in 0 s
-peak 259 MB
+11459 modules, 478 of 11459 to check, surveyed in 0 s
+they reach 37566 constants in 1969 other modules, found in 2 s
+done in 121 s
+peak 1180 MB
 certificates-5-of-6-lean-2.log:
-11459 modules, 0 of 11459 to check, surveyed in 0 s
-they reach 0 constants in 0 other modules, found in 0 s
-done in 0 s
-peak 261 MB
+11459 modules, 477 of 11459 to check, surveyed in 0 s
+they reach 42004 constants in 2380 other modules, found in 2 s
+done in 104 s
+peak 2608 MB
 certificates-5-of-6-lean-3.log:
-11459 modules, 0 of 11459 to check, surveyed in 0 s
-they reach 0 constants in 0 other modules, found in 0 s
-done in 0 s
-peak 261 MB
+11459 modules, 478 of 11459 to check, surveyed in 0 s
+they reach 33141 constants in 1797 other modules, found in 2 s
+done in 161 s
+peak 1687 MB
 certificates-5-of-6-lean-survey.log:
-peak 240 MB
-peak 240 MB
-packed: 7508896 bytes
+peak 874 MB
+peak 874 MB
+packed: 7510996 bytes
 module files: 8963 olean, 1931 MB; 8943 olean.server, 107 MB; 2 olean.trace, 0 MB; 8943 olean.private, 3808 MB; 
 ```
 
-## By hand  
+## By hand
 
-The part is not whole: wean has no records of 2 of 1910 modules (62 of 80917 theorems), as its memory does not suffice for them. Of the 80855 theorems that both checked, 0 differ and 0 are without a record.  
+The part is whole: 1910 of 1910 modules, 80917 theorems, checked by wean and by Lean. No line `differs:`, no line `left out:`, no theorem without a record, no process that failed or was started again.
 
-**Records that name a theorem as an axiom: 0**, by either checker. Every record of both was read: none names anything but propext, Quot.sound and Classical.choice. The same count, over the records of part 6 made by 192fcab, finds the ten lemmas of that report, so it does see the fault.  
+**Records that name a theorem as an axiom: 0**, by either checker. Every record of both was read: none names anything but propext (75542 records), Quot.sound (68809) and Classical.choice (63785), with the same counts for both.
 
-### Two modules exceed 4 GB of WebAssembly memory  
+### The two modules that ran out of memory before
 
-`Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor` (58 theorems) and `Mathlib.CategoryTheory.Abelian.Indization` (4 theorems) end the process that checks them: `wasm trap: unreachable`, in `Runtime.extend`, called by `Kernel.apply` or for a wider `Kernel.Table`, below `Kernel.filled` and `Kernel.isSameCore`. It happens in the full run, with each module alone in a process, and with single proofs. Lean's own checker accepts them in 40 s and 35 s. It is no wrong verdict: nothing was recorded.  
+| module | theorems | wean, seconds | Lean, seconds |
+|---|---|---|---|
+| Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor | 58 | 84.2 | 26.6 |
+| Mathlib.CategoryTheory.Abelian.Indization | 4 | 63.6 | 25.0 |
 
-```lean
-import Mathlib.CategoryTheory.Abelian.Indization
-open Lean
-run_cmd Elab.Command.liftCoreM do
-  let .thmInfo t ← getConstInfo `CategoryTheory.instIsIsoIndCoimageImageComparison | throwError "no theorem"
-  addDecl (.thmDecl { t with name := `again })
-```
+wean checks both in the ordinary run. The largest of its four processes peaked at 3406 MB.
 
-| proof added again so | Lean's `lean`, with the import | wean's `lean` |  
-|---|---|---|  
-| CategoryTheory.instIsIsoIndCoimageImageComparison | accepted, 31 s | out of memory after 48 s |  
-| AlgebraicGeometry.Proj.awayι_comp_map (import Mathlib.AlgebraicGeometry.ProjectiveSpectrum.Functor) | accepted, 24 s | out of memory after 29 s |  
-| AlgebraicGeometry.Proj.sheafedSpaceMap._proof_1 | accepted, 10 s | out of memory after 27 s |  
-| AlgebraicGeometry.Proj.localRingHom_comp_stalkIso, for comparison | accepted, 4 s | accepted, 14 s |  
+### Seconds
 
-wean's `lean` holds the imports in the same memory, so there a proof has less room than in the checker. Of the other proofs of the two modules, three more were tried with wean and accepted, the rest were not tried.  
+Checking, all processes together: wean 2115, Lean 575. The slowest three for wean are below `Mathlib.CategoryTheory.Sites.SheafCohomology`: MayerVietoris 150.4 (Lean 49.1), ExactSequences 132.1 (43.5), Basic 129.8 (39.8).
 
-### How this part was made: three runs  
+### The box
 
-The block above is of the last run, so its seconds are not those of the part.  
+`nproc` 4, 16087 MB, no swap. cache.mathlib.org answers. About 50 minutes in all: Mathlib was fetched beside the build of wean, and the part began as soon as the test had passed `in the other order too`, so the rest of the test (165 s) ran beside the survey.
 
-1. `library.sh 5/6`: wean 1211 s, Lean 487 s, 1329 modules by wean. A process ends at such a module, and what stood behind it in its share, 579 modules, was left out. Started again it would stop at the same place.  
-2. By hand, those 579 modules with the same program, checker name, folder and survey, named by `--of`, in four processes: 403 s, all done. `--of` takes beginnings of names, so four modules of another part were checked too (below `Mathlib.CategoryTheory.Limits.Shapes.BinaryProducts`); their records were taken out again.  
-3. `library.sh 5/6` again: it tries the two modules once more, compares and packs, 106 s. "3 failed" are the two processes and the comparison, which says 2 differences.  
+| step | minutes | disk after it, GB used |
+|---|---|---|
+| toolchain | 0.3 | |
+| seed | 0.4 | |
+| Lean, as tar.zst, its source, wasmtime | 1.2 | |
+| Mathlib: clone, cache, packages (7.3 GB) | 1.5 | 23, with the build under way |
+| `wasm.sh wean` | 14.5 | 27 |
+| `wasm.sh lake` | 0.4 | 27 |
+| `probes/certificates/test/run.sh` | 7.0 (4.2 to the line that has to hold) | |
+| part 5: wean 21.2, Lean 6.4, with comparison and packing | 28.6 | 28 |
 
-| process of run 1 | wean, seconds | wean, peak MB | Lean, seconds | Lean, peak MB |  
-|---|---|---|---|---|  
-| survey | about 430 | 2060 | about 160 | 874 |  
-| 17/24 | stopped after 91 modules | 2999 | 326 | 2536 |  
-| 18/24 | 779 | 1313 | 162 | 1180 |  
-| 19/24 | stopped after 282 modules | 2897 | 139 | 2608 |  
-| 20/24 | 730 | 2493 | 215 | 1687 |  
+`df -h .` at the end: 28G used, 42G free; 8.9G were used at the start. `du -sh data/certificates/mathlib`: 7.3G.
 
-Seconds of checking, all processes together: wean 2954 (without the two modules), Lean 775. The slowest for wean are three modules below `Mathlib.CategoryTheory.Sites.SheafCohomology`: `Basic` 202 s, `MayerVietoris` 200 s, `ExactSequences` 176 s, by Lean 58 s, 69 s and 62 s.  
+### What did not work as written
 
-### The box  
-
-`nproc` 4, 16087 MB, no swap. cache.mathlib.org answers. Mathlib was fetched beside the build of wean, by the same commands as in `library.sh`.  
-
-| step | seconds | disk after it, MB used |  
-|---|---|---|  
-| toolchain | 14 | |  
-| seed | 27 | 10706 |  
-| Lean, as zip, and its source | 89 | 14665 |  
-| wasmtime | 2 | 14765 |  
-| Mathlib: clone, cache, packages | 123 | 22913 |  
-| `wasm.sh wean` | 1080 | 27651 |  
-| `wasm.sh lake` | 24 | 27688 |  
-| `probes/certificates/test/run.sh` | 478 | 28039 |  
-| part 5, run 1 | 1758 | 28689 |  
-| part 5, runs 2 and 3 | 509 | 28850 |  
-
-`df -h .` after run 1: 29G used, 41G free. `du -sh data/certificates/mathlib`: 7.3G.  
-
-### What did not work as written  
-
-- `probes/certificates/test/run.sh`: 63 ✓, 1 ✗, below the line that has to hold: `it keeps its proof`. It says "0 of 4 proofs are certificates now; 2 stay because the kernel may compute with them, 2 because they have no certificate that rests on Lean's axioms alone", where the test expects "1 because they have no certificate".  
-- `zstd` is not on the box and apt has no package of that name to give. The zip was taken for Lean; nothing else needed it.  
-- A module that ends the process takes all that stand behind it along (run 1).  
+- `zstd` was not on the box; `apt-get install zstd` gave it, after `apt-get update`.
+- The seed's 404 for a Linux archive, as the note says.
+- `probes/certificates/test/run.sh`: 64 ✓, 0 ✗.
