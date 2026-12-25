@@ -49,6 +49,7 @@
 - TODO `import Mathlib` in a `module` file found by `LEAN_PATH` reads the private parts too, which nobody looks at (`readModuleDataPartsOfMod`): only `--setup` keeps them out. Leave a part unread until it is asked for  
 - TODO `import Mathlib` by its public parts takes wean 76 s, Lean 2.2 s (cloud, 2.1 GHz); reading ends after about 13 s. Find what takes the rest  
 - TODO whether wean's `lake build` of a package whose module says `import Mathlib` fits: by its source Lake names the public parts, but only `--setup` by hand was tried  
+- TODO (the user's idea) preload Mathlib: an image of its public parts beside `library.image`, mapped and not read, with proofs and private parts outside the 4 GB until someone asks for them; then also the state after the import (table of all constants, extensions), so that it is not built anew at each start. First see in notes/cloud/results/import-mathlib.md where the 76 s go  
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
 - TODO withdrawal of false records and faulty checkers: notes/benevolent-trust.md and notes/certificates.md promise it, no program does it  
 - TODO an index is mapped into memory as it is once its signature holds (`Index.load`), and with `--benevolent` anyone can sign: a damaged one made on purpose is not found. It is also opened twice, for the signature and for reading, so it could be exchanged between  
