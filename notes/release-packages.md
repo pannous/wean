@@ -5,7 +5,7 @@
 ```bash
 gh workflow run package.yml -f commit=<commit>                         # the archives stay with the run for 5 days
 gh workflow run package.yml -f commit=<commit> -f system=macos-x86_64  # for one system alone
-gh workflow run package.yml -f commit=<commit> -f wide=true            # with addresses of 64 bits, a package `…-wide`
+gh workflow run package.yml -f commit=<commit> -f width=narrow         # with a lean of 32 bits, a package `…-narrow`
 gh workflow run package.yml -f commit=<commit> -f release=<release>    # and they go to that release, if every trial is right
 gh workflow run package.yml -f commit=<commit> -f tried=<run>          # an earlier run's archives, tried again without a build
 gh workflow run package.yml -f commit=<commit> -f tried=<release>      # those of a release
@@ -23,7 +23,7 @@ A release that exists gets the archives as further files; another becomes a prer
 
 ## How they are made  
 
-No Lean is installed: the seed makes Lean's library first, then `wasm.sh wean` and `lake` stand on that. On a Linux runner of 4 cores the library takes about 30 minutes, wean 11 to 17, all with the trials about an hour, and 18 GB of disk; one with ARM needs half the time. An M1 of GitHub's, with 3 cores and 7 GB of memory, takes an hour too.  
+No Lean is installed: the seed makes Lean's library first, then `wasm.sh wean` stands on that. To translate a `lean` of 64 bits takes 12 GB of memory, one of 32 bits 9 (notes/address-width.md). On a Linux runner of 4 cores the library takes about 30 minutes, wean 11 to 17, all with the trials about an hour, and 18 GB of disk; one with ARM needs half the time. An M1 of GitHub's, with 3 cores and 7 GB of memory, takes an hour too.  
 
 GitHub's Intel Macs (4 cores, 14 GB of memory, about 100 GB of disk free) take twice as long: the library 65 to 85 minutes, wean 36, the archive 11, all with the trials two hours; 15 GB of disk. Apple's own tools are enough, the old bash included. Homebrew compiles much of what it is asked for on them, which takes longer than it is worth.  
 
