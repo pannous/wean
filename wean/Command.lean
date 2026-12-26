@@ -207,7 +207,7 @@ def Asked.withOlean (asked : Asked) : EIO UInt32 Asked := do
 def Asked.writeNote (asked : Asked) : IO Unit := do
   let (some note, some olean) := (asked.code, asked.olean) | return
   let (module, package?) ← asked.module
-  Note.write note module package? olean
+  Note.write note module package? olean (← Lean.searchPathRef.get)
 
 /-! ## Certificates -/
 

@@ -47,4 +47,9 @@ expect "nine numbers, compiled" "nobody provides nine, $MANY" "$(compiled wean n
 expect "nine numbers, interpreted" "nobody provides nine, $MANY" "$(interpreted wean Nine.lean)"
 # Lean itself ends here with a segmentation fault
 expect "a function that is nowhere" "Could not find native implementation of external declaration 'isNowhere'" "$(interpreted wean Nowhere.lean)"
+# a package that Lean's lake has built, C and all, is taken over
+prepare taken "$shipped"
+expect "lake build after Lean's" "Build completed successfully" "$(cd "$made/taken" && PATH=$bin:$PATH lake build 2>&1 | grep -o '^Build completed successfully')"
+expect "the program made after Lean's" "$(compiled lean)" "$(compiled taken)"
+expect "made by wean, not by Lean" '#!/bin/sh' "$(head -c 9 "$made/taken/.lake/build/bin/run")"
 finish

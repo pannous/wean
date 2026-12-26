@@ -58,14 +58,25 @@ structure Library where
 def folderOf (module : Name) (file : FilePath) : FilePath :=
   module.components.foldl (fun place _ => place.parent.getD ".") file
 
-/-- `file`: one of the module's files; all are written. -/
-def write (note : FilePath) (module : Name) (package? : Option PkgId) (file : FilePath) : IO Unit := do
+/-- `file`: one of the module's files; all are written. `folders`: where the backend finds what the module imports. -/
+def write (note : FilePath) (module : Name) (package? : Option PkgId) (file : FilePath) (folders : List FilePath) : IO Unit := do
   let folder ← IO.FS.realPath (folderOf module file)
   let content ← contentOf (← filesOf folder module)
   let rows := ["module", toString module, mkModuleInitializationFunctionName module package?, folder.toString, content] ::
-    -- where the backend finds what the module imports
-    (← searchPathRef.get).map fun folder => ["folder", folder.toString]
+    folders.map fun folder => ["folder", folder.toString]
   IO.FS.writeFile note ("\n".intercalate (firstLine :: rows.map ("\t".intercalate ·) ++ [""]))
+
+/-- Where `lake` keeps the compiled files of modules, seen from the folder of their C (lean/src/lake/Lake/Config/Defaults.lean). -/
+def compiledBesideC : FilePath := ".." / "lib" / "lean"
+
+/-- The note in the place of C that Lean wrote, from the module's compiled files; `setup` is what `lake` told Lean of the module. -/
+def writeForC (note : FilePath) (setup : ModuleSetup) (c : FilePath) : IO Unit := do
+  let compiled := modToFilePath (folderOf setup.name c / compiledBesideC) setup.name "olean"
+  unless ← compiled.pathExists do
+    throw (.userError s!"{c} is C that Lean wrote for {setup.name}, and wean needs the compiled module: there is no {compiled}")
+  let folders := setup.importArts.foldl (init := []) fun folders name files =>
+    files.olean?.elim folders fun file => folders.insert (folderOf name file)
+  write note setup.name setup.package? compiled folders
 
 /-- What a note or a library of modules holds; a file that is neither is a library of C. -/
 partial def read (file : FilePath) : IO Library := do

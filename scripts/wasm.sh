@@ -73,6 +73,8 @@ LOADED_LIBRARIES='Init_shared Lake_shared leanshared leanshared_1 leanshared_2'
 case $(uname) in Darwin) SHARED=dylib ;; *) SHARED=so ;; esac
 # the first line of what stands for a module (wean/Runtime/Note.lean)
 NOTE='wean: a module of Lean'
+# the first line of the C that Lean writes (lean/src/Lean/Compiler/LCNF/EmitC.lean)
+C_OF_LEAN='// Lean compiler output'
 # where Lean's modules are, below lib/lean: wean's own once all are made. Whatever other lean is in PATH
 if [ -f "$LIBRARY_DONE" ]; then LEAN_SYSROOT=$library; else LEAN_SYSROOT=$(dirname "$bin"); fi
 export LEAN_SYSROOT
@@ -418,6 +420,9 @@ place() { # <program> <name>
 # first of them its root. Whatever else is given is C that the packages have compiled themselves, or libraries that they ask for.
 firstLine() { LC_ALL=C head -n 1 "$1" | LC_ALL=C tr -d '\0'; }
 isNote() { [ "$(firstLine "$1")" = "$NOTE" ]; }
+isCOfLean() { [ "$(firstLine "$1")" = "$C_OF_LEAN" ] && [ -f "$(setupOf "$1")" ]; }
+# what lake told Lean of the module that it wrote this C for
+setupOf() { echo "${1%.c}.setup.json"; } # <file.c>
 isArchive() { case $(firstLine "$1") in '!<arch>' | '!<thin>') ;; *) return 1 ;; esac; }
 # what a note or a library of modules says, without the code behind it
 rowsOf() { LC_ALL=C awk 'NR > 1 { if (/^compiled\t/) exit; print }' "$1"; } # <file>
@@ -507,6 +512,8 @@ link() {
 	done
 	[ ${#inputs[@]} -gt 0 ] || { echo "wean: nothing to compile or link" >&2; return 1; }
 	if [ -n "$only" ]; then
+		# a package that Lean's lake has built before
+		! isCOfLean "${inputs[0]}" || { "$home/bin/leanir" --note "$(setupOf "${inputs[0]}")" "${inputs[0]}" "$output"; return; }
 		isNote "${inputs[0]}" || { echo "wean: ${inputs[0]} is no module of Lean, and wean compiles no C" >&2; return 1; }
 		cp "${inputs[0]}" "$output"
 		return
