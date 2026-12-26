@@ -13,7 +13,7 @@ here() { sed -E "s|$made/[a-z]*|HERE|g;s/[0-9]+ MB/N MB/g"; }
 use() { within "$1" lake env lean Use.lean | here; }
 write() { within wean lake env lean "--write-image=$1" "${@:2}" | here; }
 other() { echo "wean: 'HERE/$1' is no longer the file that 'HERE/$2' was made of; such files are read themselves, which takes longer. The image is made anew by lake env lean --write-image=$3"; }
-age() { touch -d '2001-01-01' "$made/wean/$1"; }
+age() { touch -t 200101010000 "$made/wean/$1"; }
 
 prepareBoth
 fits=$(use lean)
