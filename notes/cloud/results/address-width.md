@@ -10,7 +10,7 @@ Job `notes/cloud/jobs/address-width.md`, begun at f8b55c9db, on the branch `resu
 | 1. one place for an address, the width a value | done, narrow byte for byte the same | build 4.8, `wean` and `lake` 3.5 | 21 GB |  
 | 2. `make --wide`, the runtime, `lean/tests/compile` | done | builds 1.0 to 3.8 each, tests 1.0 | 24 GB |  
 | 3. library, `lean`, `lake` | done | seeds again for the changed host 7.1, `wean --wide` 3.6, `lake --wide` 0.4 | 26 GB |  
-| 4. measured | done | 6 | 26 GB |  
+| 4. measured | done | 5 for a round of three runs | 26 GB |  
 | 5. module files moved, not converted | done with step 2, for it is less than to convert them would have been | – | – |  
 
 ## Tests, wide beside narrow  
@@ -95,6 +95,8 @@ sha256 before any change (`f8b55c9db`) and with the last sources:
    - The numbers and places themselves shift where a module was edited or something new stands before.  
 3. `libleancpp.a` is a file of Lean's toolchain, which nothing here makes: fdcc2c28ec7f… before and after.  
 
+4. **From the locked seeds to here**: a fresh clone of this branch, begun with the programs that `wean-programs.lock` names, builds both widths (`wasm.sh build --wide`, 670 s) and makes the same hello in each, byte for byte. Its backend, compiled by itself once more, is the one of this tree (482056924f88…), which a wide backend had written.  
+
 ## What did not go as designed  
 
 1. **A link does not fit into the count.** The runtime links what waits to be freed or marked by the 32 bits of the count, since the rest of the header is still needed. Wide places are therefore stored there divided by 8, one bit less when marking. That bounds the memory at 16 GB, so "no limit that matters" of the note does not hold yet. Three more bits (128 GB) are free in the bytes an object says, which are multiples of 8.  
@@ -124,6 +126,7 @@ Lean: `4648 true A.olean`; wide: `4648 false A.olean`, as it read the file; narr
 - `lean` is slower than narrow by a little more than a fifth, and needs about a third more memory of its own. The check of each address and pointers of twice the size share that; which part each has is not measured.  
 - `library.image` is 587 MB larger than the narrow one, for it is Lean's files as they are.  
 - Not tried in wide: `test/backend/{plugin,foreign,certificates,packages}.sh`, which have no option for the width; `lean/tests/lake`; the areas Std and Lean of the library; Mathlib; a Mac or ARM.  
+- The seeds that `wean-programs.lock` names are the old ones; nothing was published. A new box makes the backend anew from them, as said above, until `wasm.sh seed` is run.  
 - `wasm.sh library`, `seed`, `kernel`, `package` and `publish` refuse `--wide`.  
 - A program of more than 16 GB ends with `out of memory`. A machine that refuses to overcommit (`vm.overcommit_memory=2`) was not tried.  
 - The next: the four scripts above with `--wide`; then Mathlib in wide, which is what the width is for; then which width `wean` is published in.  
