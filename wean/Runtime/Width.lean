@@ -1,13 +1,13 @@
 import wean.Backend.Layout
 
 /-!
-For which addresses the runtime is compiled. With `--wide`, `scripts/runtime.sh` compiles this file with `wide` in the place of
-`narrow`; all others are the same for both.
+For which addresses the runtime is compiled. `scripts/runtime.sh` compiles this file with the width that it is given in the place of
+`wide`; all others are the same for both.
 -/
 
 namespace Runtime
 
-@[inline] def width : Backend.Width := .narrow
+@[inline] def width : Backend.Width := .wide
 
 @[inline] instance : Backend.Target := ⟨width⟩
 

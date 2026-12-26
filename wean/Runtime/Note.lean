@@ -53,7 +53,7 @@ structure Library where
   /-- Libraries of C. -/
   foreign : List FilePath := []
   code : Option Code := none
-  /-- How wide the addresses of the code are (`Backend.Width`); a library of narrow ones does not say so. -/
+  /-- How wide the addresses of the code are (`Backend.Width`); a library that does not say so has narrow ones. -/
   width : String := "narrow"
 
 /-- The folder below which a file stands by the name of its module. -/

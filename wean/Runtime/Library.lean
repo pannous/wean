@@ -43,6 +43,10 @@ def read (path : System.FilePath) : IO Note.Library := do
 /-- The libraries whose code is in the program, by their files. -/
 initialize loaded : IO.Ref (List (System.FilePath × List Note.Module)) ← IO.mkRef []
 
+/-- Has a library linked anew for this wean, in its own place; whether that was done. -/
+def relinked (path : System.FilePath) : IO Bool :=
+  return (← placed path.toString fun path => hostRelink (textBytes path)) != 0
+
 mutual
 
 /-- Brings the code of a library into the program. Code for another wean is made anew, once. -/
@@ -55,7 +59,7 @@ partial def takeCode (path : System.FilePath) (code : Note.Code) (mayLink : Bool
     let mark := valueAt (← textOfC (← hostLacking))
     if ← bringsOfLean (Note.moduleOfMark mark) then return ← takeCode path code mayLink
     refuse s!"it was made with {mark}, which no library loaded before it has"
-  if mayLink && (← placed path.toString fun path => hostRelink (textBytes path)) != 0 then
+  if mayLink && (← relinked path) then
     if let some code := (← Note.read path).code then return ← takeCode path code (mayLink := false)
   if outcome == Loading.unreadable.ctorIdx.toUInt64 then
     let why : String := valueAt (← textOfC (← hostLacking))
@@ -72,11 +76,13 @@ partial def bringsOfLean (module : Name) : IO Bool := do
   takeLibrary path (← read path)
   hasModule (initializerOf root)
 
-/-- A module is there once: a library of modules that are all there brings nothing, and one with some of them does not fit. -/
-partial def takeLibrary (path : System.FilePath) (library : Note.Library) : IO Unit := do
+/-- A module is there once: a library of modules that are all there brings nothing, and one with some of them does not fit. One that a wean
+of the other width made is made anew, as any of another wean. -/
+partial def takeLibrary (path : System.FilePath) (library : Note.Library) (mayLink : Bool := true) : IO Unit := do
   let some code := library.code | return
   let path ← IO.FS.realPath path
   unless library.width == toString width do
+    if mayLink && (← relinked path) then return ← takeLibrary path (← read path) (mayLink := false)
     throw (.userError s!"error loading library, {path}: its code has {library.width} addresses, and this program {width} ones")
   let (there, new) ← library.modules.partitionM (hasModule ·.initializer)
   if new.isEmpty then return

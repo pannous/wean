@@ -22,7 +22,7 @@ KERNELS=(kernel wean)
 # what the kernel in Lean is made with, by scripts/wasm.sh in a tree of its own
 MAKING=(host scripts)
 # what of the working tree's data that tree starts with, so that only what differs is made anew
-MADE=(host lean/modules lean/seed)
+MADE=(host lean/narrow/modules lean/seed)
 
 subject=kernel
 case ${1-} in kernel | parser) subject=$1; shift ;; esac
