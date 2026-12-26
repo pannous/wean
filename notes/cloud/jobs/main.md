@@ -9,3 +9,7 @@ Build wean at the newest commit of origin/main and test it. Do the setup of note
 3. What differs from the last report of this job on main, if there is one.  
 
 Write it to notes/cloud/results/main.md, tables first, with the commit, and push it on the branch results/main, begun anew from that commit. Report faults with the smallest example.  
+
+Known, name them in one line only: the case `signedByWean` of `certificates.sh` needs an index that only the Mac has; `foreign.sh` asks for wasmtime's words "failed deserialization", which Linux says otherwise.  
+
+4. The package of `lake build` in 2 once more in a fresh folder, without `lake-manifest.json` and without `MATHLIB_NO_CACHE_ON_UPDATE`, with Mathlib's folder taken from a copy that Lean's lake built and whose program `cache` has its C in `.lake/build/ir/Cache`: does wean's lake take it over, build `cache`, and go through? Output in full where it does not.  
