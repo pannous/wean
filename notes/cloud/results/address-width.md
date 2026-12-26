@@ -2,7 +2,7 @@
 
 Job `notes/cloud/jobs/address-width.md`, begun at 28f418c0bc3dbb09670c32bf30e0f4524a52af70, on the branch `results/address-width`. Lean 4.34.1, Mathlib v4.34.1 (d13f23b), Wasmtime 51.0.2, Linux x86_64, 4 processors, 15.7 GB, 2026-12-26. MB are of 2^20 bytes.  
 
-**In short**: no test tells the two widths apart. In 3,517 rows of the suites and 65 checks of the certificates' program each row of the wide run is the row of the narrow one. What differs from what Lean's suite expects differs in both, seven rows, all known.  
+**In short**: no test tells the two widths apart. In 3,615 rows of the suites and 65 checks of the certificates' program each row of the wide run is the row of the narrow one. What differs from what Lean's suite expects differs in both, seven rows, all known.  
 
 ## The steps  
 
@@ -44,4 +44,4 @@ For the first four Lean's own `lean` gives the same output here, byte for byte.
 
 ## What did not go as designed  
 
-1. **To translate wide `lean` takes 12 GB of memory** (`host compile`, that is Wasmtime; narrow about 10). The first try of `wasm.sh wean --wide` ran beside the tests of the packages and was killed by the system; the second, almost alone, went through. A box of 16 GB has to do nothing else while it is made.  
+1. **To translate wide `lean` takes 12 GB of memory** (`host compile`, that is Wasmtime; the narrow one had 8.8 when it was looked at). The first try of `wasm.sh wean --wide` ran beside the tests of the packages and was killed by the system; the second, almost alone, went through. A box of 16 GB has to do nothing else while it is made.  
