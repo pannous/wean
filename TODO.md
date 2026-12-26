@@ -60,7 +60,7 @@
 - TODO `scripts/wasm.sh publish --wide`, and both widths in `.github/workflows/package.yml`  
 - DONE (8328afd10, notes/cloud/results/address-width.md: all but a Mac and ARM) try in 64 bits: `lean/tests/lake`, the areas Std and Lean, `probes/certificates/test/run.sh`, a Mac, ARM  
 - TODO try in 64 bits, with images of packages too: a Mac, and Linux on ARM  
-- TODO to translate wide `lean` to machine code takes Wasmtime 12 GB of memory (narrow about 9): a box of 16 GB can do nothing else meanwhile, and one of 8 GB cannot build it  
+- TODO to translate wide `lean` to machine code takes Wasmtime 12 GB of memory (narrow about 9) (on the Mac narrow took 9.1 GB, which the cap of a job slot does not allow): a box of 16 GB can do nothing else meanwhile, and one of 8 GB cannot build it  
 - TODO two calls of `scripts/wasm.sh build` at one time disturb each other in `data/lean/modules/widths` (`scripts/runtime.sh`)  
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
 - TODO withdrawal of false records and faulty checkers: notes/benevolent-trust.md and notes/certificates.md promise it, no program does it  
