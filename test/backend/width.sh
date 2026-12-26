@@ -22,12 +22,19 @@ expect "6 GB, narrow" "$NO_MEMORY" "$(answer large)"
 expect "6 GB, wide" "$("$lean/bin/lean" --run $files/large.lean)" "$(answer large --wide)"
 
 made=data/lean/programs
-backend() { # <option>…: the program of the numbers with parts that do not fit it
-	LEAN_SYSROOT=$lean LEAN_PATH=data/lean/modules:$made data/lean/seed/bin/backend "$@" «program_numbers» "$made/unfit.wasm" 2>&1
+backend() { # <module> <option>…: a program of parts that do not fit it
+	LEAN_SYSROOT=$lean LEAN_PATH=data/lean/modules:$made data/lean/seed/bin/backend "${@:2}" "$1" "$made/unfit.wasm" 2>&1
 	[ ! -e "$made/unfit.wasm" ] || { rm "$made/unfit.wasm"; echo "it was made"; }
 }
 unfit="uncaught exception: the runtime was compiled for"
-expect "a wide program on the narrow runtime" "$unfit narrow addresses, and the program is to have wide ones" "$(backend --wide --runtime=data/lean/modules)"
-expect "a narrow program on the wide runtime" "$unfit wide addresses, and the program is to have narrow ones" "$(backend --runtime=data/lean/wide/modules)"
+expect "a wide program on the narrow runtime" "$unfit narrow addresses, and the program is to have wide ones" "$(backend «program_numbers» --wide --runtime=data/lean/modules)"
+expect "a narrow program on the wide runtime" "$unfit wide addresses, and the program is to have narrow ones" "$(backend «program_numbers» --runtime=data/lean/wide/modules)"
+# the libraries are there once wean is made (scripts/wasm.sh wean [--wide])
+index=data/lean/wean/library.index
+[ ! -f $index ] || expect "a wide program on the narrow library" "uncaught exception: the library has narrow addresses, and the program is to have wide ones" \
+	"$(backend LakeMain --wide --runtime=data/lean/wide/modules --on=$index)"
+index=data/lean/wide/wean/library.index
+[ ! -f $index ] || expect "a narrow program on the wide library" "uncaught exception: the library has wide addresses, and the program is to have narrow ones" \
+	"$(backend LakeMain --runtime=data/lean/modules --on=$index)"
 [ $bad = 1 ] || echo "both widths are right"
 exit $bad
