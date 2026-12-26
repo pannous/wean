@@ -3,19 +3,22 @@
 A program of wean has addresses of 32 bits or, with `--wide`, of 64 (`scripts/wasm.sh make --wide`). The emitter, the runtime and the host serve both from one source.  
 
 ## What it costs  
-With 32 bits Wasmtime reserves all 4 GB and leaves the check of each access to the processor. With 64 it checks each access in code. Trees of objects as wean's heap has them, built and counted up (`probes/width/trees.py`, `time.py`; Wasmtime 49, this Mac, the lowest of five runs, other work beside it):  
+With 32 bits Wasmtime reserves all 4 GB and leaves the check of each access to the processor. With 64 it compares each address with the memory's size in code. `lean` itself, narrow and wide, made of the same sources (Linux x86_64 with 4 processors, Wasmtime 51, the lowest of three runs each; `notes/cloud/results/address-width.md`):  
 
-| time against 32 bits | addresses and pointers of 64 bits | addresses of 64, pointers kept in 4 bytes |  
-|---|---|---|  
-| tree in the cache, summed | 1.47 | 1.50 |  
-| 8 million objects, summed | 1.50 | 1.46 |  
-| 16 million objects, built | 1.27 | 1.17 |  
+| | narrow | wide | wide / narrow |  
+|---|---|---|---|  
+| `Init/Data/BitVec/Lemmas.lean` | 33.0 s, 402 MB | 40.3 s, 546 MB | 1.22, 1.36 |  
+| `Init/Data/List/Lemmas.lean` | 10.4 s, 204 MB | 12.7 s, 269 MB | 1.23, 1.32 |  
+| `import Lean` alone | 0.71 s, 117 MB | 0.87 s, 151 MB | 1.23, 1.29 |  
 
-These programs do nothing but go from object to object, so a real one should lose less. How much `lean` loses is not measured.  
+The memory is the program's own at its peak; the mapped files, code and library, come to it. Small programs may gain, for a number of 64 bits needs no object and small natural numbers reach further: trees built and counted take 1.19 of narrow, a sort 0.80, a red-black tree 0.88.  
+
+What was tried and gains nothing: a memory that has its largest size from the start, so that Wasmtime compares with a constant.  
 
 ## What it gives  
-- Pointers of 8 bytes: no limit that matters, and the layout can be that of Lean's own module files. They hold absolute addresses of Lean's choosing, so each file has to be moved once to a place within our memory; after that it can be mapped.  
-- Pointers of 4 bytes as address / 4: 16 GB, and objects as small as now. Module files still have to be converted.  
+- 16 GB instead of 4, and so room for more than one large library at a time.  
+- The layout is that of Lean's own module files: no form of their own is made of them, neither when a file is read nor when one is written.  
+- Numbers that Lean's compiler takes for small are small.  
 
 ## Both widths from one source  
 The width is a closed choice, `narrow` or `wide`, given to `scripts/wasm.sh` as an option. `lean` itself is meant to become wide, programs that need no more stay narrow.  
@@ -31,4 +34,4 @@ The width is a closed choice, `narrow` or `wide`, given to `scripts/wasm.sh` as 
 
 What holds at each step: the narrow programs are byte for byte those from before, and the tests give the same answers in both widths.  
 
-The order: the emitter and a program that says hello; the runtime with `test/backend`; Lean's library and `lean`; time and memory of `lean` against narrow; the image without conversion; Mathlib.  
+What is to come: Mathlib; the packages (`test/backend/packages.sh`) in the wide form; more than 16 GB.  
