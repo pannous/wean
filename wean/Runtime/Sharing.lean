@@ -92,6 +92,7 @@ def setRows (table count : Address) : BaseIO Unit := do
 
 def newTable : BaseIO Address := do
   let table ← newConstructor 0 1 (word 2)
+  store (table.past tableCountAt) 0
   setRows table firstRows
   return table
 

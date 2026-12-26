@@ -40,8 +40,8 @@ structure Key where
   bits : UInt64
   deriving BEq
 
-/-- Objects lie at multiples of 8. -/
-instance : Hashable Key := ⟨fun key => key.bits >>> 3 ^^^ key.bits >>> 32⟩
+/-- Objects lie at multiples of 8, and a `shortPlace` counts them where addresses are wide. -/
+instance : Hashable Key := ⟨fun key => key.bits >>> by_width 3 0 ^^^ key.bits >>> 32⟩
 
 @[inline] def keyOf {α : Type} (value : @& α) (other : UInt32 := 0) : Key :=
   ⟨other.toUInt64 <<< 32 ||| (shortPlace (placeOf value)).toUInt64⟩
