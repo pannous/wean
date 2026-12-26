@@ -37,6 +37,7 @@
 extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
+static const uint64_t MOST_MEMORY = 16ull << 30; // what the largest memory may grow to (`mostPages` in wean/Backend/Wasm.lean)
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
 // Machine code is made for these processors, not for the one that it is made on, so that a program may be carried to another machine.
 // A target alone means its first processors, for ARM those of armv8-a; every Mac with an Apple chip has the atomic instructions besides.
@@ -496,6 +497,8 @@ static void make_engine(void) {
 	wasmtime_config_shared_memory_set(config, true);
 	wasmtime_config_wasm_tail_call_set(config, true);
 	wasmtime_config_wasm_memory64_set(config, true);
+	// a memory that instances share cannot move, so it has its place from the beginning; that takes addresses alone
+	wasmtime_config_memory_reservation_set(config, MOST_MEMORY);
 	// An address of 64 bits is compared with the size of the memory. Wasmtime masks it besides, so that not even a load which the processor
 	// only begins to try can read past the end: that guards secrets of a host from programs that it does not trust. This host keeps none from
 	// its programs, for they may call any function of C, and the mask costs a sixth of the time. An address of 32 bits has none.

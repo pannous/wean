@@ -153,9 +153,14 @@ fetchSeed() {
 	done <"$LOCK"
 }
 haveSeed() {
+	local program _ before=
+	[ ! -f "$host" ] || before=$(hashOf "$host")
 	makeHost
-	local program _
 	while read -r program _; do [ -f "$seed/$program.sources" ] || { fetchSeed; break; }; done <"$LOCK"
+	# another host may refuse the machine code that the one before made
+	if [ -n "$before" ] && [ "$(hashOf "$host")" != "$before" ]; then
+		while read -r program _; do "$host" compile "$seed/$program.wasm" "$seed/bin/$program.cwasm" || return 1; done <"$LOCK"
+	fi
 	ln -sfn "$LEAN_SYSROOT/lib" "$seed/lib"
 }
 # a changed backend is only taken if what it writes is a program: a broken one could not make its own successor
