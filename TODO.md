@@ -50,7 +50,9 @@
 - DONE (each lookup of a compiled function named all modules anew, notes/cloud/results/import-mathlib.md) `import Mathlib` by its public parts takes wean 76 s, Lean 2.2 s (cloud, 2.1 GHz); reading ends after about 13 s. Find what takes the rest  
 - DONE (it does, notes/cloud/results/import-mathlib.md) whether wean's `lake build` of a package whose module says `import Mathlib` fits: by its source Lake names the public parts, but only `--setup` by hand was tried  
 - DONE (`--wide`, notes/address-width.md; 64 bits make `lean` 1.22 times slower and take a third more memory, so 32 stays its default until Mathlib is measured) (the user's decision: both widths) addresses of 64 bits as a build option, for `lean` itself, 32 for programs that need no more (notes/address-width.md). Measure `lean` in both before 64 becomes its default  
-- TODO which width `lean` has by default and in a release, once Mathlib is measured with 64 bits (notes/cloud/jobs/address-width.md): 32 is a fifth faster, 64 takes a plain `import Mathlib`  
+- DONE (the user, 2026-12-26: 64 for `lean` and `lake`, programs that wean makes stay at 32 unless `--wide` is asked for) which width `lean` has by default and in a release, once Mathlib is measured with 64 bits (notes/cloud/jobs/address-width.md): 32 is a fifth faster, 64 takes a plain `import Mathlib`  
+- TODO make it so (notes/cloud/jobs/address-width.md)  
+- TODO (the user agreed) with the release that has `--write-image`, one sentence for README.md: "`lake env lean --write-image=Mathlib` prepares Mathlib once (5.7 GB on disk, 64-bit only); after that `import Mathlib` takes about 6 s instead of 15."  
 - TODO with 64 bits a program has at most 16 GB: what waits to be freed is linked through the 32 bits of the count. Three bits more, 128 GB, are free in the size that an object says  
 - DONE (`leanir --note`, `Note.writeForC`; true of every package that Lean's lake built before) wean's `lake` fails in a new package that requires Mathlib as Lean's lake built it: Mathlib's hook builds its program `cache`, whose `.c` files Lean wrote, and wean takes no C. It goes through with a `lake-manifest.json` or with Mathlib's own switch. A `.c` that is Lean's own output should be made anew from the module  
 - TODO the other way round Lean's `lake build` fails in a package that wean built before: clang takes wean's note `ir/<Module>.c` for C and says `type specifier missing`. Say at least what it is and how to go on (`#error` as the first line), better have Lean make it anew  
@@ -59,7 +61,8 @@
 - DONE (`lake env lean --write-image=<Module>`, notes/package-image.md) an image of a package, made once as `library.image` is: with 64 bits a plain `import Mathlib` reads 5.8 GB of module files and moves their pointers in each run, about 30 % of its 12.5 s, and all of it is its own memory. Mapped, the system may give it up. It costs as much disk again; who makes it, and when, is open  
 - TODO `scripts/wasm.sh publish --wide`, and both widths in `.github/workflows/package.yml`  
 - DONE (8328afd10, notes/cloud/results/address-width.md: all but a Mac and ARM) try in 64 bits: `lean/tests/lake`, the areas Std and Lean, `probes/certificates/test/run.sh`, a Mac, ARM  
-- TODO try in 64 bits, with images of packages too: a Mac, and Linux on ARM  
+- DONE (the package of 8fb0bccbe in both widths, all trials right on macOS 15 and 26 with Apple chips; ARM Linux is the next line) try in 64 bits, with images of packages too: a Mac, and Linux on ARM  
+- TODO try in 64 bits: Linux on ARM, an Intel Mac, and Mathlib with its image on a Mac  
 - TODO to translate wide `lean` to machine code takes Wasmtime 12 GB of memory (narrow about 9) (on the Mac narrow took 9.1 GB, which the cap of a job slot does not allow): a box of 16 GB can do nothing else meanwhile, and one of 8 GB cannot build it  
 - TODO two calls of `scripts/wasm.sh build` at one time disturb each other in `data/lean/modules/widths` (`scripts/runtime.sh`)  
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
