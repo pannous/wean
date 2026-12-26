@@ -58,7 +58,9 @@
 - TODO (the user's idea) preload Mathlib: an image of its public parts beside `library.image`, mapped and not read, with proofs and private parts outside the 4 GB until someone asks for them; then also the state after the import (table of all constants, extensions), so that it is not built anew at each start. First see in notes/cloud/results/import-mathlib.md where the 76 s go  
 - TODO an image of a package, made once as `library.image` is: with 64 bits a plain `import Mathlib` reads 5.8 GB of module files and moves their pointers in each run, about 30 % of its 12.5 s, and all of it is its own memory. Mapped, the system may give it up. It costs as much disk again; who makes it, and when, is open  
 - TODO `scripts/wasm.sh publish --wide`, and both widths in `.github/workflows/package.yml`  
-- TODO try in 64 bits: `lean/tests/lake`, the areas Std and Lean, `probes/certificates/test/run.sh`, a Mac, ARM  
+- DONE (8328afd10, notes/cloud/results/address-width.md: all but a Mac and ARM) try in 64 bits: `lean/tests/lake`, the areas Std and Lean, `probes/certificates/test/run.sh`, a Mac, ARM  
+- TODO try in 64 bits: a Mac, and Linux on ARM  
+- TODO to translate wide `lean` to machine code takes Wasmtime 12 GB of memory (narrow about 9): a box of 16 GB can do nothing else meanwhile, and one of 8 GB cannot build it  
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
 - TODO withdrawal of false records and faulty checkers: notes/benevolent-trust.md and notes/certificates.md promise it, no program does it  
 - TODO an index is mapped into memory as it is once its signature holds (`Index.load`), and with `--benevolent` anyone can sign: a damaged one made on purpose is not found. It is also opened twice, for the signature and for reading, so it could be exchanged between  
