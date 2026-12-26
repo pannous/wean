@@ -56,6 +56,9 @@
 - TODO the other way round Lean's `lake build` fails in a package that wean built before: clang takes wean's note `ir/<Module>.c` for C and says `type specifier missing`. Say at least what it is and how to go on (`#error` as the first line), better have Lean make it anew  
 - TODO `test/backend/foreign.sh` asks for wasmtime's words "failed deserialization"; a program cut elsewhere gives "failed to parse section headers", as on Linux. The host is right, the expectation too narrow  
 - TODO (the user's idea) preload Mathlib: an image of its public parts beside `library.image`, mapped and not read, with proofs and private parts outside the 4 GB until someone asks for them; then also the state after the import (table of all constants, extensions), so that it is not built anew at each start. First see in notes/cloud/results/import-mathlib.md where the 76 s go  
+- TODO an image of a package, made once as `library.image` is: with 64 bits a plain `import Mathlib` reads 5.8 GB of module files and moves their pointers in each run, about 30 % of its 12.5 s, and all of it is its own memory. Mapped, the system may give it up. It costs as much disk again; who makes it, and when, is open  
+- TODO `scripts/wasm.sh publish --wide`, and both widths in `.github/workflows/package.yml`  
+- TODO try in 64 bits: `lean/tests/lake`, the areas Std and Lean, `probes/certificates/test/run.sh`, a Mac, ARM  
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
 - TODO withdrawal of false records and faulty checkers: notes/benevolent-trust.md and notes/certificates.md promise it, no program does it  
 - TODO an index is mapped into memory as it is once its signature holds (`Index.load`), and with `--benevolent` anyone can sign: a damaged one made on purpose is not found. It is also opened twice, for the signature and for reading, so it could be exchanged between  

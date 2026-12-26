@@ -28,3 +28,8 @@ The test wants "failed deserialization" for a program that this host cannot run.
 With 64-bit addresses Wasmtime can mask each address, so that a program cannot read the host's memory through the processor's guessing (Spectre). The mask costs small programs 6 to 26 % of their time. 32-bit programs have none.  
 - **A, recommended** (as it is now): off. Every wean program may call any C function through the host anyway, as a program made by Lean may, so the mask guards nothing  
 - **B**: on, once wean is to run programs that it does not trust  
+
+## 64 bits: the default width of `lean` and of the release? (2026-12-26)  
+Measured (notes/cloud/results/address-width.md): with 32 bits a plain `import Mathlib` ends with `out of memory`; with 64 it gives Lean's answers byte for byte, in 12.5 s and 6.3 GB (Lean 4.7 s). Everything else gives the same in both, but 64 takes about 1.2 times as long and 1.3 times the memory.  
+- **A, recommended**: 64 for `lean` and `lake`, so that every file that Lean takes goes through; programs that wean makes stay at 32 unless `--wide` is asked for. First `lean/tests/lake`, the areas Std and Lean, and a Mac have to be tried in 64  
+- **B**: 32 stays, and the release has a second package `…-wide` for Mathlib  
