@@ -10,7 +10,7 @@ case $(uname) in Darwin) ending=dylib ;; *) ending=so ;; esac
 WIDE=wasm64 SMALL=wasm32
 own=$WIDE ownBits=64 otherBits=32 row=wide otherRow=narrow
 [ ${#NARROW[@]} -eq 0 ] || own=$SMALL ownBits=32 otherBits=64 row=narrow otherRow=wide
-loaded=.lake/build/lib/lean/widths_Loaded.$ending
+loaded=.lake/build/lib/libwidths_Loaded.$ending
 
 addressesOf() { "$built/bin/$1" addresses 2>&1; }
 # what is said at a link, without the folder

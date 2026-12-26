@@ -604,7 +604,7 @@ link() {
 		makeForeign "$library" "${folders[@]/#/-L}"
 	fi
 	if [ -n "$shared" ]; then
-		rows=$(ofModules; ofWidth; [ -z "$library" ] || printf 'foreign\t%s\t%s\n' "$library" "$(hashOf "$library")")
+		rows=$(ofModules; [ -z "$library" ] || printf 'foreign\t%s\t%s\n' "$library" "$(hashOf "$library")")
 		makePlugin "$output"
 		tellAgainstWish "$output" "$width"
 		return
@@ -615,8 +615,9 @@ link() {
 }
 # of $rows: those of the modules, and of the folders where their imports are
 ofModules() { grep -E '^(module|folder)' <<<"$rows" | awk '!known[$0]++'; }
-# the row of the width, for who loads it
-ofWidth() { printf 'width\t%s\n' "$width"; }
+# the row of the width, for who loads it: that of the wean that links it
+WIDTH_ROW=width
+ofWidth() { printf '%s\t%s\n' "$WIDTH_ROW" "$width"; }
 # the folders of $rows where imports are, but for a library of Lean: this wean has its own, the other may be of one before it
 foldersOfImports() {
 	local folder
@@ -642,7 +643,7 @@ packPlugin() { # <module> <library> <rows>
 makePlugin() { # <library>
 	backendOptions=()
 	onModules "$1"
-	packPlugin "$(rootOf)" "$1" "$rows"
+	packPlugin "$(rootOf)" "$1" "$(ofWidth; echo "$rows")"
 }
 # of $rows: the modules, the first of them its root, and the options that it was asked for with
 makeProgram() { # <program>
@@ -657,7 +658,7 @@ makeProgram() { # <program>
 relink() { # <program>
 	local program beside rows make=makeProgram
 	program=$(readlink -f "$1")
-	if isNote "$program"; then make=makePlugin; rows=$(rowsOf "$program")
+	if isNote "$program"; then make=makePlugin; rows=$(rowsOf "$program" | grep -v "^$WIDTH_ROW")
 	else rows=$(LC_ALL=C awk 'NR > 2 { if (!/^#/) exit; print substr($0, 2) }' "$program"); fi
 	[ -n "$rows" ] || { echo "wasm.sh: $program does not say what it was linked of" >&2; return 1; }
 	beside=$program.$$
