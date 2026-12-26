@@ -132,7 +132,7 @@ structure Module where
   elements : Array Nat := #[]
   table : Option TableImport := none
   start : Option Nat := none
-  /-- Of the memory at the start. -/
+  /-- What the memory has at least at the start. -/
   pages : Nat := 1
   exports : Array Export := #[]
   data : ByteArray := .empty
@@ -261,9 +261,12 @@ def memoryImport : String × String := ("env", "memory")
 /-- As many pages as 32 bits can name; with wider addresses as many as the runtime can link by the 31 bits that a count leaves
 (`Runtime/Memory.lean`), 16 GB. -/
 def mostPages (addresses : ValueType) : Nat := if addresses == .i64 then 0x40000 else 0x10000
-/-- A memory that instances share has both bounds. -/
+/-- A memory that instances share has both bounds. One with wider addresses has all its pages from the start, which take room only when they
+are written: so each address is compared with a constant, and not with a size that has to be loaded. -/
 def sharedMemory (addresses : ValueType) (pages : Nat) : Writer Unit := do
-  byte (if addresses == .i64 then 7 else 3); unsigned pages; unsigned (mostPages addresses)
+  let most := mostPages addresses
+  let (flags, least) := if addresses == .i64 then (7, most) else (3, pages)
+  byte flags; unsigned least; unsigned most
 
 /-- A limit with a lower bound only. -/
 def atLeast (size : Nat) : Writer Unit := do byte 0; unsigned size
