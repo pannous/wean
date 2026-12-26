@@ -19,11 +19,6 @@ Lean's reader puts `�` for such bytes and accepts the declaration; the kernel 
 - **A, recommended** (what the kernel in Lean does): refuse the file, with the place; two known differences from Lean, both stricter  
 - **B**: read on with `�`, as Lean and the kernel in wap do  
 
-## `test/backend/foreign.sh`: accept wasmtime's other words for a cut program? (2026-12-26)  
-The test wants "failed deserialization" for a program that this host cannot run. On Linux the cut falls elsewhere and wasmtime says "failed to parse section headers"; the host's answer is right both times.  
-- **A, recommended**: ask only for `Error: this host cannot run <program>: ` and some reason after it  
-- **B**: leave the test, and count that line as known on Linux  
-
 ## 64 bits: Wasmtime's guard against speculative loads (2026-12-26)  
 With 64-bit addresses Wasmtime can mask each address, so that a program cannot read the host's memory through the processor's guessing (Spectre). The mask costs small programs 6 to 26 % of their time. 32-bit programs have none.  
 - **A, recommended** (as it is now): off. Every wean program may call any C function through the host anyway, as a program made by Lean may, so the mask guards nothing  
