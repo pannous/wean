@@ -5,6 +5,7 @@
 ```bash
 gh workflow run package.yml -f commit=<commit>                         # the archives stay with the run for 5 days
 gh workflow run package.yml -f commit=<commit> -f system=macos-x86_64  # for one system alone
+gh workflow run package.yml -f commit=<commit> -f wide=true            # with addresses of 64 bits, a package `…-wide`
 gh workflow run package.yml -f commit=<commit> -f release=<release>    # and they go to that release, if every trial is right
 gh workflow run package.yml -f commit=<commit> -f tried=<run>          # an earlier run's archives, tried again without a build
 gh workflow run package.yml -f commit=<commit> -f tried=<release>      # those of a release

@@ -40,7 +40,7 @@ for folder in "${CLOSED[@]}"; do
 done
 
 mkdir -p "$work/hello"
-cp -R "$tests"/{foreign,plugin} "$work"
+cp -R "$tests"/{foreign,plugin,image} "$work"
 cd "$work/hello" || exit 1
 cat >lakefile.toml <<'TOML'
 name = "hello"
@@ -78,4 +78,13 @@ trial "Registry is entry 4" lake lean Use.lean
 trial '.lake some "1.2.3"' lake lean UseLake.lean
 trial "13 true seen 6" ./.lake/build/bin/onLean
 trial "(13, 7, 42)" lake lean UseSame.lean
+# an image of a package's modules, and a file that is read with it: a word of wean's would say that it is not used
+cd "$work/image" || exit 1
+echo 'import Upper
+#eval (upper, Lower.negative)' >Read.lean
+trial "" lake build
+trial "(42, -1237940039285380274899124224)" lake env lean Read.lean
+trial "3 modules" lake env lean --write-image=Upper
+trial "(42, -1237940039285380274899124224)" lake env lean Read.lean
+trial "" sh -c '! lake env lean Read.lean 2>&1 | grep wean:'
 exit $failed

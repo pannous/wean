@@ -3,7 +3,7 @@
 # some days as this run's artifacts. Only a named release gets them: one that is there already as further files, else a prerelease of
 # that name. By hand only.
 name: package
-run-name: package ${{ inputs.system }} ${{ inputs.commit }}
+run-name: package ${{ inputs.system }}${{ inputs.wide && ' --wide' || '' }} ${{ inputs.commit }}
 on:
   workflow_dispatch:
     inputs:
@@ -16,6 +16,10 @@ on:
         type: choice
         options: [all, linux-x86_64, linux-arm64, macos-x86_64, macos-arm64]
         default: all
+      wide:
+        description: addresses of 64 bits
+        type: boolean
+        default: false
       release:
         description: the release that gets the archives; none if empty
         default: ""
@@ -24,6 +28,9 @@ on:
         default: ""
 
 env:
+  # what wasm.sh is given for that, and what the names of a package have behind the system then
+  WIDE: ${{ inputs.wide && '--wide' || '' }}
+  ENDING: ${{ inputs.wide && '-wide' || '' }}
   LEAN: v4.34.1
   # wasmtime's C library, which data/host/host is linked with; the hashes are with the systems
   WASMTIME: v51.0.2
@@ -135,23 +142,23 @@ jobs:
     - name: Lean's library, by the seed
       run: $WITHIN bash scripts/wasm.sh library
     - name: wean
-      run: $WITHIN bash scripts/wasm.sh wean
+      run: $WITHIN bash scripts/wasm.sh wean $WIDE
     - name: lake
-      run: $WITHIN bash scripts/wasm.sh lake
+      run: $WITHIN bash scripts/wasm.sh lake $WIDE
     - name: the package
-      run: $WITHIN bash scripts/wasm.sh package
+      run: $WITHIN bash scripts/wasm.sh package $WIDE
     - name: the archive
       env:
         RELEASE: ${{ inputs.release || '<release>' }}
       run: |
-        $WITHIN bash scripts/wasm.sh archive
+        $WITHIN bash scripts/wasm.sh archive $WIDE
         mkdir archive
         cp data/lean/package/*.tar.xz archive
-        $WITHIN bash scripts/wasm.sh notes "$RELEASE" | tee archive/notes.md >>"$GITHUB_STEP_SUMMARY"
+        $WITHIN bash scripts/wasm.sh notes $WIDE "$RELEASE" | tee archive/notes.md >>"$GITHUB_STEP_SUMMARY"
         df -h .
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: wean-${{ matrix.system }}
+        name: wean-${{ matrix.system }}${{ env.ENDING }}
         path: archive
         compression-level: 0
         retention-days: ${{ env.DAYS_KEPT }}
@@ -183,13 +190,13 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         case $TRIED in
-        *[!0-9]*) gh release download "$TRIED" -R "$GITHUB_REPOSITORY" -p "*-$SYSTEM.tar.xz" -D archive ;;
+        *[!0-9]*) gh release download "$TRIED" -R "$GITHUB_REPOSITORY" -p "*-$SYSTEM$ENDING.tar.xz" -D archive ;;
         *) echo "run=${TRIED:-$GITHUB_RUN_ID}" >>"$GITHUB_OUTPUT" ;;
         esac
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       if: steps.tried.outputs.run
       with:
-        name: wean-${{ matrix.system }}
+        name: wean-${{ matrix.system }}${{ env.ENDING }}
         path: archive
         run-id: ${{ steps.tried.outputs.run }}
         github-token: ${{ github.token }}
