@@ -37,7 +37,7 @@ nproc; free -m; df -h .
 git fetch -q origin main && git checkout -q --detach origin/main && git log -1 --format=%h
 ```
 
-If `uname -s` is not Linux, stop at once and do nothing else. The box needs 15 GB of free disk and 8 GB of memory.  
+If `uname -s` is not Linux, stop at once and do nothing else. The box needs 15 GB of free disk and 8 GB of memory; for the parts that `wasm.sh wean` is made for 15 GB of memory, 12 of them for its largest step, beside which nothing else may run.  
 
 wap's toolchain (warp, a `wap` that runs modules, wasm2c, clang as `cc`), without a seed, as wap's lock is not wean's:  
 
@@ -112,10 +112,10 @@ bash scripts/wasm.sh wean
 echo '#eval 1+1' | data/lean/wean/bin/lean --stdin   # 2
 bash test/backend/compare.sh lean/tests/elab/1018.lean
 bash test/backend/compare.sh lean/src/Init/Core.lean   # before `library`: 1 alike
-bash scripts/wasm.sh lake && bash test/backend/compare.sh lean/tests/pkg/homo   # before `lake` and `package`: 1 alike
+bash scripts/wasm.sh current lake && bash test/backend/compare.sh lean/tests/pkg/homo   # before `lake` and `package`: 1 alike
 ```
 
-Before `certificates`, after wasmtime, `wasm.sh wean` and `wasm.sh lake`: all lines up to `in the other order too` must be ✓. A ✗ below it concerns other commands of the program: put it in the report with what it says, and start the part all the same.  
+Before `certificates`, after wasmtime and `wasm.sh wean`: all lines up to `in the other order too` must be ✓. A ✗ below it concerns other commands of the program: put it in the report with what it says, and start the part all the same.  
 
 ```bash
 bash probes/certificates/test/run.sh

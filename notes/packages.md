@@ -8,7 +8,7 @@
 A module that wean makes and Lean does not is `WORST`.  
 
 ```bash
-bash test/backend/packages.sh Qq batteries          # these, after `scripts/wasm.sh wean` and `lake`
+bash test/backend/packages.sh Qq batteries          # these, after `scripts/wasm.sh wean`
 bash test/part.sh package 1/1                       # all, with a report in notes/cloud/results
 ```
 
