@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/backend/plugin.sh: modules that a running lean loads compiled (test/backend/plugin), built and used by wean and by Lean: what they
+# test/backend/plugin.sh [--wide]: modules that a running lean loads compiled (test/backend/plugin), built and used by wean and by Lean: what they
 # compute, which initializers run and in what order, by a plain import, by --plugin and by --load-dynlib.
 # A package's modules may be named as wean's own, but for those below `wean`.
 # A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.
@@ -40,7 +40,7 @@ runtime=.lake/build/lib/libplugins_Runtime.$ending
 fits=$(imported wean UseSame.lean)
 ln -sfn "$(dirname "$bin")/lib/lean" "$made/older"
 makeStale "$made/wean/$runtime"
-OLDER=$made/older LC_ALL=C perl -pi -e 's/^folder\t\K.*\/data\/lean\/wean\/lib\/lean$/$ENV{OLDER}/' "$made/wean/$runtime"
+OWN=$place/wean/lib/lean OLDER=$made/older LC_ALL=C perl -pi -e 's/^folder\t\K\Q$ENV{OWN}\E$/$ENV{OLDER}/' "$made/wean/$runtime"
 expect "a library of an older wean that is still there" "$fits" "$(imported wean UseSame.lean | grep -v '^wean was made again')"
 expect "the folder of the older wean is named" 1 "$(LC_ALL=C grep -ac "^folder.*$made/older" "$made/wean/$runtime")"
 alone() {

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # test/backend/certificates.sh: what wean's lean answers with certificates and without (notes/certificates-in-lean.md).
-#   certificates.sh [<case>…]   A line for each case that is not as it should be, with what was said. Exit: 0 all right, 1 otherwise.
+#   certificates.sh [--wide] [<case>…]   A line for each case that is not as it should be, with what was said. Exit: 0 all right, 1 otherwise.
 set -uo pipefail
-TREE=$(cd "$(dirname "$0")/../.." && pwd)
-wean=$TREE/data/lean/wean/bin/wean
-shipped=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$TREE/wean/lean-toolchain")/bin/lean
-work=$TREE/data/lean/certificates
+. "$(dirname "$0")/programs.sh"
+wean=$bin/wean
+lean=$shipped/lean
+work=$place/certificates
 rm -rf "$work"; mkdir -p "$work"
 export LEAN_PATH=$work
 
@@ -22,7 +22,7 @@ take() { local name=$1 from=$2; shift 2; answer "$name" "$wean" --own-certificat
 takeSigned() { local name=$1 from=$2; shift 2; answer "$name" "$wean" --certificates "$work/$from" "$@"; }
 signBenevolent() { bash "$TREE/scripts/certificates.sh" sign --benevolent "$@" >/dev/null || wrong "sign" "$*"; }
 # Lean's answer, wean's without the switches, and they are alike
-asLean() { local theirs ours; theirs=$(answer "$1" "$shipped"); ours=$(answer "$1" "$wean"); [ "$theirs" = "$ours" ] || wrong "$1 without certificates" "$(diff <(echo "$theirs") <(echo "$ours"))"; }
+asLean() { local theirs ours; theirs=$(answer "$1" "$lean"); ours=$(answer "$1" "$wean"); [ "$theirs" = "$ours" ] || wrong "$1 without certificates" "$(diff <(echo "$theirs") <(echo "$ours"))"; }
 
 secondRunSearchesNothing() {
   local said
@@ -210,7 +210,7 @@ theorem above : 3 < 4 := below 3
   write Below >/dev/null
   has Below "$(take Below Below -R "$work" -o "$work/Below.olean")" "1 proofs taken"
   has above "$(answer above "$wean")" "above' depends on axioms: [below._certificate.Below.sha256_"
-  has above "$(answer above "$shipped")" "below._certificate.Below.sha256_"
+  has above "$(answer above "$lean")" "below._certificate.Below.sha256_"
   has above "$(answer above "$wean")" "nothing here vouches for"
   has above "$(take above Below)" "is taken from a certificate; checked by wean "
 }
@@ -342,16 +342,16 @@ nobodyToAsk() {
 }
 # it is in the axiom's name, so whoever reads the module sees it
 benevolentPassesOn() {
-  local lean said
+  local reader said
   benevolentOne Passed
   takeSigned Passed Passed.certificates --benevolent -R "$work" -o "$work/Passed.olean" >/dev/null
   file onward <<<'import Passed
 theorem onward : 3 < 4 := Passed 3
 #print axioms onward'
-  for lean in "$wean" "$shipped"; do
-    said=$(answer onward "$lean")
-    has "onward by $lean" "$said" "Passed._certificate.Passed.sha256_"
-    has "onward by $lean" "$said" ".benevolent]"
+  for reader in "$wean" "$lean"; do
+    said=$(answer onward "$reader")
+    has "onward by $reader" "$said" "Passed._certificate.Passed.sha256_"
+    has "onward by $reader" "$said" ".benevolent]"
   done
   has onward "$(answer onward "$wean")" "$BENEVOLENT"
 }
@@ -394,7 +394,7 @@ lakePassesItOn() {
   benevolentOne Lakes
   mkdir "$work/package"; cp "$work/Lakes.lean" "$TREE/wean/lean-toolchain" "$work/package"
   printf 'name = "lakes"\n[[lean_lib]]\nname = "Lakes"\nmoreLeanArgs = ["--certificates", "%s", "--benevolent"]\n' "$work/Lakes.certificates" >"$work/package/lakefile.toml"
-  has lake "$(cd "$work/package" && "$TREE/data/lean/wean/bin/lake" build Lakes 2>&1)" "1 of them $BENEVOLENT"
+  has lake "$(cd "$work/package" && "$bin/lake" build Lakes 2>&1)" "1 of them $BENEVOLENT"
 }
 CASES=(secondRunSearchesNothing otherNamesAreTheSame changedDefinition axiomsByName unprovenIsNotWritten uncheckedIsNotWritten forgedShows reservedName
   otherAxiomsNeedLeave proofThatComputes proofThatRecurses helpersThatAreNamed equationsStayEquations sectionsAndEquations importShowsThem builtOnCertificates modules namesOfOtherModules unknownFormat

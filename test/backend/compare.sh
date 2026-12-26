@@ -11,7 +11,7 @@
 # Lean's library, which wean compiles, and its files are compared with those of Lean's release; any other is made a program.
 # A line for each program that is not alike, by its cause, then the counts. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
-TREE=$(cd "$(dirname "$0")/../.." && pwd)
+. "$(cd "$(dirname "$0")" && pwd)/programs.sh"
 SECONDS_EACH=${SECONDS_EACH:-20}
 # the Mac is shared: one at a time there, a machine of the cloud is all ours
 case $(uname) in Darwin) RUNNERS=${RUNNERS:-1} ;; *) RUNNERS=${RUNNERS:-$(nproc)} ;; esac
@@ -24,18 +24,14 @@ MODULE_SECONDS=1200
 FOLDER_SECONDS=900
 MODULE_PARTS=(olean olean.server olean.private ir.sig ir ilean)
 LIBRARY=$TREE/lean/src
-SHIPPED=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$TREE/wean/lean-toolchain")/lib/lean
+SHIPPED=${shipped%/bin}/lib/lean
 # what the build of Lean's release gives lean (lean/src/{lakefile.toml.in,CMakeLists.txt}, lean/stage0/src/stdlib_flags.h)
 COMPILING=(-Dlinter.coreInternal=true -Dinterpreter.prefer_native=false -Dinternal.parseQuotWithCurrentStage=true -Dpp.rawOnError=true)
 # what lean/tests/elab/run_test.sh gives lean
 READING=(--root=.. -DprintMessageEndPos=true -Dlinter.all=false -DElab.inServer=true)
 # what lean/tests/server_interactive/run_test.sh gives lean before the file
 SERVING=(-Dlinter.all=false --run run_test.lean)
-# the programs and wean of each width have their place (scripts/wasm.sh)
-WIDE=()
-[ "${1:-}" != --wide ] || { WIDE=(--wide); shift; }
-place=$TREE/data/lean${WIDE:+/wide}
-reader=$place/wean/bin/lean
+reader=$bin/lean
 # for the scripts of the tests, which call lean by its name
 export PATH=${reader%/*}:$PATH
 made=$place/programs
@@ -105,7 +101,7 @@ byScript() { # <folder>|<file of a pile>: the row of a test that a script judges
 	if [ $status = 0 ]; then row alike ""
 	elif [ $status = 124 ]; then row too-slow "over $FOLDER_SECONDS s"
 	elif [ -d "$file" ] && [ -n "$(find "$file" -name '*.c' -o -name '*.cpp')" ]; then row with-c "$(grep -m1 "$REFUSES_C" "$out")"
-	elif ! runScript "$at" "$SHIPPED/../../bin" "${named[@]}" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
+	elif ! runScript "$at" "$shipped" "${named[@]}" >"$out.lean" 2>&1; then row left-out "fails here with Lean's own lake too: $(tail -n 1 "$out.lean")"
 	else row differs "exit $status: $(grep -v '^$' "$out" | tail -n 3)"; fi
 }
 # files of several folders have the same name, and runners work side by side

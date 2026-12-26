@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# test/backend/command.sh: what wean's lean answers to wrong switches and files, against what Lean's own answers.
+# test/backend/command.sh [--wide]: what wean's lean answers to wrong switches and files, against what Lean's own answers.
 # A line for each command line that is not alike, with the difference. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
-TREE=$(cd "$(dirname "$0")/../.." && pwd)
-bin=$TREE/data/lean/wean/bin
-shipped=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$(dirname "$0")/../../wean/lean-toolchain")/bin
+. "$(dirname "$0")/programs.sh"
 COMMANDS=(-z --foo --version=3 --threads -j -vz --s --load-dynlib nofile.lean -c --stats=2 -o "a.lean b.lean")
 # help names these only where there is more than one thread
 OF_THREADS='^ +(-j, --threads|-s, --tstack|--server|--worker)'

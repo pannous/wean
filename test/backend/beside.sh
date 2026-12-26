@@ -1,9 +1,7 @@
 # test/backend/beside.sh, for the tests that build a package of this folder by wean and by Lean and compare what the two say (source it):
-#   package=<folder>; . "$(dirname "$0")/beside.sh"
-TREE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-bin=$TREE/data/lean/wean/bin
-shipped=$HOME/.elan/toolchains/leanprover--lean4---v$(sed 's/.*:v//' "$TREE/wean/lean-toolchain")/bin
-made=$TREE/data/lean/programs/$package
+#   package=<folder>; . "$(dirname "$0")/beside.sh"   with --wide, as programs.sh takes it
+. "$(dirname "${BASH_SOURCE[0]}")/programs.sh"
+made=$place/programs/$package
 # where the two are built
 built=$made/wean/.lake/build
 
@@ -27,7 +25,7 @@ within() { # <who> <command>…
 # as if a file had been made by another wean: only the stamp tells them apart, the first text of the library's index behind the eight bytes
 # of its length
 makeStale() { # <file>
-  local index=$TREE/data/lean/wean/library.index stamp
+  local index=$place/wean/library.index stamp
   stamp=$(tail -c +9 "$index" | head -c "$(od -An -tu8 -N8 "$index" | tr -d ' ')")
   LC_ALL=C perl -pi -e "s/$stamp/'9' x length(\$&)/ge" "$1"
 }
