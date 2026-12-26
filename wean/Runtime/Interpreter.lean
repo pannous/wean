@@ -55,7 +55,8 @@ def compiledPlace (env : Environment) (name : Name) : BaseIO Address := do
   let name := if Compiler.LCNF.isBoxedName name then name.getPrefix else name
   let functions ← compiledFunctions
   let module? := env.getModuleIdxFor? name
-  if let some module := module?.bind (env.header.moduleNames[·]?) then
+  -- `moduleNames` would make the names of all modules anew
+  if let some { module, .. } := module?.bind (env.header.modules[·]?) then
     if let some place ← findIn functions (keyIn module name) then return place
   let isOfPackage := (module?.elim env.getModulePackage? env.getModulePackageByIdx?).isSome
   if isOfPackage then return noPlace
@@ -218,7 +219,7 @@ initialize
 /-- The declaration that others know by a name of C. -/
 def exporter? (env : Environment) (symbol : String) : Option Name :=
   let named := fun (given : Name × Name) => given.2.toString == symbol
-  let imported := (List.range env.header.moduleNames.size).findSome? fun index =>
+  let imported := (List.range env.header.modules.size).findSome? fun index =>
     (exportAttr.ext.getModuleEntries env index).find? named
   (imported <|> (exportAttr.ext.getState env).2.toList.find? named).map (·.1)
 

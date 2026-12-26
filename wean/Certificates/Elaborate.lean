@@ -337,7 +337,7 @@ def importedReserved : IO (List Name) := do
   let some env := ← lastEnvironment.get | return []
   return (env.constants.map₁.fold (init := ({} : NameSet)) fun found name _ =>
     match isReserved name, env.getModuleIdxFor? name with
-    | true, some place => found.insert env.header.moduleNames[place]!
+    | true, some place => found.insert env.header.modules[place]!.module
     | _, _ => found).toList
 
 end Certificates

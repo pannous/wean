@@ -117,13 +117,13 @@ def lastingBytesOf (x : Address) : BaseIO Address := do
 
 /-! ## Regions -/
 
-/-- The region's fields after its file and its root, all of a word: the bytes it takes here, what its file is, and how far
-its root is from its start. -/
+/-- The region's fields after its file and its root, each a `USize` and so two words: the bytes it takes here, what its file is,
+and how far its root is from its start. -/
 @[inline] def regionSizeField : Address := 2
-@[inline] def regionFileField : Address := 3
-@[inline] def regionRootField : Address := 4
+@[inline] def regionFileField : Address := 4
+@[inline] def regionRootField : Address := 6
 /-- One byte. -/
-@[inline] def regionMappedField : Address := 5
+@[inline] def regionMappedField : Address := 8
 
 /-- The base and the form of a region's file in a word. -/
 @[inline] def fileWord (base : UInt64) (form : Form) : Address :=

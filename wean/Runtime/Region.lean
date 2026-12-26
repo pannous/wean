@@ -207,12 +207,12 @@ def markIn (place : Address) : BaseIO String := do
 
 /-- A region with its root. -/
 def newRegion (path : String) (start size file root : Address) : BaseIO (NonScalar × NonScalar) := do
-  let region ← newConstructor 0 2 (word 3 + 1)
+  let region ← newConstructor 0 2 (3 * usizeBytes.toUInt32 + 1)
   store (fieldPlace region 0) (addressOf path)
   store (fieldPlace region 1) (start + root)
-  store (fieldPlace region regionSizeField) size
-  store (fieldPlace region regionFileField) file
-  store (fieldPlace region regionRootField) root
+  store64 (fieldPlace region regionSizeField) size.toUInt64
+  store64 (fieldPlace region regionFileField) file.toUInt64
+  store64 (fieldPlace region regionRootField) root.toUInt64
   store8 (fieldPlace region regionMappedField) 0
   return (← valueNow (start + root), ← valueNow region)
 

@@ -237,7 +237,7 @@ def heldPart? (rows : Library → Rows) (part : Part) : Emitter (Option Nat) := 
   return (rows library).find? (mixHash kind key)
 
 def initializerName (env : Environment) (module : Nat) (phases : IRPhases) : String :=
-  mkModuleInitializationFunctionName env.header.moduleNames[module]! (env.getModulePackageByIdx? module) phases
+  mkModuleInitializationFunctionName env.header.modules[module]!.module (env.getModulePackageByIdx? module) phases
 
 /-- What a plugin shows of itself for others, with the module it is of. What is of use to one function alone each has itself. -/
 def shownAs? (names : Names) : Part → Option (Nat × String)

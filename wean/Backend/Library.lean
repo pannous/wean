@@ -87,14 +87,14 @@ def fingerprint (declarations : Array IR.Decl) : UInt64 :=
 def fingerprintOf (env : Environment) (module : Nat) : UInt64 := fingerprint (IR.declMapExt.getModuleIREntries env module)
 
 /-- What a plugin that has a module shows it as, for those that are made with it: another state of the module is another name. -/
-def markOf (env : Environment) (module : Nat) : String := Note.markOf env.header.moduleNames[module]! (fingerprintOf env module)
+def markOf (env : Environment) (module : Nat) : String := Note.markOf env.header.modules[module]!.module (fingerprintOf env module)
 
 /-- By which the index knows a name: a program may have another function of that name in a module of its own. -/
 def Names.key? (names : Names) (name : Name) : Option (Nat × UInt64) := do
   let (module, written) ← match names.origins[name]? with
     | some origin => some origin
     | none => (names.env.getModuleIdxFor? name).map fun module => (module, name)
-  let holder ← names.env.header.moduleNames[module]?
+  let { module := holder, .. } ← names.env.header.modules[module]?
   return (module, Layout.keyIn holder written)
 
 namespace Library

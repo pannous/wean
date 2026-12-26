@@ -128,7 +128,7 @@ def Names.declaration? (names : Names) (name : Name) : Option Decl :=
 def Names.checked (names : Names) : IO Names := do
   for (name, owners) in names.owners do
     let packages := owners.map fun owner =>
-      if ownRoot.isPrefixOf names.env.header.moduleNames[owner]! then some ownRoot.toString else names.env.getModulePackageByIdx? owner
+      if ownRoot.isPrefixOf names.env.header.modules[owner]!.module then some ownRoot.toString else names.env.getModulePackageByIdx? owner
     for package in packages, place in 0...packages.size do
       if (packages.extract 0 place).contains package then
         throw <| IO.userError s!"duplicate symbol: {name.mangle (mkPackageSymbolPrefix package)}"
