@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test/backend/certificates.sh: what wean's lean answers with certificates and without (notes/certificates-in-lean.md).
-#   certificates.sh [--wide] [<case>…]   A line for each case that is not as it should be, with what was said. Exit: 0 all right, 1 otherwise.
+#   certificates.sh [--narrow] [<case>…]   A line for each case that is not as it should be, with what was said. Exit: 0 all right, 1 otherwise.
 set -uo pipefail
 . "$(dirname "$0")/programs.sh"
 wean=$bin/wean

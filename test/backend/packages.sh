@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test/backend/packages.sh: packages that others wrote for Lean (test/backend/packages.txt), built by wean's lake and by Lean's.
-#   packages.sh [--wide] [--results <rows>] [--programs <folder>] [<package>…]   without names: all of them
+#   packages.sh [--narrow] [--results <rows>] [--programs <folder>] [<package>…]   without names: all of them
 #   packages.sh --list   only names them
 # A row for each module: its files are to be those that Lean makes, and what it says, tests included, is to be what Lean says; and
 # one for each command that packages.txt runs. Each package stands twice in data/packages, once for wean of a width and once for Lean; what is
@@ -22,7 +22,7 @@ PROGRESS='^[^ ]* \[[0-9]*/[0-9]*\] \|^Build completed'
 SIGNALLED=128
 # who builds, each in a folder of that name, which are all of one length (same_build.py); Lean's is the same for wean of either width
 own=wean
-[ ${#WIDE[@]} -eq 0 ] || own=wide
+[ ${#NARROW[@]} -eq 0 ] || own=thin
 SIDES=(lean $own)
 programs=$place/wean rows=$ground/rows-$own.tsv
 

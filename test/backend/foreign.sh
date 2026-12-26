@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/backend/foreign.sh [--wide]: a package with C of its own (test/backend/foreign), built and run by wean and by Lean.
+# test/backend/foreign.sh [--narrow]: a package with C of its own (test/backend/foreign), built and run by wean and by Lean.
 # So are programs that import Lean.
 # Functions on numbers must give what they give Lean, compiled and interpreted; what wean refuses must be named by the call.
 # A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.

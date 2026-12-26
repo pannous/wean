@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# run.sh [--wide] [<Lean's lean>]: certificates, by what they answer. Fingerprints are to be those of vectors.tsv, by wean and by Lean alike; the
+# run.sh [--narrow] [<Lean's lean>]: certificates, by what they answer. Fingerprints are to be those of vectors.tsv, by wean and by Lean alike; the
 # program is to certify what the kernel accepts, to refuse what it does not, and to find a statement under another name.
-# With --wide the program and wean have addresses of 64 bits. A line for each check; exit 0 if all hold.
+# With --narrow the program and wean have addresses of 32 bits. A line for each check; exit 0 if all hold.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) sources=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/../../../test/backend/programs.sh"

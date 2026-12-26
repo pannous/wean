@@ -1,5 +1,5 @@
 # test/backend/beside.sh, for the tests that build a package of this folder by wean and by Lean and compare what the two say (source it):
-#   package=<folder>; . "$(dirname "$0")/beside.sh"   with --wide, as programs.sh takes it
+#   package=<folder>; . "$(dirname "$0")/beside.sh"   with --narrow, as programs.sh takes it
 . "$(dirname "${BASH_SOURCE[0]}")/programs.sh"
 made=$place/programs/$package
 # where the two are built

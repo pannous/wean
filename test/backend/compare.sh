@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test/backend/compare.sh: Lean's own tests, run as WebAssembly by wean, against the output they expect.
-#   compare.sh [--wide] [--every <n>] [--results <rows>] [<file.lean>|<folder>…]   without files: lean/tests/compile and compile_bench;
-#                                        with --wide by programs and a wean whose addresses have 64 bits
+#   compare.sh [--narrow] [--wide] [--every <n>] [--results <rows>] [<file.lean>|<folder>…]   without files: lean/tests/compile and
+#                                        compile_bench; with --narrow by a wean whose addresses have 32 bits; with --wide the programs
+#                                        that it makes ask for 64
 #   compare.sh lean/tests/pkg lean/tests/lake/{tests,examples}   each folder with a script of its own, by wean's lake
 #   compare.sh lean/tests/{docparse,misc,server} lean/doc/examples   each file by the script of its folder
 #   compare.sh --list <file.lean>|<folder>…   only names the tests
@@ -12,6 +13,8 @@
 # A line for each program that is not alike, by its cause, then the counts. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/programs.sh"
+WIDE=()
+[ "${1:-}" != --wide ] || { WIDE=(--wide); shift; }
 SECONDS_EACH=${SECONDS_EACH:-20}
 # the Mac is shared: one at a time there, a machine of the cloud is all ours
 case $(uname) in Darwin) RUNNERS=${RUNNERS:-1} ;; *) RUNNERS=${RUNNERS:-$(nproc)} ;; esac
@@ -121,7 +124,7 @@ one() { # <file.lean>: its row: result, file, detail
 	cd "$(dirname "$file")" || return
 	# shellcheck disable=SC1090
 	[ -f "$file.init.sh" ] && source "$file.init.sh" 2>/dev/null
-	local start=(bash "$TREE/scripts/wasm.sh" start "${WIDE[@]}" --name "$name" "$file" "${TEST_ARGS[@]}")
+	local start=(bash "$TREE/scripts/wasm.sh" start "${NARROW[@]}" --name "$name" "$file" "${TEST_ARGS[@]}")
 	[ ! -f "$file.before.sh" ] || bash -- "$file.before.sh" >/dev/null 2>&1
 	if isRead "$file"; then
 		start=("$reader" "${READING[@]}" "${TEST_LEAN_ARGS[@]}" "$(basename "$file")")
@@ -129,7 +132,7 @@ one() { # <file.lean>: its row: result, file, detail
 	elif isServed "$file"; then
 		start=("$reader" "${SERVING[@]}" "$(basename "$file")")
 	else
-		timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "${WIDE[@]}" --name "$name" "$file" >"$out" 2>&1 || status=$?
+		timeout "$MAKING_SECONDS" bash "$TREE/scripts/wasm.sh" make "${NARROW[@]}" "${WIDE[@]}" --name "$name" "$file" >"$out" 2>&1 || status=$?
 		# 124: it took too long, 137: the system had no memory left
 		[ "$status" = 0 ] || { row not-made "exit $status of $MAKING_SECONDS s at most: $(head -n 3 "$out")"; return; }
 	fi
@@ -182,11 +185,11 @@ if grep -q "/elab[^/]*/[^/]*\$\|/server_interactive/\|^$LIBRARY/" <<<"$files" &&
 	echo "compare.sh: there is no $reader: scripts/wasm.sh wean makes it" >&2
 	exit 2
 fi
-bash "$TREE/scripts/wasm.sh" build "${WIDE[@]}" || exit 1
+bash "$TREE/scripts/wasm.sh" build "${NARROW[@]}" "${WIDE[@]}" || exit 1
 if grep -qv '\.lean$' <<<"$files" || grep -qE "$PILES" <<<"$files"; then
 	[ -s "${reader%/*}/lake.cwasm" ] || { echo "compare.sh: there is no lake of wean: scripts/wasm.sh lake makes it" >&2; exit 2; }
 	mkdir -p "$copy"
 	(cd "$SUITE" && rsync -aR "${COPIED[@]}" "$copy/")
 fi
-xargs -P "$RUNNERS" -I{} bash "$0" "${WIDE[@]}" --one {} <<<"$files" | sort >"$rows"
+xargs -P "$RUNNERS" -I{} bash "$0" "${NARROW[@]}" "${WIDE[@]}" --one {} <<<"$files" | sort >"$rows"
 summary "$rows"

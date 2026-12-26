@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# test/backend/image.sh [--wide]: a package with an image and without one (test/backend/image, notes/package-image.md). A file on it is to
+# test/backend/image.sh [--narrow]: a package with an image and without one (test/backend/image, notes/package-image.md). A file on it is to
 # get Lean's answers in each case, and what an image cannot serve is to be said once.
 # A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.
 set -uo pipefail
 package=image
 . "$(dirname "$0")/beside.sh"
-width=${WIDE:+wide}
-image=.lake/build/lib/lean.${width:-narrow}.image
+width=${NARROW:+narrow}
+image=.lake/build/lib/lean.${width:-wide}.image
 olean=.lake/build/lib/lean
 
 here() { sed -E "s|$made/[a-z]*|HERE|g;s/[0-9]+ MB/N MB/g"; }
@@ -57,6 +57,7 @@ rm -rf "$home"; mkdir -p "$home/bin" "$home/lib"
 ln -s "$place/wean/bin/wean.cwasm" "$place/wean/library.image" "$place/wean/library.index" "$home/" && mv "$home/wean.cwasm" "$home/bin"
 sed "s|$bin|$home/bin|g" "$bin/wean" >"$home/bin/wean" && chmod +x "$home/bin/wean"
 cp -a "$place/wean/lib/lean" "$home/lib/lean"
+ln -s "$place/wean/lib/wean" "$home/lib/wean"
 rm "$home/lib/lean/Init.olean" && cp -L "$place/wean/lib/lean/Init.olean" "$home/lib/lean/Init.olean"
 library() { echo '#eval 1 + 1' | "$home/bin/wean" --stdin 2>&1 | cut -d ';' -f 1; }
 expect "a file of the library that is another now" "wean: '$home/lib/lean/Init.olean' is no longer the file that '$home/library.image' was made of"$'\n'2 "$(library)"

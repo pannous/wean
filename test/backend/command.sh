@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/backend/command.sh [--wide]: what wean's lean answers to wrong switches and files, against what Lean's own answers.
+# test/backend/command.sh [--narrow]: what wean's lean answers to wrong switches and files, against what Lean's own answers.
 # A line for each command line that is not alike, with the difference. Exit: 0 all alike, 1 otherwise.
 set -uo pipefail
 . "$(dirname "$0")/programs.sh"

@@ -40,7 +40,7 @@ for folder in "${CLOSED[@]}"; do
 done
 
 mkdir -p "$work/hello"
-cp -R "$tests"/{foreign,plugin,image} "$work"
+cp -R "$tests"/{foreign,plugin,image,widths} "$work"
 cd "$work/hello" || exit 1
 cat >lakefile.toml <<'TOML'
 name = "hello"
@@ -87,4 +87,12 @@ trial "(42, -1237940039285380274899124224)" lake env lean Read.lean
 trial "3 modules" lake env lean --write-image=Upper
 trial "(42, -1237940039285380274899124224)" lake env lean Read.lean
 trial "" sh -c '! lake env lean Read.lean 2>&1 | grep wean:'
+# how wide the addresses of programs are: on Lean as those of lean, else 32 bits, or 64 if the package asks
+cd "$work/widths" || exit 1
+own=$(inside lean --version | grep -o 'wasm[0-9]*')
+trial "" lake build
+trial "$own-" lake lean Addresses.lean
+trial "$own" ./.lake/build/bin/onLean addresses
+trial "wasm32" ./.lake/build/bin/plain addresses
+trial "wasm64" ./.lake/build/bin/plainAsks addresses
 exit $failed

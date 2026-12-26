@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test/backend/plugin.sh [--wide]: modules that a running lean loads compiled (test/backend/plugin), built and used by wean and by Lean: what they
+# test/backend/plugin.sh [--narrow]: modules that a running lean loads compiled (test/backend/plugin), built and used by wean and by Lean: what they
 # compute, which initializers run and in what order, by a plain import, by --plugin and by --load-dynlib.
 # A package's modules may be named as wean's own, but for those below `wean`.
 # A line for each part that is not as it should be. Exit: 0 all right, 1 otherwise.
