@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -514,6 +515,14 @@ static void make_engine(void) {
 	if (!engine) stop("wasmtime refuses the host's configuration", "");
 }
 
+// Objects lie all over the memory, so with pages of 4 KB the processor spends much of its time to look up where a page is. The system
+// gives large ones where it is asked to; one that has none, or gives them unasked, may refuse, and all goes on as before.
+static void ask_for_large_pages(void) {
+#ifdef MADV_HUGEPAGE
+	madvise(wasmtime_sharedmemory_data(memory), MOST_MEMORY, MADV_HUGEPAGE);
+#endif
+}
+
 // Gives the linker the functions and the memory that a module imports; whether it needs a library besides.
 static bool provide(const Layer* layer) {
 	bool needs_more = false;
@@ -525,6 +534,7 @@ static bool provide(const Layer* layer) {
 		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &known)) continue;
 		if (wasm_externtype_kind(type) == WASM_EXTERN_MEMORY) {
 			check(wasmtime_sharedmemory_new(engine, wasm_externtype_as_memorytype_const(type), &memory), "the memory");
+			ask_for_large_pages();
 			wasmtime_extern_t item = {.kind = WASMTIME_EXTERN_SHAREDMEMORY, .of.sharedmemory = memory};
 			check(wasmtime_linker_define(linker, context, from->data, from->size, name->data, name->size, &item), "the memory");
 			continue;
