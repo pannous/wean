@@ -202,12 +202,18 @@ byBackendBefore() {
 	LEAN_PATH=$names:$LEAN_PATH "$seed/bin/backend" wean.Backend.Main "$seed/new.wasm"
 }
 build() {
+	local wanted=$width
+	# the programs of the seed are narrow, whatever they are to make
+	useWidth narrow
 	mkdir -p "$made"
 	haveSeed
 	bash "$tree/scripts/runtime.sh"
-	[ "$width" = narrow ] || bash "$tree/scripts/runtime.sh" "${widthOptions[@]}"
 	local sources; sources=$(sourcesOf backend)
 	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself && seedWith "$seed/new.wasm" backend "$sources" || exit 1; }
+	[ "$wanted" != narrow ] || return 0
+	useWidth "$wanted"
+	mkdir -p "$made"
+	bash "$tree/scripts/runtime.sh" "${widthOptions[@]}"
 }
 private() { # what is private anywhere, and the address of who builds, if git knows one
 	local address; address=$(git -C "$tree" config user.email || true)
@@ -393,7 +399,7 @@ isLoaded() { # <path in lib>
 makeLoadedLake() {
 	local backendOptions=() base=
 	onLibrary
-	packPlugin Lake "$home/lib/lean/libLake_shared.$SHARED"
+	packPlugin Lake "$home/lib/lean/libLake_shared.$SHARED" "$(ofWidth)"
 }
 wean() {
 	mkdir -p "$home/bin" "$tools/source"
@@ -566,11 +572,11 @@ onModules() { # <program>
 }
 rootOf() { fieldOf module 2 | head -n 1; }
 # what programs load while they run: what is told of its modules, and their code behind it
-packPlugin() { # <module> <library> [<rows>]
+packPlugin() { # <module> <library> <rows>
 	local size
 	backendOptions+=(--plugin)
 	size=$(translate "$1" "$2") || return 1
-	{ echo "$NOTE"; [ $# -lt 3 ] || echo "$3"; printf 'compiled\t%s\n' "$size"; cat "$2.cwasm"; } >"$2.packed"
+	{ echo "$NOTE"; [ -z "$3" ] || echo "$3"; printf 'compiled\t%s\n' "$size"; cat "$2.cwasm"; } >"$2.packed"
 	mv "$2.packed" "$2"
 	rm -f "$2".{notes,wasm,cwasm,missing}
 }

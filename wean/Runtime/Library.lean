@@ -76,6 +76,8 @@ partial def bringsOfLean (module : Name) : IO Bool := do
 partial def takeLibrary (path : System.FilePath) (library : Note.Library) : IO Unit := do
   let some code := library.code | return
   let path ← IO.FS.realPath path
+  unless library.width == toString width do
+    throw (.userError s!"error loading library, {path}: its code has {library.width} addresses, and this program {width} ones")
   let (there, new) ← library.modules.partitionM (hasModule ·.initializer)
   if new.isEmpty then return
   if let module :: _ := there then
