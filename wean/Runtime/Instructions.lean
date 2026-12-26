@@ -1,3 +1,5 @@
+import wean.Runtime.Width
+
 /-!
 WebAssembly's instructions as declarations. `instruction name : A B → C := "words"` is the function that the words
 compute (`Backend/Pattern.lean`), exported as `name`.

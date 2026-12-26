@@ -14,6 +14,13 @@ def ValueType.code : ValueType → UInt8
   | .f32 => 0x7d
   | .f64 => 0x7c
 
+/-- As the text format has it. -/
+def ValueType.name : ValueType → String
+  | .i32 => "i32"
+  | .i64 => "i64"
+  | .f32 => "f32"
+  | .f64 => "f64"
+
 structure FunctionType where
   params : Array ValueType
   results : Array ValueType
@@ -31,8 +38,8 @@ inductive Instruction where
   | constI64 (value : UInt64)
   | constF32 (bits : UInt32)
   | constF64 (bits : UInt64)
-  /-- A number that the module is given when it is loaded (`Module.given`), so much further on. -/
-  | past (given offset : Nat)
+  /-- A number of this type that the module is given when it is loaded (`Module.given`), so much further on. -/
+  | past (type : ValueType) (given offset : Nat)
   | localGet (index : Nat)
   | localSet (index : Nat)
   | localTee (index : Nat)
@@ -48,11 +55,26 @@ inductive Instruction where
   | jumpTable (labels : Array Nat) (otherwise : Nat)
   deriving Inhabited
 
+abbrev Code := Array Instruction
+
+/-- A whole number as a constant of a type. -/
+def ValueType.number (type : ValueType) (value : Nat) : Instruction :=
+  match type with
+  | .i32 => .constI32 value.toUInt32
+  | .i64 => .constI64 value.toUInt64
+  | .f32 => .constF32 (Float32.ofNat value).toBits
+  | .f64 => .constF64 (Float.ofNat value).toBits
+
 /-- What another module has under a name. -/
 structure Symbol where
   module : String
   name : String
   deriving BEq, Hashable, Inhabited
+
+/-- A number that another module, or the host, knows. -/
+structure Given extends Symbol where
+  type : ValueType
+  deriving Inhabited
 
 structure Import where
   module : String
@@ -101,10 +123,11 @@ instances of the module, so the data are passive: `Instruction.copyData` brings 
 structure Module where
   types : Array FunctionType := #[]
   imports : Array Import := #[]
-  /-- Numbers of 32 bits that other modules, or the host, know. -/
-  given : Array Symbol := #[]
-  /-- Numbers of its own behind them, each so much after a given one. -/
-  numbers : Array (Nat × Nat) := #[]
+  /-- What the memory's addresses are. -/
+  addresses : ValueType := .i32
+  given : Array Given := #[]
+  /-- Numbers of its own behind them, each of this type and so much after a given one. -/
+  numbers : Array (ValueType × Nat × Nat) := #[]
   functions : Functions := {}
   elements : Array Nat := #[]
   table : Option TableImport := none
@@ -185,7 +208,7 @@ partial def instruction : Instruction → Writer Unit
   | .constI64 value => do byte 0x42; signed value.toInt64.toInt
   | .constF32 bits => do byte 0x43; littleEndian 4 bits.toNat
   | .constF64 bits => do byte 0x44; littleEndian 8 bits.toNat
-  | .past given offset => do byte 0x23; unsigned given; byte 0x41; signed offset.toUInt32.toInt32.toInt; byte 0x6a
+  | .past type given offset => do byte 0x23; unsigned given; instruction (type.number offset); byte (if type == .i64 then 0x7c else 0x6a)
   | .localGet index => do byte 0x20; unsigned index
   | .localSet index => do byte 0x21; unsigned index
   | .localTee index => do byte 0x22; unsigned index
@@ -235,10 +258,12 @@ def writeSection (kind : Section) (content : Writer Unit) : Writer Unit := do
   sized content
 
 def memoryImport : String × String := ("env", "memory")
-/-- As many pages as 32 bits can name. -/
-def mostPages : Nat := 0x10000
+/-- As many pages as 32 bits can name; with wider addresses as many as the runtime can link by the 31 bits that a count leaves
+(`Runtime/Memory.lean`), 16 GB. -/
+def mostPages (addresses : ValueType) : Nat := if addresses == .i64 then 0x40000 else 0x10000
 /-- A memory that instances share has both bounds. -/
-def sharedMemory (pages : Nat) : Writer Unit := do byte 3; unsigned pages; unsigned mostPages
+def sharedMemory (addresses : ValueType) (pages : Nat) : Writer Unit := do
+  byte (if addresses == .i64 then 7 else 3); unsigned pages; unsigned (mostPages addresses)
 
 /-- A limit with a lower bound only. -/
 def atLeast (size : Nat) : Writer Unit := do byte 0; unsigned size
@@ -246,7 +271,7 @@ def atLeast (size : Nat) : Writer Unit := do byte 0; unsigned size
 def functionReference : UInt8 := 0x70
 
 /-- The type of a number that stays as it is. -/
-def constantNumber : Writer Unit := do byte ValueType.i32.code; byte 0
+def constantNumber (type : ValueType) : Writer Unit := do byte type.code; byte 0
 
 def Module.write (module : Module) : Writer Unit := do
   raw "\x00asm".toUTF8
@@ -255,15 +280,15 @@ def Module.write (module : Module) : Writer Unit := do
   writeSection .import do
     unsigned (module.imports.size + module.given.size + module.table.toArray.size + 1)
     for entry in module.imports do text entry.module; text entry.name; byte ExportKind.function.code; unsigned entry.type
-    for { module, name } in module.given do text module; text name; byte ExportKind.number.code; constantNumber
-    text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.pages
+    for { module, name, type } in module.given do text module; text name; byte ExportKind.number.code; constantNumber type
+    text memoryImport.1; text memoryImport.2; byte ExportKind.memory.code; sharedMemory module.addresses module.pages
     if let some { module, name, size } := module.table then
       text module; text name; byte ExportKind.table.code; byte functionReference; atLeast size
   writeSection .function <| vector module.functions.types unsigned
   if module.table.isNone then
     writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
   unless module.numbers.isEmpty do
-    writeSection .global <| vector module.numbers fun (given, offset) => do constantNumber; instructions #[.past given offset]
+    writeSection .global <| vector module.numbers fun (type, given, offset) => do constantNumber type; instructions #[.past type given offset]
   writeSection .export <| vector module.exports fun entry => do
     text entry.name; byte entry.kind.code; unsigned entry.index
   if let some start := module.start then writeSection .start <| unsigned start

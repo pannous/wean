@@ -177,11 +177,6 @@ def releaseValue (x : Address) : BaseIO Unit := do
 
 Where the counted fields of an object lie: from `fieldsStart` on, `fieldCount` words. -/
 
-/-- Arrays: how many values are there, for how many there is room, and the values. -/
-@[inline] def arraySizeAt : Nat := 8
-@[inline] def arrayCapacityAt : Nat := 12
-@[inline] def arrayValuesAt : Nat := 16
-
 def fieldsStart (tag : Address) : Address :=
   if isTag tag .closure then closureValuesAt.toUInt32
   else if isTag tag .array then arrayValuesAt.toUInt32
