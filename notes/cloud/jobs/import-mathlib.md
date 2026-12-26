@@ -1,0 +1,15 @@
+# Job import-mathlib  
+
+Do the setup of notes/cloud/compare.md (toolchain, seed, wasmtime, `wasm.sh wean`, `wasm.sh lake`, Mathlib with its built files by the way test/certificates/library.sh fetches them, without its certifying step), at commit 4c2f3f3fe of origin/main. Read notes/cloud/results/bare-mathlib.md and notes/certificates-bare.md completely first: this run goes on from there. Check no certificates anew and write no thin copy.  
+
+1. Tests of the new commit: probes/certificates/test/run.sh, test/backend/compare.sh test/backend/elab, test/backend/foreign.sh, test/backend/plugin.sh, test/wap/test_hello.sh: exit status of each and every line that is not right, literally.  
+
+2. A plain file with `import Mathlib` in wean must now end with `INTERNAL PANIC: out of memory` and exit status 1 instead of a backtrace: say what it says.  
+
+3. A package of its own that requires Mathlib by path, whose one module begins with `module` and says `import Mathlib`, with one short theorem that uses it: does wean's own `lake build` (data/lean/wean/bin/lake, with wean's lean) build it within 4 GB, taking Mathlib's built files as they are and without building Mathlib anew? Seconds, peak memory of the largest process, exit status, literal messages; the same with Lean's lake. Stop it at once if it begins to build Mathlib, and say why it did.  
+
+4. The main question: `import Mathlib` in a `module` file with `--setup` naming the public parts takes wean about 76 s and Lean 2.2 s, though reading ends after about 13 s. Find where the time goes: a sampling profile of wean's process (perf with the names of the functions of the wasm program, by wasmtime's perf map or jitdump support if the host can be told to; otherwise samples of the stack with gdb, or timestamps by `set_option profiler true` and Lean's own trace options), the 30 functions with most time of their own and the 30 with most time in all, with who calls them, and the phases with their seconds. Read the source of the first few and say what makes them slow against Lean (a copied array that should have had one owner, a hash with many collisions, allocation, page faults, or other), with evidence for each claim, and what is only a guess marked as one. If the cause is a small fault in wean/ or host/, propose the change as a patch in the report and measure with it, but do not commit it to main.  
+
+5. Of the memory of a plain `import Mathlib`: over the first 1000 modules of Mathlib, say how many bytes wean's heap holds after reading by kind (names, strings, expressions, levels, proofs of theorems, bodies of definitions, entries of extensions), and how many bytes would be saved if equal names, strings and expressions of different modules were held once; a script that reads the .olean files is enough, say how it counts.  
+
+Write it all to notes/cloud/results/import-mathlib.md, tables first, then what did not work as written, and push it on the branch results/import-mathlib. No records branch. Report faults with the smallest example.  
