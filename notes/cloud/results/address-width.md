@@ -11,10 +11,10 @@ Job `notes/cloud/jobs/address-width.md`, begun at 28f418c0bc3dbb09670c32bf30e0f4
 | setup: zstd 0.1, toolchain 0.3, seed 0.4, Lean 0.2, its source 1.1, wasmtime, `wasm.sh wean` 16.5, `lake` 0.3 | as the note says | 19 | 30 GB (9 before) |  
 | `wean --wide` 13.8, `lake --wide` 0.6 | second try, see below | 14 | 34 GB |  
 | Mathlib with its built files, beside the build | | 2 | 7.4 of these |  
-| 1. the tests in both widths, two rows of runners beside each other | alike | 95 | 34 GB |  
+| 1. the tests in both widths, two rows of runners beside each other | alike | 79, from 6:14 to 7:33 | 34 GB |  
 | 2. a trial with what was there | worth it | 4 | 8 GB, removed again |  
-| 2. the image: note, maker, reader, tests | built, right in both widths | 100, much of it beside step 1 | 57 GB with a second tree and Mathlib's image |  
-| the tests again with the new programs | alike | 25 | |  
+| 2. the image: note, maker, reader, tests | built, right in both widths | 109, from 5:58 to 7:47, most of it beside the setup and step 1 | 49 GB with a second tree and Mathlib's image |  
+| the tests again with the new programs | alike | 21 | 49 GB |  
 
 ## 1. The tests that decide  
 
