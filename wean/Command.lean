@@ -1,11 +1,12 @@
 import Lean
 import wean.Runtime.Note
+import wean.ImageMaker
 import Certificates.Elaborate
 
 /-!
 The command `wean`, which takes what `lean` takes (`lean/src/util/shell.cpp`) and runs Lean's own shell on wean's kernel
 and runtime. Where the shell would write C stands wean's note (`Runtime/Note.lean`). With certificates, which only a switch
-of wean's own gives, theorems are taken from them (notes/certificates-in-lean.md).
+of wean's own gives, theorems are taken from them (notes/certificates-in-lean.md). Another switch makes the image of a package (notes/package-image.md).
 -/
 
 namespace Command
@@ -62,11 +63,11 @@ def switches : List Switch := [
 
 /-- wean's own, of which the shell never hears. They have to be written in full: what Lean takes for short still is. -/
 inductive Own where
-  | certificates | ownCertificates | benevolent | allowAxiom | writeCertificates
+  | certificates | ownCertificates | benevolent | allowAxiom | writeCertificates | writeImage
 
 def ownSwitches : List (String × Own) :=
   [("certificates", .certificates), ("own-certificates", .ownCertificates), ("benevolent", .benevolent), ("allow-axiom", .allowAxiom),
-    ("write-certificates", .writeCertificates)]
+    ("write-certificates", .writeCertificates), ("write-image", .writeImage)]
 
 def Own.takes : Own → Takes
   | .benevolent => .nothing
@@ -145,6 +146,8 @@ structure Asked where
   takesBenevolent : Bool := false
   allowed : List Lean.Name := []
   certificatesToWrite : Option String := none
+  /-- The module of which, with all that it imports, an image is made (`ImageMaker.lean`). -/
+  imageToWrite : Option Lean.Name := none
 
 def complain [ToString α] (fault : α) : BaseIO Unit := (IO.eprintln fault).catchExceptions fun _ => pure ()
 
@@ -164,6 +167,7 @@ def Asked.take (asked : Asked) : Given → EIO UInt32 Asked
   | .own .benevolent _ => return { asked with takesBenevolent := true }
   | .own .allowAxiom value => return { asked with allowed := (value.map (·.toName)).toList ++ asked.allowed }
   | .own .writeCertificates value => return { asked with certificatesToWrite := value }
+  | .own .writeImage value => return { asked with imageToWrite := value.map (·.toName) }
   | .wrong fault => do
     complain s!"lean: {fault}"
     asked.process unknown none
@@ -300,9 +304,14 @@ def tellOfImports : IO Unit := do
   unless modules.isEmpty do
     complain s!"wean: theorems from certificates, whose proofs do not compute, are in {", ".intercalate ((modules.take NAMED).map toString)}{if modules.length > NAMED then s!" and {modules.length - NAMED} more" else ""}"
 
+/-- An image is made alone, or not at all. -/
+unsafe def Asked.writeImage (asked : Asked) (module : Lean.Name) : IO Unit := do
+  unless asked.files.isEmpty && !asked.options.isRun do throw (.userError "--write-image makes an image and reads no file besides")
+  ImageMaker.ofModule module
+
 end Command
 
-def main (arguments : List String) : IO UInt32 := do
+unsafe def main (arguments : List String) : IO UInt32 := do
   Command.initSearchPath
   Certificates.install
   Command.enableInitializers
@@ -313,6 +322,9 @@ def main (arguments : List String) : IO UInt32 := do
   match read with
   | .ok asked => do
     let code ← try
+        if let some module := asked.imageToWrite then
+          asked.writeImage module
+          return 0
         asked.useCertificates
         asked.elaborate arguments
       catch error =>

@@ -427,12 +427,14 @@ wean() {
 	callsThis llvm-ar ar
 	placeLibrary
 }
+# in a package nobody can make it
+IMAGE_ANEW='scripts/wasm.sh wean, or by unpacking wean once more with the whole times of its files'
 # the library as wean's own objects, which its programs only map (wean/Runtime/Image.lean)
 makeImage() {
-	local sources; sources=$LEAN_SYSROOT/lib\ $(hashOf "$tree"/wean/{Image,Backend/Layout,Runtime/{Image,LongForm,Region}}.lean)
+	local sources; sources=$LEAN_SYSROOT/lib\ $(hashOf "$tree"/wean/{Image,ImageMaker,Backend/Layout,Runtime/{Image,LongForm,Region}}.lean)
 	[ "$(cat "$home/library.image.sources" 2>/dev/null)" = "$sources" ] && [ -f "$home/library.image" ] && return
 	make "$tree/wean/Image.lean"
-	"$made/$(nameOf Image.lean)" "$home/lib/lean" "$home/library.image"
+	"$made/$(nameOf Image.lean)" "$home/lib/lean" "$home/library.image" "$IMAGE_ANEW"
 	echo "$sources" >"$home/library.image.sources"
 }
 # beside wean, for the programs of Lean find each other by their place

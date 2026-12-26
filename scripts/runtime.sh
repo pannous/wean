@@ -52,5 +52,6 @@ for part in Timer Tcp Udp Dns Interfaces Signal System; do build wean.Runtime.Uv
 # wean's own programs
 build wean.Backend.Main
 build wean.Kernel.Main
-# what the command wean adds to Lean's elaborator
+# what the command wean adds to Lean's elaborator, and what makes images of module files
 build Certificates.Elaborate
+build wean.ImageMaker
