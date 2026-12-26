@@ -2,7 +2,7 @@
 
 Job `notes/cloud/jobs/address-width.md`, on the branch `results/address-width`, begun at 8424fbcb8cee25beaf8aacd6fc2e9926d4774bda and put on 756ab5ce5 when main went on. Lean 4.34.1, Mathlib v4.34.1 (d13f23b), Wasmtime 51.0.2, Linux x86_64, 4 processors, 15.7 GB, 2026-12-26. MB are of 2^20 bytes.  
 
-**In short**: `scripts/wasm.sh wean` makes a wide `lean` with lake and all tools, and programs that do not import Lean stay narrow. A package asks for wide with `moreLinkArgs = ["-m64"]`. One package serves both widths and is 770 MB smaller than the wide one before. All tests of the job are right in both widths, but for two lines that come from the box. A new wean takes the place of the old one whole; a build that was killed left the old one running.  
+**In short**: `scripts/wasm.sh wean` makes a wide `lean` with lake and all tools, and programs that do not import Lean stay narrow. A package asks for wide with `moreLinkArgs = ["-m64"]`. One package serves both widths and is 770 MB smaller than the wide one before. All tests of the job are right in both widths; one line is missing for an index that is on the Mac alone. A new wean takes the place of the old one whole; a build that was killed left the old one running.  
 
 ## The steps  
 
@@ -14,7 +14,7 @@ Job `notes/cloud/jobs/address-width.md`, on the branch `results/address-width`, 
 | 2. `wasm.sh wean`, lake and tools in it | wide | 4.4 | 33 GB, with Mathlib's 7.6 |  
 | 2. `wasm.sh wean --narrow` | narrow | 3.9 | 36 GB |  
 | 3. a killed build | the old wean runs | | |  
-| 4. the tests, both widths beside each other, two runners each | right | about 60 | 42 GB |  
+| 4. the tests, both widths beside each other, two runners each, and `packages.sh` | right | about 75 | 56 GB |  
 | 4. Lean's library for the package, in a tree of its own, beside the tests | 2529 jobs | about 30, a restart of the box in between | 44 GB |  
 | 4. wean on it, the package | | 12, 0.1 | 53 GB |  
 | the wean again, with the last script | both current | 5.0 | 53 GB |  
@@ -80,14 +80,14 @@ Each wean has a host of its own, `lib/wean/host`. All is made in `data/lean/wean
 | `compare.sh --every 20 lean/tests/elab lean/tests/compile` | 160 alike | 160 alike | 2.6, 2.0 |  
 | `compare.sh lean/tests/pkg lean/tests/lake/{tests,examples}` | 100 alike, 2 with-c, 6 left-out | the same | 14.9, 13.6 |  
 | `probes/certificates/test/run.sh` | 65 ✓ | 65 ✓ | 12.1, 9.9 |  
-| `packages.sh`, the packages of others | running | | |  
+| `packages.sh`, eight packages of others | 673 alike, 3 left-out | the same rows | 9.6, 6.1 with Lean's side made before |  
 
 - `certificates.sh` lacks in both the signed index, which is on the Mac alone (`signedByWean`).  
 - `elab/task_limit` counts tasks that sleep at the same time. Beside other work it said `false` in both widths, alone it is alike, twice in each.  
 - No expected answer was changed. What changed in the tests: `--narrow` in the place of `--wide`, the folders of the widths, and in `image.sh` a link more in the wean that the test puts together.  
 - `compare.sh --wide` still makes the programs of a test wide; of `lean` it says nothing.  
 
-`scripts/wasm.sh kernel`, wean's checker as a narrow program: running.  
+`scripts/wasm.sh kernel`, wean's checker, still a narrow program: `Init.Data.List.Basic` 4854 alike, 0 at `WORST`.  
 
 ## 5. Mathlib with the default `lean`  
 
