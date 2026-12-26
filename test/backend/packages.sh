@@ -88,13 +88,14 @@ one() { # <package>: its rows
 		ends+=("$status")
 	done
 	if [ "${ends[0]}" = "${ends[1]}" ]; then row alike "$package: the build"; else row differs "$package: the build" "exit ${ends[1]}, Lean's exit ${ends[0]}: $(grep -m3 '^✖\|error' "$ground/$own/$package.log")"; fi
-	# shellcheck disable=SC2046
-	python3 -B "$TREE/test/backend/same_build.py" "$ground/$own" "$ground/lean" "$package" $(variedIn "$package")
 	while read -r _ _ said; do
 		number=$((number + 1))
 		# shellcheck disable=SC2086
 		compareCommand "$package" $number $said
 	done < <(awk -v name="$package" '$1 == "run" && $2 == name' "$PACKAGES")
+	# last, for the commands make modules too, and Lean's side may have them from a run with wean of the other width
+	# shellcheck disable=SC2046
+	python3 -B "$TREE/test/backend/same_build.py" "$ground/$own" "$ground/lean" "$package" $(variedIn "$package")
 }
 
 while :; do

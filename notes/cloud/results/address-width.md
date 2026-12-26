@@ -29,12 +29,12 @@ Job `notes/cloud/jobs/address-width.md`, begun at 36bc4aba21dfe06deed44988cad7c5
 | `test/backend/plugin.sh` | 26 alike | 26 alike |  
 | `test/backend/certificates.sh` | 1 known case of 29 | the same case |  
 | `test/backend/command.sh` | 13 alike | 13 alike |  
-| `test/backend/packages.sh`, 8 packages | still running | 671 alike, 3 left out |  
+| `test/backend/packages.sh`, 8 packages | 673 alike, 3 left out | 673 alike, 3 left out |  
 | the kernel on `Init.Data.List.Basic`, 4854 declarations | 2.1 s, 250 MB | the same verdicts, 2.4 s, 324 MB |  
 
 No fault was found in what was only type checked, so nothing was to be fixed. The known lines: `foreign.sh` asks for wasmtime's words "failed deserialization", which Linux says otherwise; `signedByWean` needs an index that is on the Mac alone. The first three rows and `foreign.sh --wide` ran again after the host asked for large pages, the first three and `plugin.sh --wide` also with the last programs; the others ran once.  
 
-`--wide` is taken in one place, `test/backend/programs.sh`, which gives every script the folder of the programs, of wean and of Lean. It is the first argument. No expected answer was changed. In `packages.sh` what wide wean builds stands in `data/packages/wide`, for `same_build.py` asks for folder names of one length; Lean's side is made once for both.  
+`--wide` is taken in one place, `test/backend/programs.sh`, which gives every script the folder of the programs, of wean and of Lean. It is the first argument. No expected answer was changed. In `packages.sh` what wide wean builds stands in `data/packages/wide`, for `same_build.py` asks for folder names of one length; Lean's side is made once for both. So the modules are compared after the package's commands and no longer before: `runLinter` and `MainUnusedTransitiveImports` are made by these alone, and Lean's side had them from the wide run when narrow's had not, which said `not-made` twice. Two modules more are compared in each run. After wean was built again, the first wide run differed by two notices that a program was linked anew, as is meant; the run after it did not.  
 
 ## 2. Mathlib  
 
@@ -97,7 +97,7 @@ These wide numbers are with the constant bound, which changes them by no more th
 
 | MB | narrow | wide |  
 |---|---|---|  
-| the packed folder, `.tar.xz` | still running | still running |  
+| the packed folder, `.tar.xz` | 1046 | 1063 |  
 | the folder | 5192 | 5955 |  
 | … `bin`, the programs | 641 | 757 |  
 | … `lib/lean`, the library's files | 2561 | 2568 |  
@@ -108,7 +108,7 @@ Both were tried by `test/backend/alone.sh` where neither the tree nor elan nor a
 
 - `wasm.sh kernel --wide` makes `data/lean/wide/programs/kernel`.  
 - `package`, `archive` and `notes` take `--wide`; the folder is named `…-wide`. The backend in it is wide as well, so that it can map the only image that is there. Lean's library is built once and serves both.  
-- `publish --wide` is refused still: it was not to be tried from here.  
+- `publish --wide` is refused still: it was not to be tried from here. Packed, a release of both is 17 MB more than twice the narrow one.  
 
 ## What did not go as designed  
 
@@ -120,7 +120,7 @@ Both were tried by `test/backend/alone.sh` where neither the tree nor elan nor a
 ## Open points  
 
 - **Mathlib's 5.8 GB are read and moved in each run.** An image of a package, made once as the library's is, would only map them: what reading and moving them takes is saved, and it is memory that the system may give up. It costs as much disk again, and who makes it, and when, has to be decided.  
-- The wide package holds the library's files twice, as they are and moved in the image; packed that is most of what it is larger. Whether lean could take the files' text from the image is not looked into.  
+- Each package holds the library twice, as Lean's files and as the image. In the wide one the two are the same objects but for their pointers, so one could be made of the other where it is unpacked.  
 - `scripts/wasm.sh publish --wide`, and `.github/workflows/package.yml` with both widths.  
 - Not tried in wide: `lean/tests/lake`, the areas Std and Lean of the library, `probes/certificates/test/run.sh`, a Mac or ARM. Large pages were not tried on ARM, nor on a system that gives them to nobody.  
 - A program of more than 16 GB ends with `out of memory`.  
