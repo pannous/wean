@@ -1,0 +1,5 @@
+name = "lower"
+defaultTargets = ["Lower"]
+
+[[lean_lib]]
+name = "Lower"

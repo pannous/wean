@@ -1,0 +1,9 @@
+name = "upper"
+defaultTargets = ["Upper"]
+
+[[require]]
+name = "lower"
+path = "lower"
+
+[[lean_lib]]
+name = "Upper"
