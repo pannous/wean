@@ -541,12 +541,12 @@ takeArguments() {
 }
 # notes make an archive that is a note; what C is among them goes into one of its own beside it
 archive() { # <what to do> [--thin] <archive> <file>…
-	local arguments=() argument output objects=() rows= foreign=() asked=$1
+	local arguments=() argument output objects=() rows= foreign=() wanted=$1
 	takeArguments "${@:2}"
 	set -- "${arguments[@]}"
-	case $asked in
+	case $wanted in
 	rcs | rcsT) ;;
-	*) ar "$asked" "$@"; return ;;
+	*) ar "$wanted" "$@"; return ;;
 	esac
 	# the Mac's makes no thin ones
 	[ "$1" != --thin ] || shift
