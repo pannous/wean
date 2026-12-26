@@ -8,11 +8,11 @@ until then.
 
 namespace Runtime
 namespace C
-@[extern wasm "c.getaddrinfo"] opaque getaddrinfo (name service wanted to : Address) : BaseIO Address
+@[extern wasm "c.getaddrinfo"] opaque getaddrinfo (name service wanted to : Address) : BaseIO UInt32
 @[extern wasm "c.freeaddrinfo"] opaque freeaddrinfo (first : Wide) : BaseIO Unit
 @[extern wasm "c.getnameinfo"]
 opaque getnameinfo (address : Address) (size : Wide) (name : Address) (nameRoom : Wide) (service : Address)
-  (serviceRoom how : Wide) : BaseIO Address
+  (serviceRoom how : Wide) : BaseIO UInt32
 end C
 
 namespace Uv
@@ -35,7 +35,7 @@ def nameFaults : List NameFault := [
   ⟨3013, 0, 12, "invalid value for hints"⟩, ⟨3014, 0, 13, "resolved protocol is unknown"⟩]
 
 /-- The end of a function that gives such an error, or zero. The system's own error stands for the one of 11. -/
-def answered (result : Address) : IO Unit := do
+def answered (result : UInt32) : IO Unit := do
   let code := result.toInt32.toInt
   if code == 0 then return
   let isIt ← match ← system with
@@ -63,7 +63,7 @@ def ipOf : SocketAddress → IPAddr
 partial def addressesFrom (info : Wide) (known : Array IPAddr) : IO (Array IPAddr) := do
   if info == 0 then return known
   let size ← numberAt (info + infoSizeAt.toUInt64) 4
-  let address ← bytesOfC (← pointerAt (info + (← infoAddressAt).toUInt64)) size.toUInt32
+  let address ← bytesOfC (← pointerAt (info + (← infoAddressAt).toUInt64)) size.toAddress
   let known := match addressFrom? (← netNumbers) address with
     | some address => known.push (ipOf address)
     | none => known

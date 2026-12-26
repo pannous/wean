@@ -4,7 +4,7 @@ import wean.Runtime.Uv.Net
 
 namespace Runtime
 namespace C
-@[extern wasm "c.getifaddrs"] opaque getifaddrs (to : Address) : BaseIO Address
+@[extern wasm "c.getifaddrs"] opaque getifaddrs (to : Address) : BaseIO UInt32
 @[extern wasm "c.freeifaddrs"] opaque freeifaddrs (first : Wide) : BaseIO Unit
 end C
 

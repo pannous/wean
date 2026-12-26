@@ -12,21 +12,28 @@ open Backend.Layout
 
 /-- Constructors, arrays, texts and big numbers are made one; what runs or changes stays what it is. -/
 @[inline] def isShareable (tag : Address) : Bool :=
-  tag < Tag.closure.code.toUInt32 || isTag tag .array || isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber
+  tag < Tag.closure.code.toAddress || isTag tag .array || isTag tag .scalarArray || isTag tag .string || isTag tag .bigNumber
 
-/-- What an object says beside its tag and its kind's byte: where that begins, and its bytes. -/
+/-- What an object says in its header beside its tag: its kind's byte, or for a number whose sign stands elsewhere whether it is
+negative. -/
+@[inline] def besideTag : Address → Address → BaseIO Address :=
+  by_width (fun x _ => otherOf x) (fun x tag => do
+    if !isTag tag .bigNumber then return ← otherOf x
+    return if isBelowZero (← load32 (x.past limbCountAt)) then 1 else 0)
+
+/-- What an object says beside that: where it begins, and its bytes. -/
 def bodyOf (x tag : Address) : BaseIO (Address × Address) := do
   if isTag tag .array then return (arrayValues x, word (← arraySize x))
   if isTag tag .scalarArray then return (arrayValues x, (← arraySize x) * (← otherOf x))
   if isTag tag .string then return (textBytes x, ← textSize x)
-  if isTag tag .bigNumber then return (x.past limbsAt, word (← load (x.past limbCountAt)))
-  return (x.past fieldsAt, (← saidBytes x) - fieldsAt.toUInt32)
+  if isTag tag .bigNumber then return (limbsOf x, limbRow (← limbCount x))
+  return (x.past fieldsAt, (← saidBytes x) - fieldsAt.toAddress)
 
 @[export lean_sharecommon_eq]
 def sameObject (a b : Address) : BaseIO Bool := do
   if a == b then return true
   let tag ← tagOf a
-  if tag != (← tagOf b) || (← otherOf a) != (← otherOf b) then return false
+  if tag != (← tagOf b) || (← besideTag a tag) != (← besideTag b tag) then return false
   let ((start, size), (start', size')) := (← bodyOf a tag, ← bodyOf b tag)
   if size != size' then return false
   return (← compareBytes start start' size) == 1
@@ -35,12 +42,12 @@ def sameObject (a b : Address) : BaseIO Bool := do
 def objectHash (x : Address) : BaseIO UInt64 := do
   let tag ← tagOf x
   let (start, size) ← bodyOf x tag
-  hashBytes start size (tag <<< 8 ||| (← otherOf x)).toUInt64
+  hashBytes start size (tag <<< 8 ||| (← besideTag x tag)).toUInt64
 
 /-! ## Building anew -/
 
 /-- What is built from other objects; the rest are bytes and stay the object they are, if they are the first. -/
-@[inline] def hasParts (tag : Address) : Bool := tag < Tag.closure.code.toUInt32 || isTag tag .array
+@[inline] def hasParts (tag : Address) : Bool := tag < Tag.closure.code.toAddress || isTag tag .array
 
 /-- A new object like `x`, whose fields are still to be written. -/
 def emptied (x tag : Address) : BaseIO Address := do
@@ -51,7 +58,7 @@ def emptied (x tag : Address) : BaseIO Address := do
     let fields ← otherOf x
     let (start, size) ← bodyOf x tag
     let made ← newConstructor tag fields (size - word fields)
-    let numbers := fieldsAt.toUInt32 + word fields
+    let numbers := fieldsAt.toAddress + word fields
     copy (made + numbers) (x + numbers) (start + size - (x + numbers))
     return made
 
@@ -63,16 +70,18 @@ def emptied (x tag : Address) : BaseIO Address := do
 /-! ## Tables
 
 Objects by their place or by what they say. A table is a constructor that holds its rows, their count and the last one;
-a row has its key, its value and the key's hash, and is empty while the key is zero. -/
+a row has its key, its value and the key's hash, a word each, and is empty while the key is zero. -/
 
 inductive Keys where
   | places | bodies
 
-@[inline] def rowShift : Address := 4
+@[inline] def rowShift : Address := by_width 4 5
 @[inline] def firstRows : Address := 64
+@[inline] def rowValueAt : Nat := wordBytes
+@[inline] def rowHashAt : Nat := 2 * wordBytes
 @[inline] def rowsAt : Nat := fieldsAt
-@[inline] def tableCountAt : Nat := 12
-@[inline] def lastRowAt : Nat := 16
+@[inline] def tableCountAt : Nat := fieldsAt + wordBytes
+@[inline] def lastRowAt : Nat := fieldsAt + 2 * wordBytes
 
 def setRows (table count : Address) : BaseIO Unit := do
   let bytes := count <<< rowShift
@@ -82,14 +91,14 @@ def setRows (table count : Address) : BaseIO Unit := do
   store (table.past lastRowAt) (count - 1)
 
 def newTable : BaseIO Address := do
-  let table ← newConstructor 0 1 8
+  let table ← newConstructor 0 1 (word 2)
   setRows table firstRows
   return table
 
 @[inline] def Keys.hash (keys : Keys) (x : Address) : BaseIO Address :=
   match keys with
   | .places => return (x >>> 3) * (0x9e3779b1 : Address) >>> 7
-  | .bodies => return (← objectHash x).toUInt32
+  | .bodies => return (← objectHash x).toAddress
 
 /-- The key's row, or the empty one where it is to stand. `isSame` says of a row with another key and the same hash
 whether it is the one. -/
@@ -97,7 +106,7 @@ whether it is the one. -/
   let row := (rows + (index &&& last) <<< rowShift).past fieldsAt
   let known ← load row
   if known == 0 || known == key then return row
-  if (← load (row.past 8)) == hash then
+  if (← load (row.past rowHashAt)) == hash then
     if ← isSame row then return row
   findRow isSame rows last (index + 1) key hash
 
@@ -111,16 +120,16 @@ whether it is the one. -/
 
 def writeRow (row key value hash : Address) : BaseIO Unit := do
   store row key
-  store (row.past 4) value
-  store (row.past 8) hash
+  store (row.past rowValueAt) value
+  store (row.past rowHashAt) hash
 
 /-- Every key stands once, so that a place is enough to find the row for it. -/
 partial def moveRows (row stop table : Address) : BaseIO Unit := do
   if row == stop then return
   let key ← load row
   if key != 0 then
-    let hash ← load (row.past 8)
-    writeRow (← rowIn .places table key hash) key (← load (row.past 4)) hash
+    let hash ← load (row.past rowHashAt)
+    writeRow (← rowIn .places table key hash) key (← load (row.past rowValueAt)) hash
   moveRows (row + 1 <<< rowShift) stop table
 
 /-- Fills an empty row. At most half of the rows are filled. -/
@@ -161,7 +170,7 @@ partial def shareWalk (x known ones : Address) : BaseIO Address := do
     return ← if isShareable tag then theOne x ones else pure x
   if ← isExclusive x then return ← theOne (← shareParts x tag known ones) ones
   let hash ← Keys.places.hash x
-  let made ← load ((← rowIn .places known x hash).past 4)
+  let made ← load ((← rowIn .places known x hash).past rowValueAt)
   if made != 0 then
     keep made
     return made
@@ -233,9 +242,9 @@ def madeOf (factory state x : Address) : BaseIO Address := do
 def addMade (factory state x made : Address) : BaseIO Unit := do
   let step ← TableStep.addMade.function factory
   changeTable state madeTable fun table => do
-    store (argumentsAt.toUInt32.past (2 * wordBytes)) made
-    store (argumentsAt.toUInt32.past wordBytes) x
-    store argumentsAt.toUInt32 table
+    store (argumentsAt.toAddress.past (2 * wordBytes)) made
+    store (argumentsAt.toAddress.past wordBytes) x
+    store argumentsAt.toAddress table
     apply step 3
 
 /-- Remembers the object that stands for `x`, which is `made` if nothing equal was there before. Takes `made`. -/

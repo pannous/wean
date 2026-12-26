@@ -496,6 +496,10 @@ static void make_engine(void) {
 	wasmtime_config_shared_memory_set(config, true);
 	wasmtime_config_wasm_tail_call_set(config, true);
 	wasmtime_config_wasm_memory64_set(config, true);
+	// An address of 64 bits is compared with the size of the memory. Wasmtime masks it besides, so that not even a load which the processor
+	// only begins to try can read past the end: that guards secrets of a host from programs that it does not trust. This host keeps none from
+	// its programs, for they may call any function of C, and the mask costs a sixth of the time. An address of 32 bits has none.
+	wasmtime_config_cranelift_flag_set(config, "enable_heap_access_spectre_mitigation", "false");
 	wasmtime_config_max_wasm_stack_set(config, WASM_STACK_BYTES);
 	// not used, but it has to be the larger one
 	wasmtime_config_async_stack_size_set(config, (size_t)WASM_STACK_BYTES + HOST_STACK_BYTES);

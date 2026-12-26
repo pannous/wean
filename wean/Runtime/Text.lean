@@ -15,9 +15,9 @@ open Backend.Layout
 
 /-- A text of `size` bytes that are still to be written, with room for more. -/
 def newText (size length room : Address) : BaseIO Address := do
-  let x ← allocate (← bytesFor (textBytesAt + 1) room 1) 0 Tag.string.code.toUInt32
+  let x ← allocate (← bytesFor (textBytesAt + 1) room 1) 0 Tag.string.code.toAddress
   store (x.past textSizeAt) (size + 1)
-  store (x.past textCapacityAt) ((← roomOf x) - textBytesAt.toUInt32)
+  store (x.past textCapacityAt) ((← roomOf x) - textBytesAt.toAddress)
   store (x.past textLengthAt) length
   store8 (textBytes x + size) 0
   return x
@@ -99,10 +99,10 @@ def textOf (place size : Address) : BaseIO Address := do
 
 @[export lean_string_push]
 def textPush (x : Address) (char : UInt32) : BaseIO Address := do
-  let more := bytesOf char
+  let more := bytesOf char.toAddress
   let x ← textWithRoom x more
   let size ← textSize x
-  writeChar (textBytes x + size) char
+  writeChar (textBytes x + size) char.toAddress
   store (x.past textSizeAt) (size + more + 1)
   store (x.past textLengthAt) ((← textLength x) + 1)
   store8 (textBytes x + size + more) 0
@@ -137,7 +137,7 @@ def charAt (x position : Address) : BaseIO Address := do
 @[export lean_string_utf8_get]
 def textGet (x position : Address) : BaseIO UInt32 := do
   let char ← charAt x position
-  return if char == noChar then defaultChar else char
+  return if char == noChar then defaultChar else char.toUInt32
 
 @[export lean_string_utf8_get_fast] def textGetFast (x position : Address) : BaseIO UInt32 := textGet x position
 
@@ -145,7 +145,7 @@ def textGet (x position : Address) : BaseIO UInt32 := do
 def textGetOption (x position : Address) : BaseIO Address := do
   let char ← charAt x position
   if char == noChar then return nothing
-  newWith 1 (← boxWord char)
+  newWith 1 (← boxWord char.toUInt32)
 
 @[export lean_string_utf8_next]
 def textNext (x position : Address) : BaseIO Address := do
@@ -204,18 +204,18 @@ def textSet (x position : Address) (char : UInt32) : BaseIO Address := do
   if at_ >= size then return x
   let first ← load8 (textBytes x + at_)
   if !isFirstByte first then return x
-  let (old, new) := (bytesFrom first, bytesOf char)
+  let (old, new) := (bytesFrom first, bytesOf char.toAddress)
   let x ← textWithRoom x new
   let place := textBytes x + at_
   copy (place + new) (place + old) (size - at_ - old + 1)
-  writeChar place char
+  writeChar place char.toAddress
   store (x.past textSizeAt) (size - old + new + 1)
   return x
 
 @[export lean_string_get_byte_fast]
 def textByte (x position : Address) : BaseIO UInt8 := return (← load8 (textBytes x + smallValue position)).toUInt8
 @[export lean_string_uget_byte_fast]
-def textByteAt (x : Address) (at_ : USize) : BaseIO UInt8 := return (← load8 (textBytes x + at_.toUInt32)).toUInt8
+def textByteAt (x : Address) (at_ : USize) : BaseIO UInt8 := return (← load8 (textBytes x + at_.toAddress)).toUInt8
 
 /-! ## Comparing -/
 
@@ -223,8 +223,8 @@ def textByteAt (x : Address) (at_ : USize) : BaseIO UInt8 := return (← load8 (
 partial def compareBytes (a b left : Address) : BaseIO Address := do
   if left == 0 then return 1
   -- a word only where there is one: behind the last bytes the memory may end
-  if left >= 4 then
-    if (← load a) == (← load b) then return ← compareBytes (a + 4) (b + 4) (left - 4)
+  if left >= word 1 then
+    if (← load a) == (← load b) then return ← compareBytes (a + word 1) (b + word 1) (left - word 1)
   let (x, y) := (← load8 a, ← load8 b)
   if x == y then compareBytes (a + 1) (b + 1) (left - 1) else return if x < y then 0 else 2
 
@@ -266,7 +266,7 @@ def textOfList (list : Address) : BaseIO Address := do
 partial def listFrom (bytes at_ size list : Address) : BaseIO Address := do
   if at_ == 0 then return list
   let start ← firstByteBefore bytes (at_ - 1)
-  listFrom bytes start size (← newPair 1 (← boxWord (← readChar (bytes + start) (size - start))) list)
+  listFrom bytes start size (← newPair 1 (← boxWord (← readChar (bytes + start) (size - start)).toUInt32) list)
 
 @[export lean_string_data]
 def listOfText (x : Address) : BaseIO Address := do
@@ -279,7 +279,7 @@ def listOfText (x : Address) : BaseIO Address := do
 
 partial def decimalFrom (place : Address) (value : UInt64) : BaseIO Address := do
   let place := place - 1
-  store8 place (48 + (value % 10).toUInt32)
+  store8 place (48 + (value % 10).toAddress)
   if value < 10 then return place else decimalFrom place (value / 10)
 
 /-- The digits are written before a place that has room for all of a word's. -/
@@ -313,7 +313,7 @@ partial def lastBytes (place count : Address) (value : UInt64) : BaseIO UInt64 :
   lastBytes place (count - 1) (value <<< 8 ||| (← load8 (place + count - 1)).toUInt64)
 
 def hashBytes (place size : Address) (seed : UInt64) : BaseIO UInt64 := do
-  let whole := size &&& 0xfffffff8
+  let whole := wholeLongs size
   let hash ← hashWords place (place + whole) (seed ^^^ size.toUInt64 * hashFactor)
   let hash ← if whole == size then pure hash else do
     pure ((hash ^^^ (← lastBytes (place + whole) (size - whole) 0)) * hashFactor)

@@ -9,13 +9,13 @@ namespace Runtime
 open Backend.Layout
 
 namespace C
-@[extern wasm "c.kqueue"] opaque kqueue : BaseIO Address
+@[extern wasm "c.kqueue"] opaque kqueue : BaseIO UInt32
 /-- Enters what is to be watched, and takes what has come. -/
 @[extern wasm "c.kevent"]
 opaque kevent (queue : Wide) (changes : Address) (count : Wide) (events : Address) (room : Wide) (patience : Address) :
-  BaseIO Address
-@[extern wasm "c.signalfd"] opaque signalfd (file : Wide) (signals : Address) (how : Wide) : BaseIO Address
-@[extern wasm "c.sigprocmask"] opaque sigprocmask (how : Wide) (signals : Address) (before : Wide) : BaseIO Address
+  BaseIO UInt32
+@[extern wasm "c.signalfd"] opaque signalfd (file : Wide) (signals : Address) (how : Wide) : BaseIO UInt32
+@[extern wasm "c.sigprocmask"] opaque sigprocmask (how : Wide) (signals : Address) (before : Wide) : BaseIO UInt32
 end C
 
 /-- The signals that have such a file. -/
@@ -50,7 +50,7 @@ def MaskChange.code (change : MaskChange) : Wide := change.ctorIdx.toUInt64
 /-- C's `sigset_t` and `signalfd_siginfo` have the same size. -/
 def signalSetBytes : Nat := 128
 
-def onSignalSet (number : Wide) (call : Address → BaseIO Address) : BaseIO Address :=
+def onSignalSet (number : Wide) (call : Address → BaseIO UInt32) : BaseIO UInt32 :=
   onBytes (bytesOfNumber (1 <<< (number - 1)) signalSetBytes) fun signals _ => call signals
 
 def changeMask (change : MaskChange) (number : Wide) : BaseIO Unit := do
@@ -59,7 +59,7 @@ def changeMask (change : MaskChange) (number : Wide) : BaseIO Unit := do
 /-! ## Both -/
 
 /-- Gives the file that is ready once the signal has come, which then does nothing else. -/
-def listen (number : Wide) : IO Address := do
+def listen (number : Wide) : IO UInt32 := do
   let file ← match ← system with
     | .macArm => do
       let queue ← C.kqueue
@@ -78,16 +78,16 @@ def listen (number : Wide) : IO Address := do
   return file
 
 /-- Takes the signal out of its file; false if none was there. -/
-def takeSignal (file : Address) : IO Bool := do
-  let taken ← filled signalSetBytes.toUInt32 fun to => do
+def takeSignal (file : UInt32) : IO Bool := do
+  let taken ← filled signalSetBytes.toAddress fun to => do
     match ← system with
     | .macArm =>
       let count ← onBytes ⟨.replicate 16 0⟩ fun atOnce _ => C.kevent file.toUInt64 0 0 to 1 atOnce
       finished count
-      return count
+      return count.toAddress
     | .linuxArm | .linuxX86 =>
       let count ← C.read file.toUInt64 to signalSetBytes.toUInt64
-      if failedWide count && (← wouldWait) then return 0 else return (← given count).toUInt32
+      if failedWide count && (← wouldWait) then return 0 else return (← given count).toAddress
   return taken.size != 0
 
 /-- Lets the signal do what it does by itself. -/
@@ -96,7 +96,7 @@ def restoreSignal (number : Wide) : BaseIO Unit := do
   | .macArm => discard <| C.signal number defaultAction
   | .linuxArm | .linuxX86 => changeMask .unblock number
 
-def unlisten (number : Wide) (file : Address) : IO Unit := do
+def unlisten (number : Wide) (file : UInt32) : IO Unit := do
   while ← takeSignal file do pure ()
   discard <| C.close file.toUInt64
   restoreSignal number

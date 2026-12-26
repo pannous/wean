@@ -22,6 +22,9 @@
 #   wasm.sh archive                      that folder as one file beside it, if nothing private is in it
 #   wasm.sh notes <release>              what a release of that file says of it
 #   wasm.sh publish [<index>]            the folder as a release, with an index of certificates that wean signed, if one is named
+# With --wide, before the command or behind it, build, make, run, start, wean, lake and current are for addresses of 64 bits, else of 32
+# (notes/address-width.md): programs, runtime and command have a place of their own, data/lean/wide. The programs that make them, those of
+# the seed, are narrow
 set -eo pipefail
 # the Mac's own bash takes an empty list for a name without a value
 [ "${BASH_VERSINFO[0]}" -lt 5 ] || set -u
@@ -29,7 +32,6 @@ tree=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed 's/.*:v//' "$tree/wean/lean-toolchain")
 bin=$HOME/.elan/toolchains/leanprover--lean4---v$version/bin
 source=$tree/lean/src
-made=$tree/data/lean/programs
 host=$tree/data/host/host
 # wean's lean, lake and backend are programs that they made themselves. A tree starts with those that the lock names, a line
 # each: the program, its release, the hash of its bytes, and the hash of the sources it was made of
@@ -39,9 +41,23 @@ SEED_NAME=wean-programs
 RELEASES=pannous/wean
 # what no published file may hold
 PRIVATE='/Users/|/home/[a-z][A-Za-z0-9._-]*|gh[pousr]_[A-Za-z0-9]{30,}|sk-(ant|proj)-[A-Za-z0-9_-]{16,}|PRIVATE KEY-----'
-# wean's own modules, elaborated
-modules=$tree/data/lean/modules
-export LEAN_PATH=$modules:$made
+# how wide the addresses of the programs are, with what is made for them: wean's own modules, elaborated; the programs; and a folder as
+# Lean's own, where the command finds the library from its own place
+useWidth() { # narrow|wide
+	width=$1
+	local here=$tree/data/lean
+	case $width in
+	narrow) widthOptions=() ;;
+	wide) widthOptions=(--wide) here=$here/wide ;;
+	esac
+	modules=$here/modules
+	made=$here/programs
+	home=$(homeIn "$here")
+	export LEAN_PATH=$modules:$made
+}
+# by its true place, for by that the library's image knows its files; in a package it is a link
+homeIn() { if [ -d "$1/wean" ]; then (cd "$1/wean" && pwd -P); else echo "$1/wean"; fi; }
+useWidth narrow
 # what Lean's build takes from elsewhere too, at its versions (lean/CMakeLists.txt): the solver, whose answers are proofs that wean
 # checks, and the packer of modules for lake's cache
 tools=$tree/data/lean/tools
@@ -184,6 +200,7 @@ build() {
 	mkdir -p "$made"
 	haveSeed
 	bash "$tree/scripts/runtime.sh"
+	[ "$width" = narrow ] || bash "$tree/scripts/runtime.sh" "${widthOptions[@]}"
 	local sources; sources=$(sourcesOf backend)
 	[ "$(cat "$seed/backend.sources")" = "$sources" ] || { backendByItself && seedWith "$seed/new.wasm" backend "$sources" || exit 1; }
 }
@@ -262,10 +279,11 @@ making() { # <command> <function>
 	"$2"
 	echo "$sources" >"$(madeOf "$1")"
 }
-# in the place of wean it finds the mapped library
+# in the place of wean it finds the mapped library, that of the narrow one, for it is narrow itself
 backend() {
-	if [ -n "$base" ]; then LEAN_SYSROOT=$home "$host" run "$seed/bin/backend.cwasm" "$home/bin/wean" "--runtime=$modules" "$@"
-	else "$seed/bin/backend" "--runtime=$modules" "$@"; fi
+	local place; place=$(homeIn "$tree/data/lean")
+	if [ -n "$base" ] && [ -f "$place/library.image" ]; then LEAN_SYSROOT=$place "$host" run "$seed/bin/backend.cwasm" "$place/bin/wean" "${widthOptions[@]}" "--runtime=$modules" "$@"
+	else "$seed/bin/backend" "${widthOptions[@]}" "--runtime=$modules" "$@"; fi
 }
 translate() { # <module> <program> [<function>]: a module as the program's .cwasm, which runs its main or the function
 	backend "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing" || { cat "$2.missing" >&2; return 1; }
@@ -284,10 +302,6 @@ start() { # <file.lean> <argument>…
 	unset LEAN_PATH LEAN_SYSROOT
 	exec "$made/$name" "$@"
 }
-# a folder as Lean's own, where the command finds the library from its own place
-home=$tree/data/lean/wean
-# by its true place, for by that the library's image knows its files; in a package it is a link
-[ ! -d "$home" ] || home=$(cd "$home" && pwd -P)
 # the command that compiles and runs everything holds the whole library
 makeCommand() {
 	local backendOptions=(--whole "--library=$made/$LIBRARY_INDEX")
@@ -329,7 +343,7 @@ makeHeaders() {
 }
 callsThis() { # <name in bin> <command of this script>
 	rm -f "$home/bin/$1"
-	printf '#!/bin/sh\nexec bash %q %s "$@"\n' "$tree/scripts/wasm.sh" "$2" >"$home/bin/$1"
+	printf '#!/bin/sh\nexec bash %q %s "$@"\n' "$tree/scripts/wasm.sh" "${widthOptions[*]}${widthOptions:+ }$2" >"$home/bin/$1"
 	chmod +x "$home/bin/$1"
 }
 makeLibrary() { # [<target of lake>…]
@@ -521,16 +535,18 @@ link() {
 		makeForeign "$library" "${folders[@]/#/-L}"
 	fi
 	if [ -n "$shared" ]; then
-		rows=$(ofModules; [ -z "$library" ] || printf 'foreign\t%s\t%s\n' "$library" "$(hashOf "$library")")
+		rows=$(ofModules; ofWidth; [ -z "$library" ] || printf 'foreign\t%s\t%s\n' "$library" "$(hashOf "$library")")
 		makePlugin "$output"
 		return
 	fi
 	[ -z "$library" ] || backendOptions+=("--foreign=$library")
-	rows=$(ofModules; [ ${#backendOptions[@]} -eq 0 ] || printf 'option\t%s\n' "${backendOptions[@]}")
+	rows=$(ofModules; ofWidth; [ ${#backendOptions[@]} -eq 0 ] || printf 'option\t%s\n' "${backendOptions[@]}")
 	makeProgram "$output"
 }
 # of $rows: those of the modules, and of the folders where their imports are
 ofModules() { grep -E '^(module|folder)' <<<"$rows" | awk '!known[$0]++'; }
+# the row of the width, for who links it anew
+ofWidth() { [ "$width" = narrow ] || printf 'width\t%s\n' "$width"; }
 # the folders of $rows where imports are, but for a library of Lean: this wean has its own, the other may be of one before it
 foldersOfImports() {
 	local folder
@@ -574,6 +590,7 @@ relink() { # <program>
 	if isNote "$program"; then make=makePlugin; rows=$(rowsOf "$program")
 	else rows=$(LC_ALL=C awk 'NR > 2 { if (!/^#/) exit; print substr($0, 2) }' "$program"); fi
 	[ -n "$rows" ] || { echo "wasm.sh: $program does not say what it was linked of" >&2; return 1; }
+	useWidth "$(fieldOf width 2 | grep . || echo narrow)"
 	beside=$program.$$
 	$make "$beside" && mv "$beside" "$program" || { rm -f "$beside" "$beside".*; return 1; }
 }
@@ -769,8 +786,21 @@ makeLake() {
 	place leanc leanc
 	callsThis clang link
 }
+[ "${1:-}" != --wide ] || { useWidth wide; shift; }
 command=$1; shift
-case $command in make | start | run) [ "${1:-}" != --name ] || { givenName=$2; shift 2; } ;; esac
+case $command in
+build | make | start | run | wean | lake | current)
+	while :; do
+		case ${1:-} in
+		--wide) useWidth wide; shift ;;
+		--name) givenName=$2; shift 2 ;;
+		*) break ;;
+		esac
+	done
+	;;
+link | relink | ar | lean) ;;
+*) [ "$width" = narrow ] || { echo "wasm.sh: $command is for narrow addresses alone" >&2; exit 2; } ;;
+esac
 case $command in
 build) build ;;
 make) ! libraryIsCurrent || onLibrary; make "$1" ;;
@@ -790,5 +820,5 @@ relink) relink "$1" ;;
 ar) archive "$@" ;;
 lean) unset LEAN_PATH LEAN_SYSROOT; exec "$home/bin/wean" "$@" ;;
 run) build; ! libraryIsCurrent || onLibrary; make "$1"; start "$@" ;;
-*) sed -n '2,24p' "$0" >&2; exit 2 ;;
+*) sed -n '2,27p' "$0" >&2; exit 2 ;;
 esac

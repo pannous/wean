@@ -36,7 +36,7 @@ partial def sameTerms (binders : Bool) (seen : @& Seen Unit) (a b : @& Expr) : B
   | .const a levels, .const b levels' => return a == b && levels == levels'
   | _, _ =>
   if isShared a && isShared b then
-    if ← seen.wasHere (keyOf a (placeOf b)) then return true
+    if ← seen.wasHere (keyOf a (shortPlace (placeOf b))) then return true
   match a, b with
   | .mdata data a, .mdata data' b => sameTerms binders seen a b <&&> pure (data.entries == data'.entries)
   | .proj type index a, .proj type' index' b =>

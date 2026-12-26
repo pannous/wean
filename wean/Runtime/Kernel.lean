@@ -30,8 +30,8 @@ def objectsPerHeartbeat := 7
 /-- Without a limit. The kernel's heartbeats are its steps, others than those of who asks, which are objects made. A task counts them
 from one question to the next. -/
 def counting : BaseIO Kernel.Limits := do
-  let before ← load64 kernelStepsAt.toUInt32
-  return { stepsBefore := before.toNat, count := fun steps => store64 kernelStepsAt.toUInt32 (before + steps.toUInt64) }
+  let before ← load64 kernelStepsAt.toAddress
+  return { stepsBefore := before.toNat, count := fun steps => store64 kernelStepsAt.toAddress (before + steps.toUInt64) }
 
 def limitsOf (mostHeartbeats deepest : USize) (cancelled : Address) : BaseIO Kernel.Limits :=
   return { (← counting) with mostSteps := mostHeartbeats.toNat, mostDepth := deepest.toNat, cancelled := ← lent cancelled }

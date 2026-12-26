@@ -1,58 +1,67 @@
 import wean.Runtime.Nat
 
 /-!
-Integers: small ones lie in 31 bits with their sign, larger ones as limbs with the sign beside. Every number has one
-form only. The arguments stay the caller's.
+Integers: small ones lie in 31 bits with their sign, or in 32 if addresses are wide, as Lean has them; larger ones as limbs with
+the sign beside. Every number has one form only. The arguments stay the caller's.
 -/
 
 namespace Runtime
 open Backend.Layout
 
-instruction halfSigned : Address → Address := "i32.const 1 i32.shr_s"
-instruction lessSigned : Address Address → Bool := "i32.lt_s"
-instruction quotientSigned : Address Address → Address := "i32.div_s"
-instruction remainderSigned : Address Address → Address := "i32.rem_s"
+instruction halfOfNarrow : UInt32 → UInt32 := "i32.const 1 i32.shr_s"
+instruction signSpread : UInt64 → UInt64 := "i64.extend32_s"
+instruction lessSigned : Address Address → Bool := "address.lt_s"
+instruction quotientSigned : Address Address → Address := "address.div_s"
+instruction remainderSigned : Address Address → Address := "address.rem_s"
 
 /-- Small integers are from `-smallHalf` on and below `smallHalf`. -/
-@[inline] def smallHalf : Address := smallLimit.toUInt32
+@[inline] def smallHalf : Address := by_width smallLimit.toAddress 0x80000000
+
+/-- The value of a small integer, with its sign spread over the address. -/
+@[inline] def halfSigned (x : Address) : Address := by_width (halfOfNarrow x) (signSpread (smallValue x))
+/-- The small integer of a value: with wide addresses the 32 bits above its own are zero. -/
+@[inline] def smallInt (value : Address) : Address := small (by_width value (value &&& low))
 
 /-- What a big number's `other` says. In Lean's module files a negative integer of 32 bits lies as the natural number with
 the same bits, and nothing there tells which of them it is: made from there, the number is both, and has the integer's
-magnitude behind its own limb. -/
+magnitude behind its own limb. With wide addresses such a number is a small one, and the count of the limbs has the sign. -/
 inductive Sign where
   | natural | negative | positive | either
 
-@[inline] def Sign.code (sign : Sign) : Address := sign.ctorIdx.toUInt32
+@[inline] def Sign.code (sign : Sign) : Address := sign.ctorIdx.toAddress
 @[inline] def isSign (other : Address) (sign : Sign) : Bool := other == sign.code
 
-@[inline] def isNegativeWord (value : Address) : Bool := value >= 0x80000000
+@[inline] def isNegativeWord (value : Address) : Bool := value >= by_width 0x80000000 0x8000000000000000
 @[inline] def negated (value : Address) : Address := 0 - value
 
 def isNegative (x : Address) : BaseIO Bool :=
-  if isSmall x then return isNegativeWord x else do
+  if isSmall x then return isNegativeWord (by_width x (halfSigned x)) else by_width (do
     let other ← otherOf x
-    return isSign other .negative || isSign other .either
+    return isSign other .negative || isSign other .either)
+    (return isBelowZero (← load32 (x.past limbCountAt)))
 
 def setSign (big : Address) (negative : Bool) : BaseIO Unit :=
-  store8 (big.past otherAt) (if negative then Sign.negative.code else Sign.positive.code)
+  by_width (store8 (big.past otherAt) (if negative then Sign.negative.code else Sign.positive.code)) (do
+    let count := magnitudeOf (← load32 (big.past limbCountAt))
+    store32 (big.past limbCountAt) (if negative then 0 - count else count))
 
 /-- The integer of an object's limbs, which may have zeros on top. -/
 def intOf (big : Address) (negative : Bool) : BaseIO Address := do
   let row := limbsOf big
   let count ← trimmed row (← limbCount big)
   if count <= 1 then
-    let value ← if count == 0 then pure 0 else load row
+    let value ← if count == 0 then pure 0 else do pure (← load32 row).toAddress
     if value < smallHalf || (negative && value == smallHalf) then
       release big
-      return small (if negative then negated value else value)
-  store (big.past limbCountAt) count
+      return smallInt (if negative then negated value else value)
+  setLimbCount big count
   setSign big negative
   return big
 
 /-- The integer whose bits with sign these are. -/
 def intOfWord (value : Address) : BaseIO Address := do
-  if value + smallHalf < smallHalf + smallHalf then return small value
-  let big ← newBig 1
+  if value + smallHalf < smallHalf + smallHalf then return smallInt value
+  let big ← newBig wordLimbs.toAddress
   let negative := isNegativeWord value
   store (limbsOf big) (if negative then negated value else value)
   setSign big negative
@@ -67,18 +76,20 @@ def intOfLong (value : UInt64) : BaseIO Address := do
 /-- The limbs without the sign. -/
 @[inline] def magnitude (x place : Address) : BaseIO Address := do
   if !isSmall x then
-    let isEither := isSign (← otherOf x) .either
-    return if isEither then limbsOf x + word 1 else limbsOf x
+    let isEither ← by_width (return isSign (← otherOf x) .either) (pure false)
+    return if isEither then limbsOf x + limbRow 1 else limbsOf x
   let value := halfSigned x
   store place (if isNegativeWord value then negated value else value)
   return place
 
 @[export lean_nat_to_int]
 def intOfNat (n : Address) : BaseIO Address := do
-  if ← pure (isSmall n) <||> return isSign (← otherOf n) .positive then return n
+  if ← by_width (pure (isSmall n) <||> return isSign (← otherOf n) .positive)
+    (pure (!isSmall n || smallValue n < smallHalf)) then return n
+  if ← by_width (pure false) (pure true) then return ← intOfWord (smallValue n)
   let count ← limbCount n
   let big ← newBig count
-  copy (limbsOf big) (limbsOf n) (word count)
+  copy (limbsOf big) (limbsOf n) (limbRow count)
   setSign big false
   drop n
   return big
@@ -88,7 +99,7 @@ def withSign (x : Address) (negative : Bool) : BaseIO Address := do
   let count ← rowLength x
   let row ← magnitude x firstPlace
   let big ← newBig count
-  copy (limbsOf big) row (word count)
+  copy (limbsOf big) row (limbRow count)
   intOf big negative
 
 @[export lean_int_neg]
@@ -102,7 +113,7 @@ def intMagnitude (x : Address) : BaseIO Address := do
     return small (if isNegativeWord value then negated value else value)
   let count ← limbCount x
   let big ← newBig count
-  copy (limbsOf big) (← magnitude x firstPlace) (word count)
+  copy (limbsOf big) (← magnitude x firstPlace) (limbRow count)
   natOf big
 
 @[export lean_int_neg_succ_of_nat]
@@ -134,6 +145,7 @@ def intSubtract (a b : Address) : BaseIO Address := do
 
 @[export lean_int_mul]
 def intMultiply (a b : Address) : BaseIO Address := do
+  if by_width false (bothSmall a b) then return ← intOfWord (halfSigned a * halfSigned b)
   let negative := (← isNegative a) != (← isNegative b)
   intOf (← multiplyLimbs (← magnitude a firstPlace) (← rowLength a) (← magnitude b secondPlace) (← rowLength b)) negative
 
@@ -157,7 +169,7 @@ def intDivide (a b : Address) : BaseIO Address := do
 
 @[export lean_int_mod]
 def intRemainder (a b : Address) : BaseIO Address := do
-  if bothSmall a b && b != nothing then return small (remainderSigned (halfSigned a) (halfSigned b))
+  if bothSmall a b && b != nothing then return smallInt (remainderSigned (halfSigned a) (halfSigned b))
   else intDivision a b true
 
 /-- The remainder that is never negative. -/
@@ -189,30 +201,32 @@ def intCompare (a b : Address) : BaseIO Address := do
   let order ← compareLimbs (← magnitude a firstPlace) (← rowLength a) (← magnitude b secondPlace) (← rowLength b)
   return if negative then 2 - order else order
 
+@[inline] def lessSmall (a b : Address) : Bool := by_width (lessSigned a b) (lessSigned (halfSigned a) (halfSigned b))
+
 @[export lean_int_dec_eq]
 def intEqual (a b : Address) : BaseIO Bool := do
   if bothSmall a b then return a == b
   return (← intCompare a b) == 1
 @[export lean_int_dec_lt]
 def intLess (a b : Address) : BaseIO Bool := do
-  if bothSmall a b then return lessSigned a b
+  if bothSmall a b then return lessSmall a b
   return (← intCompare a b) == 0
 @[export lean_int_dec_le]
 def intAtMost (a b : Address) : BaseIO Bool := do
-  if bothSmall a b then return !lessSigned b a
+  if bothSmall a b then return !lessSmall b a
   return (← intCompare a b) != 2
 @[export lean_int_dec_nonneg] def intIsNatural (a : Address) : BaseIO Bool := return !(← isNegative a)
 
 /-! ## Numbers of a fixed size with a sign: larger ones lose their upper bits -/
 
-def intWord (a : Address) : BaseIO Address := do
-  if isSmall a then return halfSigned a
-  let value ← load (← magnitude a firstPlace)
-  return if ← isNegative a then negated value else value
+def intWord (a : Address) : BaseIO UInt32 := do
+  if isSmall a then return (halfSigned a).toUInt32
+  let value ← load32 (← magnitude a firstPlace)
+  return if ← isNegative a then 0 - value else value
 
 def intLong (a : Address) : BaseIO UInt64 := do
   let row ← magnitude a firstPlace
-  let value ← if (← rowLength a) <= 1 then pure (← load row).toUInt64 else load64 row
+  let value ← if (← rowLength a) <= 1 then pure (← load32 row).toUInt64 else load64 row
   return if ← isNegative a then 0 - value else value
 
 /-- The number with the sign that the bit `half` says. -/
@@ -230,9 +244,10 @@ def intLong (a : Address) : BaseIO UInt64 := do
 @[export lean_isize_of_nat] def isizeOfNat (a : Address) : BaseIO USize := usizeOfNat a
 @[export lean_int64_of_nat] def int64OfNat (a : Address) : BaseIO UInt64 := uint64OfNat a
 
-@[export lean_int8_to_int] def int8ToInt (a : UInt8) : Address := small (spreadSign a.toUInt32 0x80)
-@[export lean_int16_to_int] def int16ToInt (a : UInt16) : Address := small (spreadSign a.toUInt32 0x8000)
-@[export lean_int32_to_int] def int32ToInt (a : UInt32) : BaseIO Address := intOfWord a
+@[export lean_int8_to_int] def int8ToInt (a : UInt8) : Address := smallInt (spreadSign a.toAddress 0x80)
+@[export lean_int16_to_int] def int16ToInt (a : UInt16) : Address := smallInt (spreadSign a.toAddress 0x8000)
+@[export lean_int32_to_int] def int32ToInt (a : UInt32) : BaseIO Address :=
+  intOfWord (by_width a (spreadSign a.toAddress 0x80000000))
 @[export lean_isize_to_int] def isizeToInt (a : USize) : BaseIO Address := intOfLong a.toUInt64
 @[export lean_int64_to_int_sint] def int64ToInt (a : UInt64) : BaseIO Address := intOfLong a
 

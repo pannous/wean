@@ -42,7 +42,7 @@ def Refusal.text : Refusal → String
   | .handle => "external objects cannot be compacted"
 
 @[inline] def refuseObject (compactor : Address) (refusal : Refusal) : BaseIO Unit :=
-  store (fieldPlace compactor refusalField) refusal.ctorIdx.toUInt32
+  store (fieldPlace compactor refusalField) refusal.ctorIdx.toAddress
 
 @[inline] def firstRow : Address := 0x10000
 
@@ -85,17 +85,17 @@ def newCompactor (base : UInt64) (regions : Address) (form : Form) : BaseIO Addr
 
 /-- The header of an object in the row; what may be large does not say its bytes there. -/
 @[inline] def writeHeader (place said other tag : Address) : BaseIO Unit :=
-  store (place.past sizeAt) (header said other tag)
+  store32 (place.past sizeAt) (headerOf said other tag)
 @[inline] def notSaid : Address := 1
 
 /-- Remembers the object at `offset`, which ends the row, or takes it away if its equal is there: where it is. -/
 def oneInRow (compactor offset : Address) : BaseIO Address := do
   let size := (← rowEnd compactor) - offset
   let place ← rowPlace compactor offset
-  let hash := (← hashBytes place size 0).toUInt32
+  let hash := (← hashBytes place size 0).toAddress
   let ones ← fieldOf compactor onesField
   let row ← rowWhere (fun row => do
-    if (← load (row.past 4)) != size then return false
+    if (← load (row.past rowValueAt)) != size then return false
     return (← compareBytes (← rowPlace compactor (← load row)) place size) == 1) ones offset hash
   let known ← load row
   if known == 0 then
@@ -121,10 +121,10 @@ def writeLeaf (compactor x tag : Address) : BaseIO UInt64 := do
     writeHeader place bytes 0 tag
     let count ← limbCount x
     let longCount := (count + 1) >>> 1
-    store (place.past longLimbRoomAt) longCount
-    store (place.past longLimbCountAt) (if ← isNegative x then negated longCount else longCount)
+    store32 (place.past longLimbRoomAt) longCount.toUInt32
+    store32 (place.past longLimbCountAt) (if ← isNegative x then 0 - longCount.toUInt32 else longCount.toUInt32)
     store64 (place.past longLimbsPlaceAt) (← pointerTo compactor (offset.past longLimbsAt))
-    copy (place.past longLimbsAt) (limbsOf x) (word count)
+    copy (place.past longLimbsAt) (limbsOf x) (limbRow count)
     return ← remember compactor x offset
   writeHeader place notSaid (← otherOf x) tag
   let isText := isTag tag .string
@@ -142,12 +142,12 @@ def writeLeaf (compactor x tag : Address) : BaseIO UInt64 := do
 A frame stands for each object whose fields are being written: the frame of the object that asked for it, the object,
 the field that comes next, the end of the fields, where the next word goes, and the fields' words. -/
 
-@[inline] def parentAt : Nat := 8
-@[inline] def objectAt : Nat := 12
-@[inline] def nextFieldAt : Nat := 16
-@[inline] def lastFieldAt : Nat := 20
-@[inline] def nextWordAt : Nat := 24
-@[inline] def wordsAt : Nat := 32
+@[inline] def parentAt : Nat := fieldsAt
+@[inline] def objectAt : Nat := parentAt + wordBytes
+@[inline] def nextFieldAt : Nat := objectAt + wordBytes
+@[inline] def lastFieldAt : Nat := nextFieldAt + wordBytes
+@[inline] def nextWordAt : Nat := lastFieldAt + wordBytes
+@[inline] def wordsAt : Nat := byWidth 32 48
 
 /-- A value that its object only has when it is asked for, now that it is there. -/
 def settleValue (x tag : Address) : BaseIO Unit := do
@@ -203,7 +203,7 @@ def writeObject (compactor frame : Address) : BaseIO UInt64 := do
     let fields ← otherOf x
     writeHeader place bytes fields tag
     copy (place.past fieldsAt) words wordBytes
-    if tag < Tag.closure.code.toUInt32 then
+    if tag < Tag.closure.code.toAddress then
       copy ((place + wordBytes).past fieldsAt) ((x + word fields).past fieldsAt) (← scalarBytesOf x fields)
   -- what changes and what runs is what it is, whatever it says
   if isTag tag .closure || isTag tag .reference then remember compactor x offset
@@ -213,14 +213,14 @@ def writeObject (compactor frame : Address) : BaseIO UInt64 := do
 
 /-- The word for a value that needs no more than itself: a small number, or what is written already. Zero for others. -/
 def knownWord (compactor x : Address) : BaseIO UInt64 := do
-  if isSmall x then return longSmall (lowerHalf (halfSigned x))
+  if isSmall x then return by_width (longSmall (lowerHalf (halfSigned x))) x
   if isTag (← tagOf x) .bigNumber then
     let word ← longWordOf x
     if word != 0 then return word
-  let count ← load x
+  let count ← load32 x
   if count == 1 then return 0
   let row ← rowIn .places (← fieldOf compactor placesField) x (← Keys.places.hash x)
-  if (← load row) != 0 then return ← pointerTo compactor (← load (row.past 4))
+  if (← load row) != 0 then return ← pointerTo compactor (← load (row.past rowValueAt))
   if count != lasting.toUInt32 then return 0
   acrossRegions .there (← fieldOf compactor mapsField) (← fieldOf compactor regionsField) (lowerHalf x)
 
@@ -275,11 +275,11 @@ def writeText (place : Address) (text : String) : BaseIO Unit :=
 
 /-- Begins a file in the row, at a multiple of what the system maps at once. Its objects follow. -/
 def beginFile (compactor : Address) (form : Form) : BaseIO Address := do
-  let unit : Address := 1 <<< baseShift.toUInt32
+  let unit : Address := 1 <<< baseShift.toAddress
   discard <| reserve compactor (0 - (← rowEnd compactor) &&& (unit - 1))
   let offset ← rowEnd compactor
   let base ← pointerTo compactor offset
-  let place ← reserve compactor form.objectsAt.toUInt32
+  let place ← reserve compactor form.objectsAt.toAddress
   store64 place fileMark
   store8 (place.past fileVersionAt) form.version
   writeText (place.past fileLeanVersionAt) shortVersion
@@ -306,7 +306,7 @@ def writeFile (path : String) (bytes size : Address) (more : ByteArray) : IO Uni
     let file ← openFile beside .write
     try
       writeWhole file bytes size
-      discard <| onBytes more fun bytes size => (writeWhole file bytes size.toUInt32).toBaseIO
+      discard <| onBytes more fun bytes size => (writeWhole file bytes size.toAddress).toBaseIO
     finally discard <| C.close file.toUInt64
   catch _ =>
     discard <| (onPath beside C.unlink).toBaseIO
@@ -329,7 +329,7 @@ def saveRegion (path key data regions previous : Address) (allowsFunctions : Boo
   let root ← writeFrames compactor (← newFrame 0 holder 0)
   release holder
   if root == 0 then
-    let refusal := if (← fieldOf compactor refusalField) == Refusal.function.ctorIdx.toUInt32 then Refusal.function else .handle
+    let refusal := if (← fieldOf compactor refusalField) == Refusal.function.ctorIdx.toAddress then Refusal.function else .handle
     drop compactor
     throw (.userError s!"failed to write '{path}': {refusal.text}")
   let place ← rowPlace compactor start
@@ -338,11 +338,11 @@ def saveRegion (path key data regions previous : Address) (allowsFunctions : Boo
   let more ← match form with
     | .plain => pure .empty
     | .extended =>
-      store (place.past fileHeaderBytes) (size - form.rootAt.toUInt32)
+      store (place.past fileHeaderBytes) (size - form.rootAt.toAddress)
       functionsOf compactor (start.past form.rootAt) (← programMark)
   writeFile path place size more
   -- a later part is counted from after all of this one
-  discard <| reserve compactor more.size.toUInt32
+  discard <| reserve compactor more.size.toAddress
   return ← valueNow compactor
 
 end Runtime

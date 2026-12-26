@@ -47,7 +47,7 @@ mutual
 
 /-- Brings the code of a library into the program. Code for another wean is made anew, once. -/
 partial def takeCode (path : System.FilePath) (code : Note.Code) (mayLink : Bool := true) : IO Unit := do
-  let data ← extend code.dataBytes.toUInt32
+  let data ← extend code.dataBytes.toAddress
   let outcome ← placed path.toString fun path => hostLoad (textBytes path) code.begins.toUInt64 data.toUInt64
   if outcome == Loading.done.ctorIdx.toUInt64 then return
   giveBack data (← extend 0)

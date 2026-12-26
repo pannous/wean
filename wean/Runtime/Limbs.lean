@@ -2,7 +2,7 @@ import wean.Runtime.Memory
 import wean.Runtime.Scalar
 
 /-!
-Arithmetic on rows of 32-bit limbs, the lowest first. A row is a place and a length; results are new big numbers that
+Arithmetic on rows of 32-bit limbs, the lowest first, whatever the limbs of the objects are. A row is a place and a length; results are new big numbers that
 may have zeros on top, which `Runtime/Nat.lean` and `Runtime/Int.lean` take away.
 -/
 
@@ -10,20 +10,43 @@ namespace Runtime
 open Backend.Layout
 
 @[inline] def low : UInt64 := 0xffffffff
-@[inline] def limb (row index : Address) : BaseIO UInt64 := return (← load (row + word index)).toUInt64
-@[inline] def setLimb (row index : Address) (value : UInt64) : BaseIO Unit := store (row + word index) value.toUInt32
+@[inline] def limbBytes : Nat := 4
+/-- The bytes of so many limbs. -/
+@[inline] def limbRow (count : Address) : Address := count * limbBytes.toAddress
+@[inline] def limb (row index : Address) : BaseIO UInt64 := return (← load32 (row + limbRow index)).toUInt64
+@[inline] def setLimb (row index : Address) (value : UInt64) : BaseIO Unit := store32 (row + limbRow index) value.toUInt32
 
 /-- A limb of a row that ends before others do. -/
 @[inline] def limbOrZero (row count index : Address) : BaseIO UInt64 :=
   if index < count then limb row index else return 0
 
-def newBig (count : Address) : BaseIO Address := do
-  let x ← allocate (limbsAt.toUInt32 + word count) 0 Tag.bigNumber.code.toUInt32
-  store (x.past limbCountAt) count
-  return x
-
 @[inline] def limbsOf (big : Address) : Address := big.past limbsAt
-@[inline] def limbCount (big : Address) : BaseIO Address := load (big.past limbCountAt)
+
+/-! What an object says of its limbs. With wide addresses it counts them by twos, less than zero for a negative number, so a zero
+may stand on top. -/
+
+@[inline] def isBelowZero (said : UInt32) : Bool := said >= 0x80000000
+@[inline] def magnitudeOf (said : UInt32) : UInt32 := if isBelowZero said then 0 - said else said
+
+@[inline] def limbCount (big : Address) : BaseIO Address := do
+  let said ← load32 (big.past limbCountAt)
+  by_width (return said) (do
+    let count := (magnitudeOf said).toUInt64 * 2
+    return if (← load32 (limbsOf big + limbRow (count - 1))) == 0 then count - 1 else count)
+
+/-- Says how many limbs there are, of a number that is not negative. -/
+@[inline] def setLimbCount (big count : Address) : BaseIO Unit :=
+  store32 (big.past limbCountAt) (by_width count ((count + 1) >>> 1).toUInt32)
+
+def newBig (count : Address) : BaseIO Address := do
+  let count := by_width count ((count + 1) &&& ~~~1)
+  let x ← allocate (limbsAt.toAddress + limbRow count) 0 Tag.bigNumber.code.toAddress
+  by_width (pure ()) (do
+    store32 (x.past limbRoomAt) (count >>> 1).toUInt32
+    store64 (x.past limbsPlaceAt) (limbsOf x)
+    setLimb (limbsOf x) (count - 1) 0)
+  setLimbCount x count
+  return x
 
 /-- The length of a row without the zeros on top. -/
 partial def trimmed (row count : Address) : BaseIO Address := do
@@ -71,12 +94,12 @@ partial def multiplyRow (a n : Address) (by_ : UInt64) (to index : Address) (car
 
 partial def multiplyFrom (a n b m to index : Address) : BaseIO Unit := do
   if index == m then return
-  multiplyRow a n (← limb b index) (to + word index) 0 0
+  multiplyRow a n (← limb b index) (to + limbRow index) 0 0
   multiplyFrom a n b m to (index + 1)
 
 def multiplyLimbs (a n b m : Address) : BaseIO Address := do
   let result ← newBig (n + m)
-  fill (limbsOf result) 0 (word (n + m))
+  fill (limbsOf result) 0 (limbRow (n + m))
   multiplyFrom a n b m (limbsOf result) 0
   return result
 
@@ -130,7 +153,7 @@ partial def betterDigit (digit rest first second next : UInt64) : UInt64 :=
 /-- One digit of the quotient after the other, from the top (Knuth's algorithm D): `a` holds the remainder, both rows
 are shifted so that the divisor's highest bit is set, and `m` is at least 2. -/
 partial def divideFrom (a b m quotient index : Address) : BaseIO Unit := do
-  let part := a + word index
+  let part := a + limbRow index
   let value := (← limb part m) <<< 32 ||| (← limb part (m - 1))
   let first ← limb b (m - 1)
   let digit := betterDigit (value / first) (value % first) first (← limb b (m - 2)) (← limb part (m - 2))
@@ -151,7 +174,7 @@ def divideLimbs (a n b m : Address) (wantsRemainder : Bool) : BaseIO Address := 
     let result ← newBig 1
     setLimb (limbsOf result) 0 remainder
     return result
-  let bits := (leadingZeros (← load (b + word (m - 1)))).toUInt64
+  let bits := (leadingZeros32 (← load32 (b + limbRow (m - 1)))).toUInt64
   let remainder ← newBig (n + 1)
   let divisor ← newBig (m + 1)
   shiftUpFrom a n bits (limbsOf remainder) 0 0
