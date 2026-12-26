@@ -31,5 +31,5 @@ With 64-bit addresses Wasmtime can mask each address, so that a program cannot r
 
 ## 64 bits: the default width of `lean` and of the release? (2026-12-26)  
 Measured (notes/cloud/results/address-width.md): with 32 bits a plain `import Mathlib` ends with `out of memory`; with 64 it gives Lean's answers byte for byte, in 12.5 s and 6.3 GB (Lean 4.7 s). Everything else gives the same in both, but 64 takes about 1.2 times as long and 1.3 times the memory.  
-- **A, recommended**: 64 for `lean` and `lake`, so that every file that Lean takes goes through; programs that wean makes stay at 32 unless `--wide` is asked for. First `lean/tests/lake`, the areas Std and Lean, and a Mac have to be tried in 64  
+- **A, recommended**: 64 for `lean` and `lake`, so that every file that Lean takes goes through; programs that wean makes stay at 32 unless `--wide` is asked for. On Linux no test tells the two apart (3615 rows and the 65 checks of the certificates' program); a Mac has to be tried in 64 first. To build wide `lean` takes 12 GB of memory, narrow about 9  
 - **B**: 32 stays, and the release has a second package `…-wide` for Mathlib  
