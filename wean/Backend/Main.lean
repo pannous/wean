@@ -8,7 +8,8 @@ used or not: it is larger, and interprets only what is new. The library `--forei
 of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
 of the library that this program is made on, if it has a module of Lean. The modules in `--notes` must have the code
 that they were noted with (Runtime/Note.lean). With `--plugin` these are what a running program loads, made on its library, or
-without notes the module and all it imports that the library has not; it is said how much memory their data take. All modules are
+without notes the module and all it imports that the library has not; it is said how much memory their data take. With `--wide` its
+addresses have 64 bits, for which the runtime has to be compiled, else 32. All modules are
 elaborated already: the runtime's are in the folder `--runtime`, those of the notes where these say, others in LEAN_PATH.
 -/
 
@@ -73,13 +74,14 @@ def onOption : String := "--on="
 def notesOption : String := "--notes="
 def runtimeOption : String := "--runtime="
 def pluginOption : String := "--plugin"
+def wideOption : String := "--wide"
 def usage : String :=
-  "usage: backend [--whole] [--plugin] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] [--runtime=<folder>] <Module> <program.wasm> [<function>]"
+  "usage: backend [--whole] [--plugin] [--wide] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] [--runtime=<folder>] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
   let (options, words) := arguments.partition (·.startsWith "--")
   let isLibrary := valueOf? options libraryOption
-  unless options.all fun option => [wholeOption, pluginOption].contains option || [foreignOption, libraryOption, onOption, notesOption, runtimeOption].any (option.startsWith ·) do
+  unless options.all fun option => [wholeOption, pluginOption, wideOption].contains option || [foreignOption, libraryOption, onOption, notesOption, runtimeOption].any (option.startsWith ·) do
     IO.eprintln usage; return 2
   let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
@@ -115,6 +117,7 @@ def main (arguments : List String) : IO UInt32 := do
   let provided ← if isLibrary.isSome then withImports folders {} allBuiltins else pure imported
   -- what else the command has, programs may have themselves under the same names
   let shown ← parts.foldlM (withImports folders) provided
+  let _ : Target := { width := if options.contains wideOption then .wide else .narrow }
   let { module, missing, index, dataSize } ← moduleOf names provided main
     { whole := options.contains wholeOption, unstarted := present.filter (!started.contains ·)
       splitsPhases := isModule && (!holdsAll || library.isSome)

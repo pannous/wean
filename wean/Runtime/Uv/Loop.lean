@@ -19,7 +19,7 @@ def Watch.stop (watch : Watch) : BaseIO Unit := do
   if ← watch.isWaiting.swap false then leave watch.event
 
 /-- Does something as soon as a file is ready or the time has come. -/
-def watch (file : Address) (asked : Address) (time : UInt64) (act : BaseIO Unit) : BaseIO Watch := do
+def watch (file asked : UInt32) (time : UInt64) (act : BaseIO Unit) : BaseIO Watch := do
   let isWaiting ← IO.mkRef true
   let event ← enter file asked time
   let action : BaseIO Unit := do
@@ -30,7 +30,7 @@ def watch (file : Address) (asked : Address) (time : UInt64) (act : BaseIO Unit)
   return { event, isWaiting }
 
 def watchTime (time : UInt64) (act : BaseIO Unit) : BaseIO Watch := watch noFile 0 time act
-def watchFile (file : Address) (direction : Direction) (act : BaseIO Unit) : BaseIO Watch :=
+def watchFile (file : UInt32) (direction : Direction) (act : BaseIO Unit) : BaseIO Watch :=
   watch file direction.code forever act
 
 /-- What an action gives, as the promise of it. -/

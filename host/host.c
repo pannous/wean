@@ -13,7 +13,8 @@
 // the program, and one of its library, on a thread of its own, and all have the one memory, which the modules import.
 // An import `c.name` is the function of C of that name. An i32 is a place in the program's memory, given as a pointer (0 as
 // NULL), an i64 a number or pointer of C as it is; a result of i32 is an int. `c.name/2` takes any number of arguments after
-// the second one. An import of the module `c:<library>` is a function of that library, where an i32 is a number too, as an f32
+// the second one. A program whose addresses have 64 bits says which of its i64 are places, by their numbers behind the name:
+// `c.name@13`, the first and the third. An import of the module `c:<library>` is a function of that library, where an i32 is a number too, as an f32
 // is a `float` and an f64 a `double`: the C that a package brings.
 #define _GNU_SOURCE // without it Linux hides asprintf and RTLD_DEFAULT
 #include <dirent.h>
@@ -36,6 +37,7 @@
 extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
+static const uint64_t MOST_MEMORY = 16ull << 30; // what the largest memory may grow to (`mostPages` in wean/Backend/Wasm.lean)
 enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
 // Machine code is made for these processors, not for the one that it is made on, so that a program may be carried to another machine.
 // A target alone means its first processors, for ARM those of armv8-a; every Mac with an Apple chip has the atomic instructions besides.
@@ -77,7 +79,7 @@ static wasm_engine_t* engine;
 typedef struct {
 	wasmtime_module_t* module;
 	wasm_importtype_vec_t imports;
-	uint32_t data; // where a plugin has its data
+	uint64_t data; // where a plugin has its data
 } Layer;
 static Layer* layers;
 static int layer_count;
@@ -179,9 +181,14 @@ static int layer_with(const Stack* stack, const wasm_name_t* name, wasmtime_exte
 }
 static bool is_number(const wasm_importtype_t* import) { return wasm_externtype_kind(wasm_importtype_type(import)) == WASM_EXTERN_GLOBAL; }
 static const char *const START = "start", *const DATA = "data", *const TABLE = "table";
-static wasmtime_extern_t number_of(const Stack* stack, uint32_t value) {
-	wasm_globaltype_t* type = wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_CONST);
-	wasmtime_val_t number = {.kind = WASMTIME_I32, .of.i32 = value};
+// an address is of the type that the import has, a place in the table always an i32
+static wasmtime_extern_t number_of(const Stack* stack, const wasm_importtype_t* import, uint64_t value) {
+	const wasm_globaltype_t* wanted = wasm_externtype_as_globaltype_const(wasm_importtype_type(import));
+	bool is_wide = wasm_valtype_kind(wasm_globaltype_content(wanted)) == WASM_I64;
+	wasm_globaltype_t* type = wasm_globaltype_new(wasm_valtype_new(is_wide ? WASM_I64 : WASM_I32), WASM_CONST);
+	wasmtime_val_t number = {.kind = is_wide ? WASMTIME_I64 : WASMTIME_I32};
+	if (is_wide) number.of.i64 = value;
+	else number.of.i32 = value;
 	wasmtime_extern_t item = {.kind = WASMTIME_EXTERN_GLOBAL};
 	check(wasmtime_global_new(stack->context, type, &number, &item.of.global), "a plugin's place");
 	wasm_globaltype_delete(type);
@@ -198,8 +205,8 @@ static const wasm_importtype_t* find_imports(const Stack* stack, const Layer* la
 		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &items[i])) continue;
 		if (same(from, START)) {
 			wasmtime_extern_t table;
-			if (same(name, DATA)) items[i] = number_of(stack, layer->data);
-			else if (layer_with(stack, &(wasm_name_t){strlen(TABLE), (char*)TABLE}, &table) >= 0) items[i] = number_of(stack, wasmtime_table_size(context, &table.of.table));
+			if (same(name, DATA)) items[i] = number_of(stack, import, layer->data);
+			else if (layer_with(stack, &(wasm_name_t){strlen(TABLE), (char*)TABLE}, &table) >= 0) items[i] = number_of(stack, import, wasmtime_table_size(context, &table.of.table));
 			else return import;
 			continue;
 		}
@@ -383,16 +390,17 @@ static Function function_of_c(const char* name) {
 }
 static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
 static const char ANY_NUMBER_MARK = '/'; // before how many arguments a function has at least, if it takes any number
+static const char PLACES_MARK = '@'; // before the numbers of the arguments that are places, a digit each
 
 typedef struct {
 	char* name;
 	Function function;
 	bool of_package;
 	int count, fixed;
-	enum { PLACE, NUMBER, SMALL_NUMBER, FLOAT, SMALL_FLOAT } kinds[2 * MOST_ARGUMENTS], result;
+	enum { PLACE, WIDE_PLACE, NUMBER, SMALL_NUMBER, FLOAT, SMALL_FLOAT } kinds[2 * MOST_ARGUMENTS], result;
 } Word;
 
-static void* place(uint32_t address) {
+static void* place(uint64_t address) {
 	if (address >= wasmtime_sharedmemory_data_size(memory)) stop("the program gave a place outside its memory", "");
 	return address ? wasmtime_sharedmemory_data(memory) + address : NULL;
 }
@@ -407,7 +415,8 @@ static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_
 	Floats floats = {0};
 	int whole_count = 0, float_count = 0;
 	for (int i = 0; i < word->count; i++) switch (word->kinds[i]) {
-		case PLACE: whole[whole_count++] = (intptr_t)place(values[i].i32); break;
+		case PLACE: whole[whole_count++] = (intptr_t)place((uint32_t)values[i].i32); break;
+		case WIDE_PLACE: whole[whole_count++] = (intptr_t)place(values[i].i64); break;
 		case NUMBER: whole[whole_count++] = values[i].i64; break;
 		case SMALL_NUMBER: whole[whole_count++] = (uint32_t)values[i].i32; break;
 		case FLOAT: floats[float_count++] = values[i].f64; break;
@@ -461,6 +470,15 @@ static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const was
 		if (floats > MOST_ARGUMENTS || i + 1 - floats > MOST_ARGUMENTS) stop("too many arguments", word->name);
 		word->kinds[i] = kind;
 	}
+	char* places = strchr(word->name, PLACES_MARK);
+	if (places) {
+		for (char* digit = places + 1; *digit; digit++) {
+			int at = *digit - '1';
+			if (at < 0 || at >= word->count || word->kinds[at] != NUMBER) stop("a place that is no argument", word->name);
+			word->kinds[at] = WIDE_PLACE;
+		}
+		*places = 0;
+	}
 	word->result = results->size ? kind_of(results->data[0], false) : NUMBER;
 	char* mark = strchr(word->name, ANY_NUMBER_MARK);
 	if (mark) *mark = 0, word->fixed = atoi(mark + 1);
@@ -478,6 +496,13 @@ static void make_engine(void) {
 	wasmtime_config_wasm_threads_set(config, true);
 	wasmtime_config_shared_memory_set(config, true);
 	wasmtime_config_wasm_tail_call_set(config, true);
+	wasmtime_config_wasm_memory64_set(config, true);
+	// a memory that instances share cannot move, so it has its place from the beginning; that takes addresses alone
+	wasmtime_config_memory_reservation_set(config, MOST_MEMORY);
+	// An address of 64 bits is compared with the size of the memory. Wasmtime masks it besides, so that not even a load which the processor
+	// only begins to try can read past the end: that guards secrets of a host from programs that it does not trust. This host keeps none from
+	// its programs, for they may call any function of C, and the mask costs small programs 6 to 26 % of their time. An address of 32 bits has none.
+	wasmtime_config_cranelift_flag_set(config, "enable_heap_access_spectre_mitigation", "false");
 	wasmtime_config_max_wasm_stack_set(config, WASM_STACK_BYTES);
 	// not used, but it has to be the larger one
 	wasmtime_config_async_stack_size_set(config, (size_t)WASM_STACK_BYTES + HOST_STACK_BYTES);

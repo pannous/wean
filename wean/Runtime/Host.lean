@@ -10,28 +10,28 @@ open Backend.Layout
 /-! ## Streams -/
 
 /-- A handle holds the system's number of a file, which is closed with the last owner of the handle. -/
-def fileOf (handle : Address) : BaseIO Address := load (handle.past fieldsAt)
-def newHandle (file : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUInt32 + word 1) 0 Tag.handle.code.toUInt32
-  store (x.past fieldsAt) file
+def fileOf (handle : Address) : BaseIO UInt32 := load32 (handle.past fieldsAt)
+def newHandle (file : UInt32) : BaseIO Address := do
+  let x ← allocate (fieldsAt.toAddress + word 1) 0 Tag.handle.code.toAddress
+  store (x.past fieldsAt) file.toAddress
   return x
-unsafe def handleOf (file : Address) : BaseIO IO.FS.Handle := return @valueAt _ ⟨unsafeCast ()⟩ (← newHandle file)
+unsafe def handleOf (file : UInt32) : BaseIO IO.FS.Handle := return @valueAt _ ⟨unsafeCast ()⟩ (← newHandle file)
 
 /-- Reads what there is, up to `size` bytes; none are at the end. -/
-partial def readSome (file place size : Address) : IO Address := do
+partial def readSome (file : UInt32) (place size : Address) : IO Address := do
   waitUntilReady file .reading
   let count ← C.read file.toUInt64 place (min size mostAtOnce).toUInt64
-  if failedWide count && (← wouldWait) then readSome file place size else return (← given count).toUInt32
+  if failedWide count && (← wouldWait) then readSome file place size else return (← given count).toAddress
 
-partial def writeWhole (file bytes size : Address) : IO Unit := do
+partial def writeWhole (file : UInt32) (bytes size : Address) : IO Unit := do
   if size == 0 then return
   waitUntilReady file .writing
   let count ← C.write file.toUInt64 bytes (min size mostAtOnce).toUInt64
-  let written ← if failedWide count && (← wouldWait) then pure 0 else do pure (← given count).toUInt32
+  let written ← if failedWide count && (← wouldWait) then pure 0 else do pure (← given count).toAddress
   writeWhole file (bytes + written) (size - written)
 
 /-- Goes to a place of a file and gives where that is. -/
-def seek (file : Address) (offset : Wide) (origin : Origin) : IO Wide := do
+def seek (file : UInt32) (offset : Wide) (origin : Origin) : IO Wide := do
   given (← C.lseek file.toUInt64 offset origin.code)
 
 @[export lean_io_prim_handle_put_str]
@@ -52,7 +52,7 @@ partial def bytesOfLine (place count taken : Address) : BaseIO Address := do
 
 /-- One line with its end. No byte after it is taken from the system: where one cannot step back, as in a pipe, the line is
 read byte by byte. -/
-partial def lineFrom (file text block : Address) : IO Address := do
+partial def lineFrom (file : UInt32) (text block : Address) : IO Address := do
   let text ← textWithRoom text block
   let size ← textSize text
   let place := textBytes text + size
@@ -78,18 +78,18 @@ def getLine (handle : Address) : IO String := do
   return valueAt text
 
 /-- The stream a program has set for one of the three standard files, else the file's own. -/
-unsafe def streamOf (file : Address) : BaseIO IO.FS.Stream := do
-  let known ← load (streamsAt + word file)
+unsafe def streamOf (file : UInt32) : BaseIO IO.FS.Stream := do
+  let known ← load (streamsAt + word file.toAddress)
   if known != 0 then
     keep known
     return valueAt known
   return IO.FS.Stream.ofHandle (← handleOf file)
 
-unsafe def setStream (file : Address) (stream : IO.FS.Stream) : BaseIO IO.FS.Stream := do
+unsafe def setStream (file : UInt32) (stream : IO.FS.Stream) : BaseIO IO.FS.Stream := do
   let before ← streamOf file
-  let known ← load (streamsAt + word file)
+  let known ← load (streamsAt + word file.toAddress)
   if known != 0 then drop known
-  store (streamsAt + word file) (addressOf stream)
+  store (streamsAt + word file.toAddress) (addressOf stream)
   return before
 
 @[export lean_get_stdin] unsafe def getStdin : BaseIO IO.FS.Stream := streamOf 0
@@ -135,7 +135,7 @@ def setPanicEnds (ends : Bool) : BaseIO Unit := store panicEndsAt (if ends then 
 @[export lean_string_utf8_get_bang]
 def textGetOrPanic (x position : Address) : BaseIO UInt32 := do
   let char ← charAt x position
-  if char != noChar then return char
+  if char != noChar then return char.toUInt32
   discard <| panic nothing "Error: invalid `String.Pos` at `String.get!`"
   return defaultChar
 

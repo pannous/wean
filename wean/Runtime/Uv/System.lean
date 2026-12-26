@@ -9,25 +9,25 @@ and core.c).
 
 namespace Runtime
 namespace C
-@[extern wasm "c.getppid"] opaque getppid : BaseIO Address
+@[extern wasm "c.getppid"] opaque getppid : BaseIO UInt32
 @[extern wasm "c.geteuid"] opaque geteuid : BaseIO UInt32
 @[extern wasm "c.getpwuid"] opaque getpwuid (user : Wide) : BaseIO Wide
 @[extern wasm "c.getgrgid"] opaque getgrgid (group : Wide) : BaseIO Wide
-@[extern wasm "c.gethostname"] opaque gethostname (to : Address) (room : Wide) : BaseIO Address
-@[extern wasm "c.uname"] opaque uname (to : Address) : BaseIO Address
-@[extern wasm "c.getpriority"] opaque getpriority (kind process : Wide) : BaseIO Address
-@[extern wasm "c.setpriority"] opaque setpriority (kind process priority : Wide) : BaseIO Address
-@[extern wasm "c.getrusage"] opaque getrusage (whose : Wide) (to : Address) : BaseIO Address
-@[extern wasm "c.getrlimit"] opaque getrlimit (what : Wide) (to : Address) : BaseIO Address
+@[extern wasm "c.gethostname"] opaque gethostname (to : Address) (room : Wide) : BaseIO UInt32
+@[extern wasm "c.uname"] opaque uname (to : Address) : BaseIO UInt32
+@[extern wasm "c.getpriority"] opaque getpriority (kind process : Wide) : BaseIO UInt32
+@[extern wasm "c.setpriority"] opaque setpriority (kind process priority : Wide) : BaseIO UInt32
+@[extern wasm "c.getrusage"] opaque getrusage (whose : Wide) (to : Address) : BaseIO UInt32
+@[extern wasm "c.getrlimit"] opaque getrlimit (what : Wide) (to : Address) : BaseIO UInt32
 @[extern wasm "c.sysctlbyname"]
-opaque sysctlbyname (name to size : Address) (new newSize : Wide) : BaseIO Address
-@[extern wasm "c.mach_host_self"] opaque machHostSelf : BaseIO Address
-@[extern wasm "c.task_self_trap"] opaque taskSelf : BaseIO Address
+opaque sysctlbyname (name to size : Address) (new newSize : Wide) : BaseIO UInt32
+@[extern wasm "c.mach_host_self"] opaque machHostSelf : BaseIO UInt32
+@[extern wasm "c.task_self_trap"] opaque taskSelf : BaseIO UInt32
 @[extern wasm "c.host_statistics"]
-opaque hostStatistics (host kind : Wide) (to count : Address) : BaseIO Address
+opaque hostStatistics (host kind : Wide) (to count : Address) : BaseIO UInt32
 @[extern wasm "c.host_processor_info"]
-opaque hostProcessorInfo (host kind : Wide) (processors info words : Address) : BaseIO Address
-@[extern wasm "c.vm_deallocate"] opaque vmDeallocate (task place size : Wide) : BaseIO Address
+opaque hostProcessorInfo (host kind : Wide) (processors info words : Address) : BaseIO UInt32
+@[extern wasm "c.vm_deallocate"] opaque vmDeallocate (task place size : Wide) : BaseIO UInt32
 /-- From the program's memory to C's. -/
 @[extern wasm "c.memmove"] opaque memmove (to : Wide) (source : Address) (count : Wide) : BaseIO Wide
 end C
@@ -218,7 +218,7 @@ def machineNames : IO UnameInfo := do
   let each := match ← system with
     | .macArm => 256
     | .linuxArm | .linuxX86 => 65
-  let room : Address := 6 * each.toUInt32
+  let room : Address := 6 * each.toAddress
   let bytes ← filled room fun to => do
     finished (← C.uname to)
     return room
@@ -252,9 +252,9 @@ def memoryKind : Wide := 2
 
 /-- The bytes of the pages of some kinds. -/
 def bytesOfPages (kinds : List PageCount) : IO UInt64 := do
-  let room := 4 * pageCounts.toUInt32
+  let room := 4 * pageCounts.toAddress
   let counts ← Runtime.filled room fun to => do
-    store rowAt pageCounts.toUInt32
+    store rowAt pageCounts.toAddress
     if (← C.hostStatistics (← C.machHostSelf).toUInt64 memoryKind to rowAt) == 0 then return room else return 0
   let pages := kinds.foldl (fun sum kind => sum + numberIn counts (4 * kind.ctorIdx) 4) 0
   return pages * (← systemNumber "hw.pagesize")
@@ -277,7 +277,7 @@ def processorsOfMac : IO (Array CPUInfo) := do
   let place := numberIn answer 0 8
   let count := (numberIn answer 8 4).toNat
   let size := 4 * numberIn answer 12 4
-  let table ← bytesOfC place size.toUInt32
+  let table ← bytesOfC place size.toAddress
   discard <| C.vmDeallocate (← C.taskSelf).toUInt64 place size
   return .ofFn fun (processor : Fin count) =>
     let time (index : Nat) := numberIn table (4 * (4 * processor + index)) 4 * millisecondsOfTick

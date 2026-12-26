@@ -15,16 +15,16 @@ open Backend.Layout
 @[inline] def arrayPlace (x index : Address) : Address := arrayValues x + word index
 
 /-- Memory without fields. -/
-@[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toUInt32
+@[inline] def newRoom (bytes : Address) : BaseIO Address := allocate bytes 0 Tag.scalarArray.code.toAddress
 
 /-- An array whose values are still to be written; `width` is the bytes of one. -/
 def newRow (tag : Tag) (width size room : Address) : BaseIO Address := do
-  let x ← allocate (← bytesFor arrayValuesAt room width) width tag.code.toUInt32
+  let x ← allocate (← bytesFor arrayValuesAt room width) width tag.code.toAddress
   setArraySize x size
-  store (x.past arrayCapacityAt) (((← roomOf x) - arrayValuesAt.toUInt32) / width)
+  store (x.past arrayCapacityAt) (((← roomOf x) - arrayValuesAt.toAddress) / width)
   return x
 
-@[inline] def newArray (size room : Address) : BaseIO Address := newRow .array wordBytes.toUInt32 size room
+@[inline] def newArray (size room : Address) : BaseIO Address := newRow .array wordBytes.toAddress size room
 
 /-- What a new owner of all values of a copied row has to take: values have counts, numbers have none. -/
 @[inline] def rowWithRoom (tag : Tag) (width : Address) (takeAll : Address → Address → BaseIO Unit) (x room : Address) :
@@ -40,7 +40,7 @@ def newRow (tag : Tag) (width size room : Address) : BaseIO Address := do
   return copied
 
 /-- The array itself or a copy of it that has one owner and room for `room` values. Takes `x`. -/
-def arrayWithRoom (x room : Address) : BaseIO Address := rowWithRoom .array wordBytes.toUInt32 keepFrom x room
+def arrayWithRoom (x room : Address) : BaseIO Address := rowWithRoom .array wordBytes.toAddress keepFrom x room
 @[inline] def ownArray (x : Address) : BaseIO Address := do
   if ← isExclusive x then return x else arrayWithRoom x (← arraySize x)
 
@@ -75,8 +75,8 @@ def arrayOf (size value : Address) : BaseIO Address := do
 
 @[inline] def arrayLent (x index : Address) : BaseIO Address := load (arrayPlace x index)
 @[inline] def arrayGet (x index : Address) : BaseIO Address := loadKept (arrayPlace x index)
-@[inline, export lean_array_uget_borrowed] def arrayLentWide (x : Address) (index : USize) : BaseIO Address := arrayLent x index.toUInt32
-@[inline, export lean_array_uget] def arrayGetWide (x : Address) (index : USize) : BaseIO Address := arrayGet x index.toUInt32
+@[inline, export lean_array_uget_borrowed] def arrayLentWide (x : Address) (index : USize) : BaseIO Address := arrayLent x index.toAddress
+@[inline, export lean_array_uget] def arrayGetWide (x : Address) (index : USize) : BaseIO Address := arrayGet x index.toAddress
 @[inline, export lean_array_fget_borrowed] def arrayLentNat (x index : Address) : BaseIO Address := arrayLent x (smallValue index)
 @[inline, export lean_array_fget] def arrayGetNat (x index : Address) : BaseIO Address := arrayGet x (smallValue index)
 
@@ -104,7 +104,7 @@ def arraySet (x index value : Address) : BaseIO Address := do
   return x
 
 @[export lean_array_uset]
-def arraySetWide (x : Address) (index : USize) (value : Address) : BaseIO Address := arraySet x index.toUInt32 value
+def arraySetWide (x : Address) (index : USize) (value : Address) : BaseIO Address := arraySet x index.toAddress value
 
 @[export lean_array_fset]
 def arraySetNat (x index value : Address) : BaseIO Address := arraySet x (smallValue index) value
@@ -168,7 +168,7 @@ def arrayOfList (list : Address) : BaseIO Address := do
 /-- The values from `start` to `place` before a list. -/
 partial def listOfValues (start place list : Address) : BaseIO Address := do
   if place == start then return list
-  let place := place - wordBytes.toUInt32
+  let place := place - wordBytes.toAddress
   listOfValues start place (← newPair 1 (← loadKept place) list)
 
 @[export lean_array_to_list]
@@ -225,7 +225,7 @@ def arrayOfBytes (bytes : Address) : BaseIO Address := do
 
 @[inline] def byteAt (x index : Address) : BaseIO UInt8 := return (← load8 (arrayValues x + index)).toUInt8
 @[inline, export lean_byte_array_uget]
-def byteAtWide (x : Address) (index : USize) : BaseIO UInt8 := byteAt x index.toUInt32
+def byteAtWide (x : Address) (index : USize) : BaseIO UInt8 := byteAt x index.toAddress
 @[inline, export lean_byte_array_fget]
 def byteAtNat (x index : Address) : BaseIO UInt8 := byteAt x (smallValue index)
 @[inline, export lean_byte_array_get]
@@ -233,10 +233,10 @@ def byteAtOr (x index : Address) : BaseIO UInt8 := do if ← isIndex x index the
 
 def setByte (x index : Address) (value : UInt8) : BaseIO Address := do
   let x ← ownBytes x
-  store8 (arrayValues x + index) value.toUInt32
+  store8 (arrayValues x + index) value.toAddress
   return x
 @[export lean_byte_array_uset]
-def setByteWide (x : Address) (index : USize) (value : UInt8) : BaseIO Address := setByte x index.toUInt32 value
+def setByteWide (x : Address) (index : USize) (value : UInt8) : BaseIO Address := setByte x index.toAddress value
 @[export lean_byte_array_fset]
 def setByteNat (x index : Address) (value : UInt8) : BaseIO Address := setByte x (smallValue index) value
 @[export lean_byte_array_set]
@@ -247,7 +247,7 @@ def setByteOr (x index : Address) (value : UInt8) : BaseIO Address := do
 def pushByte (x : Address) (value : UInt8) : BaseIO Address := do
   let size ← arraySize x
   let x ← bytesWithRoom x (size + 1)
-  store8 (arrayValues x + size) value.toUInt32
+  store8 (arrayValues x + size) value.toAddress
   setArraySize x (size + 1)
   return x
 
@@ -384,7 +384,7 @@ def arrayOfFloats (floats : Address) : BaseIO Address := do
   return x
 
 @[inline] def floatAt (x index : Address) : BaseIO Float := loadFloat (floatPlace x index)
-@[export lean_float_array_uget] def floatAtWide (x : Address) (index : USize) : BaseIO Float := floatAt x index.toUInt32
+@[export lean_float_array_uget] def floatAtWide (x : Address) (index : USize) : BaseIO Float := floatAt x index.toAddress
 @[export lean_float_array_fget] def floatAtNat (x index : Address) : BaseIO Float := floatAt x (smallValue index)
 @[export lean_float_array_get]
 def floatAtOr (x index : Address) : BaseIO Float := do if ← isIndex x index then floatAtNat x index else return 0
@@ -394,7 +394,7 @@ def setFloat (x index : Address) (value : Float) : BaseIO Address := do
   storeFloat (floatPlace x index) value
   return x
 @[export lean_float_array_uset]
-def setFloatWide (x : Address) (index : USize) (value : Float) : BaseIO Address := setFloat x index.toUInt32 value
+def setFloatWide (x : Address) (index : USize) (value : Float) : BaseIO Address := setFloat x index.toAddress value
 @[export lean_float_array_fset]
 def setFloatNat (x index : Address) (value : Float) : BaseIO Address := setFloat x (smallValue index) value
 @[export lean_float_array_set]

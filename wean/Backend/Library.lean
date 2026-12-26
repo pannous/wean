@@ -61,6 +61,11 @@ structure Bounds where
   modules : Nat
   deriving Inhabited
 
+/-- What the stamp of a library begins with: its programs have to have addresses of the same width. -/
+def Width.stampStart : Width → String
+  | .narrow => ""
+  | .wide => "wide-"
+
 structure Library where
   /-- The name of all that it exports for programs, of its bytes: programs do not fit another library. -/
   stamp : String
@@ -73,6 +78,9 @@ structure Library where
   elements : Rows
   /-- The address of a constant. -/
   constants : Rows
+
+def Library.width (library : Library) : Width :=
+  if library.stamp.startsWith Width.wide.stampStart then .wide else .narrow
 
 deriving instance Hashable for IR.VarId, IR.JoinPointId, IR.IRType, IR.Arg, IR.LitVal, IR.CtorInfo, IR.Expr, IR.Param
 deriving instance Hashable for IR.FnBody, IR.Alt

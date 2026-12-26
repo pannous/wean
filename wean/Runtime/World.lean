@@ -35,13 +35,13 @@ def shortVersion : String :=
 @[export lean_internal_is_stage0] def isStage0 (_ : Unit) : Bool := false
 @[export lean_internal_has_llvm_backend] def hasLlvm (_ : Unit) : Bool := false
 
-@[export lean_system_platform_nbits] def platformBits (_ : Unit) : Address := small (usizeBytes * 8).toUInt32
+@[export lean_system_platform_nbits] def platformBits (_ : Unit) : Address := small (usizeBytes * 8).toAddress
 @[export lean_system_platform_windows] def isWindows (_ : Unit) : Bool := false
 /-! Files, paths and commands are those of the system that the host runs on. -/
 @[export lean_system_platform_osx] def isMac (_ : Address) : BaseIO Bool := return (← system) matches .macArm
 @[export lean_system_platform_linux] def isLinux (_ : Address) : BaseIO Bool := return !((← system) matches .macArm)
 @[export lean_system_platform_emscripten] def isEmscripten (_ : Unit) : Bool := false
-@[export lean_system_platform_target] def target (_ : Unit) : String := "wasm32-unknown-wasi"
+@[export lean_system_platform_target] def target (_ : Unit) : String := by_width "wasm32-unknown-wasi" "wasm64-unknown-wasi"
 @[export lean_internal_get_hardware_concurrency] def processorsFor (_ : Address) : BaseIO UInt32 := processors
 
 /-! ## Time and chance -/
@@ -54,12 +54,12 @@ def noMemory : UInt32 := 12
 
 /-- The room for a count of bytes, an error if no address reaches so far. -/
 def roomFor (count : USize) : IO Address := do
-  if count.toUInt32.toUInt64 != count.toUInt64 then throw (← errorOf noMemory)
-  return count.toUInt32
+  if by_width (count.toAddress.toUInt64 != count.toUInt64) (count.toUInt64 > largestObject.toUInt64) then throw (← errorOf noMemory)
+  return count.toAddress
 
 /-- The bytes that a function writes into the room it is given; it says how many those are. -/
 @[inline] def filled (room : Address) (fill : Address → IO Address) : IO ByteArray := do
-  if arrayValuesAt.toUInt32 + room < room then throw (← errorOf noMemory)
+  if by_width (arrayValuesAt.toAddress + room < room) (bytesWith arrayValuesAt room 1 > largestObject.toUInt64) then throw (← errorOf noMemory)
   let x ← newBytes 0 room
   let size ← try fill (arrayValues x)
     catch error =>
@@ -88,7 +88,7 @@ def bytesOfNumber (number : UInt64) (size : Nat) : ByteArray :=
 def textIn (bytes : ByteArray) (start : Nat) : BaseIO String := do
   let rest := bytes.extract start bytes.size
   let size := (rest.data.findIdx? (· == 0)).getD rest.size
-  placed rest fun rest => return valueAt (← textOf (arrayValues rest) size.toUInt32)
+  placed rest fun rest => return valueAt (← textOf (arrayValues rest) size.toAddress)
 
 partial def fillByChance (place left : Address) : IO Unit := do
   if left == 0 then return
@@ -109,7 +109,7 @@ def randomBytes (count : USize) : IO ByteArray := do
 def isTerminal (handle : Address) : BaseIO Bool := return (← C.isatty (← fileOf handle).toUInt64) == 1
 
 /-- Reads until all bytes are there or the file ends; an error counts only where nothing was read before it. -/
-partial def readAll (file place size done : Address) : IO Address := do
+partial def readAll (file : UInt32) (place size done : Address) : IO Address := do
   if done == size then return done
   let count ← try readSome file (place + done) (size - done)
     catch error => if done == 0 then throw error else pure 0
@@ -119,8 +119,8 @@ partial def readAll (file place size done : Address) : IO Address := do
 def mostRead : USize := 0x4000000
 
 /-- Reads piece by piece, so that only what the file holds takes room. An error counts as in `readAll`. -/
-partial def readPieces (file : Address) (left : USize) (before : ByteArray) : IO ByteArray := do
-  let size := (min left mostRead).toUInt32
+partial def readPieces (file : UInt32) (left : USize) (before : ByteArray) : IO ByteArray := do
+  let size := (min left mostRead).toAddress
   let piece ← try filled size fun place => readAll file place size 0
     catch error => if before.isEmpty then throw error else return before
   let all := if before.isEmpty then piece else before ++ piece
@@ -144,8 +144,8 @@ def writeBytes (handle bytes : Address) : IO Unit := do
   discard <| C.signal pipeSignal ignoreSignal
   store runningAt 1
 
-@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 heartbeatsAt.toUInt32).toNat
-@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := store64 heartbeatsAt.toUInt32 count.toUInt64
+@[export lean_io_get_num_heartbeats] def heartbeats : BaseIO Nat := return (← load64 heartbeatsAt.toAddress).toNat
+@[export lean_io_set_heartbeats] def setHeartbeats (count : Nat) : BaseIO Unit := store64 heartbeatsAt.toAddress count.toUInt64
 @[export lean_io_get_tid] def threadId : BaseIO UInt64 := return (← threadNumber).toUInt64
 @[export lean_io_process_get_pid] def processId : BaseIO UInt32 := C.getpid
 @[export lean_io_force_exit] def forceExit (code : UInt8) : BaseIO Address := exit code

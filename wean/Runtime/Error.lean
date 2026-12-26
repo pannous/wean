@@ -94,7 +94,7 @@ def errorOf (number : UInt32) (file : Option String := none) : BaseIO IO.Error :
 def throwLastError (file : Option String := none) : IO α := do throw (← errorOf (← lastError) file)
 
 /-- The end of a function of C that gives -1 when it fails. -/
-def finished (result : Address) (file : Option String := none) : IO Unit :=
+def finished (result : UInt32) (file : Option String := none) : IO Unit :=
   if failed result then throwLastError file else pure ()
 /-- What a function of C gives, if not -1. -/
 def given (result : Wide) (file : Option String := none) : IO Wide :=

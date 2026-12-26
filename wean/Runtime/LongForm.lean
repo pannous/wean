@@ -4,11 +4,11 @@ import wean.Runtime.Sharing
 /-!
 The form of Lean's module files (`.olean`, `.ir` and their parts, lean/src/runtime/compact.cpp): objects as they lie in
 the memory of a machine of 64 bits, each after those it points to. `Region.lean` makes them into this machine's objects,
-`Compact.lean` writes them.
+`Compact.lean` writes them. With wide addresses they are this machine's objects already, and only their pointers change.
 
 A file says at which address it wants to lie, its base, and its pointers are counted from there. A region is what was
 made of a file: its objects lie one after another in the same order as there, so that the place of an object here gives
-its place in the file and the other way round.
+its place in the file and the other way round. With wide addresses it is the whole file, from its first byte on.
 -/
 
 namespace Runtime
@@ -62,7 +62,7 @@ number, where they are, and they themselves. -/
 @[inline] def longFixedAt : Nat := 18
 @[inline] def longClosureValuesAt : Nat := 24
 
-@[inline] def longWord (index : Address) : Address := index * longBytes.toUInt32
+@[inline] def longWord (index : Address) : Address := index * longBytes.toAddress
 
 /-- The bytes of a constructor that are no pointers; both forms have as many. -/
 @[inline] def scalarBytesOf (x fields : Address) : BaseIO Address := return (← saidBytes x) - (word fields).past fieldsAt
@@ -77,6 +77,7 @@ Small natural numbers have 63 bits there and small integers 32, with the same bi
 
 /-- The word of a big number that is a small one there; zero for another. -/
 def longWordOf (big : Address) : BaseIO UInt64 := do
+  if by_width false true then return 0
   let other ← otherOf big
   let count ← limbCount big
   if isSign other .natural || isSign other .either then
@@ -84,7 +85,7 @@ def longWordOf (big : Address) : BaseIO UInt64 := do
     let value ← lowLong big
     return if value >>> 63 == 0 then longSmall value else 0
   if count > 1 then return 0
-  let value ← load (limbsOf big)
+  let value := (← load32 (limbsOf big)).toAddress
   if isSign other .positive then return if value < signedHalf then longSmall (lowerHalf value) else 0
   return if value <= signedHalf then longSmall (lowerHalf (negated value)) else 0
 
@@ -93,7 +94,7 @@ def longWordOf (big : Address) : BaseIO UInt64 := do
 /-- The bytes of an object in a file; zero for a number that is no object there. -/
 def longBytesOf (x : Address) : BaseIO Address := do
   let tag ← tagOf x
-  let bytes ← if tag < Tag.closure.code.toUInt32 then
+  let bytes ← if tag < Tag.closure.code.toAddress then
       let fields ← otherOf x
       pure ((longWord fields).past fieldsAt + (← scalarBytesOf x fields))
     else if isTag tag .array then pure ((longWord (← arraySize x)).past longValuesAt)
@@ -117,17 +118,19 @@ def lastingBytesOf (x : Address) : BaseIO Address := do
 
 /-! ## Regions -/
 
-/-- The region's fields after its file and its root, each a `USize` and so two words: the bytes it takes here, what its file is,
-and how far its root is from its start. -/
-@[inline] def regionSizeField : Address := 2
-@[inline] def regionFileField : Address := 4
-@[inline] def regionRootField : Address := 6
+/-- After a region's file and its root there are numbers of type `USize`, which take a word or two; this is where they begin. -/
+@[inline] def regionNumberField (index : Nat) : Address := (2 + index * (usizeBytes / wordBytes)).toAddress
+/-- The bytes the region takes here, what its file is, and how far its root is from its start. -/
+@[inline] def regionSizeField : Address := regionNumberField 0
+@[inline] def regionFileField : Address := regionNumberField 1
+@[inline] def regionRootField : Address := regionNumberField 2
 /-- One byte. -/
-@[inline] def regionMappedField : Address := 8
+@[inline] def regionMappedField : Address := regionNumberField 3
 
-/-- The base and the form of a region's file in a word. -/
-@[inline] def fileWord (base : UInt64) (form : Form) : Address :=
-  (base >>> baseShift).toUInt32 <<< 1 ||| (if form == .extended then 1 else 0)
+/-- The base and the form of a region's file in a word. A wide one is the base itself, as Lean's: the form says where the objects
+begin, and what is counted from the file's own beginning does not ask for that. -/
+@[inline] def fileWord : UInt64 → Form → Address :=
+  by_width (fun base form => (base >>> baseShift).toAddress <<< 1 ||| (if form == .extended then 1 else 0)) (fun base _ => base)
 
 structure Region where
   start : Address
@@ -137,7 +140,7 @@ structure Region where
 
 @[inline] def regionStart (region : Address) : BaseIO Address := return (← fieldOf region 1) - (← fieldOf region regionRootField)
 @[inline] def regionBase (region : Address) : BaseIO UInt64 :=
-  return lowerHalf ((← fieldOf region regionFileField) >>> 1) <<< baseShift
+  by_width (return lowerHalf ((← fieldOf region regionFileField) >>> 1) <<< baseShift) (fieldOf region regionFileField)
 
 def regionOf (region : Address) : BaseIO Region := return {
   start := ← regionStart region
@@ -151,7 +154,8 @@ def regionOf (region : Address) : BaseIO Region := return {
 
 A map tells for each object of a region from its place here the place in the file, or the other way round. It has a row for
 each block of places, with both places of the first object that begins there; from that one the way goes from object to
-object. Maps stand in an array by where their places begin. -/
+object. Maps stand in an array by where their places begin. With wide addresses there are none: an object of a region is as far
+from its beginning as from that of the file. -/
 
 inductive MapSide where
   | here | there
@@ -170,7 +174,7 @@ inductive MapSide where
 @[inline] def mapRow (map offset : Address) : Address := (map + (offset >>> blockShift) <<< 3).past mapRowsAt
 
 /-- In a file an object takes at most twice the bytes. -/
-@[inline] def mostFileBytes (size : Address) : Address := 2 * size + Form.extended.objectsAt.toUInt32
+@[inline] def mostFileBytes (size : Address) : Address := 2 * size + Form.extended.objectsAt.toAddress
 
 /-- A map without rows; `size` is the most that the region has here. -/
 def newMap (side : MapSide) (start size : Address) (base : UInt64) : BaseIO Address := do
@@ -208,7 +212,7 @@ partial def noteObjects (side : MapSide) (map start x stop offset : Address) : B
 
 def mapOf (side : MapSide) (region : Region) : BaseIO Address := do
   let map ← newMap side region.start region.size region.base
-  noteObjects side map region.start region.start (region.start + region.size) region.form.objectsAt.toUInt32
+  noteObjects side map region.start region.start (region.start + region.size) region.form.objectsAt.toAddress
   return map
 
 /-- From the object `x`, which lies at `offset` in the file, on to the one with this key: its other place, or zero. -/
@@ -226,10 +230,10 @@ partial def soughtFrom (side : MapSide) (map key x offset : Address) : BaseIO UI
 def mappedBy (side : MapSide) (map : Address) (place : UInt64) : BaseIO UInt64 := do
   let key := place - (← load64 (map.past mapKeyAt))
   if key >= lowerHalf (← load (map.past mapExtentAt)) then return 0
-  let row := mapRow map key.toUInt32
+  let row := mapRow map key.toAddress
   let x ← load row
   if x == 0 then return 0
-  soughtFrom side map key.toUInt32 x (← load (row.past wordBytes))
+  soughtFrom side map key.toAddress x (← load (row.past wordBytes))
 
 /-- How many of the items from `low` to `high` begin at `place` or before it, where they stand by what `begin?` says. -/
 @[specialize] partial def beginsBefore (begin? : Address → BaseIO UInt64) (items low high : Address) (place : UInt64) :
@@ -284,9 +288,18 @@ partial def isMapped (maps index start : Address) : BaseIO Bool := do
   if (← load ((← load (arrayPlace maps index)).past mapStartAt)) == start then return true
   isMapped maps index start
 
+/-- The same as `acrossByMaps`, where objects lie in a region as in its file. -/
+def acrossByDistance (side : MapSide) (_holder regions : Address) (place : UInt64) : BaseIO UInt64 := do
+  let region ← lastBefore (regionBegin side) regions place
+  if region == 0 then return 0
+  let distance := place - (← regionBegin side region)
+  if distance >= lowerHalf (← fieldOf region regionSizeField) then return 0
+  let other : MapSide := match side with | .here => .there | .there => .here
+  return (← regionBegin other region) + distance
+
 /-- What a place in one of the regions means on the other side. `holder` keeps the maps made so far, and gets that of the
 place's region if it lacks it. The regions stand as `regionsBy` that side has them. -/
-def acrossRegions (side : MapSide) (holder regions : Address) (place : UInt64) : BaseIO UInt64 := do
+def acrossByMaps (side : MapSide) (holder regions : Address) (place : UInt64) : BaseIO UInt64 := do
   let maps ← load (held holder)
   let known ← lookedUp side maps place
   if known != 0 then return known
@@ -299,5 +312,7 @@ def acrossRegions (side : MapSide) (holder regions : Address) (place : UInt64) :
   store (held holder) nothing
   store (held holder) (← withMap maps map)
   mappedBy side map place
+
+@[inline] def acrossRegions : MapSide → Address → Address → UInt64 → BaseIO UInt64 := by_width acrossByMaps acrossByDistance
 
 end Runtime

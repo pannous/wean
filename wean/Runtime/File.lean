@@ -23,7 +23,7 @@ def variable? (name : Address) : BaseIO (Option String) := do
   if path.contains '\x00' then throw (.invalidArgument path 22 "string contains NUL bytes")
   placed path fun path => call (textBytes path)
 
-@[inline] def onBorrowed (path : Address) (call : Address → BaseIO Address) : IO Unit := do
+@[inline] def onBorrowed (path : Address) (call : Address → BaseIO UInt32) : IO Unit := do
   let path ← borrowed path
   finished (← onPath path call) path
 
@@ -57,7 +57,7 @@ def howToOpen (mode : IO.FS.Mode) (numbers : Numbers) : Wide :=
 def rightsOfFile : Wide := 0o666
 def rightsOfFolder : Wide := 0o777
 
-def openFile (path : String) (mode : IO.FS.Mode) : IO Address := do
+def openFile (path : String) (mode : IO.FS.Mode) : IO UInt32 := do
   let how := howToOpen mode (← numbers)
   let file ← onPath path fun place => C.open place how rightsOfFile
   finished file path
@@ -105,7 +105,7 @@ def removeFolder (path : Address) : IO Unit := onBorrowed path C.rmdir
 @[export lean_io_remove_file]
 def removeFile (path : Address) : IO Unit := onBorrowed path C.unlink
 
-def onBoth (path target : String) (call : Address → Address → BaseIO Address) : IO Address := do
+def onBoth (path target : String) (call : Address → Address → BaseIO UInt32) : IO UInt32 := do
   if target.contains '\x00' then discard <| onPath target pure
   onPath path fun path => placed target fun target => call path (textBytes target)
 
@@ -122,25 +122,25 @@ def link (path target : Address) : IO Unit := do
 /-! ### The state of a file -/
 
 /-- The bits of a mode that say what a file is. -/
-def fileType (mode : Address) : IO.FS.FileType :=
+def fileType (mode : UInt32) : IO.FS.FileType :=
   match (mode &&& 0xf000) with
   | 0x4000 => .dir
   | 0x8000 => .file
   | 0xa000 => .symlink
   | _ => .other
 
-def stateOf (path : String) (call : Address → Address → BaseIO Address) : IO IO.FS.Metadata := do
+def stateOf (path : String) (call : Address → Address → BaseIO UInt32) : IO IO.FS.Metadata := do
   let numbers ← numbers
-  let room ← allocate (fieldsAt.toUInt32 + numbers.stateBytes) 0 0
+  let room ← allocate (fieldsAt.toAddress + numbers.stateBytes) 0 0
   let state := room.past fieldsAt
   let timeOf (place : Address) : BaseIO IO.FS.SystemTime := do
-    return { sec := .ofNat (← load64 place).toNat, nsec := (← load (place + 8)) }
+    return { sec := .ofNat (← load64 place).toNat, nsec := (← load32 (place + 8)) }
   let result ← (do finished (← onPath path (call · state)) path : IO Unit).toBaseIO
   let found : IO.FS.Metadata := {
     accessed := ← timeOf (state + numbers.accessedAt), modified := ← timeOf (state + numbers.modifiedAt)
     byteSize := ← load64 (state + numbers.sizeAt)
-    numLinks := ((← load (state + numbers.linksAt)) &&& numbers.linksMask).toUInt64
-    type := fileType (← load (state + numbers.modeAt)) }
+    numLinks := ((← load32 (state + numbers.linksAt)) &&& numbers.linksMask).toUInt64
+    type := fileType (← load32 (state + numbers.modeAt)) }
   release room
   match result with
   | .ok _ => return found
@@ -198,7 +198,7 @@ def withNewName (call : Address → IO α) : IO (α × String) := do
   let folder ← temporaryFolder
   let path := folder ++ (if folder.endsWith "/" then "" else "/") ++ "tmp.XXXXXXXX"
   -- a copy that nobody else has, for it is written over
-  let size := path.utf8ByteSize.toUInt32
+  let size := path.utf8ByteSize.toAddress
   let own ← placed path fun path => textOf (textBytes path) size
   let result ← call (textBytes own)
   return (result, valueAt own)

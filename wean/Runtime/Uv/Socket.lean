@@ -21,7 +21,7 @@ def Slot.stop (slot : Slot) : BaseIO Unit := do if let some watch := ← slot.sw
 def unlessWaits (result : Wide) : IO (Option Wide) := do
   if !failedWide result then return some result
   if ← wouldWait then return none else throwLastError
-@[inline] def wide (result : Address) : Wide := if failed result then 0xffffffffffffffff else result.toUInt64
+@[inline] def wide (result : UInt32) : Wide := if failed result then 0xffffffffffffffff else result.toUInt64
 
 /-- An open file, which is closed with its last owner. -/
 private opaque OwnedFile : NonemptyType.{0}
@@ -53,7 +53,7 @@ def new (kind : Wide) : BaseIO Socket := return {
   isHeld := ← IO.mkRef false, writing := ← IO.mkRef none, reading := ← IO.mkRef none }
 
 /-- The number of its file; as long as there is none, that of no file, which the system refuses. -/
-def number (socket : Socket) : BaseIO Address := do
+def number (socket : Socket) : BaseIO UInt32 := do
   match ← socket.file.get with
   | some file => placed file fileOf
   | none => return noFile
@@ -85,18 +85,18 @@ def setWhenOpen (socket : Socket) (act : Socket → IO Unit) : IO Unit := do
 
 /-- Whether a connection is there; none if it is still to come. -/
 def connected? (socket : Socket) : IO (Option Unit) := do
-  store rowAt 4
-  store (rowAt + 4) 0
+  store32 rowAt 4
+  store32 (rowAt + 4) 0
   let setting ← general (·.pendingError)
   finished (← C.getsockopt (← socket.numberWide) setting.level setting.name (rowAt + 4) rowAt)
-  let error := (← load (rowAt + 4))
+  let error := (← load32 (rowAt + 4))
   if error == 0 then return some ()
   if error == (← Fault.inProgress.number) then return none else throw (← errorOf error)
 
 /-! ## Opening -/
 
 /-- Takes over a file the system has just opened. -/
-def adopt (socket : Socket) (number : Address) (family : AddressFamily) : IO Unit := do
+def adopt (socket : Socket) (number : UInt32) (family : AddressFamily) : IO Unit := do
   socket.file.set (some (valueAt (← newHandle number)))
   socket.family.set family
   finished (← C.fcntl number.toUInt64 setFileFlags closesOnExec)
@@ -146,11 +146,11 @@ def read [Nonempty α] (socket : Socket) (step : IO (Option α)) : IO (IO.Promis
 /-- Up to `size` bytes, by a function that says how many it wrote; none if it would have to wait. -/
 def receive (size : UInt64) (call : Address → IO (Option Wide)) : IO (Option ByteArray) := do
   if size == 0 then Fault.noBuffer.throw
-  if size.toUInt32.toUInt64 != size then throw (← errorOf noMemory)
+  if size.toAddress.toUInt64 != size then throw (← errorOf noMemory)
   let waits ← IO.mkRef false
-  let bytes ← filled size.toUInt32 fun place => do
+  let bytes ← filled size.toAddress fun place => do
     match ← call place with
-    | some count => return count.toUInt32
+    | some count => return count.toAddress
     | none => do waits.set true; return 0
   return if ← waits.get then none else some bytes
 

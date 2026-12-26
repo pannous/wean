@@ -53,6 +53,8 @@ structure Library where
   /-- Libraries of C. -/
   foreign : List FilePath := []
   code : Option Code := none
+  /-- How wide the addresses of the code are (`Backend.Width`); a library of narrow ones does not say so. -/
+  width : String := "narrow"
 
 /-- The folder below which a file stands by the name of its module. -/
 def folderOf (module : Name) (file : FilePath) : FilePath :=
@@ -95,6 +97,9 @@ where
       let library ← rowsFrom handle next
       return { library with modules := { name := name.toName, initializer, folder, content } :: library.modules }
     | ["folder", _] => rowsFrom handle next
+    | ["width", width] =>
+      let library ← rowsFrom handle next
+      return { library with width }
     | ["foreign", path, _] =>
       let library ← rowsFrom handle next
       return { library with foreign := path :: library.foreign }

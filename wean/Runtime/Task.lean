@@ -11,10 +11,10 @@ open Backend.Layout
 /-- The value of a reference, a thunk or a task; zero while there is none. -/
 @[inline] def held (x : Address) : Address := x.past fieldsAt
 /-- What a thunk computes, and what waits for a task. -/
-@[inline] def later (x : Address) : Address := held x + wordBytes.toUInt32
+@[inline] def later (x : Address) : Address := held x + wordBytes.toAddress
 
 def newHolder (tag : Tag) (value : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUInt32 + word 2) 0 tag.code.toUInt32
+  let x ← allocate (fieldsAt.toAddress + word 2) 0 tag.code.toAddress
   store (held x) value
   store (later x) 0
   return x
@@ -99,7 +99,7 @@ def isPure (use : Address) : Bool := use == Use.map.code || use == Use.bind.code
 @[inline] def isWaitingAt (task : Address) : Address := held task + word 5
 
 def newTask (value : Address) : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUInt32 + word 6) 0 Tag.task.code.toUInt32
+  let x ← allocate (fieldsAt.toAddress + word 6) 0 Tag.task.code.toAddress
   store (held x) value
   store (later x) 0
   store (source x) 0
@@ -169,7 +169,8 @@ def mostBusy : BaseIO Address := do
   let known ← load mostBusyAt
   if known != 0 then return known
   let said ← placed "LEAN_NUM_THREADS" fun name => C.getenv (textBytes name)
-  let most := max 1 (← if said == 0 then processors else C.atoi said)
+  let number : UInt32 ← if said == 0 then processors else C.atoi said
+  let most := max 1 number.toAddress
   store mostBusyAt most
   return most
 
@@ -200,7 +201,7 @@ who waits for it: its heartbeats, the kernel's too, begin at 0, unless it runs `
 def withOwnState (task : Address) (atOnce : Bool) (act : BaseIO Address) : BaseIO Address := do
   let before ← load currentAt
   let (input, output, errors) := (← load streamsAt, ← load (streamsAt + word 1), ← load (streamsAt + word 2))
-  let (heartbeats, kernelSteps) := (← load64 heartbeatsAt.toUInt32, ← load64 kernelStepsAt.toUInt32)
+  let (heartbeats, kernelSteps) := (← load64 heartbeatsAt.toAddress, ← load64 kernelStepsAt.toAddress)
   let measured ← load measuredAt
   measure 0
   setState task 0 0 0
@@ -214,8 +215,8 @@ def withOwnState (task : Address) (atOnce : Bool) (act : BaseIO Address) : BaseI
   return result
 where
   setWork (heartbeats kernelSteps : UInt64) : BaseIO Unit := do
-    store64 heartbeatsAt.toUInt32 heartbeats
-    store64 kernelStepsAt.toUInt32 kernelSteps
+    store64 heartbeatsAt.toAddress heartbeats
+    store64 kernelStepsAt.toAddress kernelSteps
   setState (task input output errors : Address) : BaseIO Unit := do
     store currentAt task
     store streamsAt input
@@ -298,13 +299,16 @@ long as it waits, and then what the runtime keeps for the stack that runs. -/
 @[inline] def awaitedValue (stack : Address) : Address := stack + word 3
 @[inline] def ownPlace (stack : Address) : Address := stack + word 4
 def ownWords : List Address :=
-  [currentAt, streamsAt, streamsAt + word 1, streamsAt + word 2, framesAt, framesEndAt, heartbeatsAt.toUInt32,
-   heartbeatsAt.toUInt32 + word 1, kernelStepsAt.toUInt32, kernelStepsAt.toUInt32 + word 1, measuredAt, isBusyAt]
+  let last := [measuredAt, isBusyAt]
+  -- the heartbeats have 8 bytes each: two words of a narrow address
+  let steps := by_width (kernelStepsAt.toAddress :: (kernelStepsAt.toAddress + word 1) :: last) (kernelStepsAt.toAddress :: last)
+  let beats := by_width (heartbeatsAt.toAddress :: (heartbeatsAt.toAddress + word 1) :: steps) (heartbeatsAt.toAddress :: steps)
+  currentAt :: streamsAt :: (streamsAt + word 1) :: (streamsAt + word 2) :: framesAt :: framesEndAt :: beats
 
 /-- Enters a stack, for which nothing is kept so far. -/
 def newStack : BaseIO Address := do
   let before ← load stacksAt
-  let stack ← extend (word (4 + ownWords.length.toUInt32))
+  let stack ← extend (word (4 + ownWords.length.toAddress))
   let made ← if before == 0 then pure 0 else do pure ((← load before) + 1)
   store stack made
   store (stackBefore stack) before
@@ -399,9 +403,9 @@ def deadlock : BaseIO Unit := do
 
 /-- Whether there was a promise that nobody can keep. -/
 def giveUpAbandoned : BaseIO Bool := do
-  let promise ← load abandonedAt.toUInt32
+  let promise ← load abandonedAt.toAddress
   if promise == 0 then return false
-  store abandonedAt.toUInt32 (← load promise)
+  store abandonedAt.toAddress (longPlace (← load32 promise))
   giveUp promise
   return true
 
@@ -423,7 +427,7 @@ def waitForEvent (event : Address) : BaseIO Unit := do
   leave event
 
 /-- Waits until reading or writing a file does not have to. -/
-def waitUntilReady (file : Address) (direction : Direction) : BaseIO Unit := do
+def waitUntilReady (file : UInt32) (direction : Direction) : BaseIO Unit := do
   unless ← isReady file direction do waitForEvent (← enter file direction.code forever)
 
 def sleep (milliseconds : UInt64) : BaseIO Unit := do
@@ -484,7 +488,7 @@ where
 any more. -/
 @[export wean_finish_tasks]
 partial def finishTasks : BaseIO Unit := do
-  store mostBusyAt 0xffffffff
+  store mostBusyAt refused
   if ← giveUpAbandoned <||> (isAtWork <&&> letOthers) then finishTasks
 
 /-- A task for what a use makes of another's value; takes all. Before the program runs there is no queue. -/
@@ -558,7 +562,7 @@ def sleepFirst (milliseconds : UInt32) (closure : Address) : BaseIO Address := d
 /-! ## Promises: objects that hold a task whose value is an option -/
 
 @[export lean_io_promise_new] def newPromise : BaseIO Address := do
-  let x ← allocate (fieldsAt.toUInt32 + word 1) 0 Tag.promise.code.toUInt32
+  let x ← allocate (fieldsAt.toAddress + word 1) 0 Tag.promise.code.toAddress
   store (x.past fieldsAt) (← newTask 0)
   return x
 

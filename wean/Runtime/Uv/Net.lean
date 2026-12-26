@@ -9,22 +9,22 @@ the numbers that libuv takes from C's headers.
 namespace Runtime
 
 namespace C
-@[extern wasm "c.socket"] opaque socket (family kind protocol : Wide) : BaseIO Address
-@[extern wasm "c.connect"] opaque connect (socket : Wide) (address : Address) (size : Wide) : BaseIO Address
-@[extern wasm "c.bind"] opaque bind (socket : Wide) (address : Address) (size : Wide) : BaseIO Address
-@[extern wasm "c.listen"] opaque listen (socket most : Wide) : BaseIO Address
-@[extern wasm "c.accept"] opaque accept (socket : Wide) (address size : Address) : BaseIO Address
-@[extern wasm "c.shutdown"] opaque shutdown (socket how : Wide) : BaseIO Address
-@[extern wasm "c.getsockname"] opaque getsockname (socket : Wide) (address size : Address) : BaseIO Address
-@[extern wasm "c.getpeername"] opaque getpeername (socket : Wide) (address size : Address) : BaseIO Address
-@[extern wasm "c.getsockopt"] opaque getsockopt (socket level name : Wide) (value size : Address) : BaseIO Address
-@[extern wasm "c.setsockopt"] opaque setsockopt (socket level name : Wide) (value : Address) (size : Wide) : BaseIO Address
+@[extern wasm "c.socket"] opaque socket (family kind protocol : Wide) : BaseIO UInt32
+@[extern wasm "c.connect"] opaque connect (socket : Wide) (address : Address) (size : Wide) : BaseIO UInt32
+@[extern wasm "c.bind"] opaque bind (socket : Wide) (address : Address) (size : Wide) : BaseIO UInt32
+@[extern wasm "c.listen"] opaque listen (socket most : Wide) : BaseIO UInt32
+@[extern wasm "c.accept"] opaque accept (socket : Wide) (address size : Address) : BaseIO UInt32
+@[extern wasm "c.shutdown"] opaque shutdown (socket how : Wide) : BaseIO UInt32
+@[extern wasm "c.getsockname"] opaque getsockname (socket : Wide) (address size : Address) : BaseIO UInt32
+@[extern wasm "c.getpeername"] opaque getpeername (socket : Wide) (address size : Address) : BaseIO UInt32
+@[extern wasm "c.getsockopt"] opaque getsockopt (socket level name : Wide) (value size : Address) : BaseIO UInt32
+@[extern wasm "c.setsockopt"] opaque setsockopt (socket level name : Wide) (value : Address) (size : Wide) : BaseIO UInt32
 @[extern wasm "c.sendto"]
 opaque sendto (socket : Wide) (bytes : Address) (count how : Wide) (address : Address) (size : Wide) : BaseIO Wide
 @[extern wasm "c.recvfrom"]
 opaque recvfrom (socket : Wide) (to : Address) (count how : Wide) (address size : Address) : BaseIO Wide
 @[extern wasm "c.inet_ntop"] opaque inetNtop (family : Wide) (address to : Address) (room : Wide) : BaseIO Wide
-@[extern wasm "c.inet_pton"] opaque inetPton (family : Wide) (text to : Address) : BaseIO Address
+@[extern wasm "c.inet_pton"] opaque inetPton (family : Wide) (text to : Address) : BaseIO UInt32
 end C
 
 namespace Uv
@@ -166,7 +166,7 @@ def familyOfIP : IPAddr → AddressFamily
   | .v6 _ => .ipv6
 
 /-- An address that a function of C writes with its size; the size stands at `rowAt`. -/
-def addressGiven (call : Address → Address → BaseIO Address) : IO SocketAddress := do
+def addressGiven (call : Address → Address → BaseIO UInt32) : IO SocketAddress := do
   let bytes ← filled addressRoom fun place => do
     store rowAt addressRoom
     finished (← call place rowAt)

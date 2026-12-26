@@ -39,44 +39,44 @@ private unsafe def runNow {α : Type} [Nonempty α] (act : BaseIO α) : α := un
 /-! ## Bytes -/
 
 /-- Room for what a function of C gives beside its result, and what the other parts keep behind. -/
-@[inline] def rowAt : Address := sharedAt.toUInt32 + 8
-@[inline] def streamsAt : Address := rowAt + 12
+@[inline] def rowAt : Address := sharedAt.toAddress + by_width 8 16
+@[inline] def streamsAt : Address := rowAt + by_width 12 16
 @[inline] def runningAt : Address := streamsAt + word 3
 /-- What the stacks wait for that comes from outside. -/
-@[inline] def eventsAt : Address := runningAt + 4
-@[inline] def panicEndsAt : Address := eventsAt + 4
+@[inline] def eventsAt : Address := runningAt + word 1
+@[inline] def panicEndsAt : Address := eventsAt + word 1
 /-- Where the next object of the region that is made now goes. -/
-@[inline] def regionEndAt : Address := panicEndsAt + 4
-@[inline] def framesAt : Address := regionEndAt + 4
-@[inline] def framesEndAt : Address := framesAt + 4
-@[inline] def queueAt : Address := framesEndAt + 4
-@[inline] def tasksMadeAt : Address := queueAt + 4
-@[inline] def currentAt : Address := tasksMadeAt + 4
+@[inline] def regionEndAt : Address := panicEndsAt + word 1
+@[inline] def framesAt : Address := regionEndAt + word 1
+@[inline] def framesEndAt : Address := framesAt + word 1
+@[inline] def queueAt : Address := framesEndAt + word 1
+@[inline] def tasksMadeAt : Address := queueAt + word 1
+@[inline] def currentAt : Address := tasksMadeAt + word 1
 /-- How many values were given. -/
-@[inline] def givenAt : Address := currentAt + 4
-@[inline] def stackAt : Address := givenAt + 4
-@[inline] def stacksAt : Address := stackAt + 4
+@[inline] def givenAt : Address := currentAt + word 1
+@[inline] def stackAt : Address := givenAt + word 1
+@[inline] def stacksAt : Address := stackAt + word 1
 /-- Seconds and nanoseconds, 8 bytes each. -/
-@[inline] def timeAt : Address := stacksAt + 4
+@[inline] def timeAt : Address := stacksAt + word 1
 /-- Where the nanoseconds of what is measured now are added up; zero if nothing is. -/
 @[inline] def measuredAt : Address := timeAt + 16
 /-- Up to when they are. 8 bytes. -/
-@[inline] def chargedAt : Address := measuredAt + 4
+@[inline] def chargedAt : Address := measuredAt + word 1
 /-- What the interpreted function that ended last gave. 8 bytes. -/
 @[inline] def resultAt : Address := chargedAt + 8
 /-- How many stacks run or hold up a task of those whose number is limited. -/
 @[inline] def busyAt : Address := resultAt + 8
 /-- How many may; zero before it is asked. -/
-@[inline] def mostBusyAt : Address := busyAt + 4
+@[inline] def mostBusyAt : Address := busyAt + word 1
 /-- Whether the stack that runs is one of them. -/
-@[inline] def isBusyAt : Address := mostBusyAt + 4
+@[inline] def isBusyAt : Address := mostBusyAt + word 1
 
 /-- Writes what the runtime has to say; an error of that is nobody's. -/
 partial def writeAll (file : Wide) (bytes size : Address) : BaseIO Unit := do
   if size == 0 then return
   let written ← C.write file bytes size.toUInt64
   if failedWide written then return
-  writeAll file (bytes + written.toUInt32) (size - written.toUInt32)
+  writeAll file (bytes + written.toAddress) (size - written.toAddress)
 
 /-- Writes a line past any stream the program has set. -/
 def complain (line : String) : BaseIO Unit := do
@@ -105,7 +105,7 @@ def panicked (message : String) : BaseIO Unit := do
 
 /-- A text of C's memory as one of ours. -/
 def textOfC (place : Wide) : BaseIO Address := do
-  let size := (← C.strlen place).toUInt32
+  let size := (← C.strlen place).toAddress
   let x ← newText size 0 size
   discard <| C.memcpy (textBytes x) place size.toUInt64
   store (x.past textLengthAt) (← countChars (textBytes x) (textBytes x + size) 0)

@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
 # scripts/runtime.sh: elaborates the runtime, the backend, the kernel and the certificates (wean/) into data/lean/modules, where the backend finds it.
 # All are below the name `wean`, so that they are no package's; only the certificates are a library of their own, which packages may build.
-#   runtime.sh [<folder>]   into another folder, to check a change while programs are made with what is there
+#   runtime.sh [--wide] [<folder>]   for addresses of 64 bits; into another folder, to check a change while programs are made with what is there
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT=$PWD/${1:-data/lean/modules}
+WIDTH=narrow
+[ "${1:-}" != --wide ] || { WIDTH=wide; shift; }
+case $WIDTH in narrow) OUT=data/lean/modules ;; wide) OUT=data/lean/wide/modules ;; esac
+OUT=$PWD/${1:-$OUT}
 # wean's own, which scripts/wasm.sh puts there
 lean=$PWD/data/lean/seed/bin/lean
 export LEAN_PATH=$OUT
 built=' ' # the modules that are done
+# the one that says for which width the others are compiled (wean/Runtime/Width.lean), with the word for this one
+WIDTH_MODULE=wean.Runtime.Width
+widths=$OUT/widths
+mkdir -p "$widths/wean/Runtime"
+sed "s/^\(@\[inline\] def width : Backend.Width := \.\)narrow\$/\1$WIDTH/" "wean/Runtime/Width.lean" >"$widths/new"
+grep -q "Backend.Width := .$WIDTH\$" "$widths/new" || { echo "runtime.sh: wean/Runtime/Width.lean names no width" >&2; exit 1; }
+cmp -s "$widths/new" "$widths/wean/Runtime/Width.lean" && rm "$widths/new" || mv "$widths/new" "$widths/wean/Runtime/Width.lean"
 build() { # a module after those it imports, if it, a text it includes, one of them or lean is newer than what was made of it
 	local module=$1 folder=wean file made=$OUT/${1//.//}.olean needed newest=no
 	[[ $module != wean.* ]] || folder=.
+	[ "$module" != $WIDTH_MODULE ] || folder=$widths
 	file=$folder/${module//.//}.lean
 	[[ $built == *" $module "* ]] && return
 	[ "$lean.cwasm" -nt "$made" ] && newest=yes

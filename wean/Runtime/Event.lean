@@ -10,7 +10,7 @@ open Backend.Layout
 
 inductive Direction where
   | reading | writing
-def Direction.code : Direction → Address
+def Direction.code : Direction → UInt32
   | .reading => 1
   | .writing => 4
 
@@ -18,12 +18,12 @@ def Direction.code : Direction → Address
 asked, what is so), the time at which it has come at the latest, and an action to begin then, zero for none. The list goes
 by the times. A row without a file is passed over. -/
 @[inline] def hasCome (event : Address) : Address := event + word 1
-@[inline] def eventRow (event : Address) : Address := event + 8
-@[inline] def eventTime (event : Address) : Address := event + 16
-@[inline] def eventAction (event : Address) : Address := event + 24
-def eventBytes : Address := 32
+@[inline] def eventRow (event : Address) : Address := event + by_width 8 16
+@[inline] def eventTime (event : Address) : Address := event + by_width 16 24
+@[inline] def eventAction (event : Address) : Address := event + by_width 24 32
+def eventBytes : Address := by_width 32 40
 def rowBytes : Address := 8
-def noFile : Address := 0xffffffff
+def noFile : UInt32 := 0xffffffff
 def forever : Wide := 0xffffffffffffffff
 def nanosecondsOfMillisecond : UInt64 := 1000000
 
@@ -34,11 +34,11 @@ def timeIn (milliseconds : UInt64) : BaseIO UInt64 := do
     else forever
 
 /-- Takes the action. -/
-partial def enter (file asked : Address) (time : UInt64) (action : Address := 0) : BaseIO Address := do
-  let event := (← allocate (fieldsAt.toUInt32 + eventBytes) 0 0).past fieldsAt
+partial def enter (file asked : UInt32) (time : UInt64) (action : Address := 0) : BaseIO Address := do
+  let event := (← allocate (fieldsAt.toAddress + eventBytes) 0 0).past fieldsAt
   store (hasCome event) 0
-  store (eventRow event) file
-  store (eventRow event + 4) asked
+  store32 (eventRow event) file
+  store32 (eventRow event + 4) asked
   store64 (eventTime event) time
   store (eventAction event) action
   insert event eventsAt
@@ -56,13 +56,13 @@ partial def leave (event : Address) (place : Address := eventsAt) : BaseIO Unit 
   if entered != event then leave event entered else
     store place (← load event)
     let action ← load (eventAction event)
-    release (event - fieldsAt.toUInt32)
+    release (event - fieldsAt.toAddress)
     if action != 0 then dropValue action
 
 /-- What `poll` finds of one file now. -/
-def isReady (file : Address) (direction : Direction) : BaseIO Bool := do
-  store rowAt file
-  store (rowAt + 4) direction.code
+def isReady (file : UInt32) (direction : Direction) : BaseIO Bool := do
+  store32 rowAt file
+  store32 (rowAt + 4) direction.code
   return (← C.poll rowAt 1 0) != 0
 
 /-- Finds out what has come, and gives the actions of that to `start`; with `waits`, not before something has. -/
@@ -70,7 +70,7 @@ partial def look (waits : Bool) (start : Address → BaseIO Unit) : BaseIO Unit 
   let first ← load eventsAt
   let count ← countFrom first 0
   if count == 0 then return
-  let room ← allocate (fieldsAt.toUInt32 + count * rowBytes) 0 0
+  let room ← allocate (fieldsAt.toAddress + count * rowBytes) 0 0
   let rows := room.past fieldsAt
   let time ← ask first rows forever
   let patience ← if !waits then pure 0 else if time == forever then pure forever else do
@@ -87,8 +87,8 @@ where
   ask (event row : Address) (earliest : UInt64) : BaseIO UInt64 := do
     if event == 0 then return earliest
     let waiting := (← load (hasCome event)) == 0
-    store row (← if waiting then load (eventRow event) else pure noFile)
-    store (row + 4) (← load (eventRow event + 4))
+    store32 row (← if waiting then load32 (eventRow event) else pure noFile)
+    store32 (row + 4) (← load32 (eventRow event + 4))
     ask (← load event) (row + rowBytes) (← if waiting then do pure (min earliest (← load64 (eventTime event))) else pure earliest)
   answer (event row : Address) (now : UInt64) (found : Bool) : BaseIO Bool := do
     if event == 0 then return found

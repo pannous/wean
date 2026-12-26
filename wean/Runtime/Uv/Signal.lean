@@ -8,7 +8,7 @@ namespace Runtime.Uv
 /-- Who listens for one signal, all by the same file; each has a number of its own. -/
 structure Listeners where
   signal : Wide
-  file : Address
+  file : UInt32
   watch : Watch
   takers : List (Nat × BaseIO Unit)
 
@@ -16,7 +16,7 @@ initialize listening : IO.Ref (List Listeners) ← IO.mkRef []
 initialize takersMade : IO.Ref Nat ← IO.mkRef 0
 
 /-- Tells all who listen when it comes, and goes on. -/
-partial def hear (signal : Wide) (file : Address) : BaseIO Watch := watchFile file .reading do
+partial def hear (signal : Wide) (file : UInt32) : BaseIO Watch := watchFile file .reading do
   let came := (← (takeSignal file).toBaseIO).toOption.getD false
   let watch ← hear signal file
   let known ← listening.get

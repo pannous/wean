@@ -23,7 +23,7 @@ structure Measure where
 def Measure.start (options : @& Options) : BaseIO Measure := do
   if !profiler.get options then return { place := 0, before := 0 }
   let before ← load measuredAt
-  let place ← uncounted fun _ => allocate (fieldsAt.toUInt32 + 8) 0 Tag.bigNumber.code.toUInt32
+  let place ← uncounted fun _ => allocate (fieldsAt.toAddress + 8) 0 Tag.bigNumber.code.toAddress
   store64 (place.past fieldsAt) 0
   measure (place.past fieldsAt)
   return { place, before }

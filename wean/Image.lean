@@ -21,18 +21,18 @@ partial def modulesIn (folder : String) (inner : String := "") : IO (Array Strin
     else if path.endsWith moduleEnding then found := found.push (path.dropEnd moduleEnding.length).toString
   return found
 
-/-- What a memory of 32 bits can hold, and where the first image is made. -/
-def memoryStop : Address := 0xffff0000
-def firstStart : Address := 0x80000000
+/-- What the memory can hold (`Wasm.mostPages`), and where the first image is made. -/
+def memoryStop : Address := by_width 0xffff0000 0x3ffff0000
+def firstStart : Address := by_width 0x80000000 0x200000000
 
 /-- Puts the objects of a file at the end of the image: the region they are, and what the index has to say of them. -/
 def take (image : Address) (path : String) (regions : Array NonScalar) : IO (NonScalar × ImagePart) := do
   let stopAt := image.past imageStopAt
   let start ← load stopAt
   let (_, region) ← ofExcept (← placed regions fun regions => (takeRegion path regions (.after start)).toBaseIO)
-  let field (index : Address) : BaseIO UInt32 := placed region (fieldOf · index)
+  let field (index : Address) : BaseIO Address := placed region (fieldOf · index)
   let size ← field regionSizeField
-  store stopAt (start + size)
+  store stopAt (start + aligned size)
   let { byteSize, modified, .. } ← System.FilePath.metadata path
   return (region, { start, size, file := ← field regionFileField, root := ← field regionRootField, bytes := byteSize, modified })
 

@@ -17,9 +17,9 @@ open Backend.Layout
 
 /-- A call whose objects count as so many. -/
 @[inline] def countedAs {α : Type} (worth : UInt64 → UInt64) (call : BaseIO α) : BaseIO α := do
-  let before ← load64 heartbeatsAt.toUInt32
+  let before ← load64 heartbeatsAt.toAddress
   let made ← call
-  store64 heartbeatsAt.toUInt32 (before + worth ((← load64 heartbeatsAt.toUInt32) - before))
+  store64 heartbeatsAt.toAddress (before + worth ((← load64 heartbeatsAt.toAddress) - before))
   return made
 
 /-- What is made to find the answer is not counted as work of who asks: Lean's own runtime makes no such objects, and a
@@ -35,16 +35,16 @@ where the answer is used. -/
 @[extern wasm inline "#1"] opaque placeOf {α : Type} (value : @& α) : Address
 @[inline] def samePlace {α : Type} (a b : @& α) : Bool := placeOf a == placeOf b
 
-/-- The place of a value with a number: a depth of binders, or the place of a second value. -/
+/-- The place of a value with a number: a depth of binders, or the place of a second value, each in 32 bits. -/
 structure Key where
   bits : UInt64
   deriving BEq
 
-/-- Objects lie at multiples of 8. -/
-instance : Hashable Key := ⟨fun key => key.bits >>> 3 ^^^ key.bits >>> 32⟩
+/-- Objects lie at multiples of 8, and a `shortPlace` counts them where addresses are wide. -/
+instance : Hashable Key := ⟨fun key => key.bits >>> by_width 3 0 ^^^ key.bits >>> 32⟩
 
 @[inline] def keyOf {α : Type} (value : @& α) (other : UInt32 := 0) : Key :=
-  ⟨other.toUInt64 <<< 32 ||| (placeOf value).toUInt64⟩
+  ⟨other.toUInt64 <<< 32 ||| (shortPlace (placeOf value)).toUInt64⟩
 
 abbrev Table (α : Type) := Std.HashMap Key α
 
@@ -74,8 +74,8 @@ instance {α : Type} : Nonempty (Seen α) := ⟨⟨.empty, #[], 0, 0⟩⟩
   let seen ← newConstructor 0 2 8
   store (seen.past rowsAt) nothing
   store (seen.past valuesAt) nothing
-  store (seen.past countAt) 0
-  store (seen.past lastRowAt) 0
+  store32 (seen.past countAt) 0
+  store32 (seen.past lastRowAt) 0
   return seen
 
 /-- 2^64 divided by the golden ratio: the upper half of the product depends on all bits of the key. -/
@@ -89,7 +89,7 @@ partial def rowFrom (rows last index : Address) (key : UInt64) : BaseIO Address 
   rowFrom rows last (index + 1) key
 
 @[inline] def rowIn (rows last : Address) (key : UInt64) : BaseIO Address :=
-  rowFrom rows last (key * spreading >>> 32).toUInt32 key
+  rowFrom rows last (key * spreading >>> 32).toAddress key
 
 partial def moveRows (row stop rows last : Address) : BaseIO Unit := do
   if row == stop then return
@@ -102,14 +102,14 @@ partial def moveRows (row stop rows last : Address) : BaseIO Unit := do
 
 /-- Twice the rows, or the first ones. -/
 @[noinline] private def Seen.widen (seen : Address) : BaseIO Unit := do
-  let last ← load (seen.past lastRowAt)
+  let last := (← load32 (seen.past lastRowAt)).toAddress
   let before ← load (seen.past rowsAt)
   let size := if last == 0 then firstRows else (last + 1) <<< 1
   let bytes := size <<< rowShift
   let rows ← newRoom (bytes.past fieldsAt)
   fill (rows.past fieldsAt) 0 bytes
   store (seen.past rowsAt) rows
-  store (seen.past lastRowAt) (size - 1)
+  store32 (seen.past lastRowAt) (size - 1).toUInt32
   if last == 0 then return
   let start := before.past fieldsAt
   moveRows start (start + (last + 1) <<< rowShift) rows (size - 1)
@@ -117,12 +117,12 @@ partial def moveRows (row stop rows last : Address) : BaseIO Unit := do
 
 /-- The row for a key in a table that has room for one more. -/
 @[inline] private def Seen.rowFor (seen : Address) (key : Key) : BaseIO Address := do
-  if (← load (seen.past countAt)) <<< 1 >= (← load (seen.past lastRowAt)) then uncountedCall (Seen.widen seen)
-  rowIn (← load (seen.past rowsAt)) (← load (seen.past lastRowAt)) key.bits
+  if (← load32 (seen.past countAt)) <<< 1 >= (← load32 (seen.past lastRowAt)) then uncountedCall (Seen.widen seen)
+  rowIn (← load (seen.past rowsAt)) (← load32 (seen.past lastRowAt)).toAddress key.bits
 
 @[inline] private def Seen.enter (seen row : Address) (key : Key) : BaseIO Unit := do
   store64 row key.bits
-  store (seen.past countAt) ((← load (seen.past countAt)) + 1)
+  store32 (seen.past countAt) ((← load32 (seen.past countAt)) + 1)
 
 private def Seen.wasPlaceHere (seen : Address) (key : Key) : BaseIO Bool := do
   let row ← rowFor seen key
@@ -142,7 +142,7 @@ private def Seen.addPlace (seen : Address) (key : Key) (value : Address) : BaseI
 
 /-- The place of the value that was added for a key, or zero. -/
 private def Seen.placeFor (seen : Address) (key : Key) : BaseIO Address := do
-  let last ← load (seen.past lastRowAt)
+  let last := (← load32 (seen.past lastRowAt)).toAddress
   if last == 0 then return 0
   let row ← rowIn (← load (seen.past rowsAt)) last key.bits
   if (← load64 row) == 0 then return 0 else load (row.past rowValueAt)

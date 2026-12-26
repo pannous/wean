@@ -47,7 +47,7 @@ mutual
 
 /-- Brings the code of a library into the program. Code for another wean is made anew, once. -/
 partial def takeCode (path : System.FilePath) (code : Note.Code) (mayLink : Bool := true) : IO Unit := do
-  let data ← extend code.dataBytes.toUInt32
+  let data ← extend code.dataBytes.toAddress
   let outcome ← placed path.toString fun path => hostLoad (textBytes path) code.begins.toUInt64 data.toUInt64
   if outcome == Loading.done.ctorIdx.toUInt64 then return
   giveBack data (← extend 0)
@@ -76,6 +76,8 @@ partial def bringsOfLean (module : Name) : IO Bool := do
 partial def takeLibrary (path : System.FilePath) (library : Note.Library) : IO Unit := do
   let some code := library.code | return
   let path ← IO.FS.realPath path
+  unless library.width == toString width do
+    throw (.userError s!"error loading library, {path}: its code has {library.width} addresses, and this program {width} ones")
   let (there, new) ← library.modules.partitionM (hasModule ·.initializer)
   if new.isEmpty then return
   if let module :: _ := there then
