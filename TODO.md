@@ -73,3 +73,4 @@
 - DONE a module that ends the checker's process takes all modules behind it along (`test/certificates/library.sh`): go on after it, and name it  
 - DONE a host that cannot run a `.cwasm` says "the program was made on another wean than this one" whatever wasmtime's reason was; on an M1 it was a missing part of the processor (`host/host.c`): pass wasmtime's own reason on  
 - DONE (Wax commit af40247) (Wax's, told wax-prover) `wax verify --again --lean` takes the laws of Wax's library from `types.certs`, as axioms `·certified`: a law whose statement rests on one (`doubles` of `test/certificates/sum.wap`) gets no answer from wean, so `test/certificates/questions.sh <wax>` is red with a Wax that has that file  
+- TODO `scripts/job-slot.sh` starts beside others however little memory is free; Wax's own waits then (`MEMORY_TO_START` in its `scripts/lib/platform.sh`) and stops its newest run that can start again  

@@ -14,7 +14,8 @@ HOLDERS_SAID_AFTER_SECONDS=600
 # not hold it for ever
 WAP_FIRST_SECONDS=900
 # the runs of Wax (wap's new name) that wean never starts beside, whatever it waited: its census, its seed build, its whole suite (run.sh of no area)
-WAP_HEAVY_RUNS='(ratchet_census\.sh|wax-census\.(wax|wasm)|refresh-seed\.sh|test/wax/run\.sh( --[a-z-]+)*$)'
+# The name stands among the first words of such a run: a command that only mentions it further on, as a session does in its instructions, is none
+WAP_HEAVY_RUNS='^ *[0-9]+ ([^ ]+ +){0,3}[^ ]*(ratchet_census\.sh|wax-census\.(wax|wasm)|refresh-seed\.sh|test/wax/run\.sh( --[a-z-]+)*$)'
 source "$(dirname "$0")/lib/platform.sh"
 source "$(dirname "$0")/lib/slots.sh"
 [ $# -gt 0 ] || { echo "usage: job-slot.sh [--measure] [--alone] <command…>" >&2; exit 2; }
