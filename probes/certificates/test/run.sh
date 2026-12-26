@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# run.sh [<Lean's lean>]: certificates, by what they answer. Fingerprints are to be those of vectors.tsv, by wean and by Lean alike; the
+# run.sh [--wide] [<Lean's lean>]: certificates, by what they answer. Fingerprints are to be those of vectors.tsv, by wean and by Lean alike; the
 # program is to certify what the kernel accepts, to refuse what it does not, and to find a statement under another name.
-# A line for each check; exit 0 if all hold.
+# With --wide the program and wean have addresses of 64 bits. A line for each check; exit 0 if all hold.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) sources=$(cd "$(dirname "$0")/.." && pwd)
-tree=$(git -C "$here" rev-parse --show-toplevel)
-wean=$tree/data/lean/wean/bin
-oracle=${1:-$HOME/.elan/toolchains/$(sed 's|/|--|;s|:|---|' "$tree/wean/lean-toolchain")/bin/lean}
+. "$here/../../../test/backend/programs.sh"
+wean=$bin
+oracle=${1:-$shipped/lean}
 # the program takes the library of the first lean in PATH
 export PATH=${oracle%/*}:$PATH
-work=$tree/data/certificates/test
-certificates=$sources/.lake/build/bin/certificates
+work=$place/checker
+# the program is built beside its sources, so each width has a folder with links to them
+program=$work/program
+certificates=$program/.lake/build/bin/certificates
 failed=0
 
 check() { # <what holds> <command>…
@@ -24,7 +26,7 @@ byLean() {
 	local module
 	mkdir -p "$work/oracle/Certificates"
 	export LEAN_PATH=$work/oracle
-	for module in Sha256 Fingerprint Axioms; do "$oracle" -R "$tree/wean" -o "$work/oracle/Certificates/$module.olean" "$tree/wean/Certificates/$module.lean" || return 1; done
+	for module in Sha256 Fingerprint Axioms; do "$oracle" -R "$TREE/wean" -o "$work/oracle/Certificates/$module.olean" "$TREE/wean/Certificates/$module.lean" || return 1; done
 	vectors "$oracle"
 }
 write() { "$certificates" write "$@" --checker test --runs "$wean/wean.cwasm" --runs "$certificates"; }
@@ -114,9 +116,10 @@ attack() { # <number> <sed command>
 }
 tampered() { python3 -I "$here/foolproof/tamper.py" "$1" "$work/foolproof/proof.ndjson" >"$work/foolproof/$1.ndjson" && ! proves "$work/foolproof/$1.ndjson"; }
 
-mkdir -p "$work/forged"
+mkdir -p "$work/forged" "$program"
+ln -sfn "$sources"/{Certificates,Certificates.lean,Main.lean,lakefile.toml,lean-toolchain} "$program/"
 rm -rf "$work"/{records,whole,parts,part,alike,unlike,silent,bare,changed,anew,facts,other-facts,marked,thin,foolproof}
-cd "$sources" || exit 2
+cd "$program" || exit 2
 "$wean/lake" build >"$work/build" 2>&1 || { cat "$work/build"; exit 2; }
 check "wean gives the statements their fingerprints" vectors "$wean/lake" env lean
 check "Lean gives them the same" byLean
