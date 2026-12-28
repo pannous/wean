@@ -246,10 +246,12 @@ jobs:
 
   release:
     needs: [plan, build, trial]
-    if: inputs.release != ''
+    # no build runs for archives that are tried again, and GitHub skips what needs a skipped job unless it says when it runs
+    if: ${{ !cancelled() && needs.trial.result == 'success' && inputs.release != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -260,8 +262,10 @@ jobs:
       with:
         pattern: wean-*
         path: archive
+        run-id: ${{ inputs.tried || github.run_id }}
+        github-token: ${{ github.token }}
     - name: the archives to the release, which is never made the latest here
       run: |
         gh release view "$RELEASE" >/dev/null 2>&1 ||
-          gh release create "$RELEASE" --prerelease --latest=false --target "$COMMIT" --title "$RELEASE" --notes "$(cat archive/*/notes.md)"
+          gh release create "$RELEASE" --prerelease --latest=false --target "$COMMIT" --title "$RELEASE" --notes "$(sed "s|<release>|$RELEASE|" archive/*/notes.md)"
         gh release upload "$RELEASE" archive/*/*.tar.xz
