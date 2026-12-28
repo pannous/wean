@@ -49,8 +49,12 @@ wean runs Lean: Lean 4.34.1's own frontend, unchanged, compiled by wean to WebAs
 2. **Compiler and runtime**: no C is emitted; the only C is the host, [host.c](host/host.c). wean builds itself, `lake` and Lean's whole library without an installed Lean; plugins and precompiled modules run compiled  
 3. **Lean's tests**: 3734 of 3749 files answer as Lean's; five differ, four of them for the machine they ran on, ten are left out as Lean leaves them out  
 4. **Packages**: batteries, aesop, proofwidgets and five others build with wean's `lake`; 671 of 674 files alike, three left out; of Lean's 111 tests of Lake and packages 102 are alike, three need C on Lean's objects, six are left out as Lean leaves them out  
-5. **Not done**: C code that works on Lean's own objects is refused; one program holds at most 4 GB; one file is elaborated on one core, so what Lean spreads over several takes up to four times as long, though the computing is 0.8 to 1.4 times Lean's; downloads are for Macs with Apple chips or Intel processors and for Linux on x86_64 and arm64  
+5. **Not done**: C code that works on Lean's own objects is refused; `lean` and programs that import it hold at most 16 GB, other programs 4 unless they are linked with `-m64`; one file is elaborated on one core, so what Lean spreads over several takes up to four times as long, though the computing is 0.8 to 1.4 times Lean's; downloads are for Macs with Apple chips or Intel processors and for Linux on x86_64 and arm64  
 6. **In progress**: wean's own parser, which reads all of Init, Std and Lean  
+
+`lake env lean --write-image=Mathlib` prepares Mathlib once (5.7 GB on disk, 64-bit only); after that `import Mathlib` takes about 6 s instead of 15.  
+
+Programs have addresses of 32 bits, which is faster. One that needs more than 4 GB asks for 64 in its lakefile: `moreLinkArgs = ["-m64"]`. Lean's own lake reads that too.  
 
 Download: [releases](https://github.com/pannous/wean/releases). The counts: [notes/progress.md](notes/progress.md).  
 
