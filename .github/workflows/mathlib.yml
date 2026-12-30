@@ -1,0 +1,63 @@
+# `import Mathlib` by a released wean on GitHub's Macs, with an image of Mathlib and without, against Lean's lean (test/backend/mathlib.sh).
+# By hand only.
+name: mathlib
+run-name: mathlib ${{ inputs.release }}
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: the release whose package is tried
+        required: true
+
+env:
+  LEAN: v4.34.1
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  import:
+    name: import on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {system: macos-arm64, runner: macos-15, lean: lean-4.34.1-darwin_aarch64, sha256: 65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866}
+        - {system: macos-x86_64, runner: macos-15-intel, lean: lean-4.34.1-darwin, sha256: c2fee70250444e46c1106a27bddfef948d1e563eef431eaac05bb946b2f73d3a}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: test/backend
+    - name: the machine
+      run: sw_vers && sysctl hw.ncpu hw.memsize machdep.cpu.brand_string && df -h .
+    - name: wean's package and Lean's toolchain
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE: ${{ inputs.release }}
+        SYSTEM: ${{ matrix.system }}
+        ARCHIVE: ${{ matrix.lean }}.tar.zst
+        SHA256: ${{ matrix.sha256 }}
+      run: |
+        mkdir "$RUNNER_TEMP"/{archives,wean,lean,work}
+        cd "$RUNNER_TEMP/archives"
+        gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "*-$SYSTEM.tar.xz" -O wean.tar.xz
+        curl -fsSL --retry 3 "https://github.com/leanprover/lean4/releases/download/$LEAN/$ARCHIVE" -o "$ARCHIVE"
+        echo "$SHA256  $ARCHIVE" | shasum -a 256 -c
+        tar -xJf wean.tar.xz -C ../wean --strip-components=1
+        zstd -dc "$ARCHIVE" | tar -xf - -C ../lean --strip-components=1
+        rm wean.tar.xz "$ARCHIVE"
+    - name: import Mathlib
+      run: |
+        { echo "### $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+        bash test/backend/mathlib.sh "$RUNNER_TEMP"/{wean,lean,work} 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        echo '```' >>"$GITHUB_STEP_SUMMARY"
+    - name: the disk
+      if: ${{ !cancelled() }}
+      run: df -h . && sysctl vm.swapusage
