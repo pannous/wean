@@ -11,6 +11,18 @@ A module file holds objects whose pointers are counted from an address that a pr
 
 The image takes 21 to 29 s and 1.4 GB of memory to make, and 5.7 GB of disk.  
 
+On a Mac (M2 Pro, 32 GB, `test/backend/mathlib.sh`), with other work beside it:  
+
+| | with its image | without | Lean |  
+|---|---|---|---|  
+| alone, files in memory | 5.0 s | 16.8 s | 7.2 s |  
+| alone, each run reads its files from the disk | 15.7 s | | 26.5 s |  
+| with `exact?`, partly from the disk | 32.1 s | 33.4 s | 32.2 s |  
+| memory of its own, alone | 437 MB | 6253 MB | 838 MB |  
+| memory of its own, with `exact?` | 2047 MB | 7863 MB | 2678 MB |  
+
+What is mapped is the first that a system short of memory takes back, and it is read again when it is asked for. So where the memory is full a run with the image waits for the disk, as Lean does with its own mapped files: up to 223 s with `exact?`, and Lean 157 s, at 25 to 40 s of a processor. Without the image the memory is the process's own.  
+
 ## Who makes it, and when  
 
 ```bash

@@ -38,37 +38,38 @@ LEAN
 measured() {
 	local name=$1 bin=$2/bin status
 	shift 2
-	PATH=$bin:$PATH /usr/bin/time -l -o "$work/$name.time" lake env lean "$@" >"$work/$name.out" 2>&1
+	PATH=$bin:$PATH lake env /usr/bin/time -l -o "$work/$name.time" lean "$@" >"$work/$name.out" 2>&1
 	status=$?
 	echo "exit status $status" >>"$work/$name.out"
 	awk -v name="$name" -v status="$status" -v megabyte=$MEGABYTE '
-		$2 == "real" { seconds = $1 }
+		$2 == "real" { seconds = $1; busy = $3 + $5 }
+		/page faults/ { faults = $1 }
 		/maximum resident set size/ { resident = $1 }
 		/peak memory footprint/ { own = $1 }
-		END { printf "%-26s %7.1f s %6d MB of its own %6d MB resident, exit status %d\n", name, seconds, own / megabyte, resident / megabyte, status }' "$work/$name.time"
-}
-rounds() { # <kind> <folder with bin/>
-	local kind=$1 file round
-	for file in Alone Proofs; do
-		for ((round = 1; round <= ROUNDS; round++)); do
-			measured "$kind-$file-$round" "$2" "$work/$file.lean"
-			[ "$kind" = lean ] || judged "$kind-$file-$round" "lean-$file-1"
-		done
-	done
+		END { printf "%-26s %7.1f s, %6.1f s of a processor, %6d MB of its own, %6d MB resident, %7d pages from the disk, exit status %d\n", name, seconds, busy, own / megabyte, resident / megabyte, faults, status }' "$work/$name.time"
 }
 judged() { # <run> <run of Lean>
 	if cmp -s "$work/$1.out" "$work/$2.out"; then echo "✓ $1 answers as Lean"
 	else failed=1; echo "✗ $1 answers otherwise than Lean"; diff "$work/$2.out" "$work/$1.out"; fi
 }
 
-rounds lean "$lean"
+image=$mathlib/.lake/build/lib/lean.wide.image aside=$work/aside.image
+[ ! -f "$aside" ] || mv "$aside" "$image"
+if [ ! -f "$image" ]; then
+	measured write-image "$wean" --write-image=Mathlib
+	cat "$work/write-image.out"
+	[ -f "$image" ] || die "there is no $image"
+fi
+# in turn, so that what else the machine does meets each kind alike
+for file in Alone Proofs; do
+	for ((round = 1; round <= ROUNDS; round++)); do
+		measured "lean-$file-$round" "$lean" "$work/$file.lean"
+		mv "$image" "$aside"
+		measured "without-image-$file-$round" "$wean" "$work/$file.lean"
+		mv "$aside" "$image"
+		measured "with-image-$file-$round" "$wean" "$work/$file.lean"
+		for kind in without-image with-image; do judged "$kind-$file-$round" "lean-$file-$round"; done
+	done
+done
 cat "$work/lean-Proofs-1.out"
-rounds without-image "$wean"
-measured write-image "$wean" --write-image=Mathlib
-cat "$work/write-image.out"
-image=$mathlib/.lake/build/lib/lean.wide.image
-if [ -f "$image" ]; then
-	ls -l "$image"
-	rounds with-image "$wean"
-else failed=1; echo "✗ there is no $image"; fi
 exit $failed

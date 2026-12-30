@@ -64,7 +64,7 @@
 - DONE (8328afd10, notes/cloud/results/address-width.md: all but a Mac and ARM) try in 64 bits: `lean/tests/lake`, the areas Std and Lean, `probes/certificates/test/run.sh`, a Mac, ARM  
 - DONE (the package of 8fb0bccbe in both widths, all trials right on macOS 15 and 26 with Apple chips; ARM Linux is the next line) try in 64 bits, with images of packages too: a Mac, and Linux on ARM  
 - DONE (wean-4.34.1-2026-12-28-4a8b6cf8, all trials right on both; Mathlib is the next line) try in 64 bits: Linux on ARM, an Intel Mac, and Mathlib with its image on a Mac  
-- TODO try `import Mathlib` in 64 bits, with its image and without, on a Mac  
+- DONE (test/backend/mathlib.sh, all answers Lean's; notes/package-image.md) try `import Mathlib` in 64 bits, with its image and without, on a Mac  
 - TODO to translate wide `lean` to machine code takes Wasmtime 12 GB of memory (narrow about 9) (on the Mac narrow took 9.1 GB, which the cap of a job slot does not allow): a box of 16 GB can do nothing else meanwhile, and one of 8 GB cannot build it  
 - TODO two calls of `scripts/wasm.sh build` at one time disturb each other in `data/lean/modules/widths` (`scripts/runtime.sh`)  
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
