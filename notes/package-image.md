@@ -21,6 +21,15 @@ On a Mac (M2 Pro, 32 GB, `test/backend/mathlib.sh`), with other work beside it:
 | memory of its own, alone | 437 MB | 6253 MB | 838 MB |  
 | memory of its own, with `exact?` | 2047 MB | 7863 MB | 2678 MB |  
 
+On GitHub's Macs, whose disk is slow and whose memory does not hold all files, the lowest of three, each kind after the other:  
+
+| | with its image | without | Lean |  
+|---|---|---|---|  
+| Apple M1, 7 GB: alone | 25.9 s | 105.3 s | 173.6 s |  
+| Apple M1, 7 GB: with `exact?` | 94.4 s | 229.7 s | 224.2 s |  
+| Intel, 14 GB: alone | 14.7 s | 66.5 s | 74.9 s |  
+| Intel, 14 GB: with `exact?` | 85.6 s | 178.7 s | 141.0 s |  
+
 What is mapped is the first that a system short of memory takes back, and it is read again when it is asked for. So where the memory is full a run with the image waits for the disk, as Lean does with its own mapped files: up to 223 s with `exact?`, and Lean 157 s, at 25 to 40 s of a processor. Without the image the memory is the process's own.  
 
 ## Who makes it, and when  
