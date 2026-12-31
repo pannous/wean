@@ -26,4 +26,14 @@ check "100 are not" $NO_MEMORY "" --steps $ENOUGH --pages 100 "$work/counted.cwa
 check "a program that does not count is refused, not run without a limit" $NOT_FOR_THIS_HOST "without fuel" --steps $ENOUGH "$work/plain.cwasm"
 check "a limit that is no number too" $WRONG_USE "usage" --steps many "$work/counted.cwasm"
 check "without a limit nothing is said" 0 "" "$work/plain.cwasm"
+
+# what a program whose steps are counted may do: the same on every machine, and only read
+ONE_SYSTEM=1
+for program in system reaching writing; do
+	wat2wasm --enable-threads "$tree/test/backend/counted/$program.wat" -o "$work/$program.wasm" && "$host" compile --counted "$work/$program.wasm" "$work/$program.cwasm" ||
+		{ echo "✗ $program is not made"; exit 1; }
+done
+check "every system is the same one to it" $ONE_SYSTEM "" --steps $ENOUGH "$work/system.cwasm"
+check "it asks for nothing beyond its few words" $NOT_FOR_THIS_HOST "may not call: getpid" --steps $ENOUGH "$work/reaching.cwasm"
+check "it writes no file" $NOT_FOR_THIS_HOST "only reads files" --steps $ENOUGH "$work/writing.cwasm"
 exit $failed

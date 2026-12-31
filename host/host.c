@@ -3,8 +3,8 @@
 //   host compile [--counted] <program.wasm> <program.cwasm>
 //   host run [--on <library.cwasm>] [--linker <command>] [--steps <n> [--pages <n>]] <program.cwasm> <the program's own name> [<argument>…]
 // With --steps the program has to end before it took so many instructions of WebAssembly, else it is stopped with the status 124; when it ends
-// by itself the host says how many it took. All its stacks take from the same number. It has to be compiled with --counted, which makes it slower. Chance is always the same
-// for it, and no variable of the environment is set. --pages: its memory
+// by itself the host says how many it took. All its stacks take from the same number. It has to be compiled with --counted, which makes it slower. It has few of the words
+// that others have (COUNTED_WORDS): it can read files and write its answer. --pages: its memory
 // grows to so many pages of 64 KB, then it is told that there is no more. Both are the same on every machine, as seconds and the memory
 // that a process takes are not; the version of wasmtime is a part of what is counted.
 // A program may be made on a library (wean/Backend/Library.lean): it imports the library's functions and its table from the module
@@ -27,7 +27,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -431,19 +433,33 @@ static const Named OWN_WORDS[] = {
 static const Named LINKED_WORDS[] = {
 	{"stat", (Function)stat}, {"lstat", (Function)lstat}, {"opendir", (Function)opendir}, {"readdir", (Function)readdir},
 	{"realpath", (Function)realpath}, {"_exit", (Function)leave}};
-// Where steps are counted there is neither chance nor an environment: a program of Lean asks for some bytes at its start, and others take
-// other steps; and what a variable changes would not be seen in the answer.
+// Where steps are counted a program has these words and no others, and they say the same on every machine: it reads files, writes its answer,
+// and knows nothing of chance, time, the environment or other programs. The system is always a Mac to it, as another one has other numbers
+// and to look them up takes other steps.
+static int64_t one_system(void) { return MAC; }
 static int always_the_same(void* place, size_t size) { memset(place, 0, size); return 0; }
 static const char* unset(const char*) { return NULL; }
-static const Named COUNTED_WORDS[] = {{"getentropy", (Function)always_the_same}, {"getenv", (Function)unset}};
+enum { MAC_CLOSES_ON_EXEC = 0x1000000 };
+static int open_to_read(const char* path, int how) {
+	if (how & ~MAC_CLOSES_ON_EXEC) stop("a program whose steps are counted only reads files", path);
+	return open(path, O_RDONLY | O_CLOEXEC);
+}
+// up to there an error has the same number on every system, but for one
+enum { LAST_COMMON_ERROR = ERANGE };
+static int64_t common_error(void) { return last_error > LAST_COMMON_ERROR || last_error == EAGAIN || last_error == EDEADLK ? EIO : last_error; }
+static const Named COUNTED_WORDS[] = {
+	{"switch", (Function)goes_on_with}, {"error", (Function)common_error}, {"arguments", (Function)argument_places},
+	{"system", (Function)one_system}, {"getentropy", (Function)always_the_same}, {"getenv", (Function)unset},
+	{"open", (Function)open_to_read}, {"close", (Function)close}, {"read", (Function)read}, {"write", (Function)write},
+	{"lseek", (Function)lseek}, {"poll", (Function)poll}, {"signal", (Function)signal}, {"memcpy", (Function)memcpy},
+	{"strlen", (Function)strlen}, {"_exit", (Function)leave}};
 #define FIND(table, name) find(table, sizeof table / sizeof *table, name)
 static Function find(const Named* table, size_t count, const char* name) {
 	for (size_t i = 0; i < count; i++) if (!strcmp(table[i].name, name)) return table[i].function;
 	return NULL;
 }
 static Function function_of_c(const char* name) {
-	Function function = limit.steps ? FIND(COUNTED_WORDS, name) : NULL;
-	if (!function) function = FIND(LINKED_WORDS, name);
+	Function function = FIND(LINKED_WORDS, name);
 	return function ? function : (Function)dlsym(RTLD_DEFAULT, name);
 }
 static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";
@@ -468,7 +484,7 @@ static wasm_trap_t* called(void* given, wasmtime_caller_t* caller, wasmtime_val_
 	Word* word = given;
 	// it may be in a library that was loaded later
 	if (!word->function && word->of_package) word->function = (Function)dlsym(RTLD_DEFAULT, word->name);
-	if (!word->function) stop("nobody provides the function", word->name);
+	if (!word->function) stop(limit.steps ? "a program whose steps are counted may not call" : "nobody provides the function", word->name);
 	Row whole = {0}, stacked = {0};
 	Floats floats = {0};
 	int whole_count = 0, float_count = 0;
@@ -515,6 +531,7 @@ static void* library_of(const wasm_name_t* from) {
 static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const wasm_functype_t* type) {
 	bool of_package = is_of_package(from);
 	if (!of_package && !same(from, OWN) && !same(from, OF_C)) return NULL;
+	if (of_package && limit.steps) stop("a program whose steps are counted has no library of C", "");
 	void* library = of_package ? library_of(from) : NULL;
 	const wasm_valtype_vec_t *parameters = wasm_functype_params(type), *results = wasm_functype_results(type);
 	Word* word = room(sizeof *word);
@@ -540,7 +557,8 @@ static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const was
 	word->result = results->size ? kind_of(results->data[0], false) : NUMBER;
 	char* mark = strchr(word->name, ANY_NUMBER_MARK);
 	if (mark) *mark = 0, word->fixed = atoi(mark + 1);
-	if (library) word->function = (Function)dlsym(library, word->name);
+	if (limit.steps) word->function = FIND(COUNTED_WORDS, word->name);
+	else if (library) word->function = (Function)dlsym(library, word->name);
 	else if (of_package) word->function = NULL;
 	else if (same(from, OF_C)) word->function = function_of_c(word->name);
 	else word->function = FIND(OWN_WORDS, word->name);
