@@ -143,6 +143,7 @@ prove() { # [--library <folder>]… <proof.ndjson> <argument>…
 	local folders= byWean byLean
 	while [ "${1-}" = --library ]; do [ $# -ge 2 ] || wrong; folders+=$(absolute "$2"): || exit 2; shift 2; done
 	[ $# -ge 4 ] || wrong
+	{ : 3>&1; } 2>/dev/null || { fail "there is nowhere to say the answer: standard output is closed" || exit 2; }
 	byWean=$(programBy "$WEAN") && byLean=$(programBy lean) || exit 2
 	LEAN_PATH=${folders%:} PATH=$(dirname "$wean"):$PATH "$byWean" prove "$1" --kernel "$byLean" "${@:2}"
 }

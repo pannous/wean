@@ -229,6 +229,7 @@ check "a checker that says yes is counted" says "all 2 agree: proven" proves "$w
 check "a judge without an answer decides nothing" says "undecided: the kernel ended with status 0 and no answer" answers $UNDECIDED "$work/foolproof/proof.ndjson" --kernel "$(command -v true)"
 check "the judges end when who asked is killed" abandoned "${both[@]}"
 check "one that says no is told aloud" says "THE CHECKERS DISAGREE" answers $DIVIDED "$work/foolproof/proof.ndjson" --also false
+check "one that is not there decides nothing" says "undecided: it did not start" answers $UNDECIDED "$work/foolproof/proof.ndjson" --also "$work/nowhere"
 check "a name that speaks for the program is shown as a name" silent tampered false_voice
 for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused: a file with $name" tampered "$name"; done
 

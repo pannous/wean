@@ -26,7 +26,7 @@ wean's kernel is written after Lean's, so that both give the same verdict. The t
 
 ## Limits  
 
-`--seconds` (600) and `--megabytes` (4096) hold for each process; it is ended when it goes beyond them. The memory is counted from outside, with what the system has compressed or put on the disk. A Mac takes a second or two to say that, so there a process can go beyond the limit for some seconds. A file larger than the memory is not read. If the one who asked is killed, a watcher beside each judge ends it, with all that it has started; only the copy of the file stays, in the system's folder for temporary files. A checker given by `--also` that starts a process in a session of its own gets out of both. The limits depend on the machine: near them two readers can get different answers, never proven and not proven.  
+`--seconds` (600) and `--megabytes` (4096) hold for each process; it is ended when it goes beyond them. The memory is counted from outside, with what the system has compressed or put on the disk. A Mac takes a second or two to say that, so there a process can go beyond the limit for some seconds. A file larger than the memory is not read. If the one who asked is killed, a watcher beside each judge ends it, with all that it has started; only the copy of the file stays, in the system's folder for temporary files. A checker given by `--also` that starts a process in a session or a process group of its own (a shell with job control does so for each command) gets out of both. The limits depend on the machine: near them two readers can get different answers, never proven and not proven.  
 
 ## Small files  
 

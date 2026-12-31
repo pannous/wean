@@ -18,8 +18,8 @@ def GLANCES := 30
 def COPIED_AT_ONCE : USize := 1048576
 /-- How much of a text that the sender may have a hand in is shown. -/
 def MOST_SHOWN := 500
-/-- From here on a status says that a signal ended the process. -/
-def BY_SIGNAL := 128
+/-- From here on a status says nothing about the file: the shell found no such program, or may not run it, or a signal ended it. -/
+def NOT_ITS_OWN := 126
 
 /-- Who is asked: a build of this program, with the kernel that it has, or another checker, which gets the file alone and says yes by the status 0. -/
 inductive Judge where
@@ -164,7 +164,8 @@ def Running.ended (r : Running) (status : UInt32) : IO Said := do
     return { answer := .undecided, text := s!"the kernel ended with status {status} and no answer: its memory or its stack may have been full" }
   | .other _ => return match status.toNat with
     | 0 => { answer := .proven, text := "the file holds" }
-    | n => { answer := if n < BY_SIGNAL then .refused else .undecided, text := s!"it ended with status {n}" }
+    | n => if n < NOT_ITS_OWN then { answer := .refused, text := s!"it ended with status {n}" }
+      else { answer := .undecided, text := s!"it did not start, or was ended: status {n}" }
 
 /-- Asks all at the same time, and stops each at its limits. -/
 def ask (question : Question) (judges : Array Judge) (limits : Limits) : IO (Array Said) := do

@@ -115,6 +115,8 @@ def run : List String → IO UInt32
     let (seconds, arguments) ← numberOf "--seconds" standard.seconds arguments
     let (megabytes, arguments) ← numberOf "--megabytes" standard.megabytes arguments
     let (module, theoremName) ← theoremOf arguments
+    -- each judge needs Lean's library: that it is lacking is said here, not by a judge that ends
+    discard findSysroot
     let judges := (#[← IO.appPath] ++ kernels.map System.FilePath.mk).map Judges.Judge.kernel ++ others.map fun program => Judges.Judge.other (.mk program)
     Judges.judge { file, module, theoremName, provenAs := nameOr theoremName provenAs, known := known.map String.toName } judges { seconds, megabytes }
   | [word, work] => do
