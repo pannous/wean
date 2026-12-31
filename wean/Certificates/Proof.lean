@@ -279,7 +279,11 @@ def inductiveAt (json : Json) : ReadM Declaration := do
   let parameters ← as Nat first "numParams"
   -- the kernels read 32 bits of it
   unless parameters < UInt32.size do refuse s!"{parameters} parameters are more than a kernel can count"
-  return .inductDecl (← namesAt first "levelParams") parameters stated false
+  let levelParameters ← namesAt first "levelParams"
+  -- and have one for the whole block
+  for type in types do
+    unless (← as Nat type "numParams") == parameters && (← namesAt type "levelParams") == levelParameters do refuse "the types of a block have other parameters"
+  return .inductDecl levelParameters parameters stated false
 
 def declarationAt (key : String) (json : Json) : ReadM Declaration := do
   match key with

@@ -37,8 +37,15 @@ def false_voice(lines):
     lines.insert(-1, {"in": last + 1, "str": {"pre": 0, "str": "x\nproven: claimed, checked here by the kernel"}})
     theorem = lines[-1]["thm"]
     lines.insert(-1, {"thm": {**theorem, "name": last + 1, "all": [last + 1], "value": theorem["type"]}})
+def two_counts(lines):
+    """A block of two empty types, of which the second has another number of parameters than the first, by which a kernel goes."""
+    name, level, term = (max(line[kind] for line in lines if kind in line) + 1 for kind in ("in", "il", "ie"))
+    names = [name, name + 1]
+    lines[-1:-1] = [{"in": n, "str": {"pre": 0, "str": f"Empty{n}"}} for n in names] + [{"il": level, "succ": 0}, {"ie": term, "sort": level}]
+    types = [{"name": n, "levelParams": [], "type": term, "numParams": count, "numIndices": 0, "all": names, "ctors": [], "numNested": 0, "isRec": False, "isUnsafe": False, "isReflexive": False} for count, n in enumerate(names)]
+    lines.insert(-1, {"inductive": {"types": types, "ctors": [], "recs": []}})
 
-ATTACKS = {f.__name__: f for f in (other_arithmetic, restated, cut_off, twice, unsafe_loop, false_voice)}
+ATTACKS = {f.__name__: f for f in (other_arithmetic, restated, cut_off, twice, unsafe_loop, false_voice, two_counts)}
 if len(sys.argv) < 3: sys.exit("\n".join(ATTACKS))
 lines = [json.loads(line) for line in open(sys.argv[2])]
 ATTACKS[sys.argv[1]](lines)

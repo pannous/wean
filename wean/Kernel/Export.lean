@@ -270,10 +270,14 @@ def judgeInductive (json : Json) : ReadM (List Verdict) := do
       return { name, type : StatedConstructor }
     return { name := ← type.nameAt "name", type := ← type.termAt "type", constructors : StatedType }
   let count ← first.numberAt "numParams"
-  -- a kernel reads 32 bits of it, and what the sender writes is to be what is judged
-  if (← get).strictly && count ≥ UInt32.size then refuse s!"{count} parameters are more than a kernel can count"
+  let levelParameters ← first.namesAt "levelParams"
+  -- what the sender writes is to be what is judged: a kernel reads 32 bits of the number, and has one for the whole block
+  if (← get).strictly then
+    if count ≥ UInt32.size then refuse s!"{count} parameters are more than a kernel can count"
+    for type in types do
+      unless (← type.numberAt "numParams") == count && (← type.namesAt "levelParams") == levelParameters do refuse "the types of a block have other parameters"
   let declaration := {
-    levelParameters := ← first.namesAt "levelParams"
+    levelParameters
     count
     types := stated
     safety := if ← first.flagAt "isUnsafe" then .unsafe_ else .safe }
