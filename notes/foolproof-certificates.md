@@ -71,11 +71,20 @@ Foolproof in the strict sense is nothing. What is left is small, named, and in t
 
 In this order:  
 
-1. **Steps instead of seconds**: a limit that is the same on each machine, for readers who all have to come to the same answer. It needs the fuel of Wasmtime in `host/host.c` and the program translated for it; only wean's kernel can have it.  
+1. **A judge that counts**: limits that are the same on each machine, for readers who all have to come to the same answer. See below.  
 2. **An independent third kernel** by name, where one is installed, with the settings that it needs.  
 3. **The library by a hash**: a small file says of which library it was made, so that another version is told as such and not as a proof that fails.  
 4. **The statement for people**: list each definition below the statement that is not of a library the reader names, as text to be read.  
 5. **Large proofs**: Mathlib's may need more than the 4 GB of wean's memory.  
+
+### The judge that counts  
+
+It is not this program, which holds all of Lean, but wean's kernel alone, a small program without a library (`wean/Kernel/Main.lean`). It reads two texts, the reader's statement and the sender's proof, both as `seal` writes them, and compares them itself. So it shares neither the kernel nor the reading of the file with the first two.  
+
+- **Steps**: instructions of WebAssembly. `host run --steps <n>` ends the program after n of them, `host compile --counted` makes it count. Who does not ask for it pays nothing.  
+- **Memory**: `--pages <n>`, so that a program is told at the same place on each machine that there is no more.  
+- **Depth**: Wasmtime's own limit is in bytes of machine code, which differ between processors. So the backend counts, in a program that is made for it: each call adds what the caller keeps, by its parameters and locals. The limit is so low that the real stack is never full first. If it is all the same, the machine says that it failed, and gives no verdict.  
+- **The answer** belongs to the program's bytes and to the version of Wasmtime, whose hashes are named with it.  
 
 ### For those who cannot check again themselves  
 

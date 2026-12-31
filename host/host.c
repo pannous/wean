@@ -1,7 +1,11 @@
 // What starts wean's programs (wean/Backend), on wasmtime's C library, and what they cannot do themselves: call a function
 // of C, and have more than one stack. All else is the runtime's (wean/Runtime/System.lean).
-//   host compile <program.wasm> <program.cwasm>
-//   host run [--on <library.cwasm>] [--linker <command>] <program.cwasm> <the program's own name> [<argument>…]
+//   host compile [--counted] <program.wasm> <program.cwasm>
+//   host run [--on <library.cwasm>] [--linker <command>] [--steps <n> [--pages <n>]] <program.cwasm> <the program's own name> [<argument>…]
+// With --steps the program has to end before it took so many instructions of WebAssembly, else it is stopped with the status 124; when it ends
+// by itself the host says how many it took. All its stacks take from the same number. It has to be compiled with --counted, which makes it slower. --pages: its memory
+// grows to so many pages of 64 KB, then it is told that there is no more. Both are the same on every machine, as seconds and the memory
+// that a process takes are not; the version of wasmtime is a part of what is counted.
 // A program may be made on a library (wean/Backend/Library.lean): it imports the library's functions and its table from the module
 // of the library's stamp, which the library exports too, so none made for another one starts. Who needs no library loads none.
 // A program for another library or another wasmtime is made anew by `<command> relink <program>`, and then runs; without a linker, or
@@ -38,8 +42,9 @@
 extern char** environ;
 
 enum { WASM_STACK_BYTES = 64 << 20, HOST_STACK_BYTES = 8 << 20 }; // the host's own calls are on the same stack
+enum { PAGE_BITS = 16 };
 static const uint64_t MOST_MEMORY = 16ull << 30; // what the largest memory may grow to (`mostPages` in wean/Backend/Wasm.lean)
-enum { FAILED = 1, USAGE = 2, TRAPPED = 134 }; // the last as a shell gives it for an abort
+enum { FAILED = 1, USAGE = 2, AT_LIMIT = 124, TRAPPED = 134 }; // as `timeout` ends, and as a shell gives it for an abort
 // Machine code is made for these processors, not for the one that it is made on, so that a program may be carried to another machine.
 // A target alone means its first processors, for ARM those of armv8-a; every Mac with an Apple chip has the atomic instructions besides.
 #if defined __APPLE__ && defined __aarch64__
@@ -53,7 +58,8 @@ static const char *const TARGET = "x86_64-unknown-linux-gnu", *const PROCESSOR_P
 #else
 #error "no target is named for the machine code of this system"
 #endif
-static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on", *const LINKER = "--linker";
+static const char *const MAIN_ENTRY = "_start", *const WORKER_ENTRY = "worker", *const ON_LIBRARY = "--on", *const LINKER = "--linker",
+	*const COUNTED = "--counted", *const STEPS = "--steps", *const PAGES = "--pages";
 
 static void stop(const char* what, const char* why) {
 	fprintf(stderr, "Error: %s%s%s\n", what, *why ? ": " : "", why);
@@ -117,8 +123,28 @@ static void check(wasmtime_error_t* error, const char* what) {
 	fprintf(stderr, "Error: %s: %.*s\n", what, (int)message.size, message.data);
 	_exit(TRAPPED);
 }
+
+// how far a program may go, if there is a limit
+static struct { uint64_t steps, steps_left, pages; } limit;
+static _Noreturn void stop_at_limit(void) {
+	fprintf(stderr, "Error: stopped after %llu steps\n", (unsigned long long)limit.steps);
+	_exit(AT_LIMIT);
+}
+// One store counts for itself, so the stack that stops hands on what is left, and the one that goes on takes it. Wasmtime looks only where
+// a function or a round of a loop begins, so nothing left is too much here as well.
+static void hand_on_steps(wasmtime_context_t* context) {
+	if (!limit.steps) return;
+	check(wasmtime_context_get_fuel(context, &limit.steps_left), "the steps");
+	if (!limit.steps_left) stop_at_limit();
+}
+static void take_steps(wasmtime_context_t* context) {
+	if (limit.steps) check(wasmtime_context_set_fuel(context, limit.steps_left), "the steps");
+}
+
 static void check_trap(wasm_trap_t* trap) {
 	if (!trap) return;
+	wasmtime_trap_code_t code;
+	if (limit.steps && wasmtime_trap_code(trap, &code) && code == WASMTIME_TRAP_CODE_OUT_OF_FUEL) stop_at_limit();
 	wasm_message_t message;
 	wasm_trap_message(trap, &message);
 	fprintf(stderr, "Error: %.*s\n", (int)message.size, message.data);
@@ -248,16 +274,25 @@ static void call_entry(const Stack* stack, const char* entry) {
 	free(results);
 }
 
+static _Noreturn void leave(int status) {
+	if (limit.steps) {
+		hand_on_steps(stacks[running]->context);
+		fprintf(stderr, "%llu steps\n", (unsigned long long)(limit.steps - limit.steps_left));
+	}
+	_exit(status);
+}
+
 static void* stack_begins(void* given) {
 	Stack* stack = given;
 	pthread_mutex_lock(&turn);
 	wait_for_turn(stack);
 	pthread_mutex_unlock(&turn);
 	stack->context = wasmtime_store_context(wasmtime_store_new(engine, NULL, NULL));
+	take_steps(stack->context);
 	take_layers(stack);
 	call_entry(stack, stack->number ? WORKER_ENTRY : MAIN_ENTRY);
 	if (stack->number) stop("a worker has ended", "");
-	_exit(EXIT_SUCCESS);
+	leave(EXIT_SUCCESS);
 }
 
 // under the lock, or before there is a second thread
@@ -278,11 +313,13 @@ static int64_t goes_on_with(int64_t next) {
 	pthread_mutex_lock(&turn);
 	if (next < 0 || next > stack_count) stop("there is no such stack", "");
 	Stack* stack = stacks[running];
+	hand_on_steps(stack->context);
 	if (next == stack_count) new_stack();
 	running = next;
 	pthread_cond_signal(&stacks[next]->goes_on);
 	wait_for_turn(stack);
 	pthread_mutex_unlock(&turn);
+	take_steps(stack->context);
 	take_layers(stack);
 	return 0;
 }
@@ -375,11 +412,11 @@ static const Named OWN_WORDS[] = {
 	{"switch", (Function)goes_on_with}, {"error", (Function)error_number}, {"arguments", (Function)argument_places},
 	{"environment", (Function)environment_place}, {"system", (Function)system_kind}, {"call", (Function)call_found},
 	{"load", (Function)load_plugin}, {"relink", (Function)link_plugin_anew}, {"lacking", (Function)misfit_place}};
-// What C's headers mean by these names, dlsym does not find: glibc before 2.33 has `stat` and `lstat` only for its linker, and on
+// What C's headers mean by these names, dlsym does not find, but for the last, where the host has something to say first: glibc before 2.33 has `stat` and `lstat` only for its linker, and on
 // an Intel Mac the plain names are of functions with an older layout.
 static const Named LINKED_WORDS[] = {
 	{"stat", (Function)stat}, {"lstat", (Function)lstat}, {"opendir", (Function)opendir}, {"readdir", (Function)readdir},
-	{"realpath", (Function)realpath}};
+	{"realpath", (Function)realpath}, {"_exit", (Function)leave}};
 #define FIND(table, name) find(table, sizeof table / sizeof *table, name)
 static Function find(const Named* table, size_t count, const char* name) {
 	for (size_t i = 0; i < count; i++) if (!strcmp(table[i].name, name)) return table[i].function;
@@ -492,7 +529,7 @@ static Word* word_of(const wasm_name_t* from, const wasm_name_t* name, const was
 
 // --- the commands ---
 
-static void make_engine(void) {
+static void make_engine(bool counted) {
 	wasm_config_t* config = wasm_config_new();
 	wasmtime_config_wasm_threads_set(config, true);
 	wasmtime_config_shared_memory_set(config, true);
@@ -511,6 +548,7 @@ static void make_engine(void) {
 	wasmtime_config_native_unwind_info_set(config, false);
 	check(wasmtime_config_target_set(config, TARGET), TARGET);
 	if (PROCESSOR_PARTS) wasmtime_config_cranelift_flag_enable(config, PROCESSOR_PARTS);
+	wasmtime_config_consume_fuel_set(config, counted);
 	engine = wasm_engine_new_with_config(config);
 	if (!engine) stop("wasmtime refuses the host's configuration", "");
 }
@@ -523,6 +561,17 @@ static void ask_for_large_pages(void) {
 #endif
 }
 
+// The memory that a program asks for, but no more than it is allowed.
+static wasm_memorytype_t* memory_allowed(const wasm_memorytype_t* wanted) {
+	uint64_t pages = wasmtime_memorytype_minimum(wanted), most = 0;
+	if (!wasmtime_memorytype_maximum(wanted, &most)) stop("the program's memory has no bound", "");
+	if (limit.pages && limit.pages < most) most = limit.pages;
+	if (most < pages) stop("the program needs more pages of memory to begin with", "");
+	wasm_memorytype_t* allowed;
+	check(wasmtime_memorytype_new(pages, true, most, wasmtime_memorytype_is64(wanted), true, PAGE_BITS, &allowed), "the memory");
+	return allowed;
+}
+
 // Gives the linker the functions and the memory that a module imports; whether it needs a library besides.
 static bool provide(const Layer* layer) {
 	bool needs_more = false;
@@ -533,7 +582,9 @@ static bool provide(const Layer* layer) {
 		wasmtime_extern_t known;
 		if (wasmtime_linker_get(linker, context, from->data, from->size, name->data, name->size, &known)) continue;
 		if (wasm_externtype_kind(type) == WASM_EXTERN_MEMORY) {
-			check(wasmtime_sharedmemory_new(engine, wasm_externtype_as_memorytype_const(type), &memory), "the memory");
+			wasm_memorytype_t* allowed = memory_allowed(wasm_externtype_as_memorytype_const(type));
+			check(wasmtime_sharedmemory_new(engine, allowed, &memory), "the memory");
+			wasm_memorytype_delete(allowed);
 			ask_for_large_pages();
 			wasmtime_extern_t item = {.kind = WASMTIME_EXTERN_SHAREDMEMORY, .of.sharedmemory = memory};
 			check(wasmtime_linker_define(linker, context, from->data, from->size, name->data, name->size, &item), "the memory");
@@ -589,7 +640,7 @@ static wasmtime_error_t* take_layer(const char* file, Layer* layer) {
 }
 
 static void run(void) {
-	make_engine();
+	make_engine(limit.steps);
 	linker = wasmtime_linker_new(engine);
 	Layer own;
 	if (is_unreadable(take_layer(call.program, &own))) make_anew();
@@ -607,8 +658,8 @@ static void run(void) {
 	for (;;) pause();
 }
 
-static void compile(const char* source, const char* target) {
-	make_engine();
+static void compile(const char* source, const char* target, bool counted) {
+	make_engine(counted);
 	size_t size;
 	uint8_t* bytes = content(source, &size);
 	wasmtime_module_t* module;
@@ -622,21 +673,39 @@ static void compile(const char* source, const char* target) {
 	if (!file || fwrite(code.data, 1, code.size, file) != code.size || fclose(file) != 0 || rename(beside, target) != 0) stop(target, strerror(errno));
 }
 
+static int wrong_use(void) {
+	fputs("usage: host compile [--counted] <program.wasm> <program.cwasm> | host run [--on <library.cwasm>] [--linker <command>] [--steps <n> [--pages <n>]] "
+		"<program.cwasm> <name> [<argument>…]\n", stderr);
+	return USAGE;
+}
+// 0 for what is no number above 0
+static uint64_t number_in(const char* word) {
+	char* end;
+	errno = 0;
+	unsigned long long value = strtoull(word, &end, 10);
+	return *word < '0' || *word > '9' || *end || errno ? 0 : value;
+}
+
 int main(int count, char** words) {
-	if (count == 4 && !strcmp(words[1], "compile")) compile(words[2], words[3]);
-	else if (count >= 4 && !strcmp(words[1], "run")) {
-		call.words = words;
-		int next = 2;
-		for (; next + 3 < count; next += 2)
-			if (!strcmp(words[next], ON_LIBRARY)) call.library = words[next + 1];
-			else if (!strcmp(words[next], LINKER)) call.linker = words[next + 1];
-			else break;
-		call.program = words[next];
-		arguments = words + next + 1, argument_count = count - next - 1;
-		run();
-	} else {
-		fputs("usage: host compile <program.wasm> <program.cwasm> | host run [--on <library.cwasm>] [--linker <command>] <program.cwasm> <name> [<argument>…]\n", stderr);
-		return USAGE;
+	if (count < 4) return wrong_use();
+	if (!strcmp(words[1], "compile")) {
+		bool counted = !strcmp(words[2], COUNTED);
+		if (count != 4 + counted) return wrong_use();
+		compile(words[2 + counted], words[3 + counted], counted);
+		return EXIT_SUCCESS;
 	}
-	return EXIT_SUCCESS;
+	if (strcmp(words[1], "run")) return wrong_use();
+	call.words = words;
+	int next = 2;
+	for (; next + 3 < count; next += 2)
+		if (!strcmp(words[next], ON_LIBRARY)) call.library = words[next + 1];
+		else if (!strcmp(words[next], LINKER)) call.linker = words[next + 1];
+		else if (!strcmp(words[next], STEPS)) { if (!(limit.steps = limit.steps_left = number_in(words[next + 1]))) return wrong_use(); }
+		else if (!strcmp(words[next], PAGES)) { if (!(limit.pages = number_in(words[next + 1]))) return wrong_use(); }
+		else break;
+	// a limit that depends on the machine is none
+	if (limit.pages && !limit.steps) return wrong_use();
+	call.program = words[next];
+	arguments = words + next + 1, argument_count = count - next - 1;
+	run();
 }
