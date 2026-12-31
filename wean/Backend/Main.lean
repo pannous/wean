@@ -33,7 +33,7 @@ one of them starts them all (`emitInitFn` in lean/src/Lean/Compiler/LCNF/EmitC.l
 lean/src/initialize/init.cpp). -/
 def allBuiltins : Name := `Lean
 /-- Beneath each module that keeps such a register. Those of Lean's modules without it, `Lean.Data.KVMap` or `Lean.Data.Json.Basic`, are
-like anyone's. -/
+like anyone's to a program that is whole in itself; one that can be made on Lean's library is, for any module of Lean's. -/
 def registering : Name := `Lean.ImportingFlag
 
 /-- The module and all that it brings with it, added to those known; `starts`: only what starts with it. -/
@@ -80,8 +80,9 @@ def main (arguments : List String) : IO UInt32 := do
   let target := target.toName
   let present ← (if isPlugin && !noted.isEmpty then noted.map (·.name) else [target]).foldlM (withImports folders) {}
   -- the code for the compiler alone is there too, for a program may be such code itself. What a plugin comes into holds all
-  let holdsAll := isPlugin || present.contains registering
-  let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
+  let library? := valueOf? options onOption
+  let holdsAll := isPlugin || present.contains registering || library?.isSome && present.any (allBuiltins.isPrefixOf ·)
+  let library ← if holdsAll then library?.mapM (Library.read ·) else pure none
   let asked : Width := if options.contains wideOption then .wide else .narrow
   let ofLibrary? := library.bind fun library => (valueOf? options runtimeOnOption).map fun runtime => (library.width, runtime)
   let (width, folders) := ofLibrary?.elim (asked, folders) fun (width, runtime) => (width, { folders with runtime := some runtime })
