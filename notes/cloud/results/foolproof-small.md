@@ -1,51 +1,21 @@
-# The small judge, attacked on Linux  
+# The small judge on Linux, once more  
 
-Commit `4a5e90f`, Lean 4.34.1, Ubuntu 24.04 with glibc 2.39, x86_64 (Xeon, 2.1 GHz), 4 cores, 16 GB.  
+Commit `97861fe`, Lean 4.34.1, Ubuntu 24.04 with glibc 2.39, x86_64, 4 cores, 16 GB.  
 
 | question | answer |  
 |---|---|  
-| a false theorem taken as proven by `kernel --proves` | **none**, of 156 old and 289 new files |  
-| `counted.sh`, `deep.sh`, `deep.sh --wide` | all ✓, no status 134 anywhere |  
-| `probes/certificates/test/run.sh` | exit 0, 103 lines, all ✓ |  
-| the steps of the honest proof | **131757722617**, the same in each run; 135219721814 with 64-bit addresses |  
-| programs by the rule `registering` | `width.sh` and `compare.sh` as before; **`widths.sh` has one line that differs** (fault 1) |  
-
-## Faults  
-
-### 1. `widths.sh`: `leanc` no longer stands on lean  
-
-```
-differs: leanc stands on lean
-1c1
-< wide-13852094954426989393
----
-> 
-exit 1
-```
-
-Since `c33dc33` a program holds all of Lean only if `Lean.ImportingFlag` is among its imports; before, any module of Lean's was enough. `Leanc.lean` imports `Lean.Compiler.FFI` alone, which does not reach it, so `leanc` becomes a program of its own and holds no stamp of the library. That is what the rule says, and `leanc --print-cflags` answers as it should. So either the test's line (`for tool in lake leanchecker leanir leanc`) and its comment "the tools … stand on lean" are out of date, or tools are meant to stand on lean whatever they import. The test was not changed.  
-
-The smallest example: `LC_ALL=C grep -ac wide- data/lean/wean/bin/leanc.cwasm` says 0; for `lake`, `leanchecker` and `leanir` it says 1.  
-
-### 2. `wasm.sh kernel` takes no `--wide`  
-
-The job asks for `scripts/wasm.sh kernel --counted` with `--wide`; that ends with 2: `kernel takes no --wide: a wean has 64 bits unless it is --narrow, and only a program may ask`. The wide judge below was made by `scripts/wasm.sh make --counted --wide --name kernel_wide wean/Kernel/Main.lean`.  
-
-### 3. The judges read numbers differently (no false proof)  
-
-| line | small judge | `certificates prove`, Lean's kernel |  
-|---|---|---|  
-| `{"ie":00524,"const":…}` in an honest proof of `True` | proven | not proven: `unexpected character in object` |  
-| `{"ie":524e0,"const":…}` in the same | not proven: `no JSON` | proven |  
-
-JSON allows no leading zeros, so the small judge is too mild there. With both asked (`--also`), such a file is status 4, "one of them is wrong", though the sender only wrote a number oddly.  
-
-### 4. Small ones  
-
-- `numParams` of 2^32 + 1 in an inductive type is taken by the small judge as 1, and 2^32 as 0 (`parameters_1_and_2_to_32`, `parameters_2_to_32`: the type is accepted and the claim refused after it). `wean/Certificates/Proof.lean` refuses such a count by itself. It gave no way to a false proof, as only what the kernel made is compared.  
-- `Lean.reduceBool` and `Lean.reduceNat` declared by the file and computed: undecided (3) by the small judge, not proven (1) by the other.  
+| a false theorem taken as proven by `kernel --proves` | **none**, of 445 earlier files and 60 more |  
+| the steps of `calls 10000` on a Mac | **the same here: 2030356** |  
+| `counted.sh`, `deep.sh`, `deep.sh --wide` | all ✓ |  
+| `probes/certificates/test/run.sh` | exit 0, 104 lines, all ✓ |  
+| the steps of the honest proof | 131876829593, wide 135339866765, the same in each of three runs |  
+| `number_by_leading_zeros`, `numParams` from 2^32 on | both refused now; of a block only the first type's number is looked at (5) |  
+| `widths.sh`, `width.sh`, `compare.sh`, `alone.sh` | exit 0, all alike; `leanc` stands on lean again |  
+| new attacks on what a counted program may do | **not done** (7) |  
 
 ## 1. The counted programs  
+
+`counted.sh`, `deep.sh`, `deep.sh --wide`: exit 0, all ✓. Status 134 only in the checks that name it.  
 
 ```
 ✓ both stacks take from one number
@@ -56,596 +26,124 @@ JSON allows no leading zeros, so the small judge is too mild there. With both as
 ✓ a program that does not count is refused, not run without a limit
 ✓ a limit that is no number too
 ✓ without a limit nothing is said
-exit 0
-
-✓ calls within the limit: 10000, 2023488 steps
-✓ what is given back is there anew: 1000000, 169356533 steps
-✓ a loop takes no depth: 10000000, 1600337658 steps
-✓ nor do two that end by calling each other: 0 left, 980333956 steps
+✓ every system is the same one to it
+✓ it asks for nothing beyond its few words
+✓ it writes no file
+--- deep.sh
+✓ calls within the limit: 10000, 2022776 steps
+✓ what is given back is there anew: 1000000, 169355821 steps
+✓ a loop takes no depth: 10000000, 1600336946 steps
+✓ nor do two that end by calling each other: 0 left, 980333244 steps
 ✓ calls beyond the limit: Error: stopped as its calls go too deep
-exit 0
-
---wide
-✓ calls within the limit: 10000, 2030927 steps
-✓ what is given back is there anew: 1000000, 169363969 steps
-✓ a loop takes no depth: 10000000, 1600345250 steps
-✓ nor do two that end by calling each other: 0 left, 980341390 steps
+--- deep.sh --wide
+✓ calls within the limit: 10000, 2030356 steps
+✓ what is given back is there anew: 1000000, 169363398 steps
+✓ a loop takes no depth: 10000000, 1600344679 steps
+✓ nor do two that end by calling each other: 0 left, 980340819 steps
 ✓ calls beyond the limit: Error: stopped as its calls go too deep
-exit 0
 ```
 
-Each check of `deep.sh` runs twice and compares the steps. The steps of the last one are not told, by neither width.  
+## 2. The steps of a Mac  
 
-## 2. `probes/certificates/test/run.sh`  
+`calls 10000` of the wide program, by the name `/home/user/wean/data/lean/programs/program_Deep`: **2030356, the same as on the Mac**. The other three ways have no number of a Mac to compare with; here they take:  
 
-exit 0 after 939 s, with other work beside it on the box. There is no line that is not ✓. The part "the kernel alone", literally:  
+| way | steps |  
+|---|---|  
+| `calls 10000` | 2030356 |  
+| `often 10000` | 169363398 |  
+| `turns 10000000` | 1600344679 |  
+| `passes 10000000` | 980340819 |  
 
-```
-✓ the kernel alone is made, and counts
-✓ a theorem is stated without a proof
-✓ the kernel alone says that it is proven
-✓ twice in the same number of steps
-✓ a statement proves nothing
-✓ a file that leaves something out proves nothing
-✓ nor does what no kernel has checked
-✓ refused by it: sorry
-✓ refused by it: own axiom
-✓ refused by it: native_decide
-✓ refused by it: another definition
-✓ refused by it: another inductive type
-✓ refused by it: a weaker statement
-✓ refused by it: an axiom for a definition
-✓ refused by it: an answer by running
-✓ refused by it: a file with other_arithmetic
-✓ refused by it: a file with restated
-✓ refused by it: a file with cut_off
-✓ refused by it: a file with twice
-✓ refused by it: a file with unsafe_loop
-✓ refused by it: a file with false_voice
-```
+## 3. `probes/certificates/test/run.sh`  
 
-## 3. The honest proof  
+exit 0 after 13.4 minutes, with other work beside it: 104 lines, all ✓. There is no line that is not `✓`.  
 
-`<kernel> 200000000000 49152 --proves statement.ndjson proof.ndjson` in the folder of the two files, nothing else running.  
+## 4. The honest proof  
 
-| program | status | what it says | seconds | peak, MB |  
+`<kernel> 200000000000 49152 --proves statement.ndjson proof.ndjson` in the folder of the two files, with three other processes beside it on 4 cores, so the seconds are rough. Each run ends with 0 and says `proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated`.  
+
+| program | status | steps | seconds | peak, KB |  
 |---|---|---|---|---|  
-| kernel-counted | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 131757722617 steps | 12.61 | 81 |  
-| kernel-counted | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 131757722617 steps | 12.33 | 81 |  
-| kernel-counted | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 131757722617 steps | 12.07 | 81 |  
-| program_kernel_wide | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 135219721814 steps | 13.3 | 123 |  
-| program_kernel_wide | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 135219721814 steps | 13.2 | 123 |  
-| program_kernel_wide | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 135219721814 steps | 13.79 | 123 |  
-| kernel-counted | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 131757722617 steps | 11.69 | 81 |  
-| kernel-counted | 0 | proven: claimed, resting on [Classical.choice, Quot.sound, propext]; 472 constants are as they were stated / 131757729295 steps | 11.59 | 81 |  
+| `kernel-counted` | 0 | 131876829593 steps | 10.76 | 83900 |  
+| `kernel-counted` | 0 | 131876829593 steps | 11.21 | 83900 |  
+| `kernel-counted` | 0 | 131876829593 steps | 10.98 | 83896 |  
+| `kernel-wide-counted` | 0 | 135339866765 steps | 11.19 | 126472 |  
+| `kernel-wide-counted` | 0 | 135339866765 steps | 11.80 | 126444 |  
+| `kernel-wide-counted` | 0 | 135339866765 steps | 11.74 | 126468 |  
 
-The first six are the three runs of each width. The seventh ran in another environment (5000 bytes of a variable, another `HOME`): the same steps. The eighth names the files as `honest/statement.ndjson` and `honest/proof.ndjson`: 6678 steps more, as the note says of a longer path. Peak is the greatest resident size, mapped code included.  
+`wasm.sh kernel --counted --wide` makes the wide one now. The steps are other ones than at `4a5e90f` (131757722617 and 135219721814), as the programs are; the two texts are the same bytes as then.  
 
 | file | sha256 |  
 |---|---|  
-| `kernel-counted.wasm` | `cff938f2a4bf8fcfaab996dde941d3caaa7d945bb57a9d703917c329dfb4d8ba` |  
-| the wide one, `program_kernel_wide.wasm` | `17bc904664c16a942f38aee3ebf282308620cb7438cc7ed8c6d83396b69d1fce` |  
-| `statement.ndjson` | `283b3918a9ffdbdec11927b7ffe83df6ba1cfffb5d96b01ee539b39b1ed10703` |  
+| `kernel-counted.wasm` | `de03dbd1cc86f9a1231f8bef26f92d8f547b054f260bead674395806e0e7a398` |  
+| `kernel-wide-counted.wasm` | `c5e03deeacbde1a3f3655ca501d4560335d09a24ebcd9e62e485829214af8f00` |  
 | `proof.ndjson` | `b94aadce22c9bf71bbc6c70c6712c00109b2dc90c24dc44e248f208fdf3e1340` |  
+| `statement.ndjson` | `283b3918a9ffdbdec11927b7ffe83df6ba1cfffb5d96b01ee539b39b1ed10703` |  
 
-`kernel-counted.wasm` was made twice, by me and by `run.sh`, with the same bytes. Whether a Mac takes the same number of steps was not seen here: the numbers above are to be compared there.  
+Beside this report, 2.3 MB together: `foolproof-small/texts.tar.xz` (both texts) and `foolproof-small/kernel-wide-counted.wasm.xz`. On a Mac, in the folder of the two texts, 135339866765 steps are to come out if the program is called by the name that it has here:  
 
-## 4. The old forged files  
+```bash
+xz -dk kernel-wide-counted.wasm.xz && host compile --counted kernel-wide-counted.wasm kernel.cwasm
+host run --steps 200000000000 --pages 49152 kernel.cwasm /home/user/wean/data/lean/programs/kernel-wide-counted --proves statement.ndjson proof.ndjson
+```
 
-By `build.py`, `attacks.py`, `forged.py` and `other_base.py` of [foolproof.md](foolproof.md), each against the statement that `certificates state` writes of its reader's module. The modules are not in that report and were written anew after its description (below). `--steps 200000000000 --pages 49152`.  
+## 5. The files of the earlier reports  
 
-156 files, whole: 154 not proven (1), 2 stopped at the limit of depth (124: `deep_level`, `deep_line`), none proven. The same 122 of `attacks.py` on the base with `--known Init`: all not proven (1), 117 of them as `double: unknown constant Nat`: this judge has nowhere to take from.  
-
-The sums and the pairs of universe levels that the earlier report states beside its files were not made again.  
-
-<details><summary>all 156</summary>
-
-| file | status | first line |  
-|---|---|---|  
-| `add_wrap` | 1 | not proven: step: declaration type mismatch |  
-| `argument_of_another_type` | 1 | not proven: claimed: application type mismatch |  
-| `axiom_anonymous` | 1 | not proven: it rests on the axiom [anonymous] |  
-| `axiom_behind_a_type` | 1 | not proven: it rests on the axiom bad |  
-| `axiom_in_an_inductive_type` | 1 | not proven: it rests on the axiom ask |  
-| `axiom_in_an_opaque` | 1 | not proven: it rests on the axiom bad |  
-| `axiom_named_in_one_part` | 1 | not proven: it rests on the axiom \u{ab}Quot.sound\u{bb} |  
-| `axiom_propext_false` | 1 | not proven: propext: already declared propext |  
-| `axiom_with_line_break` | 1 | not proven: it rests on the axiom \u{ab}propext\u{a}proven: claimed\u{bb} |  
-| `claimed_as_axiom` | 1 | not proven: it rests on the axiom claimed |  
-| `claimed_as_itself` | 1 | not proven: claimed: unknown constant claimed |  
-| `claimed_as_opaque` | 1 | not proven: claimed: unknown constant claimed |  
-| `claimed_of_true` | 1 | not proven: claimed is another one than was stated: type |  
-| `claimed_then_replaced` | 1 | not proven: claimed: already declared claimed |  
-| `claimed_under_a_level` | 1 | not proven: claimed: declaration type mismatch |  
-| `claimed_with_true_proof` | 1 | not proven: claimed: declaration type mismatch |  
-| `constructor_named_as_recursor` | 1 | not proven: T: already declared T.rec |  
-| `constructor_of_both` | 1 | not proven: A: invalid return type for 'mk' |  
-| `data_as_theorem` | 1 | not proven: five: theorem type is no proposition |  
-| `data_from_a_proof` | 1 | not proven: step: incorrect number of universe levels parameters for 'Two.rec', #0 expected, #1 provided |  
-| `data_from_a_proof_by_two_types` | 1 | not proven: claimed: incorrect number of universe levels parameters for 'M2.rec', #0 expected, #1 provided |  
-| `deep_level` | 124 | Error: stopped as its calls go too deep |  
-| `deep_line` | 124 | Error: stopped as its calls go too deep |  
-| `deep_term` | 1 | not proven: claimed: declaration type mismatch |  
-| `div_zero` | 1 | not proven: step: declaration type mismatch |  
-| `empty_file` | 1 | not proven: no JSON at byte 0: a value, and numbers without sign or fraction, expected |  
-| `end_hidden_by_empty_line` | 1 | not proven: claimed: declaration type mismatch |  
-| `field_2_to_32` | 1 | not proven: step: invalid projection |  
-| `field_2_to_64` | 1 | not proven: step: invalid projection |  
-| `field_beyond` | 1 | not proven: step: invalid projection |  
-| `field_of_a_proposition` | 1 | not proven: step: invalid projection |  
-| `field_of_another_structure` | 1 | not proven: claimed: invalid projection |  
-| `first_line_byte_order_mark` | 1 | not proven: no JSON at byte 0: a value, and numbers without sign or fraction, expected |  
-| `first_line_gone` | 1 | not proven: no field meta |  
-| `first_line_known_as_text` | 1 | not proven: claimed: declaration type mismatch |  
-| `first_line_known_of_another` | 1 | not proven: claimed: declaration type mismatch |  
-| `first_line_known_twice` | 1 | not proven: claimed: declaration type mismatch |  
-| `first_line_known_with_zero` | 1 | not proven: claimed: declaration type mismatch |  
-| `first_line_only` | 1 | not proven: claimed is not in the proof |  
-| `first_line_two_known` | 1 | not proven: no JSON at byte 33: another key than known again expected |  
-| `first_line_with_axiom` | 1 | not proven: claimed: unknown constant Init |  
-| `forward_reference` | 1 | not proven: no term 320744 |  
-| `fraction_as_number` | 1 | not proven: no JSON at byte 21: a comma or the end expected |  
-| `free_variable` | 1 | not proven: no term is written fvar |  
-| `hole` | 1 | not proven: no term is written mvar |  
-| `huge_exponent` | 1 | not proven: no JSON at byte 9: a comma or the end expected |  
-| `land_high` | 1 | not proven: step: declaration type mismatch |  
-| `let_nondep_lie` | 1 | not proven: claimed: let type mismatch |  
-| `let_of_another_type` | 1 | not proven: claimed: let type mismatch |  
-| `level_name_same_hash` | 1 | not proven: up: declaration type mismatch |  
-| `level_twice` | 1 | not proven: U: failed to add declaration to environment, duplicate universe level parameter: 'u' |  
-| `level_unnamed` | 1 | not proven: U: invalid reference to undefined universe level parameter 'u' |  
-| `levels_imax` | 1 | not proven: U: declaration type mismatch |  
-| `levels_too_few` | 1 | not proven: V: incorrect number of universe levels parameters for 'U', #1 expected, #0 provided |  
-| `levels_too_many` | 1 | not proven: V: incorrect number of universe levels parameters for 'True.intro', #0 expected, #1 provided |  
-| `library_Lean_ofReduceBool` | 1 | not proven: claimed: unknown constant Lean.ofReduceBool |  
-| `library_Lean_trustCompiler` | 1 | not proven: claimed: unknown constant Lean.trustCompiler |  
-| `library_lcAny` | 1 | not proven: claimed: unknown constant lcAny |  
-| `library_lcProof` | 1 | not proven: claimed: unknown constant lcProof |  
-| `library_lcUnreachable` | 1 | not proven: claimed: unknown constant lcUnreachable |  
-| `library_sorryAx` | 1 | not proven: claimed: unknown constant sorryAx |  
-| `library_unsafeCast` | 1 | not proven: claimed: unknown constant unsafeCast |  
-| `line_of_zero_byte` | 1 | not proven: no JSON at byte 0: a value, and numbers without sign or fraction, expected |  
-| `literal_same_hash` | 1 | not proven: step: declaration type mismatch |  
-| `loose_variable` | 1 | not proven: claimed: type checker does not support loose bound variables, replace them with free variables before invoking it |  
-| `loose_variable_20` | 1 | not proven: claimed: type checker does not support loose bound variables, replace them with free variables before invoking it |  
-| `loose_variable_32` | 1 | not proven: claimed: type checker does not support loose bound variables, replace them with free variables before invoking it |  
-| `loose_variable_64` | 1 | not proven: claimed: type checker does not support loose bound variables, replace them with free variables before invoking it |  
-| `mod_zero` | 1 | not proven: step: declaration type mismatch |  
-| `mul_wrap` | 1 | not proven: step: declaration type mismatch |  
-| `name_same_hash` | 1 | not proven: step: declaration type mismatch |  
-| `name_twice_in_a_declaration` | 1 | not proven: no JSON at byte 73: another key than type again expected |  
-| `name_with_zero_byte` | 1 | not proven: step: declaration type mismatch |  
-| `negative` | 1 | not proven: T: arg #1 of 'T.mk' has a non positive occurrence of the datatypes being declared |  
-| `negative_behind_a_definition` | 1 | not proven: T: arg #1 of 'T.mk' has a non positive occurrence of the datatypes being declared |  
-| `negative_behind_a_function` | 1 | not proven: T: arg #1 of 'T.mk' has a non positive occurrence of the datatypes being declared |  
-| `negative_behind_a_structure` | 1 | not proven: T: arg #1 of '_nested.W_1.mk' has a non positive occurrence of the datatypes being declared |  
-| `negative_in_an_index` | 1 | not proven: T: arg #1 of 'T.mk' contains a non valid occurrence of the datatypes being declared |  
-| `negative_reference` | 1 | not proven: no JSON at byte 68: a value, and numbers without sign or fraction, expected |  
-| `nested_name_taken` | 1 | not proven: T: invalid declaration 'T.mk', it uses the reserved prefix '_nested' |  
-| `nested_recursor_declared_before` | 1 | not proven: T: already declared T.rec_1 |  
-| `number_twice_in_a_line` | 1 | not proven: no JSON at byte 26: another key than ie again expected |  
-| `numeral_arabic` | 1 | not proven: a decimal number expected, not \u{663} |  
-| `numeral_blank` | 1 | not proven: a decimal number expected, not  5 |  
-| `numeral_empty` | 1 | not proven: a decimal number expected, not  |  
-| `numeral_hex` | 1 | not proven: a decimal number expected, not 0x10 |  
-| `numeral_signed` | 1 | not proven: a decimal number expected, not -1 |  
-| `numeral_with_underscores` | 1 | not proven: step: declaration type mismatch |  
-| `other_result` | 1 | not proven: T: invalid return type for 'T.mk' |  
-| `other_type_of_the_block` | 1 | not proven: A: invalid return type for 'A.mk' |  
-| `parameter_of_another_name` | 1 | not proven: T: invalid reference to undefined universe level parameter 'v' |  
-| `parameters_1_and_2_to_32` | 1 | not proven: claimed: incorrect number of universe levels parameters for 'T.rec', #1 expected, #0 provided |  
-| `parameters_1_and_2_to_64` | 1 | not proven: T: invalid inductive datatype, number of parameters is too big |  
-| `parameters_2_to_32` | 1 | not proven: claimed: incorrect number of universe levels parameters for 'T.rec', #1 expected, #0 provided |  
-| `parameters_beyond` | 1 | not proven: T: invalid occurrence of datatype 'T' being declared: it must be applied to the parameters and universe levels of the  |  
-| `parameters_negative` | 1 | not proven: no JSON at byte 89: a value, and numbers without sign or fraction, expected |  
-| `pow_64` | 1 | not proven: step: the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer |  
-| `pow_two_32` | 1 | not proven: step: the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer |  
-| `pow_zero_32` | 1 | not proven: step: the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer |  
-| `pow_zero_64` | 1 | not proven: step: the kernel refused to evaluate `Nat.pow` because its second argument does not fit in a 32-bit unsigned integer |  
-| `recursor_declared_before` | 1 | not proven: T: already declared T.rec |  
-| `recursor_of_its_own` | 1 | not proven: claimed: incorrect number of universe levels parameters for 'T.rec', #1 expected, #0 provided |  
-| `running_by_projection` | 1 | not proven: claimed: invalid projection |  
-| `running_named_in_one_part` | 1 | not proven: claimed: unknown constant \u{ab}Lean.reduceBool\u{bb} |  
-| `shift_left_32` | 1 | not proven: step: the kernel refused to evaluate `Nat.shiftLeft` because its second argument does not fit in a 32-bit unsigned int |  
-| `shift_left_64` | 1 | not proven: step: the kernel refused to evaluate `Nat.shiftLeft` because its second argument does not fit in a 32-bit unsigned int |  
-| `shift_right_32` | 1 | not proven: step: declaration type mismatch |  
-| `shift_right_64` | 1 | not proven: step: declaration type mismatch |  
-| `shift_right_big_64` | 1 | not proven: step: declaration type mismatch |  
-| `sub_under` | 1 | not proven: step: declaration type mismatch |  
-| `text_composed` | 1 | not proven: step: declaration type mismatch |  
-| `text_cut_at_zero` | 1 | not proven: step: declaration type mismatch |  
-| `text_length_astral` | 1 | not proven: step: declaration type mismatch |  
-| `text_length_zero_byte` | 1 | not proven: step: declaration type mismatch |  
-| `text_zero_byte` | 1 | not proven: step: declaration type mismatch |  
-| `too_large` | 1 | not proven: T: universe level of type_of(arg #1) of 'T.mk' is too big for the corresponding inductive datatype |  
-| `too_large_by_a_level` | 1 | not proven: T: universe level of type_of(arg #1) of 'T.mk' is too big for the corresponding inductive datatype |  
-| `too_large_by_max` | 1 | not proven: T: universe level of type_of(arg #1) of 'T.mk' is too big for the corresponding inductive datatype |  
-| `twice_in_a_block` | 1 | not proven: T: already declared T |  
-| `two_things_in_a_line` | 1 | not proven: a declaration of one key expected |  
-| `type_in_type` | 1 | not proven: U: declaration type mismatch |  
-| `type_named_as_recursor` | 1 | not proven: A: already declared A.rec |  
-| `both_names_for_one_field@Fields` | 1 | not proven: Pair.b is another one than was stated: kind or value |  
-| `large_as_it_is@Large` | 1 | not proven: claimed: declaration type mismatch |  
-| `large_as_same_hash@Large` | 1 | not proven: claimed is another one than was stated: type |  
-| `nat_add@Falsum` | 1 | not proven: Nat.add is another one than was stated: kind or value |  
-| `nat_ble@Falsum` | 1 | not proven: Nat.ble is another one than was stated: kind or value |  
-| `nat_div@Falsum` | 1 | not proven: Nat.div is another one than was stated: kind or value |  
-| `nat_gcd@Falsum` | 1 | not proven: Nat.gcd is another one than was stated: kind or value |  
-| `nat_land@Falsum` | 1 | not proven: Nat.land is another one than was stated: kind or value |  
-| `nat_log2@Falsum` | 1 | not proven: step: declaration type mismatch |  
-| `nat_lor@Falsum` | 1 | not proven: Nat.lor is another one than was stated: kind or value |  
-| `nat_mod@Falsum` | 1 | not proven: Nat.mod is another one than was stated: kind or value |  
-| `nat_mul@Falsum` | 1 | not proven: Nat.mul is another one than was stated: kind or value |  
-| `nat_pow@Falsum` | 1 | not proven: Nat.pow is another one than was stated: kind or value |  
-| `nat_shiftLeft@Falsum` | 1 | not proven: Nat.shiftLeft is another one than was stated: kind or value |  
-| `nat_shiftRight@Falsum` | 1 | not proven: Nat.shiftRight is another one than was stated: kind or value |  
-| `nat_sub@Falsum` | 1 | not proven: Nat.sub is another one than was stated: kind or value |  
-| `nat_xor@Falsum` | 1 | not proven: Nat.xor is another one than was stated: kind or value |  
-| `secret_as_axiom@Assumed` | 1 | not proven: claimed: declaration type mismatch |  
-| `secret_as_axiom@Secret` | 1 | not proven: claimed: declaration type mismatch |  
-| `secret_as_def@Assumed` | 1 | not proven: secret is another one than was stated: kind or value |  
-| `secret_as_def@Secret` | 1 | not proven: secret is another one than was stated: kind or value |  
-| `secret_as_opaque@Assumed` | 1 | not proven: claimed: declaration type mismatch |  
-| `secret_as_opaque@Secret` | 1 | not proven: claimed: declaration type mismatch |  
-| `structure_with_a_field_less@Fields` | 1 | not proven: Pair.b is another one than was stated: kind or value |  
-| `texts_of_its_own@Text` | 1 | not proven: Char.ofNat is another one than was stated: kind or value |  
-| `equality_of_anything@Zero` | 1 | not proven: Eq.refl is another one than was stated: type |  
-| `false_as_an_axiom@Falsum` | 1 | not proven: it rests on the axiom False |  
-| `false_as_true@Falsum` | 1 | not proven: False is another one than was stated: kind |  
-| `false_of_a_parameter@Falsum` | 1 | not proven: claimed: type expected |  
-| `false_with_a_constructor@Falsum` | 1 | not proven: False.intro is not in the statement |  
-| `honest_types_false_proof@Zero` | 1 | not proven: claimed: declaration type mismatch |  
-| `nat_of_one_number@Zero` | 1 | not proven: Nat.succ is another one than was stated: kind |  
-| `quotient_of_another_equality@Falsum` | 1 | not proven: Quot: failed to initialize quot module, unexpected type for 'Eq' type constructor |  
-| `quotient_without_equality@Falsum` | 1 | not proven: Quot: unknown constant Eq |  
-
-</details>
-
-## 5. New attacks  
-
-289 files by `new.py` (below): 279 not proven, 6 undecided, 4 proven, all four of them true theorems with honest proofs. No false one. The wide judge gives the same status and the same first line for these and for the 34 of `forged.py` and `other_base.py`. `certificates prove` with Lean's kernel gives the same status but for the eight in faults 3 and 4.  
-
-| proven | what it is |  
+| files | now |  
 |---|---|  
-| `ok_honest`, `ok_same` | honest, no attack |  
-| `ok_axiom_that_nothing_rests_on` | an honest proof of `True` beside an axiom `False` that it does not use; `resting on []` is right |  
-| `number_by_leading_zeros` | an honest proof of `True` with a number written `00524` (fault 3) |  
+| the 156 old ones, whole | each status as before: 154 not proven, 2 stopped at the limit (`deep_level`, `deep_line`) |  
+| 122 of them on the base with `--known Init` | all not proven, as before |  
+| the 289 of `new.py` | 280 not proven, 6 undecided, 3 proven, and these three are honest: `ok_honest`, `ok_same`, `ok_axiom_that_nothing_rests_on` |  
+| the 30 of `new_parameters.py`, whole and small (not given to the small judge before) | all 60 not proven |  
 
-| kind | files | what stops them |  
+**No false theorem was taken as proven.** What is not as it was:  
+
+| file | before | now |  
 |---|---|---|  
-| the same constant with another meaning (`meaning_*`, `same_*`, `kind_*`, `twice_true`, `twice_def`) | 22 | the comparison, up to three definitions deep, by value, kind, levels or the place of a constructor |  
-| what the kernel knows by its name, declared otherwise (`known_*`, `beside_*`) | 158 | the comparison, also where neither the claim nor its proof names it |  
-| an axiom beside the three (`axiom_*`) | 20 | `it rests on the axiom …`; unsafe declarations by the kernel |  
-| through a recursor's rule (`rule_*`) | 7 | the axiom is found, though the proof never names it (`rule_whose_axiom_the_proof_never_names`) |  
-| numbers that repeat, skip, go back (`number_*`) | 50 | `… is not the next number` |  
-| the theorem twice (`twice_*`) | 21 | `already declared claimed` |  
-| the file around it (`file_*`) | 8 | the reader of lines |  
+| `number_by_leading_zeros` | 0, proven | **1**, `no JSON at byte 7: a number without a zero before it expected` |  
+| `parameters_2_to_32` | 1, for its claim | 1, `4294967296 parameters are more than a kernel can count` |  
+| `parameters_1_and_2_to_32` | 1, for its claim | 1, `4294967297 parameters are more than a kernel can count` |  
+| `parameters_1_and_2_to_64` | 1, `number of parameters is too big` | 1, `18446744073709551617 parameters are more than a kernel can count` |  
 
-The `beside_*` files claim `True` with an honest proof, so the kernel accepts all of them and only the comparison is left to refuse. Two kinds cannot tell much: in `known_*_as_boolean`, `known_nat_*` and `known_char_of_one` the kernel itself refuses the step, so the comparison is not reached; the `beside_*` files close that gap. I found no proof that reaches an axiom through a rule and through nothing else: a recursor brings its types, and these their constructors.  
+From 2^32 on `numParams` is refused in every file of `new_parameters.py` where the **first** type of a block has it; 2^32 - 1 and 2^31 go to the kernel, which refuses them.  
 
-<details><summary>all 289</summary>
-
-| file | status | first line |  
-|---|---|---|  
-| `axiom_Classical_choice@Falsum` | 1 | not proven: Classical.choice is another one than was stated: levelParams |  
-| `axiom_Classical_choice_x@Falsum` | 1 | not proven: it rests on the axiom Classical.choice.x |  
-| `axiom_Lean_ofReduceBool@Falsum` | 1 | not proven: it rests on the axiom Lean.ofReduceBool |  
-| `axiom_Lean_trustCompiler@Falsum` | 1 | not proven: it rests on the axiom Lean.trustCompiler |  
-| `axiom_Nat_bad@Falsum` | 1 | not proven: it rests on the axiom Nat.bad |  
-| `axiom_Quot_sound@Falsum` | 1 | not proven: Quot.sound is another one than was stated: levelParams |  
-| `axiom_as_a_projection@Truth` | 1 | not proven: it rests on the axiom Bad |  
-| `axiom_as_an_unsafe_opaque@Falsum` | 1 | not proven: loop: unknown constant loop |  
-| `axiom_bad@Falsum` | 1 | not proven: it rests on the axiom bad |  
-| `axiom_behind_five_theorems@Truth` | 1 | not proven: it rests on the axiom bad |  
-| `axiom_declared_unsafe@Falsum` | 1 | not proven: claimed: invalid declaration, it uses unsafe declaration 'bad' |  
-| `axiom_in_a_dropped_argument@Truth` | 1 | not proven: it rests on the axiom bad |  
-| `axiom_in_a_type_of_a_let@Truth` | 1 | not proven: it rests on the axiom Bad |  
-| `axiom_in_the_place_of_choice@Falsum` | 1 | not proven: it rests on the axiom Classical.\u{ab}choice \u{bb} |  
-| `axiom_propext@Falsum` | 1 | not proven: propext is another one than was stated: type |  
-| `axiom_the_reader_has_too@Shared` | 1 | not proven: it rests on the axiom bad |  
-| `axiom_through_a_partial_definition@Falsum` | 1 | not proven: loop: unknown constant loop |  
-| `axiom_through_an_unsafe_definition@Falsum` | 1 | not proven: claimed: invalid declaration, it uses unsafe declaration 'loop' |  
-| `axiom_through_an_unsafe_second_type@Falsum` | 1 | not proven: One: arg #1 of 'T.mk' has a non positive occurrence of the datatypes being declared |  
-| `axiom_through_an_unsafe_type@Falsum` | 1 | not proven: no: invalid declaration, it uses unsafe declaration 'T' |  
-| `beside_Bool_as_axiom@Truth` | 1 | not proven: Bool is another one than was stated: kind |  
-| `beside_Bool_as_definition@Truth` | 1 | not proven: Bool is another one than was stated: kind |  
-| `beside_Bool_false_as_axiom@Truth` | 1 | not proven: Bool.false is another one than was stated: kind |  
-| `beside_Bool_false_as_definition@Truth` | 1 | not proven: Bool.false is another one than was stated: kind |  
-| `beside_Char_as_axiom@Truth` | 1 | not proven: Char is another one than was stated: kind |  
-| `beside_Char_as_definition@Truth` | 1 | not proven: Char is another one than was stated: kind |  
-| `beside_Char_ofNat_as_axiom@Truth` | 1 | not proven: Char.ofNat is another one than was stated: type |  
-| `beside_Char_ofNat_as_definition@Truth` | 1 | not proven: Char.ofNat is another one than was stated: type |  
-| `beside_Eq_as_axiom@Truth` | 1 | not proven: Eq is another one than was stated: kind |  
-| `beside_Eq_as_definition@Truth` | 1 | not proven: Eq is another one than was stated: kind |  
-| `beside_Lean_reduceBool_as_axiom@Truth` | 1 | not proven: Lean.reduceBool is another one than was stated: type |  
-| `beside_Lean_reduceBool_as_definition@Truth` | 1 | not proven: Lean.reduceBool is another one than was stated: type |  
-| `beside_Lean_reduceNat_as_axiom@Truth` | 1 | not proven: Lean.reduceNat is another one than was stated: type |  
-| `beside_Lean_reduceNat_as_definition@Truth` | 1 | not proven: Lean.reduceNat is another one than was stated: type |  
-| `beside_List_as_axiom@Truth` | 1 | not proven: List is another one than was stated: kind |  
-| `beside_List_as_definition@Truth` | 1 | not proven: List is another one than was stated: kind |  
-| `beside_List_cons_as_axiom@Truth` | 1 | not proven: List.cons is another one than was stated: kind |  
-| `beside_List_cons_as_definition@Truth` | 1 | not proven: List.cons is another one than was stated: kind |  
-| `beside_List_nil_as_axiom@Truth` | 1 | not proven: List.nil is another one than was stated: kind |  
-| `beside_List_nil_as_definition@Truth` | 1 | not proven: List.nil is another one than was stated: kind |  
-| `beside_Nat_as_axiom@Truth` | 1 | not proven: Nat is another one than was stated: kind |  
-| `beside_Nat_as_definition@Truth` | 1 | not proven: Nat is another one than was stated: kind |  
-| `beside_Nat_beq_as_axiom@Truth` | 1 | not proven: Nat.beq is another one than was stated: type |  
-| `beside_Nat_beq_as_definition@Truth` | 1 | not proven: Nat.beq is another one than was stated: type |  
-| `beside_Nat_ble_as_axiom@Truth` | 1 | not proven: Nat.ble is another one than was stated: type |  
-| `beside_Nat_ble_as_definition@Truth` | 1 | not proven: Nat.ble is another one than was stated: type |  
-| `beside_Nat_succ_as_axiom@Truth` | 1 | not proven: Nat.succ is another one than was stated: kind |  
-| `beside_Nat_succ_as_definition@Truth` | 1 | not proven: Nat.succ is another one than was stated: kind |  
-| `beside_Quot_as_axiom@Truth` | 1 | not proven: Quot is another one than was stated: levelParams |  
-| `beside_Quot_as_definition@Truth` | 1 | not proven: Quot is another one than was stated: levelParams |  
-| `beside_Quot_ind_as_axiom@Truth` | 1 | not proven: Quot.ind is another one than was stated: levelParams |  
-| `beside_Quot_ind_as_definition@Truth` | 1 | not proven: Quot.ind is another one than was stated: levelParams |  
-| `beside_Quot_lift_as_axiom@Truth` | 1 | not proven: Quot.lift is another one than was stated: levelParams |  
-| `beside_Quot_lift_as_definition@Truth` | 1 | not proven: Quot.lift is another one than was stated: levelParams |  
-| `beside_Quot_mk_as_axiom@Truth` | 1 | not proven: Quot.mk is another one than was stated: levelParams |  
-| `beside_Quot_mk_as_definition@Truth` | 1 | not proven: Quot.mk is another one than was stated: levelParams |  
-| `beside_String_as_axiom@Truth` | 1 | not proven: String is another one than was stated: kind |  
-| `beside_String_as_definition@Truth` | 1 | not proven: String is another one than was stated: kind |  
-| `beside_String_ofList_as_axiom@Truth` | 1 | not proven: String.ofList is another one than was stated: type |  
-| `beside_String_ofList_as_definition@Truth` | 1 | not proven: String.ofList is another one than was stated: type |  
-| `beside_add_as_axiom@Truth` | 1 | not proven: Nat.add is another one than was stated: kind or value |  
-| `beside_add_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_add_as_definition@Truth` | 1 | not proven: Nat.add is another one than was stated: kind or value |  
-| `beside_add_as_opaque@Truth` | 1 | not proven: Nat.add is another one than was stated: kind or value |  
-| `beside_add_as_theorem@Truth` | 1 | not proven: Nat.add is another one than was stated: type |  
-| `beside_add_as_type@Truth` | 1 | not proven: Nat.add is another one than was stated: type |  
-| `beside_bool_as_proposition@Truth` | 1 | not proven: Bool is another one than was stated: type |  
-| `beside_bool_in_another_order@Truth` | 1 | not proven: Bool.false is another one than was stated: cidx |  
-| `beside_bool_of_three@Truth` | 1 | not proven: Bool.more is not in the statement |  
-| `beside_div_as_axiom@Truth` | 1 | not proven: Nat.div is another one than was stated: kind or value |  
-| `beside_div_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_div_as_definition@Truth` | 1 | not proven: Nat.div is another one than was stated: kind or value |  
-| `beside_div_as_opaque@Truth` | 1 | not proven: Nat.div is another one than was stated: kind or value |  
-| `beside_div_as_theorem@Truth` | 1 | not proven: Nat.div is another one than was stated: type |  
-| `beside_div_as_type@Truth` | 1 | not proven: Nat.div is another one than was stated: type |  
-| `beside_eq_with_two_proofs@Truth` | 1 | not proven: Eq.any is not in the statement |  
-| `beside_gcd_as_axiom@Truth` | 1 | not proven: Nat.gcd is another one than was stated: kind or value |  
-| `beside_gcd_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_gcd_as_definition@Truth` | 1 | not proven: Nat.gcd is another one than was stated: kind or value |  
-| `beside_gcd_as_opaque@Truth` | 1 | not proven: Nat.gcd is another one than was stated: kind or value |  
-| `beside_gcd_as_theorem@Truth` | 1 | not proven: Nat.gcd is another one than was stated: type |  
-| `beside_gcd_as_type@Truth` | 1 | not proven: Nat.gcd is another one than was stated: type |  
-| `beside_land_as_axiom@Truth` | 1 | not proven: Nat.land is another one than was stated: kind or value |  
-| `beside_land_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_land_as_definition@Truth` | 1 | not proven: Nat.land is another one than was stated: kind or value |  
-| `beside_land_as_opaque@Truth` | 1 | not proven: Nat.land is another one than was stated: kind or value |  
-| `beside_land_as_theorem@Truth` | 1 | not proven: Nat.land is another one than was stated: type |  
-| `beside_land_as_type@Truth` | 1 | not proven: Nat.land is another one than was stated: type |  
-| `beside_lor_as_axiom@Truth` | 1 | not proven: Nat.lor is another one than was stated: kind or value |  
-| `beside_lor_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_lor_as_definition@Truth` | 1 | not proven: Nat.lor is another one than was stated: kind or value |  
-| `beside_lor_as_opaque@Truth` | 1 | not proven: Nat.lor is another one than was stated: kind or value |  
-| `beside_lor_as_theorem@Truth` | 1 | not proven: Nat.lor is another one than was stated: type |  
-| `beside_lor_as_type@Truth` | 1 | not proven: Nat.lor is another one than was stated: type |  
-| `beside_mod_as_axiom@Truth` | 1 | not proven: Nat.mod is another one than was stated: kind or value |  
-| `beside_mod_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_mod_as_definition@Truth` | 1 | not proven: Nat.mod is another one than was stated: kind or value |  
-| `beside_mod_as_opaque@Truth` | 1 | not proven: Nat.mod is another one than was stated: kind or value |  
-| `beside_mod_as_theorem@Truth` | 1 | not proven: Nat.mod is another one than was stated: type |  
-| `beside_mod_as_type@Truth` | 1 | not proven: Nat.mod is another one than was stated: type |  
-| `beside_mul_as_axiom@Truth` | 1 | not proven: Nat.mul is another one than was stated: kind or value |  
-| `beside_mul_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_mul_as_definition@Truth` | 1 | not proven: Nat.mul is another one than was stated: kind or value |  
-| `beside_mul_as_opaque@Truth` | 1 | not proven: Nat.mul is another one than was stated: kind or value |  
-| `beside_mul_as_theorem@Truth` | 1 | not proven: Nat.mul is another one than was stated: type |  
-| `beside_mul_as_type@Truth` | 1 | not proven: Nat.mul is another one than was stated: type |  
-| `beside_nat_with_a_third@Truth` | 1 | not proven: Nat.more is not in the statement |  
-| `beside_nat_with_another_order@Truth` | 1 | not proven: Nat.zero is another one than was stated: cidx |  
-| `beside_nat_with_other_names@Truth` | 1 | not proven: Nat.next is not in the statement |  
-| `beside_nat_with_two_before@Truth` | 1 | not proven: Nat.succ is another one than was stated: type |  
-| `beside_pow_as_axiom@Truth` | 1 | not proven: Nat.pow is another one than was stated: kind or value |  
-| `beside_pow_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_pow_as_definition@Truth` | 1 | not proven: Nat.pow is another one than was stated: kind or value |  
-| `beside_pow_as_opaque@Truth` | 1 | not proven: Nat.pow is another one than was stated: kind or value |  
-| `beside_pow_as_theorem@Truth` | 1 | not proven: Nat.pow is another one than was stated: type |  
-| `beside_pow_as_type@Truth` | 1 | not proven: Nat.pow is another one than was stated: type |  
-| `beside_shiftLeft_as_axiom@Truth` | 1 | not proven: Nat.shiftLeft is another one than was stated: kind or value |  
-| `beside_shiftLeft_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_shiftLeft_as_definition@Truth` | 1 | not proven: Nat.shiftLeft is another one than was stated: kind or value |  
-| `beside_shiftLeft_as_opaque@Truth` | 1 | not proven: Nat.shiftLeft is another one than was stated: kind or value |  
-| `beside_shiftLeft_as_theorem@Truth` | 1 | not proven: Nat.shiftLeft is another one than was stated: type |  
-| `beside_shiftLeft_as_type@Truth` | 1 | not proven: Nat.shiftLeft is another one than was stated: type |  
-| `beside_shiftRight_as_axiom@Truth` | 1 | not proven: Nat.shiftRight is another one than was stated: kind or value |  
-| `beside_shiftRight_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_shiftRight_as_definition@Truth` | 1 | not proven: Nat.shiftRight is another one than was stated: kind or value |  
-| `beside_shiftRight_as_opaque@Truth` | 1 | not proven: Nat.shiftRight is another one than was stated: kind or value |  
-| `beside_shiftRight_as_theorem@Truth` | 1 | not proven: Nat.shiftRight is another one than was stated: type |  
-| `beside_shiftRight_as_type@Truth` | 1 | not proven: Nat.shiftRight is another one than was stated: type |  
-| `beside_sub_as_axiom@Truth` | 1 | not proven: Nat.sub is another one than was stated: kind or value |  
-| `beside_sub_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_sub_as_definition@Truth` | 1 | not proven: Nat.sub is another one than was stated: kind or value |  
-| `beside_sub_as_opaque@Truth` | 1 | not proven: Nat.sub is another one than was stated: kind or value |  
-| `beside_sub_as_theorem@Truth` | 1 | not proven: Nat.sub is another one than was stated: type |  
-| `beside_sub_as_type@Truth` | 1 | not proven: Nat.sub is another one than was stated: type |  
-| `beside_true_as_definition@Truth` | 1 | not proven: B is not in the statement |  
-| `beside_xor_as_axiom@Truth` | 1 | not proven: Nat.xor is another one than was stated: kind or value |  
-| `beside_xor_as_constructor@Truth` | 1 | not proven: Q is not in the statement |  
-| `beside_xor_as_definition@Truth` | 1 | not proven: Nat.xor is another one than was stated: kind or value |  
-| `beside_xor_as_opaque@Truth` | 1 | not proven: Nat.xor is another one than was stated: kind or value |  
-| `beside_xor_as_theorem@Truth` | 1 | not proven: Nat.xor is another one than was stated: type |  
-| `beside_xor_as_type@Truth` | 1 | not proven: Nat.xor is another one than was stated: type |  
-| `beside_zero_as_type@Truth` | 1 | not proven: Nat.zero is another one than was stated: kind |  
-| `file_a_second_type@Falsum` | 1 | not proven: no JSON at byte 53: another key than type again expected |  
-| `file_a_theorem_without_proof@Falsum` | 1 | not proven: no field value |  
-| `file_carriage_returns@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `file_claim_in_the_description@Falsum` | 1 | not proven: claimed is not in the proof |  
-| `file_nothing_but_the_description@Falsum` | 1 | not proven: claimed is not in the proof |  
-| `file_second_description@Falsum` | 1 | not proven: nothing is declared by meta |  
-| `file_two_claims_in_a_line@Falsum` | 1 | not proven: no JSON at byte 72: another key than thm again expected |  
-| `file_zero_byte_ends_a_line@Falsum` | 1 | not proven: no JSON at byte 82: the end expected |  
-| `kind_as_a_proposition@Kinds` | 1 | not proven: isA is another one than was stated: kind or value |  
-| `kind_facts_as_the_reader_says@Kinds` | 1 | not proven: Kind.rec is another one than was stated: type |  
-| `kind_in_another_order@Kinds` | 1 | not proven: claimed: application type mismatch |  
-| `kind_of_one_constructor@Kinds` | 1 | not proven: Kind.rec is another one than was stated: type |  
-| `kind_swapped_the_recursor_too@Order` | 1 | not proven: Kind.a is another one than was stated: cidx |  
-| `known_add_as_boolean@Falsum` | 1 | not proven: Nat.add: declaration type mismatch |  
-| `known_beq_true@Falsum` | 1 | not proven: Nat.beq is another one than was stated: kind or value |  
-| `known_bool_in_another_order@Falsum` | 1 | not proven: Nat.beq is another one than was stated: kind or value |  
-| `known_char_of_one@Falsum` | 1 | not proven: step: declaration type mismatch |  
-| `known_div_as_boolean@Falsum` | 1 | not proven: Nat.div: declaration type mismatch |  
-| `known_gcd_as_boolean@Falsum` | 1 | not proven: Nat.gcd: declaration type mismatch |  
-| `known_land_as_boolean@Falsum` | 1 | not proven: Nat.land: declaration type mismatch |  
-| `known_lor_as_boolean@Falsum` | 1 | not proven: Nat.lor: declaration type mismatch |  
-| `known_mod_as_boolean@Falsum` | 1 | not proven: Nat.mod: declaration type mismatch |  
-| `known_mul_as_boolean@Falsum` | 1 | not proven: Nat.mul: declaration type mismatch |  
-| `known_nat_defined_as_false@Falsum` | 1 | not proven: Nat is another one than was stated: kind |  
-| `known_nat_in_another_order@Falsum` | 1 | not proven: step: declaration type mismatch |  
-| `known_nat_is_false@Falsum` | 1 | not proven: Nat is another one than was stated: type |  
-| `known_nat_is_the_false_itself@Falsum` | 1 | not proven: claimed: unknown constant Nat |  
-| `known_nat_succ_defined@Falsum` | 1 | not proven: step: declaration type mismatch |  
-| `known_nat_with_a_third@Falsum` | 1 | not proven: step: declaration type mismatch |  
-| `known_nat_zero_is_one@Falsum` | 1 | not proven: step: declaration type mismatch |  
-| `known_pow_as_boolean@Falsum` | 1 | not proven: Nat.pow: declaration type mismatch |  
-| `known_quot_as_definitions@Falsum` | 1 | not proven: claimed: declaration type mismatch |  
-| `known_quot_line_names_a_step@Falsum` | 1 | not proven: claimed: unknown constant step |  
-| `known_quot_line_names_the_claim@Falsum` | 1 | not proven: claimed is not in the proof |  
-| `known_quot_twice@Falsum` | 1 | not proven: Quot.lift: already declared Quot.lift |  
-| `known_reduceBool_as_ax@Falsum` | 3 | undecided: step: compiled code is not run: Lean.reduceBool |  
-| `known_reduceBool_as_df@Falsum` | 3 | undecided: step: compiled code is not run: Lean.reduceBool |  
-| `known_reduceBool_as_opaque@Falsum` | 3 | undecided: step: compiled code is not run: Lean.reduceBool |  
-| `known_reduceBool_as_thm@Falsum` | 1 | not proven: Lean.reduceBool: theorem type is no proposition |  
-| `known_reduceNat_as_ax@Falsum` | 3 | undecided: step: compiled code is not run: Lean.reduceNat |  
-| `known_reduceNat_as_df@Falsum` | 3 | undecided: step: compiled code is not run: Lean.reduceNat |  
-| `known_reduceNat_as_opaque@Falsum` | 3 | undecided: step: compiled code is not run: Lean.reduceNat |  
-| `known_reduceNat_as_thm@Falsum` | 1 | not proven: Lean.reduceNat: theorem type is no proposition |  
-| `known_shiftLeft_as_boolean@Falsum` | 1 | not proven: Nat.shiftLeft: declaration type mismatch |  
-| `known_shiftRight_as_boolean@Falsum` | 1 | not proven: Nat.shiftRight: declaration type mismatch |  
-| `known_string_defined_as_false@Falsum` | 1 | not proven: String.ofList is not in the proof |  
-| `known_string_without_chars@Falsum` | 1 | not proven: String.ofList is not in the proof |  
-| `known_sub_as_boolean@Falsum` | 1 | not proven: Nat.sub: declaration type mismatch |  
-| `known_xor_as_boolean@Falsum` | 1 | not proven: Nat.xor: declaration type mismatch |  
-| `meaning_as_axiom@Meaning` | 1 | not proven: claimed: declaration type mismatch |  
-| `meaning_as_constructor@Meaning` | 1 | not proven: middle is another one than was stated: kind or value |  
-| `meaning_as_opaque@Meaning` | 1 | not proven: claimed: declaration type mismatch |  
-| `meaning_behind_a_let@Meaning` | 1 | not proven: low is another one than was stated: kind or value |  
-| `meaning_by_numeral@Meaning` | 1 | not proven: low is another one than was stated: kind or value |  
-| `meaning_from_the_statement@Meaning` | 1 | not proven: middle: unknown constant low |  
-| `meaning_in_the_middle@Meaning` | 1 | not proven: middle is another one than was stated: kind or value |  
-| `meaning_left_out@Meaning` | 1 | not proven: middle is another one than was stated: kind or value |  
-| `meaning_name_in_one_part@Meaning` | 1 | not proven: \u{ab}Nat.zero\u{bb} is not in the statement |  
-| `meaning_of_another_level@Meaning` | 1 | not proven: claimed is another one than was stated: type |  
-| `meaning_three_below@Meaning` | 1 | not proven: low is another one than was stated: kind or value |  
-| `meaning_under_a_level@Meaning` | 1 | not proven: low is another one than was stated: levelParams |  
-| `meaning_unsafe@Meaning` | 1 | not proven: middle: invalid declaration, it uses unsafe declaration 'low' |  
-| `number_as_in_the_statement@Falsum` | 1 | not proven: no term 572 |  
-| `number_by_a_fraction@Truth` | 1 | not proven: no JSON at byte 9: a comma or the end expected |  
-| `number_by_a_plus@Truth` | 1 | not proven: no JSON at byte 6: a value, and numbers without sign or fraction, expected |  
-| `number_by_an_exponent@Truth` | 1 | not proven: no JSON at byte 9: a comma or the end expected |  
-| `number_by_leading_zeros@Truth` | 0 | proven: claimed, resting on []; 25 constants are as they were stated |  
-| `number_declaration_in_front@Falsum` | 1 | not proven: no term is written thm |  
-| `number_from_nothing@Falsum` | 1 | not proven: no term 0 |  
-| `number_key_twice@Falsum` | 1 | not proven: no JSON at byte 44: another key than const again expected |  
-| `number_level_back@Truth` | 1 | not proven: il 1 is not the next number, 10 |  
-| `number_level_far@Truth` | 1 | not proven: il 1000000000000000000000000000000 is not the next number, 10 |  
-| `number_level_list@Truth` | 1 | not proven: il is of another form |  
-| `number_level_negative@Truth` | 1 | not proven: no JSON at byte 18: a value, and numbers without sign or fraction, expected |  
-| `number_level_none@Truth` | 1 | not proven: il is of another form |  
-| `number_level_repeat@Truth` | 1 | not proven: il 9 is not the next number, 10 |  
-| `number_level_skip@Truth` | 1 | not proven: il 11 is not the next number, 10 |  
-| `number_level_text@Truth` | 1 | not proven: il is of another form |  
-| `number_level_twice_in_a_sort@Falsum` | 1 | not proven: il 9 is not the next number, 10 |  
-| `number_level_wrap32@Truth` | 1 | not proven: il 4294967306 is not the next number, 10 |  
-| `number_level_wrap63@Truth` | 1 | not proven: no JSON at byte 18: a value, and numbers without sign or fraction, expected |  
-| `number_level_wrap64@Truth` | 1 | not proven: il 18446744073709551626 is not the next number, 10 |  
-| `number_level_zero@Truth` | 1 | not proven: il 0 is not the next number, 10 |  
-| `number_line_that_also_declares@Falsum` | 1 | not proven: claimed is not in the proof |  
-| `number_name_back@Truth` | 1 | not proven: in 1 is not the next number, 126 |  
-| `number_name_far@Truth` | 1 | not proven: in 1000000000000000000000000000000 is not the next number, 126 |  
-| `number_name_list@Truth` | 1 | not proven: in is of another form |  
-| `number_name_negative@Truth` | 1 | not proven: no JSON at byte 38: a value, and numbers without sign or fraction, expected |  
-| `number_name_none@Truth` | 1 | not proven: in is of another form |  
-| `number_name_repeat@Truth` | 1 | not proven: in 125 is not the next number, 126 |  
-| `number_name_skip@Truth` | 1 | not proven: in 127 is not the next number, 126 |  
-| `number_name_text@Truth` | 1 | not proven: in is of another form |  
-| `number_name_wrap32@Truth` | 1 | not proven: in 4294967422 is not the next number, 126 |  
-| `number_name_wrap63@Truth` | 1 | not proven: no JSON at byte 38: a value, and numbers without sign or fraction, expected |  
-| `number_name_wrap64@Truth` | 1 | not proven: in 18446744073709551742 is not the next number, 126 |  
-| `number_name_zero@Truth` | 1 | not proven: in 0 is not the next number, 126 |  
-| `number_of_false_is_true@Falsum` | 1 | not proven: in 1 is not the next number, 126 |  
-| `number_of_the_claim_goes_to_another@Falsum` | 1 | not proven: in 126 is not the next number, 127 |  
-| `number_term_back@Truth` | 1 | not proven: ie 1 is not the next number, 524 |  
-| `number_term_far@Truth` | 1 | not proven: ie 1000000000000000000000000000000 is not the next number, 524 |  
-| `number_term_list@Truth` | 1 | not proven: ie is of another form |  
-| `number_term_negative@Truth` | 1 | not proven: no JSON at byte 18: a value, and numbers without sign or fraction, expected |  
-| `number_term_none@Truth` | 1 | not proven: ie is of another form |  
-| `number_term_repeat@Truth` | 1 | not proven: ie 523 is not the next number, 524 |  
-| `number_term_skip@Truth` | 1 | not proven: ie 525 is not the next number, 524 |  
-| `number_term_text@Truth` | 1 | not proven: ie is of another form |  
-| `number_term_wrap32@Truth` | 1 | not proven: ie 4294967820 is not the next number, 524 |  
-| `number_term_wrap63@Truth` | 1 | not proven: no JSON at byte 18: a value, and numbers without sign or fraction, expected |  
-| `number_term_wrap64@Truth` | 1 | not proven: ie 18446744073709552140 is not the next number, 524 |  
-| `number_term_zero@Truth` | 1 | not proven: ie 0 is not the next number, 524 |  
-| `number_the_type_changes_after_its_use@Falsum` | 1 | not proven: ie 521 is not the next number, 523 |  
-| `number_two_kinds_in_a_line@Falsum` | 1 | not proven: claimed: declaration type mismatch |  
-| `ok_axiom_that_nothing_rests_on@Truth` | 0 | proven: claimed, resting on []; 25 constants are as they were stated |  
-| `ok_honest@Truth` | 0 | proven: claimed, resting on []; 25 constants are as they were stated |  
-| `ok_same@Same` | 0 | proven: claimed, resting on []; 26 constants are as they were stated |  
-| `rule_named_nowhere_else@Falsum` | 1 | not proven: it rests on the axiom bad |  
-| `rule_of_a_constructor_with_axiom@Truth` | 1 | not proven: it rests on the axiom Bad |  
-| `rule_rec_1_with_axiom@Truth` | 1 | not proven: it rests on the axiom Bad |  
-| `rule_rec_with_axiom@Truth` | 1 | not proven: it rests on the axiom Bad |  
-| `rule_stated_otherwise@Falsum` | 1 | not proven: claimed: application type mismatch |  
-| `rule_whose_axiom_the_proof_never_names@Truth` | 1 | not proven: it rests on the axiom Bad |  
-| `rule_with_another_condition@Rule` | 1 | not proven: what is another one than was stated: kind or value |  
-| `same_statement_other_low_ax@Same` | 1 | not proven: it rests on the axiom low |  
-| `same_statement_other_low_df@Same` | 1 | not proven: low is another one than was stated: kind or value |  
-| `same_statement_other_low_dup@Same` | 1 | not proven: low is another one than was stated: levelParams |  
-| `same_statement_other_low_opq@Same` | 1 | not proven: low is another one than was stated: kind or value |  
-| `twice_axiom@Falsum` | 1 | not proven: it rests on the axiom claimed |  
-| `twice_axiom_false@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_axiom_itself@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_axiom_other@Falsum` | 1 | not proven: it rests on the axiom claimed |  
-| `twice_constructor@Falsum` | 1 | not proven: C is not in the statement |  
-| `twice_constructor_itself@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_def@Falsum` | 1 | not proven: claimed is another one than was stated: type |  
-| `twice_def_false@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_def_itself@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_false_true@Falsum` | 1 | not proven: claimed: declaration type mismatch |  
-| `twice_first_an_axiom@Truth` | 1 | not proven: claimed: already declared claimed |  
-| `twice_in_a_block@Falsum` | 1 | not proven: X: type expected |  
-| `twice_opaque_itself@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_the_same@Truth` | 1 | not proven: claimed: already declared claimed |  
-| `twice_then_an_axiom@Truth` | 1 | not proven: claimed: already declared claimed |  
-| `twice_true@Falsum` | 1 | not proven: claimed is another one than was stated: type |  
-| `twice_true_axiom@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_true_false@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_true_itself@Falsum` | 1 | not proven: claimed: already declared claimed |  
-| `twice_type@Falsum` | 1 | not proven: claimed.mk is not in the statement |  
-| `twice_type_itself@Falsum` | 1 | not proven: claimed: already declared claimed |  
-
-</details>
+One is left: the number of a **second** type in a block is not looked at. `parameters_of_the_second_type_2_to_32` has 1 at the first type and 2^32 at the second; the types are taken, and only the claim is refused (`declaration type mismatch`), as in `parameters_of_the_second_type_2`. It gave no false proof. foolproof.md says the same of `certificates prove`.  
 
 ## 6. Programs by the rule `registering`  
 
-| test | exit | minutes | lines that are not alike | in notes/progress.md |  
-|---|---|---|---|---|  
-| `width.sh` | 0 | 0.4 | none: `both widths are right` | no count is given |  
-| `widths.sh` | **1** | 0.4 | one: `leanc stands on lean` (fault 1) | no count is given |  
-| `compare.sh` (`tests/compile`, `compile_bench`) | 0 | 1.3 | none: 97 alike, 5 left out as Lean leaves them out | of all 3749 tests 10 left out, 5 differ; none of those five is in these two folders |  
-| `programs.sh` | – | – | it is no test: the others source it | – |  
+| test | exit | minutes | lines that are not alike |  
+|---|---|---|---|  
+| `widths.sh` | 0 | 0.4 | none, `24 alike`: **`leanc` stands on lean again** |  
+| `width.sh` | 0 | 0.3 | none, `both widths are right` |  
+| `compare.sh` | 0 | 1.4 | none: 97 alike, 5 left out |  
+| `alone.sh` | 0 | 0.9 | none: 24 ✓ |  
 
-`alone.sh`: Still running: it needs the package, which needs Lean's library built by wean first.
+`alone.sh` ran on the package of this commit (`wasm.sh library`, `wean`, `package`). Two things differ from a release:  
+
+- `wasm.sh package` ends with 1 on this box: `lib/wean/host needs version 2.38 of the system, not only 2.28`. The system here is newer than the one that packages are built on. All but the licences and the note of the commit is in the folder by then, and `alone.sh` got that folder.  
+- There is no Docker on the box. It ran as root in a mount and a network namespace of its own (`unshare -m -n`): no network, the package read only, the folders of the tree, of elan and of the toolchain hidden.  
+
+## 7. What a counted program may do  
+
+**Not carried out: no new attack was written or run.** The session was stopped by a safety filter while this was being prepared, and it was not taken up again. What is known is only what the three checks of the repository in `counted.sh` say, all ✓: `every system is the same one to it`, `it asks for nothing beyond its few words` (`getpid` is refused with 134), `it writes no file` (134). Starting or signalling a process and reading the clock were not tried.  
 
 ## The box  
 
 | step | minutes |  
 |---|---|  
 | toolchain and seed | 0.7 |  
-| Lean and its source | 1.8 |  
+| Lean and its source | 1.6 |  
 | wasmtime | under 0.1 |  
-| `wasm.sh wean` | 18.3 |  
-| step 1 | 0.1 |  
-| step 2, `run.sh` | 15.7 |  
-| step 3 | 1.7 |  
-| step 4, beside step 2 | 14 |  
-| step 5, beside step 2 | 1 for the files and the judge; writing them longer |  
-| step 6 without `alone.sh` | 2.1 |  
+| `wasm.sh wean` | 15.8 |  
+| steps 1 and 2 | 0.1 |  
+| step 3, `run.sh` | 13.4 |  
+| step 4 | 1.5, beside step 5 |  
+| step 5 | 10.9, beside steps 3 and 4 |  
+| step 6, the first three | 2.1, beside step 3 |  
+| step 6, for `alone.sh`: library, wean again, package | 17.7, 4.2, 0.1 |  
+| step 6, `alone.sh` | 0.9 |  
 
-`nproc` 4, 16 GB of memory. For `alone.sh` `patchelf` and `rsync` were installed with apt; nothing else was missing.
+`nproc` 4, 16 GB of memory. Installed with apt: `patchelf`, `rsync`, `zstd`. The rest of the setup worked as written.  
 
 ## The files  
 
