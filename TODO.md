@@ -70,7 +70,8 @@
 - TODO an image of the public parts of Lean's library alone would save addresses for files that begin with `module`  
 - TODO withdrawal of false records and faulty checkers: notes/benevolent-trust.md and notes/certificates.md promise it, no program does it  
 - TODO an index is mapped into memory as it is once its signature holds (`Index.load`), and with `--benevolent` anyone can sign: a damaged one made on purpose is not found. It is also opened twice, for the signature and for reading, so it could be exchanged between  
-- TODO `certificates prove`: limits, both kernels by one command, small files, the statement for people (notes/foolproof-certificates.md)  
+- DONE (limits, both kernels, small files; the rest is the next line) `certificates prove`: limits, both kernels by one command, small files, the statement for people (notes/foolproof-certificates.md)  
+- TODO `certificates prove`: a limit in steps that is the same on each machine (Wax's Tally needs it: all have to come to the same answer), a third kernel, the statement for people (notes/foolproof-certificates.md)  
 - DONE (`alike` in probes/certificates/test/run.sh) a record's axioms were those of another module's proof where both declare the same lemma: too many in 54 records of the cloud, and too few where the other proof needs less  
 - DONE (none of the 196,712 records differs) the published `certificates-4.34.1.index` was made before that: compare its axioms with those of the new records, and publish the new index if any differ  
 - DONE (18a03931c) the host says "made on another wean" for every program that wasmtime refuses, also where the processor lacks a part that the code asks for: pass on the reason of wasmtime (`make_anew` in host/host.c)  

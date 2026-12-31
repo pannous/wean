@@ -1,3 +1,3 @@
 import Certificates.Search
 import Certificates.Bare
-import Certificates.Proof
+import Certificates.Judges

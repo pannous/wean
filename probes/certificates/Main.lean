@@ -1,7 +1,7 @@
 import Certificates.Library
 import Certificates.Search
 import Certificates.Bare
-import Certificates.Proof
+import Certificates.Judges
 /-! certificates: the theorems of compiled modules as records, an index of them, and the search in it. -/
 open Lean Certificates
 
@@ -17,11 +17,18 @@ certificates index <index> <folder>…            one index over the records, wi
 certificates bare <folder> [--certificates <file>]… [--own-certificates <file>]… [--benevolent] [--of <module>]… <module>…
                                                 the modules once more, each proof that has a certificate replaced by it: less to hold in
                                                 memory. `--of`: only those whose names begin so are written; the others stay where they are
-certificates seal <file> --theorem <name> <module>
-                                                the theorem with its proof and all it rests on, as text: who reads it need trust nobody
-certificates prove <file> --theorem <name> <module>
-                                                whether the file proves the theorem that the reader's own module states, with `sorry` for one:
-                                                everything is checked by this kernel. Exit 0 only if so
+certificates seal <file> --theorem <name> [--known <module>]… <module>
+                                                the theorem with its proof and all it rests on, as text: who reads it need trust nobody.
+                                                `--known`: what this module has, with its imports, is left out, for the reader has it too
+certificates prove <file> --theorem <name> [--proven-as <name>] [--known <module>]… [--kernel <program>]… [--also <checker>]…
+                   [--seconds <n>] [--megabytes <n>] <module>
+                                                whether the file proves the theorem that the reader's own module states, with `sorry` for one.
+                                                Exit 0 only if so, 1 if not, 3 if a limit was reached, 4 if the checkers do not agree.
+                                                This program's kernel is asked, and at the same time those of other builds of it (`--kernel`)
+                                                and checkers that take the file alone and end with 0 if it holds (`--also`).
+                                                `--proven-as`: the name that the theorem has in the file. `--known`: the reader's own library
+                                                is trusted for what that module has, if the file leaves it out.
+                                                Limits are for each process: 600 seconds and 4096 megabytes unless others are said
 certificates report <folder>…                   the counts of records of some modules, and why theorems have none
 certificates compare <folder>…                  the counts of each checker, and where they are not at one: then exit 1
 certificates count <index>                      how many statements, names and axioms
@@ -83,34 +90,47 @@ def run : List String → IO UInt32
     Bare.make { folder, certificates, ownCertificates, benevolent, of := of.map String.toName } (← Running.start "bare" #[program]) (roots.toArray.map String.toName)
     return 0
   | "seal" :: file :: arguments => do
-    let (env, theoremName) ← theoremOf arguments
-    IO.println s!"{theoremName} with {← Proof.writeTheorem file env theoremName} constants"
+    let (known, arguments) ← IO.ofExcept (options "--known" arguments)
+    let (module, theoremName) ← theoremOf arguments
+    initSearchPath (← findSysroot)
+    let env ← importModules #[{ module }] {}
+    IO.println s!"{theoremName} with {← Proof.writeTheorem file env theoremName (known.map String.toName)} constants"
     return 0
   | "prove" :: file :: arguments => do
-    let (env, theoremName) ← theoremOf arguments
-    try
-      let { axioms, compared } ← Proof.prove file env theoremName
-      IO.println s!"proven: {theoremName}, checked here by the kernel, resting on {axioms}; {compared} constants mean what they mean to the reader"
-      return 0
-    catch why =>
-      IO.println s!"not proven: {why}"
-      return 1
+    let (known, arguments) ← IO.ofExcept (options "--known" arguments)
+    let (kernels, arguments) ← IO.ofExcept (options "--kernel" arguments)
+    let (others, arguments) ← IO.ofExcept (options "--also" arguments)
+    let (provenAs, arguments) ← IO.ofExcept (options "--proven-as" arguments)
+    let standard : Judges.Limits := {}
+    let (seconds, arguments) ← numberOf "--seconds" standard.seconds arguments
+    let (megabytes, arguments) ← numberOf "--megabytes" standard.megabytes arguments
+    let (module, theoremName) ← theoremOf arguments
+    let judges := (#[← IO.appPath] ++ kernels.map System.FilePath.mk).map Judges.Judge.kernel ++ others.map fun program => Judges.Judge.other (.mk program)
+    Judges.judge { file, module, theoremName, provenAs := (provenAs.back?.map String.toName).getD theoremName, known := known.map String.toName } judges { seconds, megabytes }
   | [word, work] => do
     unless word == Bare.STEP do return ← usage
     Bare.step work
     return 0
   | word :: folder :: stamp :: roots => do
-    unless word == Library.Survey.STEP do return ← usage
+    unless [Library.Survey.STEP, Judges.STEP].contains word do return ← usage
     initSearchPath (← findSysroot)
+    if word == Judges.STEP then
+      Judges.step folder (stamp :: roots)
+      -- its input is still open
+      IO.Process.exit 0
     Library.Survey.step folder stamp (roots.toArray.map String.toName)
     return 0
   | _ => usage
 where
-  theoremOf (arguments : List String) : IO (Environment × Name) := do
+  theoremOf (arguments : List String) : IO (Name × Name) := do
     let (names, modules) ← IO.ofExcept (options "--theorem" arguments)
     let (#[name], [module]) := (names, modules) | throw <| .userError "one --theorem and one module are needed"
-    initSearchPath (← findSysroot)
-    return (← importModules #[{ module := module.toName }] {}, name.toName)
+    return (module.toName, name.toName)
+  numberOf (word : String) (standard : Nat) (arguments : List String) : IO (Nat × List String) := do
+    let (values, arguments) ← IO.ofExcept (options word arguments)
+    let some value := values.back? | return (standard, arguments)
+    let some n := value.toNat? | throw <| .userError s!"{word} needs a number, not {value}"
+    return (n, arguments)
   usage : IO UInt32 := do IO.eprintln USAGE; return 2
 
 def main (arguments : List String) : IO UInt32 := do

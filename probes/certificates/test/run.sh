@@ -108,13 +108,35 @@ with() { LEAN_PATH=$work/thin/bare "$@" "$here/bare/Use.lean"; }
 
 # a proof from someone who may lie, for a reader who states the theorem in Claim.lean
 sealed() { # <folder> <source>: its proof as text
-	"$oracle" -R "$(dirname "$2")" -o "$1/$(basename "$2" .lean).olean" "$2" && LEAN_PATH=$1 "$certificates" seal "$1/proof.ndjson" --theorem claimed "$(basename "$2" .lean)"
+	local module; module=$(basename "$2" .lean)
+	"$oracle" -R "$(dirname "$2")" -o "$1/$module.olean" "$2" && LEAN_PATH=$1 "$certificates" seal "$1/proof.ndjson" --theorem claimed "$module" &&
+		LEAN_PATH=$1 "$certificates" seal "$1/small.ndjson" --theorem claimed --known Init "$module"
 }
-proves() { LEAN_PATH=$work/foolproof "$certificates" prove "$1" --theorem claimed Claim; }
-attack() { # <number> <sed command>
-	mkdir -p "$work/foolproof/$1" && sed "$2" "$here/foolproof/Honest.lean" >"$work/foolproof/$1/Attack.lean" && sealed "$work/foolproof/$1" "$work/foolproof/$1/Attack.lean" && ! proves "$work/foolproof/$1/proof.ndjson"
+proves() { LEAN_PATH=$work/foolproof "$certificates" prove "$1" --theorem claimed "${@:2}" Claim; } # <file> [<option>…]
+answers() { local expected=$1 status; shift; proves "$@"; status=$?; [ $status = "$expected" ] || { echo "status $status"; return 1; }; } # <status> <file> [<option>…]
+REFUSED=1 UNDECIDED=3 DIVIDED=4
+attack() { # <number> <sed command>: whole, and on the reader's own library
+	mkdir -p "$work/foolproof/$1" && sed "$2" "$here/foolproof/Honest.lean" >"$work/foolproof/$1/Attack.lean" && sealed "$work/foolproof/$1" "$work/foolproof/$1/Attack.lean" &&
+		answers $REFUSED "$work/foolproof/$1/proof.ndjson" && answers $REFUSED "$work/foolproof/$1/small.ndjson" --known Init
 }
-tampered() { python3 -I "$here/foolproof/tamper.py" "$1" "$work/foolproof/proof.ndjson" >"$work/foolproof/$1.ndjson" && ! proves "$work/foolproof/$1.ndjson"; }
+tampered() { python3 -I "$here/foolproof/tamper.py" "$1" "$work/foolproof/proof.ndjson" >"$work/foolproof/$1.ndjson" && answers $REFUSED "$work/foolproof/$1.ndjson"; }
+# no line but the program's own says that anything is proven
+silent() { local said; said=$("$@"); echo "$said"; ! grep -q '^proven' <<<"$said"; }
+smaller() { [ $((100 * $(wc -c <"$work/foolproof/small.ndjson"))) -lt "$(wc -c <"$work/foolproof/proof.ndjson")" ]; }
+# proofs with which no kernel comes to an end
+endless() { # <theorem> <option>…
+	[ -f "$work/foolproof/endless/Endless.olean" ] || { mkdir -p "$work/foolproof/endless" && "$oracle" -R "$here/foolproof" -o "$work/foolproof/endless/Endless.olean" "$here/foolproof/Endless.lean"; } || return
+	LEAN_PATH=$work/foolproof/endless "$certificates" seal "$work/foolproof/$1.ndjson" --theorem "$1" --known Init Endless && answers $UNDECIDED "$work/foolproof/$1.ndjson" --proven-as "$1" --known Init "${@:2}"
+}
+# the axiom is in the reader's own module as well
+shared() {
+	mkdir -p "$work/foolproof/shared" && printf 'axiom trust_me : False\ntheorem claimed : 1 = 2 := trust_me.elim\n' >"$work/foolproof/shared/Shared.lean" && sealed "$work/foolproof/shared" "$work/foolproof/shared/Shared.lean" &&
+		! LEAN_PATH=$work/foolproof/shared "$certificates" prove "$work/foolproof/shared/proof.ndjson" --theorem claimed Shared
+}
+# this program built by Lean, so with Lean's kernel
+byLeansLake() {
+	mkdir -p "$work/program-lean" && ln -sfn "$sources"/{Certificates,Certificates.lean,Main.lean,lakefile.toml,lean-toolchain} "$work/program-lean/" && (cd "$work/program-lean" && "${oracle%/*}/lake" build)
+}
 
 mkdir -p "$work/forged" "$program"
 ln -sfn "$sources"/{Certificates,Certificates.lean,Main.lean,lakefile.toml,lean-toolchain} "$program/"
@@ -180,5 +202,20 @@ while IFS=$'\t' read -r name said change; do
 	number=$((number + 1))
 	check "refused: $name" says "$said" attack $number "$change" </dev/null
 done <"$here/foolproof/attacks.tsv"
+check "refused: an axiom that the reader has too" says "rests on the axiom trust_me" shared
+check "on the reader's own library the file is a hundredth" smaller
+check "and proves the same" says "proven: claimed, checked here by the kernel" proves "$work/foolproof/small.ndjson" --known Init
+check "but not without the reader's word" says "leaves out what Init has" answers $UNDECIDED "$work/foolproof/small.ndjson"
+check "a proof that runs for ever is stopped, and is not refused" says "undecided: stopped after 5 s" endless runs --seconds 5
+check "one that fills the memory too" says "undecided: stopped at 1500 MB" endless fills --megabytes 1500
+check "a file larger than the memory is not read" says "undecided: the file is larger" answers $UNDECIDED "$work/foolproof/proof.ndjson" --megabytes 5
+check "the program is built with Lean's kernel" byLeansLake
+both=(--kernel "$work/program-lean/.lake/build/bin/certificates")
+check "both kernels are asked by one command" says "all 2 agree: proven" proves "$work/foolproof/proof.ndjson" "${both[@]}"
+check "on the reader's own library too" says "all 2 agree: proven" proves "$work/foolproof/small.ndjson" --known Init "${both[@]}"
+check "both refuse what is false" answers $REFUSED "$work/foolproof/unchecked/proof.ndjson" "${both[@]}"
+check "a checker that says yes is counted" says "all 2 agree: proven" proves "$work/foolproof/proof.ndjson" --also true
+check "one that says no is told aloud" says "THE CHECKERS DISAGREE" answers $DIVIDED "$work/foolproof/proof.ndjson" --also false
+check "a name that speaks for the program is shown as a name" silent tampered false_voice
 for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused: a file with $name" tampered "$name"; done
 exit $failed

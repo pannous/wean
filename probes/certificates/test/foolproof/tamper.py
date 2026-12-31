@@ -31,8 +31,14 @@ def unsafe_loop(lines):
     last = max(line["ie"] for line in lines if "ie" in line)
     lines.insert(-1, {"const": {"name": theorem["name"], "us": []}, "ie": last + 1})
     theorem["value"] = last + 1
+def false_voice(lines):
+    """A name with a line break, which says that all is proven; the kernel refuses what has it."""
+    last = max(line["in"] for line in lines if "in" in line)
+    lines.insert(-1, {"in": last + 1, "str": {"pre": 0, "str": "x\nproven: claimed, checked here by the kernel"}})
+    theorem = lines[-1]["thm"]
+    lines.insert(-1, {"thm": {**theorem, "name": last + 1, "all": [last + 1], "value": theorem["type"]}})
 
-ATTACKS = {f.__name__: f for f in (other_arithmetic, restated, cut_off, twice, unsafe_loop)}
+ATTACKS = {f.__name__: f for f in (other_arithmetic, restated, cut_off, twice, unsafe_loop, false_voice)}
 if len(sys.argv) < 3: sys.exit("\n".join(ATTACKS))
 lines = [json.loads(line) for line in open(sys.argv[2])]
 ATTACKS[sys.argv[1]](lines)

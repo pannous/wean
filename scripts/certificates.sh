@@ -13,6 +13,11 @@
 #                                                 Exit: 0 all answered, 1 some are open (named), and only the others have a record
 # certificates.sh check [--library <folder>]… <export.lean> <records.jsonl> [<proof.lean>…]
 #                                                 the same for a file that Wax exported already, without a signature
+# certificates.sh prove [--library <folder>]… <proof.ndjson> --theorem <name> [<option>…] <module>
+#                                                 whether a file from someone who may lie proves what the module states, by wean's kernel and by
+#                                                 Lean's, which have to agree (notes/foolproof-certificates.md). No signature counts. --library:
+#                                                 where the compiled module is; the options are those of `certificates prove`.
+#                                                 Exit: 0 proven, 1 not proven, 2 wrong use, 3 undecided at a limit, 4 the kernels disagree
 # Two keys, two meanings (notes/benevolent-trust.md): wean's is private, on one Mac only; the benevolent one is public on
 # purpose, probes/certificates/benevolent_key, so its signature, in <file>.benevolent.sig, says that someone of good will checked, not
 # who. The public halves are in probes/certificates/allowed_signers.
@@ -128,12 +133,26 @@ answer() { # <program.wax> <records.jsonl> <proof.lean>…
 	sign "$1" || return
 	return $failed
 }
+programBy() { # <checker>: the program with that kernel, built in a folder of its own
+	local folder=$tree/data/certificates/program-$1 bin; bin=$(dirname "$(leanOf "$1")")
+	mkdir -p "$folder" && ln -sfn "$program"/{Certificates,Certificates.lean,Main.lean,lakefile.toml,lean-toolchain} "$folder/" &&
+		(cd "$folder" && PATH=$bin:$PATH lake build) >"$folder.log" 2>&1 || { tail -n 20 "$folder.log" >&2; fail "the program of $1 was not built"; return; }
+	echo "$folder/.lake/build/bin/certificates"
+}
+prove() { # [--library <folder>]… <proof.ndjson> <argument>…
+	local folders= byWean byLean
+	while [ "${1-}" = --library ]; do [ $# -ge 2 ] || wrong; folders+=$(absolute "$2"): || exit 2; shift 2; done
+	[ $# -ge 4 ] || wrong
+	byWean=$(programBy "$WEAN") && byLean=$(programBy lean) || exit 2
+	LEAN_PATH=${folders%:} PATH=$(dirname "$wean"):$PATH "$byWean" prove "$1" --kernel "$byLean" "${@:2}"
+}
 command=${1-}; shift || true
 signer=$WEAN accepted=("$WEAN")
 if [ "${1-}" = --benevolent ]; then signer=$BENEVOLENT; accepted+=("$BENEVOLENT"); shift; fi
 [ $# -gt 0 ] || command=
 case $command in
 sign | verify) failed=0; for file; do "$command" "$file" || failed=1; done; exit $failed ;;
+prove) prove "$@" ;;
 answer | check) options "$@"; "$command" "${arguments[@]}" ;;
 *) wrong ;;
 esac

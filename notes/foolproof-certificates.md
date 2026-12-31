@@ -5,15 +5,37 @@ The other certificates rest on trust in someone: the holder of a private key, or
 **A signature is no help against that**, not even one with a private key: it says who claims something, not that it is so. So this kind has no key, neither shared nor private. **The certificate carries the proof, and the reader's own kernel checks it.**  
 
 ```bash
-certificates seal  <file> --theorem <name> <module>    # the sender: the theorem, its proof and all it rests on, as text
-certificates prove <file> --theorem <name> <module>    # the reader: does it prove what my own module states?
+certificates seal  <file> --theorem <name> <module>               # the sender: the theorem, its proof and all it rests on, as text
+scripts/certificates.sh prove <file> --theorem <name> <module>    # the reader: does it prove what my own module states?
 ```
-The reader writes the statement into a module of their own, with `sorry` for the proof. `prove` ends with 0 only if the file proves it. No option makes it trust a signature.  
+The reader writes the statement into a module of their own, with `sorry` for the proof. No option makes `prove` trust a signature. `--proven-as` names the theorem if it has another name in the file.  
+
+| status | answer |  
+|---|---|  
+| 0 | proven: every checker says so |  
+| 1 | not proven |  
+| 2 | the question was put wrongly |  
+| 3 | undecided: one came to a limit or to no end, and none says no. Whoever needs a yes or a no takes it for a no |  
+| 4 | one says yes and one says no, so one of them is wrong: nothing is proven, and the file is worth a report |  
+
+## Who judges  
+
+Each checker is a process of its own, and all get the same copy of the file, so the sender cannot exchange it in between. `certificates prove` asks the kernel it was built with; `--kernel <program>` adds another build of it, `--also <checker>` any program that takes the file and ends with 0 if it holds. `scripts/certificates.sh prove` builds the program by wean and by Lean and asks both.  
+
+wean's kernel is written after Lean's, so that both give the same verdict. The two catch slips in the writing of one of them, not a mistake in the rules they share. Both read the file and compare the statement by the same source, `wean/Certificates/Proof.lean`.  
+
+## Limits  
+
+`--seconds` (600) and `--megabytes` (4096) hold for each process; it is ended when it goes beyond them. The memory is counted from outside, with what the system has compressed or put on the disk. A Mac takes a second or two to say that, so there a process can go beyond the limit for some seconds. A file larger than the memory is not read. The limits depend on the machine: near them two readers can get different answers, never proven and not proven.  
+
+## Small files  
+
+A proof brings its whole library along: a line with `omega` takes 17 MB. `seal … --known Init` leaves out what the module `Init` has with its imports, and the same proof takes 33 KB. The reader says `--known Init` too, and what is left out is then taken from **their own** library. So that library is trusted: its theorems are not proven again. It never comes from the sender, and without the reader's word such a file is undecided. A declaration in the file cannot replace one of the library.  
 
 ## What `prove` does  
 
 1. It reads text, line by line, never a module file of the sender: a module file is mapped into memory as it is and may hold what no kernel has seen.  
-2. It begins with an empty environment. Each declaration goes through the kernel, down to `Nat`. Numbers have to follow one another, so nothing is stated a second time with another meaning. What the file says about recursors is not read: the kernel makes them.  
+2. It begins with an empty environment, or with what the reader's own library has of the modules they name by `--known`. Each declaration goes through the kernel, down to `Nat`. Numbers have to follow one another, so nothing is stated a second time with another meaning. What the file says about recursors is not read: the kernel makes them.  
 3. The proof may rest on `propext`, `Quot.sound` and `Classical.choice`, on nothing else.  
 4. The statement is compared with the reader's, constant by constant, down to the axioms and inductive types: types, values, constructors. The same goes for the three axioms and for everything the kernel knows by its name, such as `Nat.mul`. This is the kind "written out": no hash is trusted.  
 
@@ -28,11 +50,14 @@ The reader writes the statement into a module of their own, with `sorry` for the
 | another `Nat.mul`, which the kernel computes by its name | compared with the reader's |  
 | `Lean.reduceBool`: an answer by running a program | refused by name |  
 | numbers stated twice, a file cut off, a theorem as its own proof | refused, with the line |  
+| a proof that runs for ever, or fills the memory | stopped at the limits: undecided |  
+| a name with a line break that says "proven" | names are shown on one line, with such characters as numbers |  
+| another file for the second checker | all get one copy |  
 | code that runs while the sender's source is compiled | the source is neither needed nor compiled |  
 | two statements with the same hash | no hash is used |  
-| a fault in the kernel | two kernels: the same program built by Lean runs Lean's, built by wean it runs wean's. Any other checker of the lean4export format can read the file too |  
+| a fault in one kernel | two are asked, and a third by `--also` |  
 
-Each has a test in `probes/certificates/test/foolproof`, by `bash probes/certificates/test/run.sh`, but the first, the eighth, the ninth and the last.  
+Each has a test in `probes/certificates/test/foolproof`, by `bash probes/certificates/test/run.sh`, but the first and the last four: the copy, the source, the hash, the fault.  
 
 ## What has to be trusted still  
 
@@ -46,9 +71,9 @@ Foolproof in the strict sense is nothing. What is left is small, named, and in t
 
 In this order:  
 
-1. **Limits**: a file can be made to run for ever or to fill the memory. That proves nothing false, but it stops the reader. `prove` needs limits of time and memory, with an answer of its own.  
-2. **Both kernels by one command**, and an independent third one where it is installed. All have to agree.  
-3. **Small files**: a proof brings all of its library with it; a statement of one line takes 17 MB with `omega`. What the reader's library has already need only be named and compared, not proven again.  
+1. **Steps instead of seconds**: a limit that is the same on each machine, for readers who all have to come to the same answer. It needs the fuel of Wasmtime in `host/host.c` and the program translated for it; only wean's kernel can have it.  
+2. **An independent third kernel** by name, where one is installed, with the settings that it needs.  
+3. **The library by a hash**: a small file says of which library it was made, so that another version is told as such and not as a proof that fails.  
 4. **The statement for people**: list each definition below the statement that is not of a library the reader names, as text to be read.  
 5. **Large proofs**: Mathlib's may need more than the 4 GB of wean's memory.  
 
