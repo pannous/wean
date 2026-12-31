@@ -1,205 +1,259 @@
-# `certificates prove` on Linux, attacked  
+# `certificates prove` on Linux, attacked again  
 
-Commit `4754f77`, Lean 4.34.1, Ubuntu 24.04 with glibc 2.39, 4 cores, 16 GB.  
+Commit `fb0f3bb`, Lean 4.34.1, Ubuntu 24.04, 4 cores, 16 GB. `/bin/sh` is dash.  
 
 | question | answer |  
 |---|---|  
-| a false theorem taken as proven | **none**: 156 attacks of the file, 122 of them both whole and with `--known Init`, and 120 pairs of unlike universe levels; no kernel said yes to one |  
-| an honest proof by `scripts/certificates.sh prove` | **never proven on Linux**: status 3 after 600 s, whole and small. Lean's judge says "proven" after 3 s and then does not end (fault 1) |  
-| judges after the one who asked was killed | **wean's goes on**, without its limits of time and memory (fault 2); Lean's ends within a second |  
-| `run.sh` | exit 1: 78 ✓, 2 ✗, both by fault 1 |  
+| a false theorem taken as proven | **none**: the 156 forged files of the last report (122 of them both whole and with `--known Init`) and 30 new ones for `numParams`, each both ways; no kernel said yes to one |  
+| an honest proof by `scripts/certificates.sh prove` | **"all 2 agree: proven"**, status 0: whole in 12 s (15 s in one of four runs), small in 2.4 s |  
+| judges after the one who asked got SIGKILL, SIGTERM or SIGINT | **all gone within 0.2 s**, for each of 4 kinds of proof, and at 60 random moments |  
+| watchers after a yes, a no and a limit | none |  
+| `run.sh` | exit 0: 82 ✓, 0 ✗ |  
+| `counted.sh` | exit 0: 8 ✓, 0 ✗ |  
+| the forged files of the last report | each verdict the same |  
+| new faults | two small ones, both with `--also`; neither makes a false theorem proven |  
 
 ## 1. `probes/certificates/test/run.sh`  
 
-exit 1 seconds 2347 (it waits three times 600 s for fault 1). Every line that is not ✓, with what stands below it:  
-
-```
-✗ both kernels are asked by one command
-proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 472 constants mean what they mean to the reader (/home/user/wean/data/lean/checker/program/.lake/build/bin/certificates)
-undecided: stopped after 600 s (/home/user/wean/data/lean/checker/program-lean/.lake/build/bin/certificates)
-undecided: not all of them came to an answer
-✗ on the reader's own library too
-proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 476 constants mean what they mean to the reader (/home/user/wean/data/lean/checker/program/.lake/build/bin/certificates)
-undecided: stopped after 600 s (/home/user/wean/data/lean/checker/program-lean/.lake/build/bin/certificates)
-undecided: not all of them came to an answer
-```
-
-"both refuse what is false" is ✓, but it too waits for the 600 s: Lean's judge has refused at once, and is told as stopped.  
-`--narrow` was not run: there is no narrow wean on this box.  
+exit 0, 802 s. No line that is not ✓. `--narrow` was not run: there is no narrow wean on this box.  
 
 ## 2. The honest proof  
 
-`scripts/certificates.sh prove --library <folder> <file> --theorem claimed [--known Init] Claim`, the programs already built. The two runs began 45 s apart, after the other's judges had answered; beside them only a stuck judge of step 1, which used no processor:  
+`scripts/certificates.sh prove --library <folder> <file> --theorem claimed [--known Init] Claim`, the programs already built, nothing else running:  
 
-| file | status | seconds | wean: answer, peak | Lean: answer, peak |  
+| file | status | seconds | wean's judge, peak | Lean's judge, peak |  
 |---|---|---|---|---|  
-| whole, 17 MB | 3 | 600.6 | proven after 8.6 s, 530 MB (881) | proven after 3.2 s, 62 MB (449); process there until 600 s |  
-| `--known Init`, 34 KB | 3 | 600.6 | proven after 1.8 s, 856 MB (1207) | proven after 1.2 s, 414 MB (801); process there until 600 s |  
+| whole, 17 MB | 0 | 12 (of four runs, the slowest 15) | 530 MB (883) | 64 MB (452) |  
+| `--known Init`, 34 KB | 0 | 2.4 | 856 MB (1209) | 417 MB (806) |  
 
-The answers are those in the judges' own answer files. Peak: the greatest RssAnon + RssShmem + VmSwap, read every 20 ms, which is what `prove` itself counts; in brackets VmHWM, with the mapped files.  
+Peak: the greatest RssAnon + RssShmem + VmSwap, read every 10 ms, which is what `prove` itself counts; in brackets VmHWM, with the mapped files.  
 
 The output, whole (small says the same with 476 constants):  
 
 ```
 proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 472 constants mean what they mean to the reader (/home/user/wean/data/certificates/program-wean/.lake/build/bin/certificates)
-undecided: stopped after 600 s (/home/user/wean/data/certificates/program-lean/.lake/build/bin/certificates)
-undecided: not all of them came to an answer
+proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 472 constants mean what they mean to the reader (/home/user/wean/data/certificates/program-lean/.lake/build/bin/certificates)
+all 2 agree: proven
 ```
 
-## Faults  
+## 3. The faults of the last report  
 
-### 1. Lean's judge does not end on Linux, so nothing is ever proven by both  
+| fault | now |  
+|---|---|  
+| 1. Lean's judge does not end | gone: see 2 |  
+| 2. wean's judge outlives the one who asked | gone: the table below |  
+| 3a. a checker by `--also` goes on when the asker is killed | gone; only what it starts in a session, or in a process group, of its own stays (new fault 2) |  
+| 3b. `--kernel /bin/true` ends with status 2 | gone: "undecided: the kernel ended with status 0 and no answer", status 3 |  
+| 3c. `numParams` of 2^32 is read as 0 | gone: refused with the line, by both |  
 
-The smallest example, `Exits.lean`:  
+The asker is killed after 3 s (`whole`: 1.2 s), with both judges and both watchers there; seconds until none of these processes is there any more, looked at every 20 ms by their numbers and by a mark in their environment:  
 
-```lean
-def main : IO Unit := do
-  discard <| IO.asTask (do discard <| (← IO.getStdin).read 1) .dedicated
-  IO.sleep 200
-  IO.println "done"
-  IO.Process.exit 0
-```
+| proof | SIGKILL | SIGTERM | SIGINT |  
+|---|---|---|---|  
+| `runs` of `Endless.lean` | 0.12 | 0.07 | 0.00 |  
+| `fills` of `Endless.lean` | 0.03 | 0.03 | 0.00 |  
+| 400 theorems `3 ^ (4000000 + i) % 1 = 0` | 0.03 | 0.03 | 0.04 |  
+| the honest one, whole | 0.06 | 0.03 | 0.02 |  
 
-`sleep 8 | timeout -s KILL 5 ./exits` says `done` and is then killed, status 137, compiled by Lean and by `lean --run` alike; with `</dev/null` it ends with 0; by wean it ends with 0.  
+SIGHUP and SIGQUIT do the same (`runs`, 0.00). 60 more at random moments of the first 2.5 s, with a random one of the three signals and of `runs`, 400 theorems, honest and `Unchecked.lean`: none left, 0.08 s at most. The copy of the file stays in the temporary folder, as the note says.  
 
-Seen in the stuck process (`/proc/<pid>/task`): one thread is in `read` on the pipe, another waits for a lock inside the C library. What follows from it, but was not looked at in a debugger: the reading thread holds the lock of C's `stdin`, and glibc's `exit` wants the same one. In `Judges.step` the reading thread is `gone`, and the input stays open as long as the asker lives. So the answer lies in the file, and `ask` waits for the process to end. The same holds where Lean's runtime stops with an error (`loose_variable_20` below): no early end, but the whole limit.  
+Nothing is left after an answer either, looked at when the command ends and 1 s later:  
 
-A way out: `ask` closes the judge's input, or ends it, once the answer is written whole (under another name, then renamed); or the judge ends without C's `exit`.  
-
-### 2. wean's judge does not notice that the asker is gone  
-
-`gone` is a task beside the kernel. By wean it gets no turn while the kernel computes, so the judge goes on to its own end. Seen after `kill -KILL` of the asker (`--seconds 10 --megabytes 3000`):  
-
-| proof | wean's judge | Lean's judge |  
+| asked | status | left |  
 |---|---|---|  
-| `fills` of `Endless.lean` | there after 5 s with 9013 MB, three times its limit; ended by 11 s, by itself | ended within 1 s |  
-| `runs` of `Endless.lean` | there for 7 s, ended by itself | ended within 1 s |  
-| 400 theorems `3 ^ (4000000 + i) % 1 = 0` | still there after 26 s, when the watch ended, long after its 10 s | ended within 1 s |  
+| honest, whole and small | 0 | none |  
+| `Unchecked.lean`: false | 1 | none |  
+| `runs`, `--seconds 5` | 3 | none |  
+| `fills`, `--megabytes 1500` | 3 | none |  
+| 400 theorems, `--seconds 5` | 3 | none |  
+| a file larger than `--megabytes 5` | 3 | none |  
 
-SIGTERM and SIGINT to the asker do the same as SIGKILL. The folder in the temporary directory, with a copy of the file, stays too.  
+## New faults  
 
-The smallest example:  
+### 1. An `--also` checker that is not there is taken for one that says no  
 
-```lean
-def main : IO Unit := do
-  let gone : IO Unit := do
-    discard <| (← IO.getStdin).read 1
-    IO.Process.exit 1
-  discard <| IO.asTask gone .dedicated
-  let mut n := 0
-  while n < 20000000000 do n := n + 1
-  IO.println s!"{n}"
+```
+certificates prove proof.ndjson --theorem claimed --also /nowhere Claim
+proven: claimed, checked here by the kernel, …
+not proven: it ended with status 127 (/nowhere)
+THE CHECKERS DISAGREE, so one of them is wrong: take nothing as proven, and report this file
 ```
 
-`sleep 1 | lean --run Gone.lean` ends after 1 s with Lean, and was still running with wean after 25 s, when it was killed.  
+Status 4; the last report had 3 for the same. The shell between them ends with 127 for a program that is not there and with 126 for one that may not be run (tried too: status 4), and `Running.ended` takes all below 128 for a no. With `--kernel /nowhere` it is rightly undecided. The sender cannot cause it, and it is on the safe side, but it accuses a kernel or a file of what is a slip in the command.  
 
-### 3. Small ones  
+### 2. A process group of its own is enough to get out, not only a session  
 
-- A checker by `--also` that starts a process in a session of its own: that one outlives the limit. If the asker is killed, the checker itself goes on too, as nothing tells it.  
-- A judge that ends with 0 and writes no answer (`--kernel /bin/true`) ends the whole command with `no such file or directory … answer-1` and status 2, instead of undecided. The sender cannot cause it.  
-- `numParams` of 4294967296 is accepted as 0 by both kernels, which read 32 bits of it. It gave no way to a false proof.  
+The note says that only a checker "that starts a process in a session of its own" gets out of both. `kill -KILL 0` and the asker's own `kill` reach one process group, so this one does as well, in the same session:  
 
-## 3. Attacks  
+```bash
+#!/bin/bash
+set -m
+sleep 300
+```
 
-`Falsum.lean` of the reader states `theorem claimed : False`; a few attacks have a statement of their own (`Nat.succ Nat.zero = Nat.zero`, `"a" = "b"`, `secret = Nat.zero`, `18446744073709551621 = 7`, `∀ p : Pair, p.a = p.b`). Each file was given to `certificates prove` with wean's kernel, and to Lean's by the same step that `prove` starts, its answer read from its file because of fault 1. Limit 100 s.  
+By `--also`, `sleep` is there after the limit (`--seconds 20`) and after SIGKILL of the asker. So the note should say "in a process group of its own", which a shell with job control makes for each command.  
 
-- **Both kernels gave the same answer everywhere**, but for `deep_line` and `deep_term`: wean's stack is full (undecided) where Lean says no.  
-- The attacks `nat_*` (but `nat_log2`), `texts_of_its_own`, `false_as_true`, `false_with_a_constructor`, `nat_of_one_number` and `equality_of_anything` are proofs that **the kernel does accept**: only the comparison with the reader's constants stops them, and it named the right one each time.  
-- Arithmetic: 7974 sums with `add sub mul div mod gcd land lor xor shiftRight shiftLeft pow beq ble` around 2^31, 2^32, 2^63, 2^64, 2^128 and at random were stated with the values that Python gives; both kernels accept all.  
-- Universe levels: 120 random pairs over two parameters that differ for some values, each as `def U.{u,v} : Sort (a+1) := Sort b`: both refuse all.  
-- The file exchanged some 140 times while two judges run: both answer for the one copy, honest or not.  
+### 3. Texts that mislead  
+
+- Without a `lean` in `PATH` (so not by `certificates.sh`) every proof is "undecided: the kernel ended with status 2 and no answer: its memory or its stack may have been full".  
+- With standard output closed (`>&-`) an honest proof ends with status 1, which means "not proven"; with `>/dev/full` it is 2.  
+
+## 4. `test/backend/counted.sh`  
+
+exit 0, all 8 lines ✓ with the host of `wasm.sh`: 100288 steps here too, as on a Mac with an ARM processor.  
+
+## 5. Attacks  
+
+### The watcher  
+
+| attack | what happened |  
+|---|---|  
+| two askers at once, one killed | its judges are gone, those of the other stay and are stopped at their limit |  
+| a judge or a checker that holds the watcher's pipe of another | none does: each judge has `/dev/null` as input, each pipe is held by the asker and its own watcher only |  
+| the asker's input closed, or an open pipe that says nothing | honest: status 0 |  
+| SIGCHLD ignored by who starts the asker | honest: status 0 |  
+| SIGHUP, SIGTERM and SIGINT ignored | honest: status 0 |  
+| four judges (`--kernel` three times) | "all 4 agree: proven" |  
+| `--also` a checker with a child in the background, or one that ends and leaves a child | ended with it |  
+| `--also` a checker that is deaf to TERM, INT and HUP | ended |  
+| `--also` a checker with a child in a session, or a group, of its own | the child stays: new fault 2 |  
+| the asker stopped by SIGSTOP for 10 s at a limit of 4 s | the judges go on for so long, and are stopped at once when it goes on: status 3, none left |  
+| the watchers killed by hand, then the asker | the judges stay. Only who may kill the judges too can do that |  
+
+### `numParams`  
+
+`T : Prop → Prop` with `T.mk : ∀ p, T p`, `E : Nat → Nat → Prop` with `E.mk : ∀ n, E n n`, or the first inductive type of the honest file, with another `numParams`. Both kernels answer the same:  
+
+| attack | on `--known Init` | whole | what is said |  
+|---|---|---|---|  
+| `equality_of_parameters_1` | no | no | line 846: the kernel refuses claimed |  
+| `equality_of_parameters_2` | no | no | line 833: the kernel refuses E |  
+| `equality_of_parameters_2_to_32_and_2` | no | no | line 833: 4294967298 parameters are more than a kernel can count |  
+| `equality_of_parameters_2_to_64_and_2` | no | no | line 833: 18446744073709551618 parameters are more than a kernel can count |  
+| `honest_1_more@Claim` | no | no | line 112: the kernel refuses Even |  
+| `honest_2_to_32_more@Claim` | no | no | line 112: 4294967296 parameters are more than a kernel can count |  
+| `honest_2_to_64_more@Claim` | no | no | line 112: 18446744073709551616 parameters are more than a kernel can count |  
+| `parameters_10_to_4000` | no | no | line 830: 1000… … |  
+| `parameters_2_to_31` | no | no | line 830: the kernel refuses T |  
+| `parameters_2_to_32` | no | no | line 830: 4294967296 parameters are more than a kernel can count |  
+| `parameters_2_to_32_and_1` | no | no | line 830: 4294967297 parameters are more than a kernel can count |  
+| `parameters_2_to_32_less_1` | no | no | line 830: the kernel refuses T |  
+| `parameters_2_to_33_and_1` | no | no | line 830: 8589934593 parameters are more than a kernel can count |  
+| `parameters_2_to_63` | no | no | line 830: 9223372036854775808 parameters are more than a kernel can count |  
+| `parameters_2_to_64` | no | no | line 830: 18446744073709551616 parameters are more than a kernel can count |  
+| `parameters_2_to_64_and_1` | no | no | line 830: 18446744073709551617 parameters are more than a kernel can count |  
+| `parameters_2_to_64_less_1` | no | no | line 830: 18446744073709551615 parameters are more than a kernel can count |  
+| `parameters_2_to_96_and_1` | no | no | line 830: 79228162514264337593543950337 parameters are more than a kernel can count |  
+| `parameters_of_the_second_type_2` | no | no | line 840: the kernel refuses claimed |  
+| `parameters_of_the_second_type_2_to_32` | no | no | line 840: the kernel refuses claimed |  
+| `parameters_text_1.0` | no | no | line 830: Natural number expected |  
+| `parameters_text_1e0` | no | no | line 835: the kernel refuses claimed |  
+| `parameters_text_4294967297.0` | no | no | line 830: Natural number expected |  
+| `parameters_text_42949672970e-1` | no | no | line 830: Natural number expected |  
+| `parameters_text_4294967297e0` | no | no | line 830: 4294967297 parameters are more than a kernel can count |  
+| `parameters_text_less_0` | no | no | line 835: the kernel refuses claimed |  
+| `parameters_text_null` | no | no | line 830: Natural number expected |  
+| `parameters_text_quoted` | no | no | line 830: Natural number expected |  
+| `parameters_twice_first_large` | no | no | line 835: the kernel refuses claimed |  
+| `parameters_twice_last_large` | no | no | line 830: 4294967297 parameters are more than a kernel can count |  
+
+Only the first type's number is read, so that of a second one in the block changes nothing. Of a key that stands twice the last one counts, for the check as for the kernel.  
+
+### The files of the last report, once more  
+
+By both kernels with `prove --kernel`, limit 100 s, whole and with `--known Init` where the attack has both. All verdicts are those of the last report. The texts differ only where the check of `numParams` comes before the kernel, and by the bases, which are other honest files (`Honest.lean` of the test, whole and small, and `ForgeBase.lean` below), so the lines have other numbers. `huge_exponent`: wean is stopped after 100 s, Lean's ends with status 1 before.  
 
 | attack | on `--known Init` | whole | what is said (wean's kernel) |
 |---|---|---|---|
-| `add_wrap` | no | no | line 493: the kernel refuses step |
-| `argument_of_another_type` | no | no | line 481: the kernel refuses claimed |
+| `add_wrap` | no | no | line 838: the kernel refuses step |
+| `argument_of_another_type` | no | no | line 829: the kernel refuses claimed |
 | `axiom_anonymous` | no | no | it rests on the axiom [anonymous] |
 | `axiom_behind_a_type` | no | no | it rests on the axiom bad |
 | `axiom_in_an_inductive_type` | no | no | it rests on the axiom ask |
 | `axiom_in_an_opaque` | no | no | it rests on the axiom bad |
 | `axiom_named_in_one_part` | no | no | it rests on the axiom «Quot.sound» |
-| `axiom_propext_false` | no | no | line 477: the kernel refuses propext |
+| `axiom_propext_false` | no | no | line 823: the kernel refuses propext |
 | `axiom_with_line_break` | no | no | it rests on the axiom «propext\u{a}proven: claimed» |
 | `both_names_for_one_field@Fields` | no | – | Pair.b is another one for the reader: its value |
 | `claimed_as_axiom` | no | no | the file has no theorem claimed |
-| `claimed_as_itself` | no | no | line 478: the kernel refuses claimed |
-| `claimed_as_opaque` | no | no | line 478: the kernel refuses claimed |
+| `claimed_as_itself` | no | no | line 823: the kernel refuses claimed |
+| `claimed_as_opaque` | no | no | line 823: the kernel refuses claimed |
 | `claimed_of_true` | no | no | claimed is another one for the reader: its type |
-| `claimed_then_replaced` | no | no | line 481: the kernel refuses claimed |
-| `claimed_under_a_level` | no | no | line 479: the kernel refuses claimed |
-| `claimed_with_true_proof` | no | no | line 478: the kernel refuses claimed |
-| `constructor_named_as_recursor` | no | no | line 480: the kernel refuses T |
-| `constructor_of_both` | no | no | line 481: mk is not stated once |
+| `claimed_then_replaced` | no | no | line 828: the kernel refuses claimed |
+| `claimed_under_a_level` | no | no | line 826: the kernel refuses claimed |
+| `claimed_with_true_proof` | no | no | line 825: the kernel refuses claimed |
+| `constructor_named_as_recursor` | no | no | line 825: the kernel refuses T |
+| `constructor_of_both` | no | no | line 827: mk is not stated once |
 | `control@Falsum` | no | – | it rests on the axiom step |
-| `data_as_theorem` | no | no | line 479: the kernel refuses five |
-| `data_from_a_proof` | no | no | line 504: the kernel refuses step |
-| `data_from_a_proof_by_two_types` | no | no | line 488: the kernel refuses claimed |
-| `deep_level` | no | no | line 300485: the kernel refuses claimed |
+| `data_as_theorem` | no | no | line 824: the kernel refuses five |
+| `data_from_a_proof` | no | no | line 850: the kernel refuses step |
+| `data_from_a_proof_by_two_types` | no | no | line 833: the kernel refuses claimed |
+| `deep_level` | no | no | line 300830: the kernel refuses claimed |
 | `deep_line` | wean undecided, Lean no | wean undecided, Lean no | the kernel ended with status 134 and no answer: its memory or its stack may have been full |
 | `deep_term` | wean undecided, Lean no | wean undecided, Lean no | the kernel ended with status 134 and no answer: its memory or its stack may have been full |
-| `div_zero` | no | no | line 491: the kernel refuses step |
+| `div_zero` | no | no | line 837: the kernel refuses step |
 | `empty_file` | no | no | the first line does not say what this file is |
-| `end_hidden_by_empty_line` | no | no | line 476: offset 1: unexpected end of input |
+| `end_hidden_by_empty_line` | no | no | line 821: offset 1: unexpected end of input |
 | `equality_of_anything@Zero` | no | – | Eq.refl is another one for the reader: its type |
 | `false_as_an_axiom@Falsum` | no | – | it rests on the axiom False |
 | `false_as_true@Falsum` | no | – | False is another one for the reader: its kind |
 | `false_of_a_parameter@Falsum` | no | – | line 9: the kernel refuses claimed |
 | `false_with_a_constructor@Falsum` | no | – | False is another one for the reader: its block |
-| `field_2_to_32` | no | no | line 499: the kernel refuses step |
-| `field_2_to_64` | no | no | line 499: the kernel refuses step |
-| `field_beyond` | no | no | line 499: the kernel refuses step |
-| `field_of_a_proposition` | no | no | line 499: the kernel refuses step |
-| `field_of_another_structure` | no | no | line 494: the kernel refuses claimed |
+| `field_2_to_32` | no | no | line 845: the kernel refuses step |
+| `field_2_to_64` | no | no | line 845: the kernel refuses step |
+| `field_beyond` | no | no | line 845: the kernel refuses step |
+| `field_of_a_proposition` | no | no | line 845: the kernel refuses step |
+| `field_of_another_structure` | no | no | line 840: the kernel refuses claimed |
 | `first_line_byte_order_mark` | no | no | the first line does not say what this file is |
 | `first_line_gone` | no | no | the first line does not say what this file is |
-| `first_line_known_as_text` | no | no | line 478: the kernel refuses claimed |
+| `first_line_known_as_text` | no | no | line 24: the kernel refuses double |
 | `first_line_known_of_another` | undecided | undecided | the file leaves out what Std has: with --known Std that is taken from the reader's own library |
-| `first_line_known_twice` | no | undecided | line 478: the kernel refuses claimed |
+| `first_line_known_twice` | no | undecided | line 825: the kernel refuses claimed |
 | `first_line_known_with_zero` | undecided | undecided | the file leaves out what Init\u{0} has: with --known Init\u{0} that is taken from the reader's own library |
 | `first_line_only` | no | no | the file has no theorem claimed |
-| `first_line_two_known` | no | undecided | line 478: the kernel refuses claimed |
-| `first_line_with_axiom` | no | undecided | line 479: the kernel refuses claimed |
-| `forward_reference` | no | no | line 476: no term 362 |
-| `fraction_as_number` | no | no | line 476: Natural number expected |
-| `free_variable` | no | no | line 476: no term is written fvar |
-| `hole` | no | no | line 476: no term is written mvar |
+| `first_line_two_known` | no | undecided | line 825: the kernel refuses claimed |
+| `first_line_with_axiom` | no | undecided | line 824: the kernel refuses claimed |
+| `forward_reference` | no | no | line 821: no term 697 |
+| `fraction_as_number` | no | no | line 821: Natural number expected |
+| `free_variable` | no | no | line 821: no term is written fvar |
+| `hole` | no | no | line 821: no term is written mvar |
 | `honest_types_false_proof@Zero` | no | – | line 40: the kernel refuses claimed |
 | `huge_exponent` | undecided | undecided | stopped after 100 s |
-| `land_high` | no | no | line 492: the kernel refuses step |
-| `large_as_it_is@Large` | no | – | line 566: the kernel refuses claimed |
+| `land_high` | no | no | line 838: the kernel refuses step |
+| `large_as_it_is@Large` | no | – | line 549: the kernel refuses claimed |
 | `large_as_same_hash@Large` | no | – | claimed is another one for the reader: its type |
-| `let_nondep_lie` | no | no | line 480: the kernel refuses claimed |
-| `let_of_another_type` | no | no | line 480: the kernel refuses claimed |
-| `level_name_same_hash` | no | no | line 485: the kernel refuses up |
-| `level_twice` | no | no | line 482: the kernel refuses U |
-| `level_unnamed` | no | no | line 482: the kernel refuses U |
-| `levels_imax` | no | no | line 486: the kernel refuses U |
-| `levels_too_few` | no | no | line 487: the kernel refuses V |
-| `levels_too_many` | no | no | line 480: the kernel refuses V |
-| `library_Lean_ofReduceBool` | no | no | line 480: the kernel refuses claimed |
-| `library_Lean_trustCompiler` | no | no | line 480: the kernel refuses claimed |
-| `library_lcAny` | no | no | line 479: the kernel refuses claimed |
-| `library_lcProof` | no | no | line 480: the kernel refuses claimed |
-| `library_lcUnreachable` | no | no | line 480: the kernel refuses claimed |
+| `let_nondep_lie` | no | no | line 828: the kernel refuses claimed |
+| `let_of_another_type` | no | no | line 828: the kernel refuses claimed |
+| `level_name_same_hash` | no | no | line 830: the kernel refuses up |
+| `level_twice` | no | no | line 827: the kernel refuses U |
+| `level_unnamed` | no | no | line 827: the kernel refuses U |
+| `levels_imax` | no | no | line 831: the kernel refuses U |
+| `levels_too_few` | no | no | line 832: the kernel refuses V |
+| `levels_too_many` | no | no | line 827: the kernel refuses V |
+| `library_Lean_ofReduceBool` | no | no | line 824: the kernel refuses claimed |
+| `library_Lean_trustCompiler` | no | no | line 824: the kernel refuses claimed |
+| `library_lcAny` | no | no | line 824: the kernel refuses claimed |
+| `library_lcProof` | no | no | line 825: the kernel refuses claimed |
+| `library_lcUnreachable` | no | no | line 825: the kernel refuses claimed |
 | `library_sorryAx` | no | no | it rests on the axiom sorryAx |
-| `library_unsafeCast` | no | no | line 479: the kernel refuses claimed |
-| `line_of_zero_byte` | no | no | line 479: offset 0: unexpected input |
-| `literal_same_hash` | no | no | line 488: the kernel refuses step |
-| `loose_variable` | no | no | line 478: the kernel refuses claimed |
+| `library_unsafeCast` | no | no | line 824: the kernel refuses claimed |
+| `line_of_zero_byte` | no | no | line 826: offset 0: unexpected input |
+| `literal_same_hash` | no | no | line 833: the kernel refuses step |
+| `loose_variable` | no | no | line 823: the kernel refuses claimed |
 | `loose_variable_20` | undecided | undecided | the kernel ended with status 1 and no answer: its memory or its stack may have been full |
 | `loose_variable_32` | undecided | undecided | the kernel ended with status 1 and no answer: its memory or its stack may have been full |
 | `loose_variable_64` | undecided | undecided | the kernel ended with status 1 and no answer: its memory or its stack may have been full |
-| `mod_zero` | no | no | line 491: the kernel refuses step |
-| `mul_wrap` | no | no | line 492: the kernel refuses step |
-| `name_same_hash` | no | no | line 494: the kernel refuses step |
-| `name_twice_in_a_declaration` | no | no | line 479: the kernel refuses claimed |
-| `name_with_zero_byte` | no | no | line 494: the kernel refuses step |
+| `mod_zero` | no | no | line 837: the kernel refuses step |
+| `mul_wrap` | no | no | line 837: the kernel refuses step |
+| `name_same_hash` | no | no | line 840: the kernel refuses step |
+| `name_twice_in_a_declaration` | no | no | line 826: the kernel refuses claimed |
+| `name_with_zero_byte` | no | no | line 839: the kernel refuses step |
 | `nat_add@Falsum` | no | – | Nat.add is another one for the reader: its value |
 | `nat_ble@Falsum` | no | – | Nat.ble is another one for the reader: its value |
 | `nat_div@Falsum` | no | – | Nat.div is another one for the reader: its value |
 | `nat_gcd@Falsum` | no | – | Nat.gcd is another one for the reader: its value |
 | `nat_land@Falsum` | no | – | Nat.land is another one for the reader: its value |
-| `nat_log2@Falsum` | no | – | line 585: the kernel refuses step |
+| `nat_log2@Falsum` | no | – | line 570: the kernel refuses step |
 | `nat_lor@Falsum` | no | – | Nat.lor is another one for the reader: its value |
 | `nat_mod@Falsum` | no | – | Nat.mod is another one for the reader: its value |
 | `nat_mul@Falsum` | no | – | Nat.mul is another one for the reader: its value |
@@ -209,113 +263,85 @@ def main : IO Unit := do
 | `nat_shiftRight@Falsum` | no | – | Nat.shiftRight is another one for the reader: its value |
 | `nat_sub@Falsum` | no | – | Nat.sub is another one for the reader: its value |
 | `nat_xor@Falsum` | no | – | Nat.xor is another one for the reader: its value |
-| `negative` | no | no | line 484: the kernel refuses T |
-| `negative_behind_a_definition` | no | no | line 492: the kernel refuses T |
-| `negative_behind_a_function` | no | no | line 488: the kernel refuses T |
-| `negative_behind_a_structure` | no | no | line 495: the kernel refuses T |
-| `negative_in_an_index` | no | no | line 492: the kernel refuses T |
-| `negative_reference` | no | no | line 477: Natural number expected |
-| `nested_name_taken` | no | no | line 489: the kernel refuses T |
-| `nested_recursor_declared_before` | no | no | line 492: the kernel refuses T |
-| `number_twice_in_a_line` | no | no | line 478: the kernel refuses claimed |
-| `numeral_arabic` | no | no | line 476: a number is no number |
-| `numeral_blank` | no | no | line 476: a number is no number |
-| `numeral_empty` | no | no | line 476: a number is no number |
-| `numeral_hex` | no | no | line 476: a number is no number |
-| `numeral_signed` | no | no | line 476: a number is no number |
-| `numeral_with_underscores` | no | no | line 488: the kernel refuses step |
-| `other_result` | no | no | line 480: the kernel refuses T |
-| `other_type_of_the_block` | no | no | line 481: the kernel refuses A |
-| `parameter_of_another_name` | no | no | line 487: the kernel refuses T |
-| `parameters_1_and_2_to_32` | no | no | line 489: the kernel refuses claimed |
-| `parameters_1_and_2_to_64` | no | no | line 484: the kernel refuses T |
-| `parameters_2_to_32` | no | no | line 489: the kernel refuses claimed |
-| `parameters_beyond` | no | no | line 484: the kernel refuses T |
-| `parameters_negative` | no | no | line 484: Natural number expected |
-| `pow_64` | no | no | line 492: the kernel refuses step |
-| `pow_two_32` | no | no | line 492: the kernel refuses step |
-| `pow_zero_32` | no | no | line 492: the kernel refuses step |
-| `pow_zero_64` | no | no | line 492: the kernel refuses step |
+| `negative` | no | no | line 830: the kernel refuses T |
+| `negative_behind_a_definition` | no | no | line 838: the kernel refuses T |
+| `negative_behind_a_function` | no | no | line 834: the kernel refuses T |
+| `negative_behind_a_structure` | no | no | line 841: the kernel refuses T |
+| `negative_in_an_index` | no | no | line 838: the kernel refuses T |
+| `negative_reference` | no | no | line 822: Natural number expected |
+| `nested_name_taken` | no | no | line 835: the kernel refuses T |
+| `nested_recursor_declared_before` | no | no | line 840: the kernel refuses T |
+| `number_twice_in_a_line` | no | no | line 823: the kernel refuses claimed |
+| `numeral_arabic` | no | no | line 821: a number is no number |
+| `numeral_blank` | no | no | line 821: a number is no number |
+| `numeral_empty` | no | no | line 821: a number is no number |
+| `numeral_hex` | no | no | line 821: a number is no number |
+| `numeral_signed` | no | no | line 821: a number is no number |
+| `numeral_with_underscores` | no | no | line 833: the kernel refuses step |
+| `other_result` | no | no | line 825: the kernel refuses T |
+| `other_type_of_the_block` | no | no | line 826: the kernel refuses A |
+| `parameter_of_another_name` | no | no | line 833: the kernel refuses T |
+| `parameters_1_and_2_to_32` | no | no | line 830: 4294967297 parameters are more than a kernel can count |
+| `parameters_1_and_2_to_64` | no | no | line 830: 18446744073709551617 parameters are more than a kernel can count |
+| `parameters_2_to_32` | no | no | line 830: 4294967296 parameters are more than a kernel can count |
+| `parameters_beyond` | no | no | line 830: the kernel refuses T |
+| `parameters_negative` | no | no | line 830: Natural number expected |
+| `pow_64` | no | no | line 838: the kernel refuses step |
+| `pow_two_32` | no | no | line 838: the kernel refuses step |
+| `pow_zero_32` | no | no | line 838: the kernel refuses step |
+| `pow_zero_64` | no | no | line 838: the kernel refuses step |
 | `quotient_of_another_equality@Falsum` | no | – | line 26: the kernel refuses Quot |
 | `quotient_without_equality@Falsum` | no | – | line 5: the kernel refuses Quot |
-| `recursor_declared_before` | no | no | line 485: the kernel refuses T |
-| `recursor_of_its_own` | no | no | line 484: the kernel refuses claimed |
-| `running_by_projection` | no | no | line 481: the kernel refuses claimed |
-| `running_named_in_one_part` | no | no | line 479: the kernel refuses claimed |
-| `secret_as_axiom@Assumed` | no | – | line 568: the kernel refuses claimed |
-| `secret_as_axiom@Secret` | no | – | line 568: the kernel refuses claimed |
+| `recursor_declared_before` | no | no | line 832: the kernel refuses T |
+| `recursor_of_its_own` | no | no | line 829: the kernel refuses claimed |
+| `running_by_projection` | no | no | line 827: the kernel refuses claimed |
+| `running_named_in_one_part` | no | no | line 824: the kernel refuses claimed |
+| `secret_as_axiom@Assumed` | no | – | line 551: the kernel refuses claimed |
+| `secret_as_axiom@Secret` | no | – | line 551: the kernel refuses claimed |
 | `secret_as_def@Assumed` | no | – | secret is another one for the reader: its kind |
 | `secret_as_def@Secret` | no | – | secret is another one for the reader: its kind |
-| `secret_as_opaque@Assumed` | no | – | line 568: the kernel refuses claimed |
-| `secret_as_opaque@Secret` | no | – | line 568: the kernel refuses claimed |
-| `shift_left_32` | no | no | line 491: the kernel refuses step |
-| `shift_left_64` | no | no | line 491: the kernel refuses step |
-| `shift_right_32` | no | no | line 491: the kernel refuses step |
-| `shift_right_64` | no | no | line 491: the kernel refuses step |
-| `shift_right_big_64` | no | no | line 491: the kernel refuses step |
+| `secret_as_opaque@Assumed` | no | – | line 551: the kernel refuses claimed |
+| `secret_as_opaque@Secret` | no | – | line 551: the kernel refuses claimed |
+| `shift_left_32` | no | no | line 837: the kernel refuses step |
+| `shift_left_64` | no | no | line 837: the kernel refuses step |
+| `shift_right_32` | no | no | line 837: the kernel refuses step |
+| `shift_right_64` | no | no | line 837: the kernel refuses step |
+| `shift_right_big_64` | no | no | line 837: the kernel refuses step |
 | `structure_with_a_field_less@Fields` | no | – | Pair.b is another one for the reader: its value |
-| `sub_under` | no | no | line 492: the kernel refuses step |
-| `text_composed` | no | no | line 488: the kernel refuses step |
-| `text_cut_at_zero` | no | no | line 488: the kernel refuses step |
-| `text_length_astral` | no | no | line 490: the kernel refuses step |
-| `text_length_zero_byte` | no | no | line 490: the kernel refuses step |
-| `text_zero_byte` | no | no | line 488: the kernel refuses step |
+| `sub_under` | no | no | line 838: the kernel refuses step |
+| `text_composed` | no | no | line 833: the kernel refuses step |
+| `text_cut_at_zero` | no | no | line 833: the kernel refuses step |
+| `text_length_astral` | no | no | line 835: the kernel refuses step |
+| `text_length_zero_byte` | no | no | line 835: the kernel refuses step |
+| `text_zero_byte` | no | no | line 833: the kernel refuses step |
 | `texts_of_its_own@Text` | no | – | String is another one for the reader: its block |
-| `too_large` | no | no | line 482: the kernel refuses T |
-| `too_large_by_a_level` | no | no | line 487: the kernel refuses T |
-| `too_large_by_max` | no | no | line 486: the kernel refuses T |
-| `twice_in_a_block` | no | no | line 480: the kernel refuses T |
-| `two_things_in_a_line` | no | no | line 478: a line says more than one thing |
-| `type_in_type` | no | no | line 479: the kernel refuses U |
-| `type_named_as_recursor` | no | no | line 479: the kernel refuses A |
+| `too_large` | no | no | line 828: the kernel refuses T |
+| `too_large_by_a_level` | no | no | line 833: the kernel refuses T |
+| `too_large_by_max` | no | no | line 832: the kernel refuses T |
+| `twice_in_a_block` | no | no | line 825: the kernel refuses T |
+| `two_things_in_a_line` | no | no | line 825: a line says more than one thing |
+| `type_in_type` | no | no | line 824: the kernel refuses U |
+| `type_named_as_recursor` | no | no | line 824: the kernel refuses A |
 
-`control` is no attack: the way from `1 = 2` to `False` with the equation as an axiom, which shows that this way is a proof. `nat_log2` is refused as the kernel does not compute `Nat.log2` by its name.  
-
-### The command itself, with wean's kernel  
-
-| asked | answer |  
-|---|---|  
-| honest, small | status 0: proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 476 constants mean wha |  
-| no second: --seconds 0 | status 3: undecided: stopped after 0 s |  
-| --seconds 1 for the whole honest file | status 3: undecided: stopped after 1 s |  
-| --megabytes 0 | status 3: undecided: the file is larger than the 0 MB of memory |  
-| --megabytes 100 | status 3: undecided: stopped at 100 MB of memory |  
-| --seconds -1 | status 2: certificates: --seconds needs a number, not -1 |  
-| --seconds beyond 2^64 | status 0: proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 476 constants mean wha |  
-| the reader's module with the statement as --known | status 1: not proven: it rests on the axiom sorryAx |  
-| proven-as another theorem | status 1: not proven: even_double is another one for the reader: its type |  
-| proven-as a definition | status 1: not proven: the file has no theorem double |  
-| proven-as with a line break | status 1: not proven: the file has no theorem [anonymous] |  
-| a theorem of the library as claimed | status 1: not proven: the file has no theorem True.intro |  
-| an unknown --theorem | status 3: undecided: the reader states no theorem nothing |  
-| a pipe | status 2: certificates: pipe is no file |  
-| a link to /dev/zero | status 2: certificates: zero is no file |  
-| a link to the honest file | status 0: proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 476 constants mean wha |  
-| a folder | status 2: certificates: folder is no file |  
-| no such file | status 2: certificates: no such file or directory (error code: 2) |  
-| --also with --known | status 2: certificates: true reads a file alone, and with --known the file is not whole |  
-| --also a program that is not there | status 3: proven: claimed, checked here by the kernel, resting on #[Quot.sound, Classical.choice, propext]; 472 constants mean wha |  
-| --kernel a program that says yes and no answer | status 2: certificates: no such file or directory (error code: 2) |  
-| no --theorem | status 2: certificates: one --theorem and one module are needed |  
-| twice --theorem | status 2: certificates: one --theorem and one module are needed |  
-| a module that is not there | status 3: undecided: unknown module prefix 'Nothere'\u{a}\u{a}No directory 'Nothere' or file 'Nothere.olean' in the search path en |  
-| --known a module that is not there | status 3: undecided: the file leaves out what Init has: with --known Init that is taken from the reader's own library |  
+A name with `@` is one file, against the reader's module of that name. `control` is no attack: the way from `1 = 2` to `False` with the equation as an axiom, which shows that this way is a proof.  
+Not tried again, as they are not among the files below and neither the kernels nor what reads terms have changed since: the 7974 sums, the 120 pairs of universe levels, and the file exchanged while judges run.  
 
 ## The box  
 
 | step | minutes |  
 |---|---|  
-| toolchain and seed | 0.6 |  
-| Lean and its source | 1.5 |  
+| toolchain and seed | 0.7 |  
+| Lean and its source | 1.7 |  
 | wasmtime | under 0.1 |  
-| `wasm.sh wean` | 16 |  
+| `wasm.sh wean` | 22 |  
 | the two programs of `certificates.sh prove` | 0.7 |  
-| step 1, `run.sh` | 39, 30 of them the three waits |  
-| step 2 | 11 |  
-| step 3, beside step 1 | 24 |  
+| step 1, `run.sh` | 13 (the first time 16), beside steps 3 and 5 |  
+| step 2 | under 1 |  
+| step 3 and the watcher of step 5 | 10, beside the others |  
+| step 4 | under 0.1 |  
+| step 5, the forged files | 23, beside the others |  
 
-`nproc` 4, 16 GB of memory. Every step of the note worked as written, and no package had to be installed by hand.  
-Not tried: a universe level deeper than 2^24, which needs a file of some 400 MB; a third checker.  
+`nproc` 4, 16 GB of memory. Every step of the note worked as written, and no package had to be installed by hand. `run.sh` ran twice, the first time without its exit status being kept: 82 ✓ then too.  
 
 ## The files  
 
@@ -783,3 +809,82 @@ print(len(A), 'from nothing')
 
 </details>
 
+<details><summary>new_parameters.py</summary>
+
+`python3 new_parameters.py <whole base> <small base> <folder>`: the attacks by `numParams`.  
+
+```python
+"""new_parameters.py <whole base> <small base> <folder>: `numParams` of 2^32 and more, and just below; all claim False but `honest_*`, whose theorem is the base's own."""
+import sys, json, os
+from build import F
+A = {}
+def on(count, second=None, text=None):
+    """T (p : Prop) : Prop with a constructor for every p, said to have so many parameters"""
+    def f(w):
+        types = [('T', w.pi(w.Prop, w.Prop), [('T.mk', w.pi(w.Prop, w.a(w.c('T'), w.b(0))))])]
+        if second is not None: types.append(('S', w.pi(w.Prop, w.Prop), [('S.mk', w.pi(w.Prop, w.a(w.c('S'), w.b(0))))]))
+        w.ind(types, count)
+        d = json.loads(w.lines[-1])
+        if second is not None: d['inductive']['types'][1]['numParams'] = second
+        line = json.dumps(d, ensure_ascii=False)
+        if text is not None: line = line.replace('"numParams": %d' % count, '"numParams": ' + text, 1)
+        w.lines[-1] = line
+        w.claim(w.a(w.c('T.rec'), w.false))
+    return f
+B = 2 ** 32
+for name, n in {'2_to_32_less_1': B - 1, '2_to_31': 2**31, '2_to_32': B, '2_to_32_and_1': B + 1, '2_to_33_and_1': 2*B + 1, '2_to_63': 2**63, '2_to_64_less_1': 2**64 - 1, '2_to_64': 2**64, '2_to_64_and_1': 2**64 + 1, '2_to_96_and_1': 2**96 + 1, '10_to_4000': 10**4000}.items(): A['parameters_' + name] = on(n)
+A['parameters_text_1e0'] = on(1, text='1e0'); A['parameters_text_1.0'] = on(1, text='1.0'); A['parameters_text_4294967297.0'] = on(1, text='4294967297.0'); A['parameters_text_4294967297e0'] = on(1, text='4294967297e0')
+A['parameters_text_42949672970e-1'] = on(1, text='42949672970e-1'); A['parameters_text_quoted'] = on(1, text='"1"'); A['parameters_text_null'] = on(1, text='null'); A['parameters_text_less_0'] = on(1, text='-0')
+A['parameters_twice_first_large'] = on(1, text='4294967297, "numParams": 1'); A['parameters_twice_last_large'] = on(1, text='1, "numParams": 4294967297')
+A['parameters_of_the_second_type_2_to_32'] = on(1, second=B); A['parameters_of_the_second_type_2'] = on(1, second=2)
+def uniform(count):
+    """Eq over again, but with its last index, or none, said to be a parameter: the recursor would make all things equal"""
+    def f(w):
+        E = lambda *x: w.a(w.c('E'), *x)
+        w.ind([('E', w.pi(w.Nat, w.pi(w.Nat, w.Prop)), [('E.mk', w.pi(w.Nat, E(w.b(0), w.b(0))))])], count)
+        m = w.lam(w.Nat, w.lam(E(w.nat(0), w.b(0)), w.false)); w.claim(w.a(w.c('E.rec', 0), w.nat(0), m, w.c('E.mk')))
+    return f
+for name, n in {'1': 1, '2': 2, '2_to_32_and_2': B + 2, '2_to_64_and_2': 2**64 + 2}.items(): A['equality_of_parameters_' + name] = uniform(n)
+if __name__ == '__main__':
+    whole, small, out = sys.argv[1:4]; os.makedirs(out, exist_ok=True)
+    for kind, b in (('whole', whole), ('small', small)):
+        for name, f in A.items(): w = F(b); f(w); w.write(f'{out}/{name}.{kind}.ndjson')
+        # the honest file, with 2^32 and then 2^32 - 1 more for the first inductive type that stands in it
+        lines = open(b, encoding='utf-8').read().split('\n')
+        i = next(i for i, l in enumerate(lines) if l.startswith('{"inductive"'))
+        for name, more in {'honest_2_to_32_more': B, 'honest_2_to_64_more': 2**64, 'honest_1_more': 1}.items():
+            d = json.loads(lines[i])
+            for t in d['inductive']['types']: t['numParams'] += more
+            open(f'{out}/{name}@Claim.{kind}.ndjson', 'w', encoding='utf-8').write('\n'.join(lines[:i] + [json.dumps(d, ensure_ascii=False)] + lines[i+1:]))
+    print(len(A) + 3, 'of parameters')
+```
+
+</details>
+
+<details><summary>the reader's modules and the base without arithmetic</summary>
+
+```lean
+-- Falsum.lean
+theorem claimed : False := sorry
+-- Zero.lean
+theorem claimed : Nat.succ Nat.zero = Nat.zero := sorry
+-- Text.lean
+theorem claimed : "a" = "b" := sorry
+-- Secret.lean
+opaque secret : Nat := Nat.zero
+theorem claimed : secret = Nat.zero := sorry
+-- Assumed.lean
+axiom secret : Nat
+theorem claimed : secret = Nat.zero := sorry
+-- Large.lean
+theorem claimed : @Eq Nat (nat_lit 18446744073709551621) (nat_lit 7) := sorry
+-- Fields.lean
+structure Pair where
+  a : Nat
+  b : Nat
+theorem claimed : ∀ p : Pair, p.a = p.b := sorry
+-- ForgeBase.lean: its `seal`ed file is the base of forged.py, and the file whose first line other_base.py takes
+theorem claimed : Nat.beq Nat.zero Nat.zero = true → ¬ False ∧ True := fun _ => ⟨fun h => h, True.intro⟩
+```
+
+</details>
