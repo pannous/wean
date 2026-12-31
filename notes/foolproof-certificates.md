@@ -81,12 +81,21 @@ In this order:
 
 ### The judge that counts  
 
-It is not this program, which holds all of Lean, but wean's kernel alone, a small program without a library (`wean/Kernel/Main.lean`). It reads two texts, the reader's statement and the sender's proof, both as `seal` writes them, and compares them itself. So it shares neither the kernel nor the reading of the file with the first two.  
+It is not this program, which holds all of Lean, but wean's kernel alone, a small program without a library (`wean/Kernel/Main.lean`, `Statement.lean`). It compares two texts and shares neither the reading of the file nor the comparison with the first two judges.  
+
+```bash
+certificates state <file> --theorem <name> <module>              # the reader, once: the theorem without a proof, with all that it means
+scripts/wasm.sh kernel --counted                                 # the small program
+kernel-counted <steps> <pages> --proves <statement> <proof>      # 0 proven, 1 not proven, 2 no statement, 3 undecided, 124 stopped at a limit
+```
+The statement is the reader's own and holds, besides the theorem, everything that the kernel knows by its name and the three axioms, so nothing in the proof can take their place unseen. It is only read, never declared. The proof is one of `seal`, whole: `--known` leaves out what this judge has nowhere to take from.  
 
 - **Steps**: instructions of WebAssembly. `host run --steps <n>` ends the program after n of them, `host compile --counted` makes it count. Who does not ask for it pays nothing.  
+  The number is the same for the same program, the same two texts and the same names of the two files: a longer path is more to read. So both are given by a fixed short name from their own folder where numbers are compared. Under `--steps` there is neither chance nor a variable of the environment.  
 - **Memory**: `--pages <n>`, so that a program is told at the same place on each machine that there is no more.  
-- **Depth**: Wasmtime's own limit is in bytes of machine code, which differ between processors. So the backend counts, in a program that is made for it: each call adds what the caller keeps, by its parameters and locals. The limit is so low that the real stack is never full first. If it is all the same, the machine says that it failed, and gives no verdict.  
+- **Depth**: Wasmtime's own limit is in bytes of machine code, which differ between processors. So the backend counts in a program made with `--counted` (`wean/Backend/Wasm.lean`, "A counted depth"): each function takes from a number what it keeps, by its parameters and locals, and the program ends where nothing is left. That is at half of the real stack, and a function keeps less in machine code than is counted for it, so this is never full first. If it is all the same, the machine says that it failed (134), and gives no verdict.  
 - **The answer** belongs to the program's bytes and to the version of Wasmtime, whose hashes are named with it.  
+- A copy or a fill of memory is one step, however long it is, so a limit in seconds stays around it as an outer guard. It never makes a no of a yes.  
 
 ### For those who cannot check again themselves  
 
