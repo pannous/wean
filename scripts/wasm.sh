@@ -5,6 +5,8 @@
 #                                        what nobody provides goes to its .missing. It is made on the command wean if that is current
 #   wasm.sh run <file.lean> [<argument>…]  build, make and run
 #                                        make and run take --name <name> before the file: the program is program_<name>
+#                                        make and kernel take --counted: then the program is whole in itself, counts its steps and how deep its
+#                                        calls go, and takes how many steps and pages of memory it may have before its own arguments
 #   wasm.sh wean                         the command wean (wean/Command.lean), in data/lean/wean with Lean's library, lake and the tools; it
 #                                        takes the place of the one before when all of it is there
 #   wasm.sh lake                         Lean's lake in it, with leanchecker, leanir and leanc, unless they are made of the sources as they are
@@ -271,7 +273,9 @@ makeSeed() {
 # a program that can be called: the host with the program's code, and the program's own place as its name. What was linked for another
 # wean, itself or a library that it loads, the host has linked anew by this script
 launcher() { # <program.cwasm> <program>
-	printf '#!/bin/sh\nexec %s %q %q "$@"\n' "$(runs)" "$1" "$2" >"$2"
+	local limits= taken=
+	[ -z "$counted" ] || limits=' --steps "$steps" --pages "$pages"' taken=$'steps=$1 pages=$2\nshift 2\n'
+	printf '#!/bin/sh\n%sexec %s%s %q %q "$@"\n' "$taken" "$(runs)" "$limits" "$1" "$2" >"$2"
 	chmod +x "$2"
 }
 # each wean has its host, for one that changes would refuse the programs that are there
@@ -306,6 +310,8 @@ pack() { # <program>
 }
 # options of the backend for the next programs
 backendOptions=()
+# whether they count what they take
+counted=
 # the command wean holds all of Lean's modules, compiled, and has an index of them. The next programs are made on it if they need these
 # modules, and hold only their own
 base=
@@ -336,7 +342,7 @@ backend() { # [<option>…] <module> <program.wasm> [<function>]
 answer=
 translate() { # <module> <program> [<function>]
 	answer=$(backend "${backendOptions[@]}" "$1" "$2.wasm" "${@:3}" 2>"$2.missing") || { cat "$2.missing" >&2; return 1; }
-	"$(hostOfNext)" compile "$2.wasm" "$2.cwasm" && launcher "$2.cwasm" "$2"
+	"$(hostOfNext)" compile ${counted:+--counted} "$2.wasm" "$2.cwasm" && launcher "$2.cwasm" "$2"
 }
 elaborate() { # <file.lean> <module>: into the folder of the programs
 	LEAN_PATH=$(modulesOf "${asked:-$PROGRAM_WIDTH}"):$made "$seed/bin/lean" -R "$(dirname "$1")" -o "$made/$2.olean" -Dlinter.all=false "$1" >"$made/$2.messages" ||
@@ -867,6 +873,7 @@ link | relink | ar | lean) ;;
 		--narrow) useWidth narrow; shift ;;
 		--wide) asked=wide; shift ;;
 		--name) givenName=$2; shift 2 ;;
+		--counted) counted=yes; backendOptions+=(--counted); shift ;;
 		*) break ;;
 		esac
 	done
@@ -875,16 +882,20 @@ link | relink | ar | lean) ;;
 	*) [ -z "$asked" ] || { echo "wasm.sh: $command takes no --$asked: a wean has $(bitsOf "$WEAN_WIDTH") bits unless it is --narrow, and only a program may ask" >&2; exit 2; } ;;
 	esac
 	case $command in
+	make | kernel) ;;
+	*) [ -z "$counted" ] || { echo "wasm.sh: $command takes no --counted" >&2; exit 2; } ;;
+	esac
+	case $command in
 	library | seed) [ "$width" = "$WEAN_WIDTH" ] || { echo "wasm.sh: $command is the same for each width" >&2; exit 2; } ;;
 	esac
 	;;
 esac
 case $command in
 build) build "$width" "${asked:-$PROGRAM_WIDTH}" ;;
-make) ! libraryIsCurrent || onLibrary; make "$1" ;;
+make) [ -n "$counted" ] || ! libraryIsCurrent || onLibrary; make "$1" ;;
 start) start "$@" ;;
 wean) makeWean ;;
-kernel) build "$PROGRAM_WIDTH"; translate wean.Kernel.Main "$made/kernel" ;;
+kernel) build "$PROGRAM_WIDTH"; translate wean.Kernel.Main "$made/kernel${counted:+-counted}" ;;
 seed) makeSeed ;;
 lake) makeLake ;;
 current) isCurrent "$1" ;;

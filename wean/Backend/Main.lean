@@ -9,7 +9,8 @@ used or not: it is larger, and interprets only what is new. The library `--forei
 of the program bring. `--library` makes the program one that others can be made on, and writes its index; `--on` takes that
 of the library that this program is made on, if it has a module of Lean. The modules in `--notes` must have the code
 that they were noted with (Runtime/Note.lean). With `--plugin` these are what a running program loads, made on its library, or
-without notes the module and all it imports that the library has not; it is said how much memory their data take. With `--wide` its
+without notes the module and all it imports that the library has not; it is said how much memory their data take. With `--counted`
+a program ends where its calls go deeper than is allowed, at the same place on each machine; it is to be whole in itself. With `--wide` its
 addresses have 64 bits, for which the runtime has to be compiled, else 32. With `--runtime-on`, a folder of the runtime as the library was
 made with it, what goes on the library has the width of that, whatever it asks for; of a program it is said which width it has. All modules
 are elaborated already: the runtime's are in the folder `--runtime`, those of the notes where these say, others in LEAN_PATH.
@@ -31,6 +32,9 @@ def runtimeParts : List (Name × Name) :=
 one of them starts them all (`emitInitFn` in lean/src/Lean/Compiler/LCNF/EmitC.lean, `lean_initialize` in
 lean/src/initialize/init.cpp). -/
 def allBuiltins : Name := `Lean
+/-- Beneath each module that keeps such a register. Those of Lean's modules without it, `Lean.Data.KVMap` or `Lean.Data.Json.Basic`, are
+like anyone's. -/
+def registering : Name := `Lean.ImportingFlag
 
 /-- The module and all that it brings with it, added to those known; `starts`: only what starts with it. -/
 partial def withImports (folders : Folders) (known : NameSet) (module : Name) (starts := false) : IO NameSet := do
@@ -51,13 +55,14 @@ def runtimeOption : String := "--runtime="
 def runtimeOnOption : String := "--runtime-on="
 def pluginOption : String := "--plugin"
 def wideOption : String := "--wide"
+def countedOption : String := "--counted"
 def usage : String :=
-  "usage: backend [--whole] [--plugin] [--wide] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] [--runtime=<folder>] [--runtime-on=<folder>] <Module> <program.wasm> [<function>]"
+  "usage: backend [--whole] [--plugin] [--wide] [--counted] [--foreign=<library>] [--library=<index>] [--on=<index>] [--notes=<file>] [--runtime=<folder>] [--runtime-on=<folder>] <Module> <program.wasm> [<function>]"
 
 def main (arguments : List String) : IO UInt32 := do
   let (options, words) := arguments.partition (·.startsWith "--")
   let isLibrary := valueOf? options libraryOption
-  unless options.all fun option => [wholeOption, pluginOption, wideOption].contains option || [foreignOption, libraryOption, onOption, notesOption, runtimeOption, runtimeOnOption].any (option.startsWith ·) do
+  unless options.all fun option => [wholeOption, pluginOption, wideOption, countedOption].contains option || [foreignOption, libraryOption, onOption, notesOption, runtimeOption, runtimeOnOption].any (option.startsWith ·) do
     IO.eprintln usage; return 2
   let target :: output :: named := words | IO.eprintln usage; return 2
   let main ← match named with
@@ -75,7 +80,7 @@ def main (arguments : List String) : IO UInt32 := do
   let target := target.toName
   let present ← (if isPlugin && !noted.isEmpty then noted.map (·.name) else [target]).foldlM (withImports folders) {}
   -- the code for the compiler alone is there too, for a program may be such code itself. What a plugin comes into holds all
-  let holdsAll := isPlugin || present.any (allBuiltins.isPrefixOf ·)
+  let holdsAll := isPlugin || present.contains registering
   let library ← if holdsAll then (valueOf? options onOption).mapM (Library.read ·) else pure none
   let asked : Width := if options.contains wideOption then .wide else .narrow
   let ofLibrary? := library.bind fun library => (valueOf? options runtimeOnOption).map fun runtime => (library.width, runtime)
@@ -100,7 +105,7 @@ def main (arguments : List String) : IO UInt32 := do
   let { module, missing, index, dataSize } ← moduleOf names provided main
     { whole := options.contains wholeOption, unstarted := present.filter (!started.contains ·)
       splitsPhases := isModule && (!holdsAll || library.isSome)
-      foreign := valueOf? options foreignOption, library
+      foreign := valueOf? options foreignOption, library, counted := options.contains countedOption
       kind := if isPlugin then .plugin (.ofList targets) else if isLibrary.isSome then .library shown else .program }
   IO.FS.writeBinFile output module.bytes
   if let some file := isLibrary then IO.FS.writeBinFile file index

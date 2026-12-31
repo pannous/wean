@@ -3,7 +3,8 @@
 //   host compile [--counted] <program.wasm> <program.cwasm>
 //   host run [--on <library.cwasm>] [--linker <command>] [--steps <n> [--pages <n>]] <program.cwasm> <the program's own name> [<argument>…]
 // With --steps the program has to end before it took so many instructions of WebAssembly, else it is stopped with the status 124; when it ends
-// by itself the host says how many it took. All its stacks take from the same number. It has to be compiled with --counted, which makes it slower. --pages: its memory
+// by itself the host says how many it took. All its stacks take from the same number. It has to be compiled with --counted, which makes it slower. Chance is always the same
+// for it, and no variable of the environment is set. --pages: its memory
 // grows to so many pages of 64 KB, then it is told that there is no more. Both are the same on every machine, as seconds and the memory
 // that a process takes are not; the version of wasmtime is a part of what is counted.
 // A program may be made on a library (wean/Backend/Library.lean): it imports the library's functions and its table from the module
@@ -126,6 +127,8 @@ static void check(wasmtime_error_t* error, const char* what) {
 
 // how far a program may go, if there is a limit
 static struct { uint64_t steps, steps_left, pages; } limit;
+// a program that counts how deep its calls go (wean/Backend/Wasm.lean) shows the count, which is negative when it stopped for that
+static bool is_too_deep(const Stack* stack);
 static _Noreturn void stop_at_limit(void) {
 	fprintf(stderr, "Error: stopped after %llu steps\n", (unsigned long long)limit.steps);
 	_exit(AT_LIMIT);
@@ -145,6 +148,10 @@ static void check_trap(wasm_trap_t* trap) {
 	if (!trap) return;
 	wasmtime_trap_code_t code;
 	if (limit.steps && wasmtime_trap_code(trap, &code) && code == WASMTIME_TRAP_CODE_OUT_OF_FUEL) stop_at_limit();
+	if (is_too_deep(stacks[running])) {
+		fprintf(stderr, "Error: stopped as its calls go too deep\n");
+		_exit(AT_LIMIT);
+	}
 	wasm_message_t message;
 	wasm_trap_message(trap, &message);
 	fprintf(stderr, "Error: %.*s\n", (int)message.size, message.data);
@@ -207,7 +214,7 @@ static int layer_with(const Stack* stack, const wasm_name_t* name, wasmtime_exte
 	return layer;
 }
 static bool is_number(const wasm_importtype_t* import) { return wasm_externtype_kind(wasm_importtype_type(import)) == WASM_EXTERN_GLOBAL; }
-static const char *const START = "start", *const DATA = "data", *const TABLE = "table";
+static const char *const START = "start", *const DATA = "data", *const TABLE = "table", *const DEPTH = "depth";
 // an address is of the type that the import has, a place in the table always an i32
 static wasmtime_extern_t number_of(const Stack* stack, const wasm_importtype_t* import, uint64_t value) {
 	const wasm_globaltype_t* wanted = wasm_externtype_as_globaltype_const(wasm_importtype_type(import));
@@ -260,6 +267,13 @@ static void take_layers(Stack* stack) {
 		instantiate(stack, layer, items);
 		free(items);
 	}
+}
+static bool is_too_deep(const Stack* stack) {
+	wasmtime_extern_t item;
+	wasmtime_val_t left;
+	if (layer_with(stack, &(wasm_name_t){strlen(DEPTH), (char*)DEPTH}, &item) < 0 || item.kind != WASMTIME_EXTERN_GLOBAL) return false;
+	wasmtime_global_get(stack->context, &item.of.global, &left);
+	return left.kind == WASMTIME_I32 && left.of.i32 < 0;
 }
 static void call_entry(const Stack* stack, const char* entry) {
 	wasmtime_extern_t function;
@@ -417,13 +431,19 @@ static const Named OWN_WORDS[] = {
 static const Named LINKED_WORDS[] = {
 	{"stat", (Function)stat}, {"lstat", (Function)lstat}, {"opendir", (Function)opendir}, {"readdir", (Function)readdir},
 	{"realpath", (Function)realpath}, {"_exit", (Function)leave}};
+// Where steps are counted there is neither chance nor an environment: a program of Lean asks for some bytes at its start, and others take
+// other steps; and what a variable changes would not be seen in the answer.
+static int always_the_same(void* place, size_t size) { memset(place, 0, size); return 0; }
+static const char* unset(const char*) { return NULL; }
+static const Named COUNTED_WORDS[] = {{"getentropy", (Function)always_the_same}, {"getenv", (Function)unset}};
 #define FIND(table, name) find(table, sizeof table / sizeof *table, name)
 static Function find(const Named* table, size_t count, const char* name) {
 	for (size_t i = 0; i < count; i++) if (!strcmp(table[i].name, name)) return table[i].function;
 	return NULL;
 }
 static Function function_of_c(const char* name) {
-	Function function = FIND(LINKED_WORDS, name);
+	Function function = limit.steps ? FIND(COUNTED_WORDS, name) : NULL;
+	if (!function) function = FIND(LINKED_WORDS, name);
 	return function ? function : (Function)dlsym(RTLD_DEFAULT, name);
 }
 static const char *const OWN = "wean", *const OF_C = "c", *const OF_LIBRARY = "c:";

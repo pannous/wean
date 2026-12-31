@@ -137,6 +137,8 @@ structure Program extends Names where
   foreign : Option String := none
   /-- What the program is made on, if it is not whole in itself, and of each module whether it is there. -/
   library : Option Library := none
+  /-- Whether its calls are counted (`Wasm.Function.counted`). -/
+  counted : Bool := false
   held : Array Bool := #[]
   /-- Whether it comes into a program that runs already. -/
   isPlugin : Bool := false
@@ -1213,6 +1215,8 @@ structure Wishes where
   foreign : Option String := none
   /-- The library that it is made on. -/
   library : Option Library := none
+  /-- It counts how deep its calls go, and ends at `mostDepth`. -/
+  counted : Bool := false
   kind : Kind := .program
 
 /-- What the modules of the program export must not be the library's: that keeps to its own. -/
@@ -1234,7 +1238,9 @@ def widthOf? : IRType → Option Width
   | _ => none
 
 def programOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishes) : IO Program := do
-  let { foreign, library, kind, .. } := wishes
+  let { foreign, library, counted, kind, .. } := wishes
+  if counted && !(library.isNone && kind matches .program) then
+    throw <| IO.userError "only a program that is whole in itself can count its depth, not a library, nor what is made on one"
   if let some library := library then
     unless library.width == Target.width do
       throw <| IO.userError s!"the library has {library.width} addresses, and the program is to have {Target.width} ones"
@@ -1259,7 +1265,7 @@ def programOf (names : Names) (provided : NameSet) (main : Name) (wishes : Wishe
   -- a program that is code for the compiler itself starts with all
   let isLater (name : Name) := wishes.splitsPhases && !isMarkedMeta names.env (names.written main) &&
     isMarkedMeta names.env (names.written name)
-  return { toNames := names, exports, main, foreign, library, held, asked, initializersIn
+  return { toNames := names, exports, main, foreign, library, counted, held, asked, initializersIn
            isPlugin := ofPlugin.isSome
            elsewhere := if ofPlugin.isNone then #[] else
              moduleNames.mapIdx fun index _ => if isHeld index || asked[index]! then none else some (markOf names.env index)
@@ -1279,9 +1285,19 @@ def takeImports : Emitter Unit := do
         if let some declaration := (← read).declaration? name then
           if (foreignRefusal? declaration).isNone then foreignImportOf library symbol declaration
 
+/-- As much stack as a counted program may use by its own count: so little that the stack which the host gives (host/host.c
+`WASM_STACK_BYTES`), twice this, is never full first, whatever a processor keeps there. -/
+def mostDepth : Nat := 32 * 1024 * 1024
+/-- What the host finds the count under. -/
+def depthSymbol : String := "depth"
+
+def written (functions : Functions) (function : Function) : Emitter Functions := do
+  unless (← read).counted do return functions.add function
+  return functions.add (function.counted (← get).types[function.type]!.params.size)
+
 partial def writeParts (done : Functions := {}) : Emitter Functions := do
   match (← get).parts[done.types.size]? with
-  | some part => writeParts (done.add (← partCode part))
+  | some part => writeParts (← written done (← partCode part))
   | none => return done
 
 def pageBytes : Nat := 0x10000
@@ -1421,12 +1437,15 @@ def makeWith (wishes : Wishes) (borrowed : Array Part) : Emitter (Except (Array 
   let (shown, numbers) ← if isPlugin then shows else pure (#[], #[])
   let shares := if isLibrary then
     #[⟨stamp, .function, numberOfFirst⟩, ⟨tableSymbol, .table, 0⟩] ++ shared.map fun (_, index) => ⟨toString index, .function, index⟩ else shown
+  let counts := if program.counted then #[⟨depthSymbol, .number, depthNumber⟩] else #[]
+  let functions ← last.foldlM (fun functions (_, function) => written functions function) functions
   let module := {
-    types := (← get).types, imports := state.imports, addresses := Address.type, given := state.given, numbers, functions := last.foldl (·.add ·.2) functions, elements := state.elements
+    depth := if program.counted then some mostDepth else none
+    types := (← get).types, imports := state.imports, addresses := Address.type, given := state.given, numbers, functions, elements := state.elements
     table := library.map fun { stamp, .. } => { module := stamp, name := tableSymbol, size := library.elim 0 (·.bounds.tableEnd) }
     start := library.map fun _ => numberOfFirst + begins.size
     pages := heap / pageBytes + 1
-    exports := #[⟨"memory", .memory, 0⟩, ⟨if isPlugin then "begin" else "_start", .function, numberOfFirst + begins.size - 1⟩] ++ worker ++ shares
+    exports := #[⟨"memory", .memory, 0⟩, ⟨if isPlugin then "begin" else "_start", .function, numberOfFirst + begins.size - 1⟩] ++ worker ++ counts ++ shares
     data
     names := state.parts.map (·.label) ++ last.map (·.1) |>.mapIdx fun at_ label => (state.imports.size + at_, label) }
   let index := if isLibrary then ((Library.writeText stamp).run .empty).2 ++ index else index

@@ -128,6 +128,8 @@ structure Module where
   given : Array Given := #[]
   /-- Numbers of its own behind them, each of this type and so much after a given one. -/
   numbers : Array (ValueType × Nat × Nat) := #[]
+  /-- What the functions may keep on the stack together, if that is counted (`Function.counted`): a number that changes, behind those. -/
+  depth : Option Nat := none
   functions : Functions := {}
   elements : Array Nat := #[]
   table : Option TableImport := none
@@ -246,6 +248,54 @@ def locals (list : Array ValueType) : Writer Unit :=
 def bodyBytes (function : Function) : Writer Unit :=
   sized do locals function.locals; instructions function.body
 
+/-! ### A counted depth
+
+How much stack a function keeps in machine code is not the same on every processor. So a module can count for itself, by the parameters
+and locals of each function (`stackCost`), and end by a trap where that is more than it may be. A number has what is left: each function that
+calls another takes its own share from it when it begins and keeps the rest, which it writes back before each call. So nothing is to be done
+when a call comes back, a function that calls none costs nothing, and each stack of a program counts for itself. -/
+
+/-- The number, which is the first of the module's own, for only a module that is whole in itself is counted. -/
+def depthNumber : Nat := 0
+/-- What a function keeps besides its parameters and locals. -/
+def stackCostOfAny : Nat := 64
+def stackCostOfLocal : Nat := 8
+def stackCost (params locals : Nat) : Nat := stackCostOfAny + stackCostOfLocal * (params + locals)
+/-- What is left when the limit was passed, so that whoever runs the module knows this trap from others. -/
+def nothingLeft : Instruction := .constI32 (-1)
+
+private def readDepth : Instruction := .plain #[0x23, depthNumber.toUInt8]
+private def writeDepth : Instruction := .plain #[0x24, depthNumber.toUInt8]
+private def add32 : Instruction := .plain #[0x6a]
+private def subtract32 : Instruction := .plain #[0x6b]
+private def isLess32 : Instruction := .plain #[0x48]
+private def unreachable : Instruction := .plain #[0x00]
+
+partial def Instruction.callsBack : Instruction → Bool
+  | .call _ | .callIndirect _ => true
+  | .block _ body | .loop _ body => body.any callsBack
+  | .branchIf _ yes no => yes.any callsBack || no.any callsBack
+  | _ => false
+
+/-- The code with the rest, which the local `left` has, written before each call; before one that takes the function's place its own
+share too. -/
+partial def countedCalls (left : Nat) (cost : Instruction) (code : Code) : Code :=
+  code.flatMap fun
+    | call@(.call _) | call@(.callIndirect _) => #[.localGet left, writeDepth, call]
+    | call@(.returnCall _) | call@(.returnCallIndirect _) => #[.localGet left, cost, add32, writeDepth, call]
+    | .block type body => #[.block type (countedCalls left cost body)]
+    | .loop type body => #[.loop type (countedCalls left cost body)]
+    | .branchIf type yes no => #[.branchIf type (countedCalls left cost yes) (countedCalls left cost no)]
+    | other => #[other]
+
+def Function.counted (function : Function) (params : Nat) : Function :=
+  if !function.body.any Instruction.callsBack then function else
+    let left := params + function.locals.size
+    let cost := .constI32 (stackCost params (function.locals.size + 1)).toUInt32
+    let begins := #[readDepth, cost, subtract32, .localTee left, .constI32 0, isLess32,
+      .branchIf none #[nothingLeft, writeDepth, unreachable] #[]]
+    { function with locals := function.locals.push .i32, body := begins ++ countedCalls left cost function.body }
+
 def Functions.add (functions : Functions) (function : Function) : Functions :=
   let { types, code := written } := functions
   { types := types.push function.type, code := ((bodyBytes function).run written).2 }
@@ -272,6 +322,7 @@ def functionReference : UInt8 := 0x70
 
 /-- The type of a number that stays as it is. -/
 def constantNumber (type : ValueType) : Writer Unit := do byte type.code; byte 0
+def changingNumber (type : ValueType) : Writer Unit := do byte type.code; byte 1
 
 def Module.write (module : Module) : Writer Unit := do
   raw "\x00asm".toUTF8
@@ -287,8 +338,11 @@ def Module.write (module : Module) : Writer Unit := do
   writeSection .function <| vector module.functions.types unsigned
   if module.table.isNone then
     writeSection .table do unsigned 1; byte functionReference; atLeast (firstElement + module.elements.size)
-  unless module.numbers.isEmpty do
-    writeSection .global <| vector module.numbers fun (type, given, offset) => do constantNumber type; instructions #[.past type given offset]
+  unless module.numbers.isEmpty && module.depth.isNone do
+    writeSection .global do
+      unsigned (module.numbers.size + module.depth.toArray.size)
+      for (type, given, offset) in module.numbers do constantNumber type; instructions #[.past type given offset]
+      for depth in module.depth do changingNumber .i32; instructions #[.constI32 depth.toUInt32]
   writeSection .export <| vector module.exports fun entry => do
     text entry.name; byte entry.kind.code; unsigned entry.index
   if let some start := module.start then writeSection .start <| unsigned start
