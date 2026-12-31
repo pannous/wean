@@ -247,7 +247,10 @@ def inductiveAt (json : Json) : ReadM Declaration := do
       return { name, type := ctor.type : Constructor }
     let v ← constantAt type
     return { name := v.name, type := v.type, ctors := named : InductiveType }
-  return .inductDecl (← namesAt first "levelParams") (← as Nat first "numParams") stated false
+  let parameters ← as Nat first "numParams"
+  -- the kernels read 32 bits of it
+  unless parameters < UInt32.size do refuse s!"{parameters} parameters are more than a kernel can count"
+  return .inductDecl (← namesAt first "levelParams") parameters stated false
 
 def declarationAt (key : String) (json : Json) : ReadM Declaration := do
   match key with

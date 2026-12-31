@@ -116,8 +116,7 @@ def run : List String → IO UInt32
     initSearchPath (← findSysroot)
     if word == Judges.STEP then
       Judges.step folder (stamp :: roots)
-      -- its input is still open
-      IO.Process.exit 0
+      return 0
     Library.Survey.step folder stamp (roots.toArray.map String.toName)
     return 0
   | _ => usage

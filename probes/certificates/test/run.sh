@@ -128,6 +128,17 @@ endless() { # <theorem> <option>…
 	[ -f "$work/foolproof/endless/Endless.olean" ] || { mkdir -p "$work/foolproof/endless" && "$oracle" -R "$here/foolproof" -o "$work/foolproof/endless/Endless.olean" "$here/foolproof/Endless.lean"; } || return
 	LEAN_PATH=$work/foolproof/endless "$certificates" seal "$work/foolproof/$1.ndjson" --theorem "$1" --known Init Endless && answers $UNDECIDED "$work/foolproof/$1.ndjson" --proven-as "$1" --known Init "${@:2}"
 }
+# who asks is killed, and with them the judges have to go. Their folder is below one that no other process names
+abandoned() {
+	local asker folder=$work/foolproof/abandoned tries
+	mkdir -p "$folder"
+	(LEAN_PATH=$work/foolproof TMPDIR=$folder exec "$certificates" prove "$work/foolproof/runs.ndjson" --theorem claimed --proven-as runs --known Init "$@" Claim) >/dev/null 2>&1 &
+	asker=$!
+	for tries in {1..50}; do [ "$(pgrep -f "$folder/.* runs" | wc -l)" -ge 2 ] && break; sleep 0.1; done
+	[ "$tries" -lt 50 ] || { echo "no judge has begun"; kill -KILL $asker; return 1; }
+	sleep 1; kill -KILL $asker; wait $asker 2>/dev/null; sleep 2
+	! pgrep -fl "$folder/.* runs"
+}
 # the axiom is in the reader's own module as well
 shared() {
 	mkdir -p "$work/foolproof/shared" && printf 'axiom trust_me : False\ntheorem claimed : 1 = 2 := trust_me.elim\n' >"$work/foolproof/shared/Shared.lean" && sealed "$work/foolproof/shared" "$work/foolproof/shared/Shared.lean" &&
@@ -215,6 +226,8 @@ check "both kernels are asked by one command" says "all 2 agree: proven" proves 
 check "on the reader's own library too" says "all 2 agree: proven" proves "$work/foolproof/small.ndjson" --known Init "${both[@]}"
 check "both refuse what is false" answers $REFUSED "$work/foolproof/unchecked/proof.ndjson" "${both[@]}"
 check "a checker that says yes is counted" says "all 2 agree: proven" proves "$work/foolproof/proof.ndjson" --also true
+check "a judge without an answer decides nothing" says "undecided: the kernel ended with status 0 and no answer" answers $UNDECIDED "$work/foolproof/proof.ndjson" --kernel "$(command -v true)"
+check "the judges end when who asked is killed" abandoned "${both[@]}"
 check "one that says no is told aloud" says "THE CHECKERS DISAGREE" answers $DIVIDED "$work/foolproof/proof.ndjson" --also false
 check "a name that speaks for the program is shown as a name" silent tampered false_voice
 for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused: a file with $name" tampered "$name"; done

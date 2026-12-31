@@ -84,13 +84,9 @@ def STEP := "prove-step"
 def Question.arguments (q : Question) : Array String :=
   #[q.file.toString, q.module.toString, q.theoremName.toString, q.provenAs.toString] ++ q.known.map toString
 
-/-- Judges by the kernel of this program and leaves the answer in a file. Who asked holds this process's input open: once he is gone, it ends too. -/
+/-- Judges by the kernel of this program and leaves the answer in a file. -/
 def step (answer : FilePath) (arguments : List String) : IO Unit := do
   let file :: module :: theoremName :: provenAs :: known := arguments | throw <| .userError s!"{STEP} is this program's own"
-  let gone : IO Unit := do
-    discard <| (← IO.getStdin).read 1
-    IO.Process.exit 1
-  discard <| IO.asTask gone .dedicated
   let said : Said ← try
       let reader ← importModules #[{ module := module.toName }] {}
       match ← prove file reader theoremName.toName provenAs.toName (known.toArray.map String.toName) with
@@ -141,6 +137,11 @@ def copy (from_ to : FilePath) (limits : Limits) : IO Bool := do
 
 def own : IO.Process.StdioConfig := { stdin := .piped, stdout := .null, stderr := .null }
 
+/-- Starts a judge beside a watcher: who asks holds the watcher's input open, and once they are gone, however they ended, the watcher ends the
+judge with all it has started. A judge cannot watch for that itself, for it may give no other task a turn, or be no program of ours. It takes the
+place of the shell, so its number is that of the child. -/
+def WATCHED := "exec 3<&0; { read -r _ <&3; kill -KILL 0; } & exec \"$@\" </dev/null 3<&-"
+
 structure Running where
   judge : Judge
   child : IO.Process.Child own
@@ -152,13 +153,13 @@ def start (question : Question) (folder : FilePath) (place : Nat) (judge : Judge
   let args := match judge with
     | .kernel _ => #[STEP, answer.toString] ++ question.arguments
     | .other _ => #[question.file.toString]
-  return { judge, answer, child := ← IO.Process.spawn { own with cmd := judge.program.toString, args, setsid := true } }
+  return { judge, answer, child := ← IO.Process.spawn { own with cmd := "/bin/sh", args := #["-c", WATCHED, "sh", judge.program.toString] ++ args, setsid := true } }
 
 /-- What a process says that has ended. -/
 def Running.ended (r : Running) (status : UInt32) : IO Said := do
   match r.judge with
   | .kernel _ =>
-    if status == 0 then
+    if status == 0 && (← r.answer.pathExists) then
       if let .ok said := Json.parse (← IO.FS.readFile r.answer) >>= fromJson? then return said
     return { answer := .undecided, text := s!"the kernel ended with status {status} and no answer: its memory or its stack may have been full" }
   | .other _ => return match status.toNat with
@@ -182,7 +183,10 @@ def ask (question : Question) (judges : Array Judge) (limits : Limits) : IO (Arr
       let late := limits.seconds * 1000 < (← IO.monoMsNow) - begun
       running ← running.mapM fun r => do
         if r.said?.isSome then return r
-        if let some status := ← r.child.tryWait then return { r with said? := some (← r.ended status) }
+        if let some status := ← r.child.tryWait then
+          -- the watcher is left, and what an other checker has started
+          try r.child.kill catch _ => pure ()
+          return { r with said? := some (← r.ended status) }
         let full := limits.megabytes * MEGABYTE < (← memoryOf r.child.pid (glances % GLANCES == 0)).getD 0
         unless late || full do return r
         r.child.kill
