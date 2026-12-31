@@ -30,7 +30,7 @@ inductive Stated where
   | recursor (json : Json)
 
 /-- Every file's first name and level are the same. `described`: whether its first line is read. `strictly`: whether each
-number has to be the next one, so that none is stated twice. `stated`: the constants of a file that is only read
+number has to be the next one, so that none is stated twice, and none is larger than a kernel reads it. `stated`: the constants of a file that is only read
 (`statedBy`). -/
 structure ExportFile where
   names : Numbering Name := { what := "name", inOrder := #[.anonymous] }
@@ -269,9 +269,12 @@ def judgeInductive (json : Json) : ReadM (List Verdict) := do
       let some type := constructorTypes.lookup name | refuse s!"no constructor {name}"
       return { name, type : StatedConstructor }
     return { name := ← type.nameAt "name", type := ← type.termAt "type", constructors : StatedType }
+  let count ← first.numberAt "numParams"
+  -- a kernel reads 32 bits of it, and what the sender writes is to be what is judged
+  if (← get).strictly && count ≥ UInt32.size then refuse s!"{count} parameters are more than a kernel can count"
   let declaration := {
     levelParameters := ← first.namesAt "levelParams"
-    count := ← first.numberAt "numParams"
+    count
     types := stated
     safety := if ← first.flagAt "isUnsafe" then .unsafe_ else .safe }
   let parts := types ++ constructors ++ recursors

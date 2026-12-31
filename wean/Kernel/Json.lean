@@ -77,6 +77,13 @@ partial def numberFrom (value : Nat) : Reader Nat := do
   advance
   numberFrom (value * 10 + digit byte)
 
+/-- Nothing follows a zero that leads. -/
+def natural : Reader Nat := do
+  unless isByte (← here) '0' do return ← numberFrom 0
+  advance
+  if isDigit (← here) then broken "a number without a zero before it"
+  return 0
+
 def hexadecimal : Reader Nat :=
   Nat.foldM 4 (init := 0) fun _ _ value => do
     let byte ← here
@@ -144,7 +151,7 @@ partial def value : Reader Json := do
     if ← passes ']' then return list []
     itemsFrom []
   else if isByte first '"' then return text (← quoted)
-  else if isDigit first then return number (← numberFrom 0)
+  else if isDigit first then return number (← natural)
   else if ← passesWord "true" then return truth true
   else if ← passesWord "false" then return truth false
   else if ← passesWord "null" then return null
