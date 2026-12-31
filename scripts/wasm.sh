@@ -13,7 +13,7 @@
 #   wasm.sh current wean|lake            whether that command was made of the sources as they are; it makes nothing
 #   wasm.sh library [<target of lake>…]  Lean's library from its source by wean's lake and lean, in data/lean/library;
 #                                        wean takes it, once it is whole, instead of the installed one
-#   wasm.sh kernel                       wean's checker of exported declarations (wean/Kernel/Main.lean), data/lean/programs/kernel
+#   wasm.sh kernel                       wean's checker of exported declarations (wean/Kernel/Main.lean), data/lean/programs/kernel[-wide][-counted]
 #   wasm.sh seed                         lean, lake and the backend made by themselves until their bytes stay the same, published
 #   wasm.sh link <argument>…             what lake takes for clang: makes programs of modules by wean's backend; it compiles no C,
 #                                        but what a package's build compiled of its own goes into a library beside the program
@@ -878,7 +878,7 @@ link | relink | ar | lean) ;;
 		esac
 	done
 	case $command in
-	build | make | run | start) ;;
+	build | make | run | start | kernel) ;;
 	*) [ -z "$asked" ] || { echo "wasm.sh: $command takes no --$asked: a wean has $(bitsOf "$WEAN_WIDTH") bits unless it is --narrow, and only a program may ask" >&2; exit 2; } ;;
 	esac
 	case $command in
@@ -895,7 +895,7 @@ build) build "$width" "${asked:-$PROGRAM_WIDTH}" ;;
 make) [ -n "$counted" ] || ! libraryIsCurrent || onLibrary; make "$1" ;;
 start) start "$@" ;;
 wean) makeWean ;;
-kernel) build "$PROGRAM_WIDTH"; translate wean.Kernel.Main "$made/kernel${counted:+-counted}" ;;
+kernel) build "${asked:-$PROGRAM_WIDTH}"; translate wean.Kernel.Main "$made/kernel${asked:+-$asked}${counted:+-counted}" ;;
 seed) makeSeed ;;
 lake) makeLake ;;
 current) isCurrent "$1" ;;
