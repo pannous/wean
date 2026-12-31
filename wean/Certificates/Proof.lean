@@ -27,6 +27,8 @@ structure Target where
   /-- what the reader's own library has, so that it is only named -/
   known : Name → Bool
   file : IO.FS.Handle
+  /-- whether only what is claimed is written: a theorem without its proof and what that rests on -/
+  proofless : Bool := false
 
 abbrev WriteM := ReaderT Target (StateT Written IO)
 
@@ -151,7 +153,13 @@ partial def writeConstant (c : Name) : WriteM Unit := do
       let .quotInfo v ← got name | throw <| .userError s!"{name} is no part of the quotient"
       line [("quot", ← constant v.toConstantVal [("kind", quotientWord v.kind)])]
   | .axiomInfo v => begun [c]; beneath; line [("axiom", ← constant v.toConstantVal [("isUnsafe", false)])]
-  | .thmInfo v => begun [c]; beneath; line [("thm", ← constant v.toConstantVal [("value", ← writeTerm (plain v.value)), ("all", toJson (← v.all.mapM writeName))])]
+  | .thmInfo v =>
+    begun [c]
+    if (← read).proofless then
+      (reached v.type {}).toList.forM writeConstant
+      return ← line [("thm", ← constant v.toConstantVal [])]
+    beneath
+    line [("thm", ← constant v.toConstantVal [("value", ← writeTerm (plain v.value)), ("all", toJson (← v.all.mapM writeName))])]
   | .opaqueInfo v => begun [c]; beneath; line [("opaque", ← constant v.toConstantVal [("value", ← writeTerm (plain v.value)), ("isUnsafe", false), ("all", toJson (← v.all.mapM writeName))])]
   | .defnInfo v =>
     begun [c]
@@ -163,16 +171,37 @@ def libraryOf (modules : Array Name) : IO Environment := importModules (modules.
 /-- What a file says of itself: the modules that it leaves out. -/
 def KNOWN := "known"
 
-/-- Writes a theorem with all it rests on, but for what the known modules hold; how many constants these are. -/
-def writeTheorem (file : System.FilePath) (env : Environment) (theoremName : Name) (known : Array Name := #[]) : IO Nat := do
-  unless env.find? theoremName matches some (.thmInfo _) do throw <| .userError s!"{theoremName} is no theorem here"
-  let library ← libraryOf known
-  let more := if known.isEmpty then [] else [(KNOWN, toJson (known.map toString))]
-  IO.FS.withFile file .write fun handle => do
+/-- Writes a file: what it says of itself, then the constants. How many these are. -/
+def writeFile (path : System.FilePath) (more : List (String × Json)) (target : IO.FS.Handle → Target) (constants : WriteM Unit) : IO Nat := do
+  IO.FS.withFile path .write fun handle => do
     let work : WriteM Unit := do
       line [("meta", .mkObj <| more ++ [("exporter", .mkObj [("name", EXPORTER), ("version", EXPORT_FORMAT)]), ("lean", .mkObj [("githash", Lean.githash), ("version", Lean.versionString)]), ("format", .mkObj [("version", EXPORT_FORMAT)])])]
-      writeConstant theoremName
-    return (← (work.run { find := env.find?, known := fun c => !known.isEmpty && library.contains c, file := handle }).run {}).2.constants.size
+      constants
+    return (← (work.run (target handle)).run {}).2.constants.size
+
+def theoremIn (env : Environment) (theoremName : Name) : IO TheoremVal := do
+  let some (.thmInfo v) := env.find? theoremName | throw <| .userError s!"{theoremName} is no theorem here"
+  return v
+
+/-- Writes a theorem with all it rests on, but for what the known modules hold; how many constants these are. -/
+def writeTheorem (file : System.FilePath) (env : Environment) (theoremName : Name) (known : Array Name := #[]) : IO Nat := do
+  discard <| theoremIn env theoremName
+  let library ← libraryOf known
+  let more := if known.isEmpty then [] else [(KNOWN, toJson (known.map toString))]
+  writeFile file more ({ find := env.find?, known := fun c => !known.isEmpty && library.contains c, file := · }) (writeConstant theoremName)
+
+/-- What the kernel knows by its name. -/
+def knownByName : List Name := KERNEL_CONSTANTS.map (·.1) ++ KERNEL_OPERATIONS ++ TEXT_PARTS ++ QUOTIENT ++ [BEFORE_QUOTIENT]
+
+/-- Writes what a proof is to be of, under the name that the theorem has there: all that the claim means, what the kernel knows by its
+name, and the axioms that are allowed; the theorem comes last, and no proof is written. How many constants these are. -/
+def writeStatement (file : System.FilePath) (env : Environment) (theoremName provenAs : Name) : IO Nat := do
+  let v ← theoremIn env theoremName
+  let claimed := .thmInfo { v with name := provenAs }
+  let find (c : Name) := if c == provenAs then some claimed else env.find? c
+  writeFile file [] ({ find, known := fun _ => false, file := ·, proofless := true }) do
+    ((knownByName ++ PLAIN_AXIOMS.map (·.1)).filter env.contains).forM writeConstant
+    writeConstant provenAs
 
 /-! ## Reading: the file is by an adversary -/
 
@@ -387,9 +416,6 @@ def assertSame (mine theirs : Name → Option ConstantInfo) (roots : List Name) 
     if let some what := differing a b then throw s!"{c} is another one for the reader: {what}"
     left := (← meaningOf mine a) ++ left
   return seen.size
-
-/-- What the kernel knows by its name. -/
-def knownByName : List Name := KERNEL_CONSTANTS.map (·.1) ++ KERNEL_OPERATIONS ++ TEXT_PARTS ++ QUOTIENT ++ [BEFORE_QUOTIENT]
 
 structure Verdict where
   axioms : Array Name

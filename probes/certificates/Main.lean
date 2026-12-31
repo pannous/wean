@@ -20,6 +20,9 @@ certificates bare <folder> [--certificates <file>]… [--own-certificates <file>
 certificates seal <file> --theorem <name> [--known <module>]… <module>
                                                 the theorem with its proof and all it rests on, as text: who reads it need trust nobody.
                                                 `--known`: what this module has, with its imports, is left out, for the reader has it too
+certificates state <file> --theorem <name> [--proven-as <name>] <module>
+                                                the theorem without its proof, as text, with all that it means: what `kernel --proves`
+                                                compares a sealed file with. `--proven-as`: the name that the theorem has there
 certificates prove <file> --theorem <name> [--proven-as <name>] [--known <module>]… [--kernel <program>]… [--also <checker>]…
                    [--seconds <n>] [--megabytes <n>] <module>
                                                 whether the file proves the theorem that the reader's own module states, with `sorry` for one.
@@ -96,6 +99,13 @@ def run : List String → IO UInt32
     let env ← importModules #[{ module }] {}
     IO.println s!"{theoremName} with {← Proof.writeTheorem file env theoremName (known.map String.toName)} constants"
     return 0
+  | "state" :: file :: arguments => do
+    let (provenAs, arguments) ← IO.ofExcept (options "--proven-as" arguments)
+    let (module, theoremName) ← theoremOf arguments
+    initSearchPath (← findSysroot)
+    let env ← importModules #[{ module }] {}
+    IO.println s!"{theoremName} means what {← Proof.writeStatement file env theoremName (nameOr theoremName provenAs)} constants say"
+    return 0
   | "prove" :: file :: arguments => do
     let (known, arguments) ← IO.ofExcept (options "--known" arguments)
     let (kernels, arguments) ← IO.ofExcept (options "--kernel" arguments)
@@ -106,7 +116,7 @@ def run : List String → IO UInt32
     let (megabytes, arguments) ← numberOf "--megabytes" standard.megabytes arguments
     let (module, theoremName) ← theoremOf arguments
     let judges := (#[← IO.appPath] ++ kernels.map System.FilePath.mk).map Judges.Judge.kernel ++ others.map fun program => Judges.Judge.other (.mk program)
-    Judges.judge { file, module, theoremName, provenAs := (provenAs.back?.map String.toName).getD theoremName, known := known.map String.toName } judges { seconds, megabytes }
+    Judges.judge { file, module, theoremName, provenAs := nameOr theoremName provenAs, known := known.map String.toName } judges { seconds, megabytes }
   | [word, work] => do
     unless word == Bare.STEP do return ← usage
     Bare.step work
@@ -121,6 +131,7 @@ def run : List String → IO UInt32
     return 0
   | _ => usage
 where
+  nameOr (standard : Name) (names : Array String) : Name := (names.back?.map String.toName).getD standard
   theoremOf (arguments : List String) : IO (Name × Name) := do
     let (names, modules) ← IO.ofExcept (options "--theorem" arguments)
     let (#[name], [module]) := (names, modules) | throw <| .userError "one --theorem and one module are needed"

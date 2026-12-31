@@ -231,4 +231,29 @@ check "the judges end when who asked is killed" abandoned "${both[@]}"
 check "one that says no is told aloud" says "THE CHECKERS DISAGREE" answers $DIVIDED "$work/foolproof/proof.ndjson" --also false
 check "a name that speaks for the program is shown as a name" silent tampered false_voice
 for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused: a file with $name" tampered "$name"; done
+
+# the kernel alone, a small program without Lean's library, which compares two texts (notes/foolproof-certificates.md "The judge that counts")
+stated() { LEAN_PATH=$work/foolproof "$certificates" state "$work/foolproof/statement.ndjson" --theorem claimed "$@" Claim; } # [<option>…]
+# what one takes, on every machine: what the honest proof needs, and some more
+STEPS=200000000000 PAGES=49152
+alone() { # <status> <proof.ndjson>
+	local status
+	"$place/programs/kernel-counted" $STEPS $PAGES --proves "$work/foolproof/statement.ndjson" "$2"; status=$?
+	[ $status = "$1" ] || { echo "status $status"; return 1; }
+}
+steps() { alone 0 "$work/foolproof/proof.ndjson" 2>&1 | grep ' steps$'; }
+sameSteps() { local once; once=$(steps) && echo "$once" && [ "$once" = "$(steps)" ]; }
+check "the kernel alone is made, and counts" "$TREE/scripts/wasm.sh" "${NARROW[@]}" kernel --counted
+check "a theorem is stated without a proof" stated
+check "the kernel alone says that it is proven" says "proven: claimed" alone 0 "$work/foolproof/proof.ndjson"
+check "twice in the same number of steps" sameSteps
+check "a statement proves nothing" alone $REFUSED "$work/foolproof/statement.ndjson"
+check "a file that leaves something out proves nothing" alone $REFUSED "$work/foolproof/small.ndjson"
+check "nor does what no kernel has checked" alone $REFUSED "$work/foolproof/unchecked/proof.ndjson"
+number=0
+while IFS=$'\t' read -r name _; do
+	number=$((number + 1))
+	check "refused by it: $name" alone $REFUSED "$work/foolproof/$number/proof.ndjson"
+done <"$here/foolproof/attacks.tsv"
+for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused by it: a file with $name" alone $REFUSED "$work/foolproof/$name.ndjson"; done
 exit $failed

@@ -22,12 +22,23 @@ def Numbering.add (numbering : Numbering α) (number : Nat) (made : α) : Number
   else if number < inOrder.size then { what, others, inOrder := inOrder.set! number made }
   else { what, inOrder, others := others.add (number, made) }
 
-/-- Every file's first name and level are the same. `described`: whether its first line is read. -/
+/-- What a file says that a constant is. Of an inductive declaration the parts are kept as they are written. -/
+inductive Stated where
+  | constant (stated : Constant)
+  | family (json : Json)
+  | constructor (json : Json)
+  | recursor (json : Json)
+
+/-- Every file's first name and level are the same. `described`: whether its first line is read. `strictly`: whether each
+number has to be the next one, so that none is stated twice. `stated`: the constants of a file that is only read
+(`statedBy`). -/
 structure ExportFile where
   names : Numbering Name := { what := "name", inOrder := #[.anonymous] }
   levels : Numbering Level := { what := "level", inOrder := #[.zero] }
   terms : Numbering Term := { what := "term" }
   described : Bool := false
+  strictly : Bool := false
+  stated : Map Name Stated := {}
 
 abbrev ReadM := StateT ExportFile KernelM
 
@@ -122,45 +133,62 @@ def statedForm (key : String) (json : Json) : ReadM (Form Term) := do
 
 /-! ### Verdicts -/
 
+inductive Verdict where
+  | accepted (name : Name)
+  /-- Accepted, but the file states something else beside it than what the kernel made. -/
+  | differs (name : Name) (how : String)
+  | refused (name : Name) (why : Refusal)
+  | gaveUp (name : Name) (why : Limit)
+  /-- Accepted, though the kernel computes it by its name otherwise than it is defined: on this sample. -/
+  | odd (name : Name) (sample : Nat × Nat)
+
+instance : ToString Verdict where
+  toString
+    | .accepted name => s!"accepted {name}"
+    | .differs name how => s!"differs {name}: {how}"
+    | .refused name why => s!"refused {name}: {why}"
+    | .gaveUp name why => s!"gave up {name}: {why}"
+    | .odd name sample => s!"warning {name}: is computed as Lean's own, but is defined otherwise: on {sample}"
+
 /-- The declaration's verdict; terms made on the way are forgotten, but for those a constant now consists of. `declared`
 gives what the file states otherwise than the kernel made it, if anything. -/
-def judge (name : Name) (all : List Name) (declared : ReadM (Option String)) : ReadM String := do
+def judge (name : Name) (all : List Name) (declared : ReadM (Option String)) : ReadM Verdict := do
   let made ← holdTerms
   startSteps
   let verdict ←
     try
       match ← declared with
-      | none => pure s!"accepted {name}"
-      | some difference => pure s!"differs {name}: {difference}"
+      | none => pure (.accepted name)
+      | some difference => pure (.differs name difference)
     catch stop =>
       modifyThe State ({ · with held := made })
       match stop with
-      | .refused why => pure s!"refused {name}: {why}"
+      | .refused why => pure (.refused name why)
       | .gaveUp why =>
         modifyThe State fun state => { state with unsettled := all.foldl Set.including state.unsettled }
-        pure s!"gave up {name}: {why}"
+        pure (.gaveUp name why)
   forgetTerms
   return verdict
 
 /-- Lean's kernel takes a function on numerals by its name alone, and so its verdict is given here too; but not in
 silence. -/
-def warningOf (name : Name) : KernelM (List String) := do
+def warningOf (name : Name) : KernelM (List Verdict) := do
   if (← get).constants.contains name then
     discard holdTerms
     let odd ← oddSamples name
     forgetTerms
     if let sample :: _ := odd then
-      return [s!"warning {name}: is computed as Lean's own, but is defined otherwise: on {sample}"]
+      return [.odd name sample]
   return []
 
-def judgeConstant (constant : Constant) : ReadM (List String) := do
+def judgeConstant (constant : Constant) : ReadM (List Verdict) := do
   let verdict ← judge constant.name [constant.name] do
     declare constant
     return none
   return verdict :: (← warningOf constant.name)
 
 /-- The four parts of the quotient are four lines of the file and one declaration of the kernel. -/
-def judgeQuotient (constant : Constant) : ReadM (List String) := do
+def judgeQuotient (constant : Constant) : ReadM (List Verdict) := do
   let verdict ← judge constant.name [constant.name] do
     unless (← getThe State).hasQuotients do declareQuotients
     let some made := (← getThe State).constants.find? constant.name | return some "is not made"
@@ -207,7 +235,9 @@ def constantDifference (json : Json) (made : Constant) : ReadM (Option String) :
   | .family facts =>
     let found ← differing json [isUnsafe, ("numParams", .inl facts.parameters), ("numIndices", .inl facts.indices),
       ("numNested", .inl facts.nested), ("isRec", .inr facts.recursive), ("isReflexive", .inr facts.reflexive)]
-    if found.isSome then return found else sameNames "all" facts.all
+    if found.isSome then return found
+    if let some key ← sameNames "ctors" facts.constructors then return some key
+    sameNames "all" facts.all
   | .constructor facts =>
     let found ← differing json [isUnsafe, ("cidx", .inl facts.place), ("numParams", .inl facts.parameters),
       ("numFields", .inl facts.fields)]
@@ -223,12 +253,13 @@ def constantDifference (json : Json) (made : Constant) : ReadM (Option String) :
     return if rules == facts.rules.map (fun rule => (rule.constructor, rule.fields, rule.value)) then none else some "rules"
   | _ => return some "is of another kind"
 
-def judgeInductive (json : Json) : ReadM (List String) := do
-  -- the lists by their names of format 3.1 or of 3.0
+/-- The types, constructors and recursors of an inductive declaration, by their names of format 3.1 or of 3.0. -/
+def inductiveParts (json : Json) : ReadM (List Json × List Json × List Json) := do
   let listed (key olderKey : String) := json.itemsAt (if (json.field? key).isSome then key else olderKey)
-  let types ← listed "types" "inductiveVals"
-  let constructors ← listed "ctors" "constructorVals"
-  let recursors ← listed "recs" "recursorVals"
+  return (← listed "types" "inductiveVals", ← listed "ctors" "constructorVals", ← listed "recs" "recursorVals")
+
+def judgeInductive (json : Json) : ReadM (List Verdict) := do
+  let (types, constructors, recursors) ← inductiveParts json
   let first :: _ := types | refuse "an inductive declaration of no type"
   -- the later ones first: of two of the same name that one is meant
   let constructorTypes ← constructors.reverse.mapM fun constructor =>
@@ -254,21 +285,47 @@ def judgeInductive (json : Json) : ReadM (List String) := do
 
 /-! ### Lines -/
 
-def declaredBy (key : String) (json : Json) : ReadM (List String) := do
+/-- A constant that is neither a theorem nor inductive. -/
+def constantBy (key : String) (json : Json) : ReadM Constant := do
   match key with
-  | "axiom" => judgeConstant (← statedConstant json .assumption (← safetyOf json))
-  | "def" =>
-    judgeConstant (← statedConstant json (.definition (← json.termAt "value") (← hintOf json)) (← safetyOf json))
-  | "thm" => judgeConstant (← statedConstant json (.proof (← json.termAt "value")))
-  | "opaque" => judgeConstant (← statedConstant json (.sealed (← json.termAt "value")) (← safetyOf json))
-  | "quot" => judgeQuotient (← statedConstant json .quotient)
-  | "inductive" => judgeInductive json
+  | "axiom" => statedConstant json .assumption (← safetyOf json)
+  | "def" => statedConstant json (.definition (← json.termAt "value") (← hintOf json)) (← safetyOf json)
+  | "opaque" => statedConstant json (.sealed (← json.termAt "value")) (← safetyOf json)
+  | "quot" => statedConstant json .quotient
   | _ => refuse s!"nothing is declared by {key}"
+
+def declaredBy (key : String) (json : Json) : ReadM (List Verdict) := do
+  match key with
+  | "thm" => judgeConstant (← statedConstant json (.proof (← json.termAt "value")))
+  | "inductive" => judgeInductive json
+  | "quot" => judgeQuotient (← constantBy key json)
+  | _ => judgeConstant (← constantBy key json)
+
+/-- Keeps what is said of the constants and declares nothing. A theorem counts by its type, so its proof may be left out. -/
+def statedBy (key : String) (json : Json) : ReadM (List Verdict) := do
+  let keep (name : Name) (stated : Stated) : ReadM Unit := do
+    if (← get).stated.contains name then refuse s!"{name} is stated twice"
+    modify fun file => { file with stated := file.stated.add (name, stated) }
+  match key with
+  | "inductive" =>
+    let (types, constructors, recursors) ← inductiveParts json
+    for (parts, kind) in [(types, Stated.family), (constructors, .constructor), (recursors, .recursor)] do
+      parts.forM fun part => do keep (← part.nameAt "name") (kind part)
+  | _ =>
+    let constant ← if key == "thm" then statedConstant json (.proof none) else constantBy key json
+    keep constant.name (.constant constant)
+  return []
 
 /-- What a line says that is no declaration: a name, level or term beside its number. -/
 def readNumbered (line : Json) (fields : List (String × Json)) (numberKey : String) : ReadM Unit := do
   let number ← line.numberAt numberKey
   let some (key, json) := fields.find? (·.1 != numberKey) | refuse s!"{numberKey} numbers nothing"
+  let { strictly, names, levels, terms, .. } ← get
+  let next := match numberKey with
+    | "in" => names.inOrder.size
+    | "il" => levels.inOrder.size
+    | _ => terms.inOrder.size
+  if strictly && number != next then refuse s!"{numberKey} {number} is not the next number, {next}"
   match numberKey with
   | "in" =>
     let made ← statedName key json
@@ -280,8 +337,9 @@ def readNumbered (line : Json) (fields : List (String × Json)) (numberKey : Str
     let made ← make (← statedForm key json)
     modify fun file => { file with terms := file.terms.add number made }
 
-/-- The verdicts a line brings. The first line of a file is its description. -/
-def readLine (text : String) : ReadM (List String) := do
+/-- The verdicts a line brings, where `declared` tells what is done with a declaration. The first line of a file is its
+description. -/
+def readLine (text : String) (declared : String → Json → ReadM (List Verdict) := declaredBy) : ReadM (List Verdict) := do
   let line ← match Json.ofLine text with
     | .ok line => pure line
     | .error why => refuse why
@@ -294,6 +352,23 @@ def readLine (text : String) : ReadM (List String) := do
     readNumbered line fields numberKey
     return []
   let [(key, json)] := fields | refuse "a declaration of one key expected"
-  declaredBy key json
+  declared key json
+
+/-! ### Files -/
+
+/-- Reads line by line and gives the verdicts on. A line that cannot be read ends the file, as nothing after it is sure;
+`follow` ends it by a reason of its own. What stopped it, if anything did. -/
+partial def readLines (input : IO.FS.Handle) (follow : List Verdict → IO (Option Stop)) (file : ExportFile) (state : State)
+    (declared : String → Json → ReadM (List Verdict) := declaredBy) : IO (Option Stop × ExportFile × State) := do
+  let line ← input.getLine
+  if line.isEmpty then
+    return (if file.described then none else some (.refused (.other "no line describes the file")), file, state)
+  let text := line.trimAsciiEnd.toString
+  if text.isEmpty && file.described then return ← readLines input follow file state declared
+  match (readLine text declared).run file |>.run {} |>.run state with
+  | .ok (verdicts, file) state =>
+    if let some stop ← follow verdicts then return (some stop, file, state)
+    readLines input follow file state declared
+  | .error stop state => return (some stop, {}, state)
 
 end Kernel
