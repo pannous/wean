@@ -2,7 +2,7 @@ import wean.Kernel.Export
 
 /-!
 Whether a file proves what a reader states (notes/foolproof-certificates.md "The judge that counts"). Both are texts of
-lean4export's format. The reader's is only read, the last constant in it is the theorem. The other is by an adversary: the
+lean4export's format. The reader's is only read; the last constant in it is the theorem, or every theorem in it is asked for. The other is by an adversary: the
 kernel checks all of it from nothing, and then each constant that the statement rests on has to be the reader's.
 -/
 
@@ -88,26 +88,41 @@ def Stated.difference (stated : Stated) (made : Constant) : ReadM (Option String
     return if same then none else some "kind or value"
   | _, _ => return some "kind"
 
+/-- Which theorems of the statement the proof has to have. -/
+inductive Asked where
+  /-- The one that the statement ends with; others in it belong to what it means. -/
+  | last
+  | all
+
 /-- What is said when all is as it was stated. -/
 structure Proven where
-  name : Name
+  names : List Name
   axioms : List Name
   compared : Nat
 
-/-- Of a proof whose every line the kernel has accepted: whether it is one of the theorem stated last. -/
-def provesStated : ReadM Proven := do
-  let some (name, .constant { form := .proof _, .. }) := (← get).stated.records.back? | refuse "the statement ends with no theorem"
-  let axioms := (← reached [name] Constant.grounds).filterMap fun constant =>
+/-- Of a proof whose every line the kernel has accepted: whether it is one of the theorems asked for. -/
+def provesStated (asked : Asked) : ReadM Proven := do
+  let theorem? : Name × Stated → Option Name
+    | (name, .constant { form := .proof _, .. }) => some name
+    | _ => none
+  let stated := (← get).stated.records
+  let names ← match asked with
+    | .last =>
+      let some name := stated.back?.bind theorem? | refuse "the statement ends with no theorem"
+      pure [name]
+    | .all => pure (stated.toList.filterMap theorem?)
+  if names.isEmpty then refuse "the statement has no theorem"
+  let axioms := (← reached names Constant.grounds).filterMap fun constant =>
     if constant.form matches .assumption then some constant.name else none
   if let some other := axioms.find? (!plainAxioms.contains ·) then refuse s!"it rests on the axiom {other}"
   let known := (← getThe State).constants.records.toList.filterMap fun constant =>
     if isKnownByName constant.name then some constant.name else none
-  let compared ← reached (name :: axioms ++ known) Constant.meaning
+  let compared ← reached (names ++ axioms ++ known) Constant.meaning
   compared.forM fun constant => do
     let some stated := (← get).stated.value? constant.name | refuse s!"{constant.name} is not in the statement"
     if let some what ← stated.difference constant then refuse s!"{constant.name} is another one than was stated: {what}"
     unless constant.safety == .safe do refuse s!"{constant.name} is not safe"
-  return { name, axioms, compared := compared.length }
+  return { names, axioms, compared := compared.length }
 
 /-- What ends a proof that has this among its verdicts. What a file says otherwise than the kernel made it changes nothing, as
 only what was made is compared; nor does a function on numerals of another definition, as it is compared too. -/
@@ -122,7 +137,7 @@ inductive Answer where
   /-- The reader's own text is no statement. -/
   | unstated (why : Stop)
 
-def answer (statement proof : System.FilePath) : IO Answer := do
+def answer (asked : Asked) (statement proof : System.FilePath) : IO Answer := do
   let read (path : System.FilePath) (state : State) (declared : String → Json → ReadM (List Verdict)) :=
     IO.FS.withFile path .read fun input =>
       readLines input (fun verdicts => return verdicts.findSome? Verdict.stop?) { strictly := true } state declared
@@ -130,7 +145,7 @@ def answer (statement proof : System.FilePath) : IO Answer := do
   if let some why := stopped then return .unstated why
   let (stopped, _, state) ← read proof { state with held := state.made } declaredBy
   if let some why := stopped then return .stopped why
-  match provesStated.run stated |>.run {} |>.run state with
+  match (provesStated asked).run stated |>.run {} |>.run state with
   | .ok (proven, _) _ => return .proven proven
   | .error why _ => return .stopped why
 

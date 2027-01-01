@@ -9,11 +9,14 @@ beside it), or gave up (no verdict: a limit, or a form the kernel doesn't know).
 
 kernel --proves <statement.ndjson> <proof.ndjson>
 Whether the second file proves the last theorem of the first, by one line and the exit status.
+
+kernel --proves-all <statement.ndjson> <proof.ndjson>
+The same for every theorem of the first.
 -/
 
 namespace Kernel
 
-def provesWord := "--proves"
+def questions : List (String × Asked) := [("--proves", .last), ("--proves-all", .all)]
 /-- The exit statuses, those of `certificates prove`. -/
 def provenStatus : UInt32 := 0
 def refusedStatus : UInt32 := 1
@@ -32,7 +35,7 @@ def Stop.why : Stop → String
   | .gaveUp why => toString why
 
 def Answer.told : Answer → UInt32 × String
-  | .proven { name, axioms, compared } => (provenStatus, s!"proven: {name}, resting on {axioms}; {compared} constants are as they were stated")
+  | .proven { names, axioms, compared } => (provenStatus, s!"proven: {", ".intercalate (names.map toString)}, resting on {axioms}; {compared} constants are as they were stated")
   | .stopped (.refused why) => (refusedStatus, s!"not proven: {why}")
   | .stopped (.gaveUp why) => (undecidedStatus, s!"undecided: {why}")
   | .unstated why => (wrongUseStatus, s!"no statement: {why.why}")
@@ -52,12 +55,12 @@ open Kernel
 
 def main (arguments : List String) : IO UInt32 := do
   let first :: rest := arguments | return 0
-  unless first == provesWord do
-    judgeFiles arguments
-    return 0
+  let some asked := questions.lookup first
+    | judgeFiles arguments
+      return 0
   let [statement, proof] := rest
-    | IO.eprintln s!"kernel {provesWord} <statement.ndjson> <proof.ndjson>"
+    | IO.eprintln s!"kernel {first} <statement.ndjson> <proof.ndjson>"
       return wrongUseStatus
-  let (status, text) ← try pure (← answer statement proof).told catch why => pure (undecidedStatus, s!"undecided: {why}")
+  let (status, text) ← try pure (← answer asked statement proof).told catch why => pure (undecidedStatus, s!"undecided: {why}")
   IO.println (plainly text)
   return status

@@ -88,6 +88,10 @@ certificates state <file> --theorem <name> <module>              # the reader, o
 scripts/wasm.sh kernel --counted                                 # the small program
 kernel-counted <steps> <pages> --proves <statement> <proof>      # 0 proven, 1 not proven, 2 no statement, 3 undecided, 124 stopped at a limit
 ```
+`--proves` asks for the theorem that the statement ends with: what comes before it is what it means, and may hold theorems of the library that the proof does without. `--proves-all` asks for every theorem of the statement, for a file of several laws.  
+
+What the kernel knows by its name (`Nat.add`, `Nat.div` and their like) it computes by itself and not by the definition beside it. A proof with another definition than the statement is refused. Whether the definition in the statement is the function that the kernel computes is not asked: who writes statements without Lean's library has to give the true ones, always the same.  
+
 The statement is the reader's own and holds, besides the theorem, everything that the kernel knows by its name and the three axioms, so nothing in the proof can take their place unseen. It is only read, never declared. The proof is one of `seal`, whole: `--known` leaves out what this judge has nowhere to take from.  
 
 - **Steps**: instructions of WebAssembly. `host run --steps <n>` ends the program after n of them, `host compile --counted` makes it count. Who does not ask for it pays nothing.  

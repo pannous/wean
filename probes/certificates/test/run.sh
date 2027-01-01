@@ -237,10 +237,15 @@ for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused: a
 stated() { LEAN_PATH=$work/foolproof "$certificates" state "$work/foolproof/statement.ndjson" --theorem claimed "$@" Claim; } # [<option>…]
 # what one takes, on every machine: what the honest proof needs, and some more
 STEPS=200000000000 PAGES=49152
-alone() { # <status> <proof.ndjson>
+judged() { # <status> --proves|--proves-all <statement.ndjson> <proof.ndjson>
 	local status
-	"$place/programs/kernel-counted" $STEPS $PAGES --proves "$work/foolproof/statement.ndjson" "$2"; status=$?
+	"$place/programs/kernel-counted" $STEPS $PAGES "${@:2}"; status=$?
 	[ $status = "$1" ] || { echo "status $status"; return 1; }
+}
+alone() { judged "$1" --proves "$work/foolproof/statement.ndjson" "$2"; } # <status> <proof.ndjson>
+# a file of several laws: the last one alone, and all of them
+laws() { # <folder> [<sed command>]: without the last line, which joins the two
+	mkdir -p "$1" && sed "${2:-}" "$here/foolproof/Laws.lean" >"$1/Laws.lean" && sealed "$1" "$1/Laws.lean" && sed '$d' "$1/proof.ndjson" >"$1/laws.ndjson"
 }
 steps() { alone 0 "$work/foolproof/proof.ndjson" 2>&1 | grep ' steps$'; }
 sameSteps() { local once; once=$(steps) && echo "$once" && [ "$once" = "$(steps)" ]; }
@@ -257,4 +262,11 @@ while IFS=$'\t' read -r name _; do
 	check "refused by it: $name" alone $REFUSED "$work/foolproof/$number/proof.ndjson"
 done <"$here/foolproof/attacks.tsv"
 for name in $(python3 -I "$here/foolproof/tamper.py" 2>&1); do check "refused by it: a file with $name" alone $REFUSED "$work/foolproof/$name.ndjson"; done
+check "two laws in a file" laws "$work/foolproof/laws" 's/:= trusted/:= rfl/'
+check "two laws in a file, one of them not proven" laws "$work/foolproof/unproven"
+honest=$work/foolproof/laws/laws.ndjson unproven=$work/foolproof/unproven/laws.ndjson
+check "both laws are proven" says "proven: first, second, resting on []" judged 0 --proves-all "$honest" "$honest"
+check "the last one is, whatever the first rests on" says "proven: second" judged 0 --proves "$honest" "$unproven"
+check "but not both" says "it rests on the axiom trusted" judged $REFUSED --proves-all "$honest" "$unproven"
+check "nor by a proof of other laws" judged $REFUSED --proves-all "$honest" "$work/foolproof/proof.ndjson"
 exit $failed
