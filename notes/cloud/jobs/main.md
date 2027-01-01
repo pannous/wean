@@ -13,3 +13,7 @@ Write it to notes/cloud/results/main.md, tables first, with the commit, and push
 Known, name them in one line only: the case `signedByWean` of `certificates.sh` needs an index that only the Mac has.  
 
 4. The package of `lake build` in 2 once more in a fresh folder, without `lake-manifest.json` and without `MATHLIB_NO_CACHE_ON_UPDATE`, with Mathlib's folder taken from a copy that Lean's lake built and whose program `cache` has its C in `.lake/build/ir/Cache`: does wean's lake take it over, build `cache`, and go through? Output in full where it does not.  
+
+5. The kernel, `wean/Kernel`, against Lean's: the lines for `kernel` in compare.md, "Are the answers sane?", then every 20th module of Init, Std and Lean (`test/kernel/alone.sh modules Init Std Lean`), exported by `alone.sh export` and compared by `WEAN_KERNEL=wean COMPARE_SECONDS=1200 bash test/kernel/compare.sh`. The summary literally, and each declaration where the verdicts differ.  
+
+6. Addresses: `lean lean/src/Init/Data/BitVec/Lemmas.lean` by the default wean and by one made with `--narrow`, three runs each in turn with nothing beside them: seconds and peak memory. Is the time lost since commit c0310af that of the addresses of 64 bits?  
