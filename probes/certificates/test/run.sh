@@ -243,6 +243,10 @@ judged() { # <status> --proves|--proves-all <statement.ndjson> <proof.ndjson>
 	[ $status = "$1" ] || { echo "status $status"; return 1; }
 }
 alone() { judged "$1" --proves "$work/foolproof/statement.ndjson" "$2"; } # <status> <proof.ndjson>
+# operands within operands, by `Nat.succ` or by another operation
+nested() { # <folder> [<sed command>]
+	mkdir -p "$1" && sed "${2:-}" "$here/foolproof/Steps.lean" >"$1/Steps.lean" && sealed "$1" "$1/Steps.lean" && judged 0 --proves "$1/proof.ndjson" "$1/proof.ndjson"
+}
 # a file of several laws: the last one alone, and all of them
 laws() { # <folder> [<sed command>]: without the last line, which joins the two
 	mkdir -p "$1" && sed "${2:-}" "$here/foolproof/Laws.lean" >"$1/Laws.lean" && sealed "$1" "$1/Laws.lean" && sed '$d' "$1/proof.ndjson" >"$1/laws.ndjson"
@@ -269,4 +273,6 @@ check "both laws are proven" says "proven: first, second, resting on []" judged 
 check "the last one is, whatever the first rests on" says "proven: second" judged 0 --proves "$honest" "$unproven"
 check "but not both" says "it rests on the axiom trusted" judged $REFUSED --proves-all "$honest" "$unproven"
 check "nor by a proof of other laws" judged $REFUSED --proves-all "$honest" "$work/foolproof/proof.ndjson"
+check "operands a hundred thousand within each other are computed" nested "$work/foolproof/nested"
+check "of other operations too" nested "$work/foolproof/added" 's/Nat.succ r/Nat.add r 1/'
 exit $failed

@@ -67,6 +67,29 @@ def nativeComputed? (term : Term) : KernelM (Option Term) := do
   if function.isPlain `Lean.reduceNat then return some (← natural (← given (compiled.number name)))
   return none
 
+/-- What the kernel computes on numerals, and what it has of the operands. -/
+inductive Operator where
+  | successor
+  | first (operation : NatOperation) (second : Term)
+  | second (operation : NatOperation) (left : Nat)
+
+/-- A term that waits for an operand. `normal`: what has been made of it. -/
+structure Waiting where
+  term : Term
+  normal : Term
+  operator : Operator
+
+/-- Where the way to a normal form is. -/
+inductive Turn where
+  /-- The term's head is reduced; it may be computed. -/
+  | reduced (term normal : Term)
+  /-- It cannot be computed; it may be unfolded. -/
+  | stuck (term normal : Term)
+  /-- The term's normal form. -/
+  | found (term made : Term)
+  | known (made : Term)
+  deriving Nonempty
+
 /-- What one step makes of a term's head. -/
 inductive HeadStep where
   /-- It is stuck. -/
@@ -423,43 +446,75 @@ partial def structureExpanded (term : Term) (name : Name) : KernelM Term := do
     made ← apply made (← make (.projection name field term))
   return made
 
-partial def whnf (term : Term) : KernelM Term := do
+/-- The normal form of a term that has nothing to reduce, or whose normal form is known. -/
+partial def normalKnown? (term : Term) : KernelM (Option Term) := do
   match term.form with
-  | .sort _ | .binder .pi .. | .natural _ | .text _ | .bound _ => return term
-  | .free _ => if (← localOf term).value.isNone then return term
+  | .sort _ | .binder .pi .. | .natural _ | .text _ | .bound _ => return some term
+  | .free _ => if (← localOf term).value.isNone then return some term
   | _ => pure ()
-  if let some known := (← get).findings.normals.value? term then return known.inDressOf term
-  let mut normal ← whnfCore term
+  let some known := (← get).findings.normals.value? term | return none
+  return some (known.inDressOf term)
+
+/-- The operands of what the kernel computes may lie a million deep within each other (`succ` of `succ` of …), so what asks
+for one waits in a list and not in a call. -/
+partial def whnf (term : Term) : KernelM Term := do
+  if let some known ← normalKnown? term then return known
+  let mut waiting : List Waiting := []
+  let mut turn := Turn.reduced term (← whnfCore term)
   repeat
-    if let some computed ← computed? normal then
-      normal := computed
-      break
-    let some (next, steps) ← unfolded? normal | break
-    normal ← whnfCore next (filled := if normal.isApply then some steps else none)
-  let made := normal
-  modifyFindings fun findings => { findings with normals := findings.normals.add (term, made) }
-  return made
+    match turn with
+    | .reduced term normal =>
+      if let some computed ← nativeComputed? normal then turn := .found term computed
+      else if let some (operand, operator) ← firstOperand? normal then
+        waiting := { term, normal, operator } :: waiting
+        turn ← asked operand
+      else turn := .stuck term normal
+    | .stuck term normal =>
+      if let some (next, steps) ← unfolded? normal then
+        turn := .reduced term (← whnfCore next (filled := if normal.isApply then some steps else none))
+      else turn := .found term normal
+    | .found term made =>
+      modifyFindings fun findings => { findings with normals := findings.normals.add (term, made) }
+      turn := .known made
+    | .known made =>
+      let asking :: others := waiting | return made
+      waiting := others
+      let { term, normal, operator } := asking
+      match operator, made.numeral? with
+      | _, none => turn := .stuck term normal
+      | .successor, some value => turn := .found term (← sized (value + 1))
+      | .first operation second, some left =>
+        waiting := { asking with operator := .second operation left } :: waiting
+        turn ← asked second
+      | .second operation left, some right => turn := .found term (← operation.computed left right)
+  return term
+where
+  asked (operand : Term) : KernelM Turn := do
+    if let some known ← normalKnown? operand then return .known known
+    return .reduced operand (← whnfCore operand)
 
-partial def computed? (term : Term) : KernelM (Option Term) := do
-  if let some computed ← nativeComputed? term then return some computed
-  natComputed? term
-
-/-- The value of a function on numerals that Lean's kernel computes itself. -/
-partial def natComputed? (term : Term) : KernelM (Option Term) := do
+/-- What has to be a numeral for the kernel to compute the term. -/
+partial def firstOperand? (term : Term) : KernelM (Option (Term × Operator)) := do
   let .apply function argument := term.form | return none
   unless (← get).checker.computes do return none
   match function.form with
-  | .constant .. =>
-    unless function.isPlain `Nat.succ do return none
-    let some value := (← whnf argument).numeral? | return none
-    sized (value + 1)
+  | .constant .. => return if function.isPlain `Nat.succ then some (argument, .successor) else none
   | .apply operator first =>
     let .constant name [] := operator.form | return none
     let some operation := NatOperation.named? name | return none
-    let some left := (← whnf first).numeral? | return none
-    let some right := (← whnf argument).numeral? | return none
-    operation.computed left right
+    return some (first, .first operation argument)
   | _ => return none
+
+/-- The value of a function on numerals that Lean's kernel computes itself. -/
+partial def natComputed? (term : Term) : KernelM (Option Term) := do
+  let some (operand, operator) ← firstOperand? term | return none
+  let some first := (← whnf operand).numeral? | return none
+  match operator with
+  | .successor => sized (first + 1)
+  | .first operation second =>
+    let some second := (← whnf second).numeral? | return none
+    operation.computed first second
+  | .second operation left => operation.computed left first
 
 -- --- Sameness by definition ---
 
