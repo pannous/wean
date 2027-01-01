@@ -2,7 +2,7 @@
 
 Commit 72f8c6b, Lean 4.34.1, Mathlib v4.34.1 (d13f23b). Linux x86_64, 4 cores, 16 GB, 2027-01-01. No certificate of the library was checked anew, no program was changed.
 
-**In short**: seven of the eight tests are right; `certificates.sh` fails only on its known case. wean's kernel gives Lean's verdict on all 215450 declarations of every 20th module. wean's lake takes over a Mathlib that Lean's lake built. The time lost on BitVec since c0310af looks like that of the addresses of 64 bits (section 6, first state).
+**In short**: seven of the eight tests are right; `certificates.sh` fails only on its known case. wean's kernel gives Lean's verdict on all 215450 declarations of every 20th module. wean's lake takes over a Mathlib that Lean's lake built. The time lost on BitVec since c0310af is that of the addresses of 64 bits: with 32 today's wean needs 39.9 s, c0310af 40.4 on the same box, the default one 46.4.
 
 ## 1. Tests
 
@@ -109,18 +109,78 @@ WORST: wean accepts, Lean does not: 0
 alike: 215450 declarations, 118 files
 ```
 
-**No verdict differs**, no run failed and wean gave up nowhere. Each module holds the theorems of others as axioms (`alone.sh`), so a theorem is checked only in the module that proves it. The files are right ones, without mutants: they say little of whether wean refuses what it must.
+**No verdict differs**, no run failed and wean gave up nowhere. Each module holds the theorems of others as axioms (`alone.sh`), so a theorem is checked only in the module that proves it. A declaration that several modules need is counted in each. The files are right ones, without mutants: they say little of whether wean refuses what it must.
 
-## 6. Addresses of 32 and of 64 bits
+## 6. Is the time lost since c0310af that of the addresses of 64 bits?
 
-`lean lean/src/Init/Data/BitVec/Lemmas.lean`, s wall / peak MB, in turn, nothing beside them. All exits 0, no output. `#eval System.Platform.target` says `wasm64` of the one and `wasm32` of the other.
+**Yes, all of it that can be measured.** c0310af was built on this box too, in a clone of its own. With addresses of 32 bits the wean of today is as fast as that one.
 
-| run | default, 64 bits | `--narrow`, 32 bits |
+`lean lean/src/Init/Data/BitVec/Lemmas.lean`, s wall / peak MB, in turn, nothing beside them, the same source for all. All exits are 0, none says anything. `#eval System.Platform.target` says `wasm64` of the default one and `wasm32` of the two others.
+
+| run | c0310af, 32 bits | today, `--narrow`, 32 bits | today, default, 64 bits |
+|---|---|---|---|
+| first row, 1 | | 36.7 / 636 | 46.5 / 773 |
+| 2 | | 36.7 / 637 | 45.3 / 773 |
+| 3 | | 37.6 / 636 | 46.2 / 773 |
+| second row, 45 minutes later, 1 | 40.8 / 633 | 42.5 / 538 | 49.6 / 725 |
+| 2 | 40.4 / 633 | 38.3 / 542 | 45.0 / 728 |
+| 3 | 38.1 / 633 | 39.9 / 542 | 46.4 / 728 |
+| second row, middle | **40.4** | **39.9** | **46.4** |
+| second row, lowest | 38.1 | 38.3 | 45.0 |
+
+- **32 bits, c0310af to today**: 0.99 by the middle, 1.01 by the lowest. The runs of one wean differ by up to 11% in the second row, so a loss of a few hundredths by another commit would not be seen.
+- **32 to 64 bits, today**: 1.16 by the middle and 1.17 by the lowest of the second row, 1.26 and 1.23 of the first. notes/address-width.md has 1.21.
+- **Why the last report had 1.4** (35.6 s to 50.4): its box was slower, Lean needed 14.4 s there instead of 13.0. Set against Lean it was 1.28.
+- **Memory**: the peak of one and the same wean went down between the rows, by 95 MB with 32 bits and by 45 with 64. Nothing of it was made anew in between; why was not looked into. In either row 64 bits take more: 1.21 and 1.34 times.
+
+## 7. Faults
+
+None was found beside the known line.
+
+## What did not work as written
+
+- `zstd` was missing: `apt-get install zstd`.
+- `library.sh` fetches and certifies at once, so its commands for fetching were run by hand. cache.mathlib.org is allowed.
+- The manifest for section 2 was made by Lean's `lake update` with `MATHLIB_NO_CACHE_ON_UPDATE=1`.
+- `wasm.sh lake` had nothing to do: `wasm.sh wean` makes lake too.
+- The first runs with `--setup` were mine to repeat: the setup file lacked `dynlibs`, `plugins` and `options`, which both `lean` refuse in the same words. Section 2 has the runs with the whole file.
+- The box's checkout is shallow, so a clone of it lacks c0310af; it was fetched into the clone by its full hash.
+- A first state of this report, without c0310af in section 6, was pushed as 3343260.
+
+## The box
+
+4 cores, 16 GB, 60 GB of free disk at the start, 24 at the end; 74 minutes in all.
+
+| step | minutes | MB of disk |
 |---|---|---|
-| 1 | 46.5 / 773 | 36.7 / 636 |
-| 2 | 45.3 / 773 | 36.7 / 637 |
-| 3 | 46.2 / 773 | 37.6 / 636 |
-| lowest | **45.3** | **36.7** |
+| wap's toolchain | 0.2 | 1522 |
+| zstd | 0.2 | 57 |
+| seed | 0.4 | 72 |
+| Lean | 0.2 | 2970 |
+| Lean's source | 0.9 | 777 |
+| wasmtime | under 0.1 | 100 |
+| Mathlib's source | 0.1 | 291 * |
+| Mathlib's built files, `lake exe cache get` | 1.2 | 7631 * |
+| the packages | 0.3 | 40 * |
+| the copy of Mathlib for section 4 | 0.4 | 7374 * |
+| `wasm.sh wean` | 16.2 | about 5700 * |
+| `wasm.sh lake` | 0 | 0 |
+| the four sanity checks: `2`, then `1 alike` three times | 0.2 | 21 |
+| `wasm.sh wean --narrow` | 4.0 | 2492 |
+| section 2 and the first row of section 6 | 5.9 | 14 |
+| section 4 | 0.7 | not measured |
+| `run.sh` | 14.8 | 1778 ** |
+| `test_hello.sh` | 5.4 | 1365 ** |
+| `certificates.sh` | 4.2 | 1166 ** |
+| `plugin.sh` | 1.4 | 498 ** |
+| `foreign.sh` | 1.0 | 622 ** |
+| `command.sh`, `elab` | 0.2 | 9 ** |
+| every 20th test | 0.8 | 2 |
+| section 5: `test_compare.sh`, `List.Basic` | 0.4 | 478 |
+| section 5: the export of 118 modules | 0.5 | 719 |
+| section 5: the comparison | 0.9 | 8 |
+| section 6: c0310af built | 15.2 | 5116 |
+| section 6: the second row | 6.6 | 0 |
 
-64 bits take 1.23 times the time and 1.21 times the peak. c0310af itself is being built on this box for a direct comparison; this report is pushed before that as a first state.
-
+\* Mathlib was fetched and copied while `wasm.sh wean` ran; for that one what was measured, less Mathlib's and the copy's.
+\** These ran beside each other, so what is given for one holds part of the others'.
